@@ -534,6 +534,19 @@ function startServer(port, attempt = 0) {
               );
               res.json({ moved });
             });
+
+            // 班费汇总：分页后前端只拿到当前页行，不能再对 feeRecords reduce 出余额/月收支。
+            // 复用 dashboard 的同口径 SQL 聚合（支出记负、月份按 YYYY-MM 前缀），全表在库里算。
+            router.get('/stats', (req, res) => {
+              try {
+                const { feeSummary } = require('./services/dashboardAgg');
+                const now = new Date();
+                const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                res.json(feeSummary(monthPrefix));
+              } catch (err) {
+                res.status(500).json({ error: '班费汇总失败' });
+              }
+            });
           }
         }));
       },

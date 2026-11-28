@@ -740,7 +740,11 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   async function pasteRows(position, targetRow) {
     if (!clipboard.value || clipboard.value.ids.length === 0) return
     const { rows: clipRows } = clipboard.value
-    const targetIndex = rows.value.findIndex(r => r.id === targetRow.id)
+    const targetId = targetRow.id
+    // 分页下先补齐全量：只提交已加载行会把未加载行的 position 挤乱。
+    // targetIndex 必须在补量后按 id 重算——补量改变了 rows，补量前的下标会指错行。
+    await ensureFullRows()
+    const targetIndex = rows.value.findIndex(r => r.id === targetId)
     if (targetIndex === -1) return
     const before = orderSnapshot()
     const insertIdx = position === 'above' ? targetIndex : targetIndex + 1
@@ -757,9 +761,14 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   }
 
   async function onMoveSelectedRows({ selectedKeys, newIndex, isDownward }) {
+    // newIndex 是补量前**可见列表**下标：先抓住落点行对象，补量后按引用重算下标。
+    // （reuseRows 保证补量后旧行对象引用不变；分页下不补量会把未加载行 position 挤乱）
+    const anchorRow = displayRows.value[newIndex]
+    await ensureFullRows()
+    const newIndexFull = anchorRow ? displayRows.value.indexOf(anchorRow) : -1
     const before = orderSnapshot()
-    // newIndex 是**可见列表**下标（过滤+排序后），不能直接当完整数组下标用（v7 §5-6 / #37）
-    const otherRows = moveRowsByAnchor(rows.value, displayRows.value, selectedKeys, newIndex, isDownward)
+    // newIndex 是可见列表下标（过滤+排序后），不能直接当完整数组下标用（v7 §5-6 / #37）
+    const otherRows = moveRowsByAnchor(rows.value, displayRows.value, selectedKeys, newIndexFull, isDownward)
     if (!otherRows) return
     rows.value = otherRows
     const ids = otherRows.map(r => r.id)
@@ -809,9 +818,17 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   // ==================== 行/列拖拽（移动语义：插入到目标位置，中间项顺移） ====================
   async function onSwapRows(fromIndex, toIndex) {
     if (fromIndex === toIndex) return
-    // from/to 是**可见列表**（过滤+排序后）下标：按行对象定位后再动完整数组，
-    // 直接用下标 splice 会挪错行、还会改动用户看不见的行（v7 §5-6 / #37）
-    const records = moveRowByAnchor(rows.value, displayRows.value, fromIndex, toIndex)
+    // from/to 是补量前**可见列表**下标：先抓住被拖行与落点行的对象引用，
+    // 补量后按引用重算下标（reuseRows 保证引用不变）。分页下不补量只提交已加载行，
+    // 会把未加载行的 position 挤乱。按行对象定位后再动完整数组，
+    // 直接用下标 splice 会挪错行、还会改动用户看不见的行（v7 §5-6 / #37）。
+    const movedRow = displayRows.value[fromIndex]
+    const anchorRow = displayRows.value[toIndex]
+    await ensureFullRows()
+    const fromFull = movedRow ? displayRows.value.indexOf(movedRow) : -1
+    const toFull = anchorRow ? displayRows.value.indexOf(anchorRow) : -1
+    if (fromFull < 0 || toFull < 0) return
+    const records = moveRowByAnchor(rows.value, displayRows.value, fromFull, toFull)
     if (!records) return
     const before = orderSnapshot()
     rows.value = records
@@ -880,9 +897,11 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   }
 
   function saveCurrentOrder() {
+    // 分页下 rows 只有已加载的几页，直接提交会把未加载行的 position 挤乱（顺序全乱）。
     // 搜索/过滤态下 displayRows 只是可见子集，直接拿它当全量 ids 提交会把库里的
     // position 按子集重排 —— 看不见的行与可见行交错，退出搜索后顺序全乱（审查 v4 · B10-06）。
-    // 正确语义：只改「可见行之间的相对顺序」，隐藏行留在原来的槽位上。
+    // 两者同解：先把 rows 补成全量（非分页表是 no-op），再算顺序；补满后重入不再触发。
+    if (paging && !fullLoaded.value) { void ensureFullRows().then(() => saveCurrentOrder()); return }
     const before = orderSnapshot()
     const all = rows.value.filter(r => !r._isNew)
     const display = displayRows.value.filter(r => !r._isNew)

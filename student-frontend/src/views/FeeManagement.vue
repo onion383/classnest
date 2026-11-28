@@ -103,6 +103,7 @@
       :load-error="loadError"
       error-text="班费记录加载失败"
       @retry="fetchRecords"
+      @scroll-end="loadMore"
       @contextmenu="openContextMenu"
       @search="onOpenStructuralSearch"
       @toggleSort="toggleSort"
@@ -249,7 +250,10 @@ const table = useTableCRUD(`${API_BASE}/fee-records`, DEFAULT_FIELDS, {
   requiredField: '收支编码',
   customValidate,
   undoTableKey: 'fee_records',
-  protectedColumns: ['收据']
+  protectedColumns: ['收据'],
+  // 首屏只拉第一页（与学生表同口径）；顶部三张统计卡走后端 /stats 聚合，不依赖已加载行。
+  // 导出/去重/跨页定位前由本页补成全量。
+  paging: { pageSize: 50 }
 })
 
 // 跨页定位：标题栏全局搜索点「班费记录」结果跳转 /fee?focus=<id> 时定位到该行
@@ -257,9 +261,14 @@ const route = useRoute()
 const router = useRouter()
 // 行定位宿主：显式传路由对象（身份稳定供 useRowFocus 记签名；不再经实例代理）
 const rowFocusHost = createRowFocusHost(route, router)
-const applyFocus = () => applyRouteRowFocus(rowFocusHost)
-onMounted(applyFocus)
-onActivated(applyFocus)
+const applyFocus = async () => {
+  // 目标行可能不在第一页（分页下只有首屏 50 行）：先补成全量再定位。
+  // 没有 focus 目标时不补，否则每次进页面都把分页拉成全表，白做。
+  if (!route.query.focus) return
+  if (await ensureFullRows()) applyRouteRowFocus(rowFocusHost)
+}
+onMounted(() => { void loadStats(); void applyFocus() })
+onActivated(() => { void loadStats(); void applyFocus() })
 watch(() => route.query.focus, applyFocus)
 // 首页空态「去记一笔班费」：?action=add 直接打开新增弹窗，随后清 query 防重复触发（KeepAlive 缓存页）
 watch(() => route.query.action, () => {
@@ -276,7 +285,7 @@ const {
   importDialogVisible, dedupeDialogVisible,
   displayRows, displayIndexes, visibleFields, allBusinessFields,
   searchNoResult,
-  fetchRows, applyUndoChange, showAlert, onDialogConfirm, onDialogCancel,
+  fetchRows, loadMore, ensureFullRows, applyUndoChange, showAlert, onDialogConfirm, onDialogCancel,
   startEditCell, saveCell,
   addNewRowAtBottom, cancelNewRow, saveNewRow,
   moveRow,
@@ -300,9 +309,10 @@ const moreItems = computed(() => [
   },
   { key: 'dedupe', label: '去除重复数据', icon: 'search', danger: true }
 ])
-function onMoreSelect(key) {
+async function onMoreSelect(key) {
   if (key === 'batchDelete') onBatchDelete()
-  else if (key === 'dedupe') dedupeDialogVisible.value = true
+  // 去重要看全表，不能只扫第一页；补齐失败就别开弹窗让用户对着半张表操作。
+  else if (key === 'dedupe') { if (await ensureFullRows()) dedupeDialogVisible.value = true }
 }
 function onMoreHover(key) {
   if (key === 'dedupe') prefetch(loadDeduplicateDialog)
@@ -316,7 +326,13 @@ watch(() => dialog.value.visible, v => { if (v) dialogMounted.value = true })
 watch(() => contextMenu.value.visible, v => { if (v) contextMenuMounted.value = true })
 watch(() => addDialogVisible.value, v => { if (v) addMounted.value = true })
 
-const fetchRecords = fetchRows
+// 所有写路径（增删改/导入/去重/刷新）最终都经过 fetchRecords —— 在这里统一带上统计刷新，
+// 不用每条写出口各自记得调 loadStats（漏一条就会出现「表格变了、顶部数字没变」）。
+const fetchRecords = async (...args) => {
+  const r = await fetchRows(...args)
+  void loadStats()
+  return r
+}
 const { success: notifySuccess, error: notifyError, undoable: notifyUndo } = useNotification()
 
 // 搜索面板显隐（点工具「搜索」按钮弹出；表头🔍 触发的列搜索也用同一面板）
@@ -341,8 +357,8 @@ const onClearSearch = () => {
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销、重做本页班费表
 useUndoShortcut('fee_records', {
-  onAfterUndo: (label, change) => { if (!applyUndoChange(change)) fetchRows(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
-  onAfterRedo: (label, change) => { if (!applyUndoChange(change)) fetchRows(); notifySuccess(label ? `已重做：${label}` : '已重做') }
+  onAfterUndo: (label, change) => { const ok = applyUndoChange(change); if (!ok) fetchRecords(); else void loadStats(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
+  onAfterRedo: (label, change) => { const ok = applyUndoChange(change); if (!ok) fetchRecords(); else void loadStats(); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })
 
 async function refreshRecords() {
@@ -429,45 +445,21 @@ async function onSubmitRecord(data) {
   }
 }
 
-const balance = computed(() => {
-  // 收入为正，支出为负
-  return feeRecords.value.reduce((sum, r) => {
-    const amount = parseFloat(r['收支金额']) || 0
-    return sum + (r['收支类型'] === '支出' ? -Math.abs(amount) : Math.abs(amount))
-  }, 0).toFixed(2)
-})
-
-const monthlyIncome = computed(() => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = now.getMonth() + 1
-  return feeRecords.value
-    .filter(r => {
-      if (r['收支类型'] !== '收入') return false
-      const time = r['收支时间']
-      if (!time) return false
-      const [y, m] = time.split('-').map(Number)
-      return y === year && m === month
-    })
-    .reduce((sum, r) => sum + (Math.abs(parseFloat(r['收支金额'])) || 0), 0)
-    .toFixed(2)
-})
-
-const monthlyExpense = computed(() => {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = now.getMonth() + 1
-  return feeRecords.value
-    .filter(r => {
-      if (r['收支类型'] !== '支出') return false
-      const time = r['收支时间']
-      if (!time) return false
-      const [y, m] = time.split('-').map(Number)
-      return y === year && m === month
-    })
-    .reduce((sum, r) => sum + (Math.abs(parseFloat(r['收支金额'])) || 0), 0)
-    .toFixed(2)
-})
+// 余额 / 本月收入 / 本月支出走后端 SQL 聚合（GET /fee-records/stats）：
+// 班费表开了首屏分页后前端只拿到当前页，再对 feeRecords reduce 会把统计算成「这一页」的数。
+// 口径与 dashboard 的 feeSummary 完全一致（支出记负、月份按 YYYY-MM 前缀）。
+const feeStats = ref({ balance: 0, income: 0, expense: 0 })
+const balance = computed(() => Number(feeStats.value.balance || 0).toFixed(2))
+const monthlyIncome = computed(() => Number(feeStats.value.income || 0).toFixed(2))
+const monthlyExpense = computed(() => Number(feeStats.value.expense || 0).toFixed(2))
+async function loadStats() {
+  try {
+    const { data } = await axios.get(`${API_BASE}/fee-records/stats`)
+    feeStats.value = data || { balance: 0, income: 0, expense: 0 }
+  } catch (_) {
+    // 统计拉失败保留上一次的值，不清零——清零会让老师以为账目突然没了
+  }
+}
 
 // ==================== 表格元素引用 ====================
 const tableElement = computed(() => {
@@ -523,11 +515,14 @@ function onExportFinish() {
 }
 
 // 导出班费记录：无数据时直接提示，不弹导出选项弹窗
-function openExport() {
-  if (feeRecords.value.length === 0) return useNotification().info('暂无班费记录可导出')
-  // 每次打开都从「不带收据」开始：上一次勾没勾不该影响这一次
-  exportWithReceipts.value = false
-  exportDialogVisible.value = true
+async function openExport() {
+  // 导出要全表：先补成全量，第一页有数据不代表只有这些（弹窗 :rows 绑定 feeExportRows）。
+  if (await ensureFullRows()) {
+    if (feeRecords.value.length === 0) return useNotification().info('暂无班费记录可导出')
+    // 每次打开都从「不带收据」开始：上一次勾没勾不该影响这一次
+    exportWithReceipts.value = false
+    exportDialogVisible.value = true
+  }
 }
 
 // ==================== 收据管理 ====================

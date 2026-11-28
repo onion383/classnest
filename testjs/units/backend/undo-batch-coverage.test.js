@@ -171,10 +171,13 @@ test('接线（共享 CRUD）：新增 / 单删 / 批量删 / 去重 / 导入 / 
   assert.match(bodyOf(crud, 'deleteRowById'), /recordRowDelete\(undoTableKey/)
   assert.match(bodyOf(crud, 'onBatchDelete'), /recordRowsBatchDelete\(undoTableKey/)
   assert.match(bodyOf(crud, 'onDeleteDuplicates'), /recordRowsBatchDelete\(undoTableKey/)
+  // @pin student-frontend/src/composables/useTableCRUD.js#onImportData
   assert.match(bodyOf(crud, 'onImportData'), /recordRowsBatchInsert\(undoTableKey/)
   for (const fn of ['moveRow', 'pasteRows', 'onMoveSelectedRows', 'onSwapRows', 'saveCurrentOrder']) {
     const body = bodyOf(crud, fn)
+    // @pin student-frontend/src/composables/useTableCRUD.js#*
     assert.match(body, /const before = orderSnapshot\(\)/, `${fn} 必须先取动作前顺序`)
+    // @pin student-frontend/src/composables/useTableCRUD.js#*
     assert.ok(
       /recordOrderChange\(before\)/.test(body) || /recordRowReorder\(undoTableKey, before/.test(body),
       `${fn} 必须登记行顺序撤销`

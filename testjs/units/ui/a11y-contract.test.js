@@ -260,7 +260,7 @@ test('[静态] 弹窗关闭按钮与动态表单字段有可访问名（F01-03/0
     const src = read(f)
     const btn = src.match(/<button[^>]*class="dlg-close"[^>]*>/)
     assert.ok(btn, `${f} 找不到关闭按钮`)
-    // @pin student-frontend/src/components/base/AccountDialog.vue#dlg-close
+    // @pin student-frontend/src/components/base/AccountDialog.vue#*
     assert.match(btn[0], /aria-label=/, `${f} 的 ✕ 按钮缺 aria-label`)
   }
   // 动态字段的 aria-label 必须带冒号绑定，否则读屏念字面模板串 `请输入${f.name}`。

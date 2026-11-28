@@ -164,3 +164,59 @@ test('§5-6：DynamicTable 的行/列拖动入口都兜底，且中止函数不�
   const abortCol = bodyOf(src, '_abortColDrag')
   assert.doesNotMatch(abortCol, /swapColumns/, '_abortColDrag 只清理，不提交')
 })
+
+// ———————————————— 分页下重排：提交 /reorder 前必须补齐全量 ————————————————
+// 学生表首屏只拉 50 行；排序/拖拽/粘贴/多选移动若只提交已加载 ids，后端
+// reorderRows 按传入 ids 重编 position=index+1，未加载行 position 保持原值 →
+// 冲突、顺序全乱。四个入口都要先 ensureFullRows()；拖拽下标是补量前的可见
+// 列表下标，补量会改变 displayRows，所以先抓行对象引用、补量后按引用重定位。
+
+const crudSrc = read('composables/useTableCRUD.js')
+
+function guardBeforeSubmit(body, { needAnchor = false } = {}) {
+  const submit = body.indexOf('/reorder')
+  const guardAt = body.search(/ensureFullRows\(\)/)
+  if (guardAt < 0 || submit < 0 || guardAt > submit) return false
+  if (needAnchor && !/indexOf\(/.test(body)) return false
+  return true
+}
+
+test('分页重排：四个入口都在提交 /reorder 前补齐全量', () => {
+  // @pin student-frontend/src/composables/useTableCRUD.js#pasteRows
+  assert.ok(guardBeforeSubmit(bodyOf(crudSrc, 'pasteRows')), 'pasteRows 未补量')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onMoveSelectedRows
+  assert.ok(guardBeforeSubmit(bodyOf(crudSrc, 'onMoveSelectedRows'), { needAnchor: true }), '多选移动未补量/未重定位')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onSwapRows
+  assert.ok(guardBeforeSubmit(bodyOf(crudSrc, 'onSwapRows'), { needAnchor: true }), '拖拽未补量/未重定位')
+  // @pin student-frontend/src/composables/useTableCRUD.js#saveCurrentOrder
+  assert.match(bodyOf(crudSrc, 'saveCurrentOrder'), /ensureFullRows\(\)\.then\(\(\) => saveCurrentOrder\(\)\)/,
+    '排序未补量就取顺序快照')
+})
+
+test('分页重排：拖拽/多选按行对象引用重定位，pasteRows 按 id 重算', () => {
+  const swap = bodyOf(crudSrc, 'onSwapRows')
+  const move = bodyOf(crudSrc, 'onMoveSelectedRows')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onSwapRows
+  assert.match(swap, /displayRows\.value\[fromIndex\]/, '补量前要先抓被拖行')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onSwapRows
+  assert.match(swap, /indexOf\(movedRow\)/, '补量后按被拖行对象重定位')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onMoveSelectedRows
+  assert.match(move, /indexOf\(anchorRow\)/, '多选移动补量后按落点行对象重定位')
+  const paste = bodyOf(crudSrc, 'pasteRows')
+  const idAt = paste.indexOf('const targetId')
+  const guardAt = paste.search(/await ensureFullRows\(\)/)
+  const findAt = paste.indexOf('findIndex(r => r.id === targetId)')
+  // @pin student-frontend/src/composables/useTableCRUD.js#pasteRows
+  assert.ok(idAt >= 0 && guardAt > idAt && findAt > guardAt, 'pasteRows 顺序错')
+})
+
+test('分页重排变异反证：删掉 onSwapRows 补量，判据必须红', () => {
+  const mutated = crudSrc.replace(
+    /const movedRow = displayRows\.value\[fromIndex\][\s\S]*?await ensureFullRows\(\)/,
+    (m) => m.replace(/await ensureFullRows\(\)/, '/* MUTATED */')
+  )
+  assert.notEqual(mutated, crudSrc, '变异没生效')
+  // @pin student-frontend/src/composables/useTableCRUD.js#onSwapRows
+  assert.equal(guardBeforeSubmit(bodyOf(mutated, 'onSwapRows'), { needAnchor: true }), false,
+    '删了补量还判绿 = 假绿')
+})

@@ -82,27 +82,35 @@ router.post('/import', (req, res) => {
       return s === '是' || s === 'true' || s === '1' || s === 'yes' ? 1 : 0;
     };
 
-    const startPos = maxPosition('countdowns');
-
-    const list = rows.map((row, idx) => {
-      const rowNo = idx + 1;
-      const name = cell(row, ['名称', '倒计时']);
-      const deadlineRaw = cell(row, ['截止日', '截止日期', '日期']);
-      if (!name) throw new Error(`第 ${rowNo} 行缺少「名称」`);
-      if (!deadlineRaw) throw new Error(`第 ${rowNo} 行缺少「截止日」`);
-      // 与单条新增同口径（V9-K03-04）：'2026-02-30' 这类日历上不存在的日期不能入库。
-      if (!isDateStr(deadlineRaw)) throw new Error(`第 ${rowNo} 行截止日格式不正确（应为 YYYY-MM-DD）`);
-      const data = cleanUp({
-        名称: name,
-        截止日: deadlineRaw,
-        包含这一天: toBool(cell(row, ['包含这一天', '包含截止日当天'])),
-      }, EDITABLE, 'countdowns');
-      return { ...data, created_at: now(), position: startPos + idx + 1 };
-    });
-
-    const ids = countdownStore.insertMany(list);
+    // 撤销与导入同事务（V10-K03-01）：writeWithUndo 的外层事务包住序号分配、
+    // 校验、插入与撤销登记，任一步失败整批回滚。
+    const spec = takeUndoSpec(req.body);
+    const result = writeWithUndo(spec, () => {
+      const startPos = maxPosition('countdowns');
+      const list = rows.map((row, idx) => {
+        const rowNo = idx + 1;
+        const name = cell(row, ['名称', '倒计时']);
+        const deadlineRaw = cell(row, ['截止日', '截止日期', '日期']);
+        if (!name) throw new Error(`第 ${rowNo} 行缺少「名称」`);
+        if (!deadlineRaw) throw new Error(`第 ${rowNo} 行缺少「截止日」`);
+        // 与单条新增同口径（V9-K03-04）：'2026-02-30' 这类日历上不存在的日期不能入库。
+        if (!isDateStr(deadlineRaw)) throw new Error(`第 ${rowNo} 行截止日格式不正确（应为 YYYY-MM-DD）`);
+        const data = cleanUp({
+          名称: name,
+          截止日: deadlineRaw,
+          包含这一天: toBool(cell(row, ['包含这一天', '包含截止日当天'])),
+        }, EDITABLE, 'countdowns');
+        return { ...data, created_at: now(), position: startPos + idx + 1 };
+      });
+      const ids = countdownStore.insertMany(list);
+      return { list, ids };
+    }, (writeResult) => ({ table: 'countdowns', rows: readRowsByIds('countdowns', writeResult.ids) }));
     // created = 本次真正新建的行，供前端登记可撤销的批量导入（Q2-06）
-    res.json({ message: `成功导入 ${list.length} 条倒计时`, created: readRowsByIds('countdowns', ids) });
+    res.json({
+      message: `成功导入 ${result.list.length} 条倒计时`,
+      created: readRowsByIds('countdowns', result.ids),
+      undoId: result.undoId,
+    });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

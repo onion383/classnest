@@ -194,7 +194,9 @@ export function recordRowReorder(key, beforeRows, afterRows) {
 }
 
 // 记录一次批量新增（Excel 导入）：rows 为本次真正新建的完整行
-export function recordRowsBatchInsert(key, rows) {
+// registeredUndoId：后端已在导入事务里同事务登记时传入（V10-K03-01），入口跳过第二次 POST。
+// 原来只靠第二次 POST 补登记——两次请求中间崩了就「有导入数据、无撤销栈」。
+export function recordRowsBatchInsert(key, rows, registeredUndoId) {
   if (!key) return Promise.resolve(null)
   const list = (Array.isArray(rows) ? rows : []).map(plainRow).filter(Boolean)
   if (!list.length) return Promise.resolve(null)
@@ -203,7 +205,7 @@ export function recordRowsBatchInsert(key, rows) {
     type: 'rows_batch_insert',
     label: `批量导入 ${list.length} 条记录`,
     payload: { table: key, rows: list },
-  })
+  }, registeredUndoId)
 }
 
 // 记录一次批量删除（勾选删除 / 重复项清理）：rows 为删除前的完整行

@@ -785,13 +785,16 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   async function onImportData({ fields, rows: importRows }) {
     importDialogVisible.value = false
     try {
-      const res = await axios.post(`${apiBase}/import`, { fields, rows: importRows })
+      // 撤销规格随请求发，payload 由后端用新建行在同事务里生成（V10-K03-01）：
+      // 两次请求中间崩了也不会「有导入数据、无撤销栈」。
+      const spec = { key: undoTableKey, type: 'rows_batch_insert', label: '批量导入', payload: {} }
+      const res = await axios.post(`${apiBase}/import`, { fields, rows: importRows, _undoSpec: spec })
       notifySuccess(res.data.message)
       // 同新增：导入行落在末尾，分页首屏看不到，补成全量再展示
       if (paging) await ensureFullRows()
       else await fetchRows()
       // 后端回传「本次真正新建的行」：导入几百行也只记一条撤销，且不受每 key 50 条上限截断
-      recordRowsBatchInsert(undoTableKey, res.data?.created)
+      recordRowsBatchInsert(undoTableKey, res.data?.created, res.data?.undoId)
     } catch (err) {
       reportError(err, { action: '导入' })
     }

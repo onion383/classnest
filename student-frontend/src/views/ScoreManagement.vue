@@ -486,7 +486,9 @@ async function refreshStats() {
 }
 async function onImportData({ fields, rows, studentIds }, force = false) {
   importDialogVisible.value = false
-  const payload = { fields, rows, studentIds, mode: scoreMode.value, force }
+  // 撤销规格随请求发，payload 由后端同事务用新建行生成（V10-K03-01）
+  const spec = { key: 'score_records', type: 'rows_batch_insert', label: '批量导入加分记录', payload: {} }
+  const payload = { fields, rows, studentIds, mode: scoreMode.value, force, _undoSpec: spec }
   try {
     const res = await axios.post(`${API}/scores/import`, payload)
     const notify = useNotification()
@@ -503,7 +505,7 @@ async function onImportData({ fields, rows, studentIds }, force = false) {
     notify.success(res.data.message || '导入成功')
     await loadAll()
     // 后端回传本次真正新建的行：一次导入只记一条撤销
-    recordRowsBatchInsert('score_records', res.data?.created)
+    recordRowsBatchInsert('score_records', res.data?.created, res.data?.undoId)
   } catch (err) {
     reportError(err, { action: '导入加分记录' })
   }

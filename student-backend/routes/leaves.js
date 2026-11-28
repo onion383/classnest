@@ -314,9 +314,18 @@ router.post('/import', (req, res) => {
       return { count: list.length, ids };
     });
 
-    const { count, ids } = run();
+    // 撤销与导入同事务（V10-K03-01）：spec 随请求发来，payload（本次新建行）由后端
+    // 在事务内用写结果生成，任一步失败整批回滚。外层 writeWithUndo 的事务包住内层
+    // run() 的 SAVEPOINT，与班干部导入（cadres.js）同范式。
+    const spec = takeUndoSpec(req.body);
+    const result = writeWithUndo(
+      spec,
+      run,
+      (writeResult) => ({ table: 'leave_records', rows: readRowsByIds('leave_records', writeResult.ids) })
+    );
     // created = 本次真正新建的行（撤销导入的唯一 inverse 来源，见 services/createdRows）
-    res.json({ message: `成功导入 ${count} 条请假记录`, created: readRowsByIds('leave_records', ids) });
+    const created = readRowsByIds('leave_records', result.ids);
+    res.json({ message: `成功导入 ${result.count} 条请假记录`, created, undoId: result.undoId });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

@@ -23,7 +23,9 @@ test('onImportData 异步前捕获稳定 undoKey，登记用捕获值', () => {
   const rec = body.indexOf('recordRowsBatchInsert(')
   assert.ok(cap >= 0, '未捕获稳定 undoKey')
   assert.ok(cap < req, 'undoKey 必须在异步请求之前捕获')
-  assert.match(body, /recordRowsBatchInsert\(undoKey, res\.data\?\.created\)/, '登记要用捕获的 undoKey')
+  // V10-K03-01：登记加第三参 undoId（后端同事务登记时跳过第二次 POST），
+  // 但第一参仍必须是异步前捕获的 undoKey，不能退回动态 resolveKey。
+  assert.match(body, /recordRowsBatchInsert\(undoKey, res\.data\?\.created, res\.data\?\.undoId\)/, '登记要用捕获的 undoKey + 后端 undoId')
   assert.ok(rec > req, '登记在异步之后')
 })
 
@@ -33,7 +35,7 @@ test('resolveKey 本身仍是动态的（快捷键按当前 tab 走，不能改�
 })
 
 test('变异反证：改回动态 resolveKey 后判据失败', () => {
-  const mutated = body.replace('recordRowsBatchInsert(undoKey, res.data?.created)', 'recordRowsBatchInsert(resolveKey(), res.data?.created)')
+  const mutated = body.replace('recordRowsBatchInsert(undoKey, res.data?.created, res.data?.undoId)', 'recordRowsBatchInsert(resolveKey(), res.data?.created, res.data?.undoId)')
   assert.ok(mutated !== body, '变异没匹配到登记调用')
   assert.doesNotMatch(mutated, /recordRowsBatchInsert\(undoKey,/, '变异后判据应失败')
 })

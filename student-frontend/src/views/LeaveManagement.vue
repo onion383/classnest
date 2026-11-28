@@ -453,11 +453,12 @@ function recordLeaveUpdate(before, id, origin = '', registeredUndoId) {
 async function onImportData({ fields, rows, studentIds }) {
   importDialogVisible.value = false
   try {
-    const res = await axios.post(`${API}/leaves/import`, { fields, rows, studentIds })
+    const spec = { key: 'leave_records', type: 'rows_batch_insert', label: '批量导入请假记录', payload: {} }
+    const res = await axios.post(`${API}/leaves/import`, { fields, rows, studentIds, _undoSpec: spec })
     notifySuccess(res.data.message || '导入成功')
     await loadAll()
     // 后端回传本次真正新建的行：一次导入只记一条撤销，不受每 key 50 条上限截断
-    recordRowsBatchInsert('leave_records', res.data?.created)
+    recordRowsBatchInsert('leave_records', res.data?.created, res.data?.undoId)
   } catch (err) {
     reportError(err, { action: '导入请假记录' })
   }

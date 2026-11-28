@@ -160,8 +160,15 @@ function createDynamicTableRouter(tableName, options = {}) {
   router.post('/import', (req, res) => {
     try {
       const { fields, rows } = req.body;
-      const { count, created } = importRows(tableName, fields, rows);
-      res.json({ message: `成功导入 ${count} 条记录`, created });
+      // 撤销与导入同事务（V10-K03-01）：useTableCRUD 通用导入会带 _undoSpec，
+      // payload 由后端用 importRows 返回的 created 生成，跳过前端第二次 POST。
+      const spec = takeUndoSpec(req.body);
+      const result = writeWithUndo(
+        spec,
+        () => importRows(tableName, fields, rows),
+        (writeResult) => ({ table: tableName, rows: writeResult.created })
+      );
+      res.json({ message: `成功导入 ${result.count} 条记录`, created: result.created, undoId: result.undoId });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

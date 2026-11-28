@@ -306,9 +306,17 @@ router.post('/import', (req, res) => {
       return { count: list.length, ids };
     });
 
-    const { count, ids } = run();
+    // 撤销与导入同事务（V10-K03-01）：spec 随请求发来，payload 由后端在事务内
+    // 用新建行生成，任一步失败整批回滚（与班干部导入 cadres.js 同范式）。
+    const spec = takeUndoSpec(req.body);
+    const result = writeWithUndo(
+      spec,
+      run,
+      (writeResult) => ({ table: 'score_records', rows: readRowsByIds('score_records', writeResult.ids) })
+    );
     // created = 本次真正新建的行，供前端登记一条可撤销的批量导入（Q2-06）
-    res.json({ message: `成功导入 ${count} 条加分记录`, created: readRowsByIds('score_records', ids) });
+    const created = readRowsByIds('score_records', result.ids);
+    res.json({ message: `成功导入 ${result.count} 条加分记录`, created, undoId: result.undoId });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }

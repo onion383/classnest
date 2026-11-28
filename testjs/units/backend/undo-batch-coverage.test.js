@@ -217,7 +217,14 @@ test('契约（后端）：五个导入端点都回传 created 完整行', () =>
     'student-backend/routes/activities.js',
     'student-backend/routes/countdowns.js',
   ]) {
-    assert.match(read(rel), /created: readRowsByIds\(/, `${rel} 必须回传 created`)
+    // V10-K03-01：created 可以直接内联在 res.json，也可先算成 const 再回传（同事务登记改法）
+    // @pin student-backend/services/createdRows.js#*
+    const src = read(rel)
+    assert.ok(/created:\s*readRowsByIds\(|const created = readRowsByIds\(/.test(src),
+      `${rel} 必须回传 created`)
   }
-  assert.match(read('student-backend/routes/dynamicTable.js'), /const \{ count, created \} = importRows/)
+  // V10-K03-01：dynamicTable 也走同事务登记，importRows 被包进 writeWithUndo 的 writeFn
+  const dyn = read('student-backend/routes/dynamicTable.js')
+  assert.ok(/const \{ count, created \} = importRows|writeWithUndo\(\s*spec,\s*\(\) => importRows\(/.test(dyn),
+    'dynamicTable 导入端点必须回传 created')
 })

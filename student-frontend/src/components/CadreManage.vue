@@ -333,10 +333,12 @@ const importFields = [
 ]
 async function onImportData({ fields, rows, studentIds }) {
   importVisible.value = false
+  const my = treeSeq.begin() // 导入回包也要过代次守卫（V9-F01-02）：切页/卸载后旧回包不许写状态
   try {
     // 新建清单只有后端导入后才知道：spec 随请求发，payload 由后端同事务生成。
     const spec = { key: UNDO_KEY, type: 'cadre_import', label: '导入班干部', payload: {} }
     const res = await api({ url: '/cadres/import', method: 'post', data: { fields, rows, studentIds, _undoSpec: spec } })
+    if (!treeSeq.isCurrent(my)) return
     tree.value = (res.data && res.data.tree) || []
     // 只回滚本次真正新建的职务/成员；导入前已有的数据不受影响
     const created = res.data && res.data.created
@@ -348,6 +350,7 @@ async function onImportData({ fields, rows, studentIds }) {
     }
     success((res.data && res.data.message) || '导入成功')
   } catch (e) {
+    if (!treeSeq.isCurrent(my)) return
     error((e.response && e.response.data && e.response.data.error) || e.message)
   }
 }

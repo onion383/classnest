@@ -114,8 +114,9 @@ function release(slug, kind, now = Date.now()) {
 // 检查并预占额度，一步完成（同步无 await → Node 单线程下原子）。
 // 读/搜索用：它们无论工具成败都算一次，可以在执行前预占，不必等执行后。
 // 修的是原 check/consume 分离的中间 await 窗口：并发请求都 check 通过后才各自 consume，
-// 结果超出 perMin（比如限 1 却在同一帧放行两个）。write 不走这里 —— 它要查 DB 的
-// pending 数且只在建出提案后计数，仍用 check/consume。
+// 结果超出 perMin（比如限 1 却在同一帧放行两个）。
+// write 现在也走这里的原子预占（见 mcp.server.js 的 rate==='write' 分支），
+// 额外的 pending 数由 checkPending 在同一 gate 里补查；不再是独立的 check/consume 分离。
 function checkAndConsume(slug, kind, now = Date.now()) {
   if (!kind || !limits[kind]) return { ok: true };
   const lim = limits[kind];

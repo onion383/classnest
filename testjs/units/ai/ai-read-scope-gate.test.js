@@ -82,6 +82,51 @@ test('变异反证：抹掉分发闸门后，接线判据必须失败', () => {
     '分发闸门抹掉后判据仍判 PASS —— 假绿')
 })
 
+test('V9-I-17 真回放：关掉的引用表/座位/值日不再被 delete_impact 派生读', () => {
+  const Module = require('node:module')
+  const realLoad = Module._load
+  const IMPACT = 'student-backend/routes/ai/ai.tools/tools.executors/executors.impact.js'
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+
+  // stub 依赖：students 有一行，所有引用表都假装有 1 条真实姓名样本。
+  // 闸门是否生效，就看被关的那几张表会不会出现在 refs 里。
+  const aiStoreStub = {
+    findRow: (table, id) => (table === 'students' ? { id, 姓名: '张三' } : null),
+    countReferences: () => 1,
+    sampleReferences: () => [{ id: 9, 姓名: '样本姓名' }],
+    readSeatDoc: () => ({ seats: [[1]] }),
+    readDutyDoc: () => ({ cells: { monday: ['张三'] } }),
+  }
+  function withStubs(closed, fn) {
+    Module._load = function (request, parent, isMain) {
+      if (/(^|\/)aiStore(\.js)?$/.test(request)) return aiStoreStub
+      if (/(^|\/)aiReadScope(\.js)?$/.test(request)) {
+        return { readScope: makeReadScope({ readClosed: () => closed }) }
+      }
+      return realLoad.call(this, request, parent, isMain)
+    }
+    try { return fn() } finally { Module._load = realLoad }
+  }
+
+  const closed = ['score_records', 'seat_layout', 'duty_layout']
+  // 正常版：删掉的 3 张表不出现，其余 3 张引用表照常返回
+  const normal = withStubs(closed, () => loadMutated(IMPACT,
+    (s) => s.replace('function impactOfRow', '/* normal */\nfunction impactOfRow')))
+  const normalTables = normal.runDeleteImpact({ table: 'students', id: 1 }).items[0].refs.map((r) => r.table)
+  for (const t of closed) assert.ok(!normalTables.includes(t), `被关的 ${t} 不该被派生读`)
+  for (const t of ['group_members', 'cadre_members', 'leave_records']) {
+    assert.ok(normalTables.includes(t), `未关的 ${t} 应照常返回`)
+  }
+
+  // 变异版：抹掉全部 3 处闸门 → 被关的表必须重新出现，否则反证是假绿
+  const mutated = withStubs(closed, () => loadMutated(IMPACT, (s) => s
+    .replace('if (!readScope.isTableReadable(r.table)) continue;', '')
+    .replace("if (readScope.isTableReadable('seat_layout')) {", '{')
+    .replace("if (name && readScope.isTableReadable('duty_layout')) {", 'if (name) {')))
+  const mutatedTables = mutated.runDeleteImpact({ table: 'students', id: 1 }).items[0].refs.map((r) => r.table)
+  for (const t of closed) assert.ok(mutatedTables.includes(t), `变异后 ${t} 应重新出现，否则守卫是假绿`)
+})
+
 test('真回放反证：真编译变异后的 tools.js，读闸门必须真的失效', async () => {
   // V10-U02-01/03：上面那条只是源码串副本上跑正则（静态旁证）。这里用
   // loadMutated 真编译变异模块、stub aiConfigStore 的 closed_tables，真调 runTool，

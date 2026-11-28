@@ -60,9 +60,12 @@ test('P3-02：排座初始化先建 id 索引，不再逐格 find', () => {
   assert.match(opts, /byId\.get\(v\) \|\| null/)
 })
 
-test('P3-16：点名器并行取学生与请假记录', () => {
+test('P3-16：点名器并行取学生与请假记录（分路判失败）', () => {
   const src = read('student-frontend/src/subwindows/widget/RollCall.vue')
-  assert.match(src, /Promise\.all\(\[studentsReq, axios\.get\('\/api\/leaves'\)\]\)/)
+  // V9-F01-05：从 all 改 allSettled，两路各自判失败、给对应文案，不再共享 catch。
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#allSettled
+  assert.match(src, /Promise\.allSettled\(\[\s*studentsReq,\s*axios\.get\('\/api\/leaves'\)/)
+  assert.match(src, /studentsResult\.status === 'rejected'/)
 })
 
 test('V9-K01-05：首屏打点数的是已解析数组，不是函数引用', () => {

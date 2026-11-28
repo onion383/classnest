@@ -87,14 +87,21 @@ async function fetchStudents() {
     return { list: res.data.data || [], excludedCount: 0 }
   }
 
-  let res
-  let leaves
-  try {
-    ;[res, leaves] = await Promise.all([studentsReq, axios.get('/api/leaves')])
-  } catch (_) {
+  // 两路各自判断：共享 catch 会把「名单拉取失败」错报成「请假记录失败」（V9-F01-05）。
+  // 仍并行，只是用 allSettled 保留每路的结果/失败，分别给对应文案。
+  const [studentsResult, leavesResult] = await Promise.allSettled([
+    studentsReq,
+    axios.get('/api/leaves'),
+  ])
+  if (studentsResult.status === 'rejected') {
+    throw new Error('无法获取学生名单，本次点名已取消')
+  }
+  if (leavesResult.status === 'rejected') {
     // 拿不到请假记录时宁可不点，也不能拿全班名单冒充「已排除不在校」
     throw new Error('无法获取请假记录，为避免点到不在校的同学，本次点名已取消')
   }
+  const res = studentsResult.value
+  const leaves = leavesResult.value
   const all = res.data.data || []
   return filterPresentStudents(all, leaves.data.data || [])
 }

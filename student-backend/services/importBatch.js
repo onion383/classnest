@@ -45,6 +45,19 @@ function findBatch(fingerprint) {
   }
 }
 
+// 批次表只用来做「同一份 Excel 再导一次」的幂等判断，不是导入历史台账。
+// 每次不同文件都会新增一行，长期不清理会无限膨胀（V9-I-45）。保留最近 N 条足够，
+// 更早的批次本来就该当作新导入处理。默认值保守，调用方可按需覆盖。
+const DEFAULT_MAX_BATCHES = 200
+
+/** 清理旧批次：只保留最近 keep 条（按 created_at + rowid 倒序） */
+function pruneBatches(keep = DEFAULT_MAX_BATCHES) {
+  const n = Number.isInteger(keep) && keep > 0 ? keep : DEFAULT_MAX_BATCHES
+  db.prepare(`DELETE FROM import_batches WHERE fingerprint NOT IN (
+    SELECT fingerprint FROM import_batches ORDER BY created_at DESC, rowid DESC LIMIT ?
+  )`).run(n)
+}
+
 /** 记批次：与导入写记录同事务（调用方把 db.transaction 包住两步） */
 function recordBatch(fingerprint, ids) {
   // 覆盖而非 DO NOTHING：force 新建后批次必须指向最新那批，否则默认重放仍命中旧 id。
@@ -52,6 +65,8 @@ function recordBatch(fingerprint, ids) {
     VALUES (?, ?, ?)
     ON CONFLICT(fingerprint) DO UPDATE SET created_json=excluded.created_json, created_at=excluded.created_at`)
     .run(fingerprint, JSON.stringify(ids), now())
+  // 与登记同事务清理，失败一起回滚；超过上限时旧批次被淘汰，幂等窗口 = 最近 N 次导入。
+  pruneBatches()
 }
 
-module.exports = { stableStringify, fingerprintOf, findBatch, recordBatch }
+module.exports = { stableStringify, fingerprintOf, findBatch, recordBatch, pruneBatches, DEFAULT_MAX_BATCHES }

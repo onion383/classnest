@@ -10,7 +10,7 @@
             :size="13"
           />
         </div>
-        <button class="dlg-close" title="关闭" @click="close">✕</button>
+        <button class="dlg-close" title="关闭" aria-label="关闭账号数据管理" @click="close">✕</button>
       </div>
 
       <div v-if="loading" class="text-sm text-text-muted py-8 text-center">加载中…</div>

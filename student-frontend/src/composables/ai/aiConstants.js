@@ -35,6 +35,16 @@ export const FRONT_LABELS = {
   mergeNotifications: '提示合并',
 }
 
+// 设置项枚举值的中文说明（提案预览里把 base/glass2 等原始值翻成可读中文）。
+// 与后端 tools.schema.js 的 FRONT_SETTINGS[key].values 共用同一份真值来源的显示面：
+// 新增/删除枚举值时改这里 + schema.values，测试会做双向集合相等校验（V9-I-31）。
+export const FRONT_VALUE_LABELS = {
+  base: '彩色色块', glass: '毛玻璃', glass2: '新毛玻璃',
+  day: '日间', night: '夜间',
+  color: '彩色图标', emoji: 'Emoji',
+  blue: '深蓝', light: '白色调',
+}
+
 // AI 表 key → 业务页路由（与后端 routes/search.js 的 route 保持一致），
 // 供「改动明细 → 跳转到该表」使用。只有目标页实现了 useRowFocus（[data-row-id] + ?focus=）
 // 的行状表才带 focus: true；网格表（课表/座位/值日）与班干部暂无行级定位，只做页面跳转。

@@ -44,6 +44,9 @@ function impactOfRow(table, id) {
   const refs = [];
   const rules = REFERENCE_RULES[table] || [];
   for (const r of rules) {
+    // 引用表也可能被老师在「AI 数据保护」里关掉。主表可读不代表引用表可读——
+    // 关掉的表仍被计数、真实姓名样本仍回给模型，闸门就形同虚设（V9-I-17）。
+    if (!readScope.isTableReadable(r.table)) continue;
     const val = r.via === '姓名' ? String(row['姓名'] || '') : id;
     if (val === '') continue;
     const cnt = countReferences(r.table, r.field, val);
@@ -52,12 +55,15 @@ function impactOfRow(table, id) {
     refs.push({ label: r.label, table: r.table, count: cnt, samples });
   }
   // 座位表 / 值日表：学生以 id（座位）或姓名（值日）散落在整块 JSON 里
+  // 这两张表同样有独立开关，关掉后连计数都不该派生（V9-I-17）。
   if (table === 'students') {
-    const seatRow = readSeatDoc();
-    const seatHits = countInJson(safeJson(seatRow && seatRow.seats, []), (v) => v === id);
-    if (seatHits) refs.push({ label: '当前座位表', table: 'seat_layout', count: seatHits, samples: [] });
+    if (readScope.isTableReadable('seat_layout')) {
+      const seatRow = readSeatDoc();
+      const seatHits = countInJson(safeJson(seatRow && seatRow.seats, []), (v) => v === id);
+      if (seatHits) refs.push({ label: '当前座位表', table: 'seat_layout', count: seatHits, samples: [] });
+    }
     const name = String(row['姓名'] || '');
-    if (name) {
+    if (name && readScope.isTableReadable('duty_layout')) {
       const dutyRow = readDutyDoc();
       const dutyHits = countInJson(safeJson(dutyRow && dutyRow.cells, {}), (v) => v === name);
       if (dutyHits) refs.push({ label: '当前值日表', table: 'duty_layout', count: dutyHits, samples: [] });

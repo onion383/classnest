@@ -109,3 +109,24 @@ test('前端：重复导入走提示分支，不登记撤销，且给「仍然�
   assert.ok(branch, '要能定位已导入分支')
   assert.match(branch[0], /\breturn\b/, '已导入分支必须提前 return，否则会撤销掉上次的数据')
 })
+
+test('V9-I-45：import_batches 有上限，旧批次被清理、最近的保留', async () => {
+  const conn = fx.reset()
+  const imp = require('../../../student-backend/services/importBatch')
+  assert.equal(imp.DEFAULT_MAX_BATCHES, 200)
+  // 造 5 条不同指纹的批次，created_at 递增
+  for (let i = 1; i <= 5; i++) {
+    conn.prepare(`INSERT INTO import_batches (fingerprint, created_json, created_at) VALUES (?, ?, ?)`)
+      .run('fp' + i, '[]', `2026-11-2${i} 00:00:00`)
+  }
+  imp.pruneBatches(3)
+  const left = conn.prepare('SELECT fingerprint FROM import_batches ORDER BY created_at').all().map((r) => r.fingerprint)
+  assert.deepEqual(left, ['fp3', 'fp4', 'fp5'], '只保留最近 3 条，旧的两条被清')
+
+  // 接线：recordBatch 必须在同事务里调 pruneBatches，否则导入会无限堆积
+  const fs = require('node:fs')
+  const src = fs.readFileSync(require('node:path').join(__dirname, '../../../student-backend/services/importBatch.js'), 'utf8')
+  const fn = src.slice(src.indexOf('function recordBatch('), src.indexOf('module.exports'))
+  // @pin student-backend/services/importBatch.js#recordBatch
+  assert.match(fn, /pruneBatches\(\)/, 'recordBatch 必须调用清理，否则上限形同虚设')
+})

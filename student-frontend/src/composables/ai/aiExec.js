@@ -202,7 +202,9 @@ export function useAiExec(ctx) {
             // 拿不到旧值就无法登记撤销：宁可中止这条修改，也不留下「改了但撤不回」的状态（B12-03）
             if (!oldRow) throw new Error(`没有找到要修改的记录（id=${data.id}），已取消该修改`)
             const changes = ctx.cleanPayload(data.changes || {})
-            const newRow = { ...oldRow, ...(data.changes || {}) }
+            // 撤销快照必须与实际写入一致：只用清洗后的 changes，别把 id/position/student_id
+            // 这类内部列带进 newRow——否则撤销回放会把它们当业务字段写回去（V9-F04-01）。
+            const newRow = { ...oldRow, ...changes }
             const spec = { key: end.undoKey, type: 'row_update', label: ctx._rowName(newRow), payload: { table: end.undoKey, rowId: data.id, oldRow, newRow } }
             const res = await axios.put(`${end.url}/${data.id}`, { ...changes, _undoSpec: spec })
             const uid = await ctx._pushUndo('row_update', end.undoKey, ctx._rowName(newRow), { table: end.undoKey, rowId: data.id, oldRow, newRow }, origin, res.data?.undoId)

@@ -250,3 +250,24 @@ test('[静态] N5-18 所有 AppSelect 调用点都传了 aria-label', () => {
   }
   assert.deepEqual(missing, [], `以下 AppSelect 调用点缺 aria-label：\n${missing.join('\n')}`)
 })
+
+test('[静态] 弹窗关闭按钮与动态表单字段有可访问名（F01-03/05 残留）', () => {
+  // 图标按钮 ✕ 没有文本，必须给 aria-label；纯 title 只作后备，读屏不一定念。
+  for (const f of [
+    'student-frontend/src/components/base/AccountDialog.vue',
+    'student-frontend/src/components/dialogs/AccountDataDialog.vue',
+  ]) {
+    const src = read(f)
+    const btn = src.match(/<button[^>]*class="dlg-close"[^>]*>/)
+    assert.ok(btn, `${f} 找不到关闭按钮`)
+    // @pin student-frontend/src/components/base/AccountDialog.vue#dlg-close
+    assert.match(btn[0], /aria-label=/, `${f} 的 ✕ 按钮缺 aria-label`)
+  }
+  // 动态字段的 aria-label 必须带冒号绑定，否则读屏念字面模板串 `请输入${f.name}`。
+  const add = read('student-frontend/src/components/dialogs/AddStudentDialog.vue')
+  // 用 (^|[^\w:]) 排除前面的冒号，否则 :aria-label 也会被 aria-label 正则命中而假红
+  assert.equal((add.match(/(^|[^\w:])aria-label="`请输入\$\{f\.name\}`"/g) || []).length, 0,
+    'AddStudentDialog 有静态字面模板串的 aria-label，读屏会念模板本身')
+  assert.ok((add.match(/:aria-label="`请输入\$\{f\.name\}`"/g) || []).length >= 3,
+    'AddStudentDialog 动态字段的 aria-label 未做冒号绑定')
+})

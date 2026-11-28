@@ -95,6 +95,31 @@ test('前端：AI 批量结果据 undoType 登记级联撤销，payload 含 stud
 
 // ————————————————————————— ④ 变异反证 —————————————————————————
 
+// V9-F04-01：update 分支的撤销快照 newRow 必须用清洗后的 changes，
+// 不能把 id/position/student_id 等内部列当业务字段写回去。
+function undoSnapshotOk(src) {
+  const at = src.indexOf('const changes = ctx.cleanPayload(data.changes')
+  if (at < 0) return false
+  const branch = src.slice(at, at + 500)
+  const clean = /const changes = ctx\.cleanPayload\(data\.changes \|\| \{\}\)/.test(branch)
+  const used = /const newRow = \{ \.\.\.oldRow, \.\.\.changes \}/.test(branch)
+  const dirty = /const newRow = \{ \.\.\.oldRow, \.\.\.\(data\.changes \|\| \{\}\) \}/.test(branch)
+  return clean && used && !dirty
+}
+
+test('前端：update 撤销快照只用清洗后的 changes，不带内部列', () => {
+  // @pin student-frontend/src/composables/ai/aiExec.js#cleanPayload
+  assert.equal(undoSnapshotOk(read(FRONT_SRC)), true, 'newRow 用了未清洗的 data.changes')
+})
+
+test('变异反证：newRow 退回未清洗的 data.changes，判据必须红', () => {
+  const bad = read(FRONT_SRC).replace(
+    'const newRow = { ...oldRow, ...changes }',
+    'const newRow = { ...oldRow, ...(data.changes || {}) }'
+  )
+  assert.equal(undoSnapshotOk(bad), false, '快照脏值还能判绿 = 判据是假绿')
+})
+
 test('变异反证：后端抹掉返回值、前端抹掉登记，判据都必须失败', () => {
   const back = read(BACK_SRC).replace(/let purged = null;/, 'let purged = null; // mutated')
     .replace(/purged = purgeStudentRelations/, '/*x*/ purgeStudentRelations')

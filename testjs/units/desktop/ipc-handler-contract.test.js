@@ -20,7 +20,6 @@ const MAIN_DIR = abs('electron/main')
 
 // 例外通道 → 理由
 const ALLOW = new Map([
-  ['APPS_RESOLVE_PATHS', '内部逐路径 try/catch，失败项直接跳过'],
   ['BACKEND_FAILURE', '纯内存 getter'],
   ['BACKEND_STATUS', '纯内存 getter'],
   ['BOOT_STATUS', '纯内存 getter'],
@@ -75,4 +74,27 @@ test('例外白名单没有过期项（避免删了通道还留着豁免）', ()
   }
   const stale = [...ALLOW.keys()].filter((k) => !seen.has(k))
   assert.deepEqual(stale, [], `白名单里的通道已不存在：${stale.join(', ')}`)
+})
+
+test('V9-F06-02：数据目录初始化失败要弹可读错误框，不再只写日志', () => {
+  const src = fs.readFileSync(path.join(MAIN_DIR, 'main.js'), 'utf8')
+  const at = src.indexOf('ensureDataDirs()')
+  assert.ok(at >= 0, '找不到数据目录初始化 catch')
+  const block = src.slice(at, at + 700)
+  // @pin electron/main/main.js#ensureDataDirs
+  assert.match(block, /dialog\.showErrorBox\('数据目录初始化失败'/, '启动早期没有窗口，必须弹原生框')
+  assert.match(block, /原因：\$\{err\?\.message \|\| err\}/, '错误框要带可读原因')
+  // @pin electron/main/main.js#showErrorBox
+  assert.match(src, /dialog \} = require\('electron'\)/, 'main.js 需引入 dialog')
+})
+
+test('V9-F01-02：班干部导入回包过代次守卫，切页后旧回包不写状态', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/components/CadreManage.vue'), 'utf8')
+  const at = src.indexOf('async function onImportData(')
+  const fn = src.slice(at, at + 1400)
+  // @pin student-frontend/src/components/CadreManage.vue#treeSeq
+  assert.match(fn, /const my = treeSeq\.begin\(\)/, '导入请求要占一个代次')
+  assert.match(fn, /if \(!treeSeq\.isCurrent\(my\)\) return/, '成功回包与失败回包都要过守卫')
+  assert.equal((fn.match(/if \(!treeSeq\.isCurrent\(my\)\) return/g) || []).length, 2,
+    '成功与 catch 两处都要挡，只挡一处仍会写状态')
 })

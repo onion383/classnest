@@ -123,7 +123,11 @@ function rollCallOk(src) {
     // 必须是完整的「开关关 → 直接返回全员」门，不能只在注释里出现开关名
     && /if \(!settings\?\.data\?\.data\?\.rollcallExcludeAbsent\) \{[\s\S]{0,220}?return \{ list: [^}]*excludedCount: 0 \}/.test(before)
     && /axios\.get\('\/api\/leaves'\)/.test(before)
-    && /throw new Error\('无法获取请假记录/.test(src)
+    // V9-F01-05：两路请求必须各自判失败、给对应文案。共享 catch 会把名单失败
+    // 错报成「请假记录」，用 allSettled 分路判断才能抓到哪一路真挂了。
+    && /Promise\.allSettled\(\[\s*studentsReq,/.test(before)
+    && /studentsResult\.status === 'rejected'[\s\S]{0,120}throw new Error\('无法获取学生名单/.test(before)
+    && /leavesResult\.status === 'rejected'[\s\S]{0,160}throw new Error\('无法获取请假记录/.test(before)
     && /excludedCount\.value = result\.excludedCount/.test(src)
     && /excludedCount/.test(src.slice(0, src.indexOf('<script setup')))
 }
@@ -188,4 +192,11 @@ test('反证：漏掉建库列 / 补丁式守卫 / ctx 解构 / 开关门，判�
   )), false, '去掉开关门还能判绿 = 开关根本不生效')
   assert.equal(rollCallOk(rollcall.replace("throw new Error('无法获取请假记录，为避免点到不在校的同学，本次点名已取消')", '')), false,
     '请假接口失败静默降级还能判绿 = 会点到不在校的同学')
+  // V9-F01-05 变异：退回共享 catch（名单失败也报成请假失败）必须红
+  assert.equal(rollCallOk(rollcall.replace(
+    /const \[studentsResult, leavesResult\] = await Promise\.allSettled\(\[[\s\S]{0,500}const leaves = leavesResult\.value/,
+    "const [res, leaves] = await Promise.all([studentsReq, axios.get('/api/leaves')]); /*MUTATED*/"
+  )), false, '退回共享 catch 还能判绿 = 名单失败仍被错报成请假失败')
+  assert.equal(rollCallOk(rollcall.replace("throw new Error('无法获取学生名单，本次点名已取消')", '')), false,
+    '去掉名单失败文案还能判绿 = 分路判断是假的')
 })

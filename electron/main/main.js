@@ -1,6 +1,6 @@
 // 只保留 main.js 自身还在用的出口：托盘/菜单/通知/快捷键随各自模块迁出后不再需要
 // （Menu/Tray/nativeImage/globalShortcut/Notification → tray.js 等，screen → widget.js）
-const { app, BrowserWindow, shell, protocol, Menu, clipboard } = require('electron')
+const { app, BrowserWindow, shell, protocol, Menu, clipboard, dialog } = require('electron')
 const { CH, IPC } = require('./channels')
 const path = require('path')
 const os = require('os')
@@ -562,7 +562,13 @@ app.whenReady().then(() => {
   try {
     ensureDataDirs()
   } catch (err) {
+    // 数据目录都建不起来时后端 fork 必然失败，原来只写日志、用户只看到「后端连不上」，
+    // 根本猜不到根因（V9-F06-02）。启动早期还没有窗口可广播，弹原生错误框说明原因。
     console.error('[main] 数据目录初始化失败:', err?.message || err)
+    try {
+      dialog.showErrorBox('数据目录初始化失败',
+        `无法创建应用数据目录，程序可能无法正常使用。\n原因：${err?.message || err}`)
+    } catch (_) { /* best-effort: 无 GUI 环境（如无头测试）弹框失败不影响启动流程 */ }
   }
 
   // 46 适配：DB 主密钥改走 safeStorage 的异步 API，异步加密器要等 ready 之后才可用。

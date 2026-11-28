@@ -58,3 +58,42 @@ test('⑥ 未知设置项 key 仍能安全兜底为原文（不因缺映射崩�
   assert.equal(frontProposalHint({ kind: 'front', key: 'unknown_key' }), '将修改「unknown_key」')
   assert.equal(tableLabel('unknown_table'), 'unknown_table')
 })
+
+// V9-I-31：设置项枚举值散落三处手抄（schema.values / 前端值标签 / 散文 description），
+// 改一处漏一处不会有任何测试红。这里做双向集合相等：以 schema.values 为真值，
+// 前端 FRONT_VALUE_LABELS 的键必须与之完全相等，散文里也逐个点到。
+test('⑥ 前端设置枚举值标签与 schema.values 双向集合相等（V9-I-31）', async () => {
+  const { FRONT_VALUE_LABELS } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const schemaValues = new Set()
+  for (const cfg of Object.values(schema.FRONT_SETTINGS)) {
+    for (const v of (cfg.values || [])) schemaValues.add(String(v))
+  }
+  const frontKeys = new Set(Object.keys(FRONT_VALUE_LABELS))
+  const missing = [...schemaValues].filter((v) => !frontKeys.has(v))
+  const extra = [...frontKeys].filter((v) => !schemaValues.has(v))
+  assert.deepEqual(missing, [], `前端值标签漏了 schema 枚举值：${missing.join(', ')}`)
+  assert.deepEqual(extra, [], `前端值标签有 schema 已不存在的值：${extra.join(', ')}`)
+  assert.ok(schemaValues.size >= 9, 'schema 枚举值不该被清空导致空集合假绿')
+
+  // 散文 description 是给模型看的说明，同样要逐个点到每个枚举值
+  const desc = schema.frontSettingTool.function.description
+  for (const v of schemaValues) {
+    assert.ok(desc.includes(v), `schema 工具描述漏了枚举值 ${v} 的中文说明`)
+  }
+})
+
+test('变异反证：抹掉前端一个值标签后集合相等断言必须红', async () => {
+  // 真值取自前端模块的运行时导出；构造一个「删了 glass2」的副本喂给同一判据，
+  // 若判据仍判 PASS 即为假绿。
+  const { FRONT_VALUE_LABELS } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const schemaValues = new Set()
+  for (const cfg of Object.values(schema.FRONT_SETTINGS)) {
+    for (const v of (cfg.values || [])) schemaValues.add(String(v))
+  }
+  const mutated = { ...FRONT_VALUE_LABELS }
+  delete mutated.glass2
+  const missing = [...schemaValues].filter((v) => !Object.keys(mutated).includes(v))
+  assert.ok(missing.includes('glass2'), '变异后判据应检出 glass2 缺失，否则集合相等是假绿')
+})

@@ -123,16 +123,8 @@ import DynamicTable from './DynamicTable/DynamicTable.vue'
 import AiRecordTable from './AiRecordTable.vue'
 import AiGridPreview, { GRID_TABLES } from './AiGridPreview.vue'
 import { lineDiff } from '../../composables/ai/aiMessages.js'
-// 设置项的展示名与后端/AI 侧共用同一份（原先是本文件手抄了一份，加设置项时两边容易漏一处）
-import { FRONT_LABELS } from '../../composables/ai/aiConstants.js'
-
-// 枚举值的中文说明（仅本表格用，供设置提案预览可读）
-const FRONT_VALUE_LABELS = {
-  base: '彩色色块', glass: '毛玻璃', glass2: '新毛玻璃',
-  day: '日间', night: '夜间',
-  color: '彩色图标', emoji: 'Emoji',
-  blue: '深蓝', light: '白色调',
-}
+// 设置项展示名与枚举值说明都与后端/AI 侧共用同一份真值（原先各手抄一份，加设置项时两边容易漏一处）
+import { FRONT_LABELS, FRONT_VALUE_LABELS } from '../../composables/ai/aiConstants.js'
 // 表名 → 展示名（跨表批量操作按表分组时显示；未收录的表直接显示原表名）
 const TABLE_LABELS = {
   students: '学生', fee_records: '班费记录', activities: '班级活动', countdowns: '倒计时',

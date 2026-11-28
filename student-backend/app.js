@@ -695,8 +695,10 @@ function installExitHooks() {
   // 优雅退出：收到 SIGTERM 时先通知扫描子进程收工，再关闭服务器退出。
   // exit 事件是同步的，挂在那里的 shutdown 只是把 IPC 排进管道，进程退出后不保证送达（K01-01）。
   process.on('SIGTERM', () => {
-    const finish = () => {
-      try { require('./scanWorker').shutdown(); } catch (_) { /* best-effort: scanWorker 模块未加载过就无需 shutdown */ }
+    // 必须 await shutdown：它返回 Promise，等扫描子进程真退出（或 2s 兜底强杀）才 resolve。
+    // 原来调完就 exit(0)，worker 收不到 IPC 就成了孤儿继续扫库写库（V9-K01-05）。
+    const finish = async () => {
+      try { await require('./scanWorker').shutdown(); } catch (_) { /* best-effort: scanWorker 模块未加载过就无需 shutdown */ }
       process.exit(0);
     };
     if (!currentServer) return finish();

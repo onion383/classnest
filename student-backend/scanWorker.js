@@ -387,21 +387,40 @@ function getActive(slug, albumId) {
 }
 
 // 主动关闭 worker（软件退出时用）。
+// 返回 Promise：等 worker 真正退出（或 2 秒兜底强杀后）才 resolve。
+// 为什么必须等：SIGTERM 里发完 shutdown 就 process.exit(0) 的话，IPC 消息还在管道里、
+// worker 根本没收到，父进程一走它就成了孤儿继续扫库写库（V9-K01-05）。
 function shutdown() {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
-  if (child) {
-    expectExit = true;   // 主动退出，别触发崩溃重建
-    try { child.send({ cmd: 'shutdown' }); } catch (_) {} // best-effort: 子进程已退出时发关停令失败可忽略
-    // 兜底：给 2 秒还不走就强杀
-    const dying = child;
-    setTimeout(() => {
-      try { dying.kill(); } catch (_) {} // best-effort: 子进程已退出时强杀失败可忽略
-    }, 2000).unref?.();
-    child = null;
+  if (!child) {
+    dispatched.clear();
+    active.clear();
+    return Promise.resolve();
   }
+  expectExit = true;   // 主动退出，别触发崩溃重建
+  const dying = child;
+  const done = new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killTimer);
+      dying.removeListener('exit', finish);
+      resolve();
+    };
+    dying.once('exit', finish);
+    // 兜底：给 2 秒还不走就强杀，强杀后 worker 的 exit 事件也会触发 finish。
+    const killTimer = setTimeout(() => {
+      try { dying.kill(); } catch (_) {} // best-effort: 子进程已退出时强杀失败可忽略
+    }, 2000);
+    killTimer.unref?.();
+  });
+  try { dying.send({ cmd: 'shutdown' }); } catch (_) {} // best-effort: 子进程已退出时发关停令失败可忽略
+  child = null;
   dispatched.clear();
   active.clear();
+  return done;
 }
 
 // 立刻杀掉 worker（不给它收工的机会），走崩溃重建路径。

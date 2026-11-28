@@ -7,9 +7,15 @@
 // 变异反证：把 catch 改回空吞 / 去掉 changes 判 0 / 快照退回纯数组，本文件必须红。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+
+// 真编译变异版 publicToolError（零依赖纯模块，Module._compile 真执行），
+// 用来证明 K02-05 的脱敏判据对「正则被改窄」敏感，不是只钉了写法。
+const PTE = 'student-backend/utils/publicToolError.js'
+const loadPteMutant = (transform) => loadMutated(PTE, transform)
 
 
 test('F06-03 学生删除：关联预览失败必须提示并中止，不能当「无关联」直删', () => {
@@ -70,15 +76,36 @@ test('F07-03 权重交换：含走廊或空位格的行/列都不可交换', () 
   assert.match(src, /const colBlocked = \(c\) =>[\s\S]*?CELL\.AISLE \|\| line\[c\] === CELL\.BLANK/)
 })
 
-test('K02-05 MCP 工具错误对外脱敏，业务错误保留', () => {
-  // mcp.server 会拉起 dbManager（要求主密钥 / 数据目录），这里给隔离的最小环境
-  process.env.DB_MASTER_KEY = process.env.DB_MASTER_KEY || 'shape-errors-test-key'
-  process.env.DATA_DIR = process.env.DATA_DIR || path.join(require('node:os').tmpdir(), 'cn-shape-errors')
-  const { publicToolError } = require('../../../student-backend/routes/ai/mcp/mcp.server')
-  assert.equal(publicToolError('未找到该数据表'), '未找到该数据表')
-  assert.match(publicToolError('SQLITE_ERROR: no such table: x'), /内部错误/)
-  assert.match(publicToolError('ENOENT: no such file, open C:\\Users\\a\\db.sqlite'), /内部错误/)
-  assert.match(publicToolError('    at foo (D:\\app\\x.js:10:3)'), /内部错误/)
+// K02-05 的判据函数：喂一批错误文案，断言「业务原文保留 / 内部细节脱敏」。
+// 真实现与变异体共用同一个判据，才能证明判据对脱敏逻辑敏感。
+function pteGuard(publicToolError) {
+  assert.equal(publicToolError('未找到该数据表'), '未找到该数据表', '业务错误必须原样保留')
+  assert.match(publicToolError('SQLITE_ERROR: no such table: x'), /内部错误/, 'SQL 状态字要脱敏')
+  assert.match(publicToolError('ENOENT: no such file, open C:\\Users\\a\\db.sqlite'), /内部错误/, '路径要脱敏')
+  assert.match(publicToolError('    at foo (D:\\app\\x.js:10:3)'), /内部错误/, '堆栈要脱敏')
+}
+
+test('K02-05 MCP 工具错误对外脱敏，业务错误保留（真跑纯模块）', () => {
+  // 真跑零依赖纯模块，不再 require 会拉起 dbManager 的 mcp.server
+  const { publicToolError } = require(abs(PTE))
+  pteGuard(publicToolError)
+})
+
+test('K02-05 变异反证一：正则删掉 SQLITE_ 分支后，SQL 状态字不再脱敏 → 判据红', () => {
+  // @pin student-backend/utils/publicToolError.js#INTERNAL_DETAIL_RE
+  const broken = loadPteMutant((s) => s.replace('(SQLITE_|ENOENT', '(ENOENT'))
+  assert.throws(() => pteGuard(broken.publicToolError), /SQL 状态字要脱敏/,
+    '正则被改窄还判绿 = 脱敏判据是假绿')
+})
+
+test('K02-05 变异反证二：脱敏函数改成原样返回 → 判据红', () => {
+  // @pin student-backend/utils/publicToolError.js#publicToolError
+  const broken = loadPteMutant((s) => s.replace(
+    'return INTERNAL_DETAIL_RE.test(m) ? \'工具执行失败（内部错误，详情见应用日志）\' : m',
+    'return m'
+  ))
+  assert.throws(() => pteGuard(broken.publicToolError), /内部错误|脱敏/,
+    '去掉脱敏还判绿 = 判据是假绿')
 })
 
 test('Q2-07 座位整块快照必须带 types（否则撤销无法回写几何）', () => {

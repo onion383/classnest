@@ -62,7 +62,7 @@ test('F01-08：CadreManage 两条加载都有代次守卫，学生列表失败�
   assert.match(src, /学生列表加载失败/, '失败不能与「名册为空」共用空态')
 })
 
-test('F02-05：六个手写弹窗都接入 dialogStack 的 Esc 关闭（DialogShell 或 useDialogEscape）', () => {
+test('F02-05：六个弹窗都走 DialogShell 的 Esc 关闭（dialogStack 判最上层）', () => {
   const files = [
     'student-frontend/src/components/data-manage/DataManageDialog.vue',
     'student-frontend/src/components/data-manage/ExportChatDialog.vue',
@@ -73,16 +73,13 @@ test('F02-05：六个手写弹窗都接入 dialogStack 的 Esc 关闭（DialogSh
   ]
   for (const f of files) {
     const src = read(f)
-    // N5-11：已迁到 DialogShell 的走 @overlay（Esc 与点遮罩同义，由 dialogStack 判最上层）；
-    // 仍是手写遮罩的走 useDialogEscape
+    // 手写遮罩已全量迁到 DialogShell（useDialogEscape 死代码已删）；
+    // @overlay 让 Esc 与点遮罩同义，由 dialogStack 判最上层。
     const viaShell = /<DialogShell[^>]*@overlay=/.test(src)
-    const viaHelper = /useDialogEscape\(\(\) => props\.visible/.test(src)
-    assert.ok(viaShell || viaHelper, `${f} 未接 Esc`)
-    assert.ok(!(viaShell && viaHelper), `${f} 同时挂了 DialogShell 与 useDialogEscape，Esc 会走两套`)
+    assert.ok(viaShell, `${f} 未接 Esc`)
+    // @pin student-frontend/src/components/base/DialogShell.vue#overlayEl
+    assert.ok(!/useDialogEscape/.test(src), `${f} 不应再引用已删的 useDialogEscape`)
   }
-  const helper = read('student-frontend/src/composables/useDialogEscape.js')
-  assert.match(helper, /pushDialog\(self\)/)
-  assert.match(helper, /isTopDialog\(self\)/, '只有最上层响应 Esc')
 })
 
 test('F02-12：AlbumTaskDialog 卸载后泵不再提交/回写', () => {

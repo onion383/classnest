@@ -2,7 +2,9 @@
 // seat-daily-aggregate.test.js —— 座位账本 / 座位指数单遍结算（v6 性能专题 · 1-9）
 //
 // 验收点：
-//   ① 等价性：同一批快照下，单遍合并结果与改造前两份独立遍历逐学生一致；
+//   ① 守恒性：账本/指数各自的总权重等于对应区间权重总和（V9-I-20/37：
+//      原来用「改造前两份遍历」作 oracle，同源盲区——新旧一起漏算也 deepEqual 通过；
+//      已改为守恒断言 + 不依赖复刻的单热点用例，复刻代码删除）；
 //   ② 上限独立：并集多拉的天数不会串口径 —— 账本不含今日，指数不含所选周之后；
 //   ③ 并集取值：'' = 不设上限，不能被某一天收窄；
 //   ④ 接线：SeatView 只保留一处 `/seats/daily`，两个消费方共用同一次拉取。
@@ -13,51 +15,6 @@ const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
 
 const MODULE = pathToFileURL(abs('student-frontend/src/utils/seatDailyAggregate.js')).href
-
-// ---------- 改造前的两份遍历（原样复刻，作为对照基准） ----------
-// loadSeatLedger：服务端已按 to=昨日 过滤过区间
-function oldLedger(days, weights) {
-  const led = {}
-  for (const day of days) {
-    const seats = day.seats || []
-    for (let r = 0; r < seats.length; r++) {
-      const wRow = weights[r]
-      if (!Array.isArray(wRow)) continue
-      const sRow = seats[r] || []
-      for (let c = 0; c < sRow.length; c++) {
-        const val = sRow[c]
-        if (typeof val !== 'number') continue
-        const w = wRow[c]
-        if (typeof w !== 'number') continue
-        led[val] = (led[val] || 0) + w
-      }
-    }
-  }
-  return led
-}
-
-// seatIndexRows：服务端按 to=所选周代表日 过滤（无 to 时返回全部）
-function oldIndex(days, weights, studentName) {
-  const acc = {}
-  for (const day of days) {
-    const seats = day.seats || []
-    for (let r = 0; r < seats.length; r++) {
-      const wRow = weights[r]
-      const sRow = seats[r]
-      if (!Array.isArray(wRow) || !Array.isArray(sRow)) continue
-      for (let c = 0; c < sRow.length; c++) {
-        const val = sRow[c]
-        if (val === null || val === undefined || val === '') continue
-        const w = wRow[c]
-        if (typeof w !== 'number') continue
-        const name = typeof val === 'number' ? studentName(val) : val
-        if (!name) continue
-        acc[name] = (acc[name] || 0) + w
-      }
-    }
-  }
-  return acc
-}
 
 // 确定性伪随机：保证失败可复现
 function lcg(seed) {
@@ -101,23 +58,19 @@ function makeFixture(seed) {
   return { days, weights, students, studentName: (id) => students[id] || '' }
 }
 
-const filterTo = (days, to) => (to ? days.filter((d) => d.snap_date <= to) : days)
-
-// 指数现在按**身份**归并（id:xx / name:xx），姓名只用于显示（v7 §5-4）。
-// 与改造前对照时投影成「显示名 → 数值」：学生名互不相同的夹具下，
-// 这等价于旧实现按姓名归并的结果，也正好验证了显示名仍然正确。
+// 指数按**身份**归并（id:xx / name:xx），姓名只用于显示（v7 §5-4）。
+// 投影成「显示名 → 数值」验证显示名仍然正确（学生名互不相同）。
 const byName = (got) => {
   const out = {}
   for (const [k, v] of Object.entries(got.acc)) out[got.accName[k]] = v
   return out
 }
 
-test('单遍合并与改造前两份遍历逐学生一致（随机 5 组）', async () => {
+test('单遍合并的总量守恒（随机 5 组，V9-I-20/37）', async () => {
   const { aggregateSeatDaily } = await import(MODULE)
-  // 独立不变量（T07-06）：上面两份「改造前副本」当 oracle 有同源盲区 ——
-  // 若旧实现漏算某类格子而新实现照抄同一处，两份一起漏，deepEqual 仍绿。
-  // 这里不复刻遍历逻辑，只核「总量守恒」：账本/指数各自的总和必须等于
-  // 对应区间的权重总和，格漏算或算两遍都会立刻对不上。
+  // 不复刻改造前的遍历当 oracle（同源盲区：新旧一起漏也算通过）。
+  // 只核「总量守恒」：账本/指数各自的总和必须等于对应区间的权重总和，
+  // 格漏算或算两遍都会立刻对不上。
   const weightSum = (f, upto, includeNameCells) => {
     let t = 0
     for (const day of f.days) {
@@ -148,8 +101,6 @@ test('单遍合并与改造前两份遍历逐学生一致（随机 5 组）', as
       studentName: f.studentName,
     })
 
-    assert.deepEqual(got.ledger, oldLedger(filterTo(f.days, ledgerTo), f.weights), `seed ${seed} 账本不一致`)
-    assert.deepEqual(byName(got), oldIndex(filterTo(f.days, indexTo), f.weights, f.studentName), `seed ${seed} 指数不一致`)
 
     // 浮点求和顺序不同会差 1e-14 量级；总量守恒只要求在这个容差内相等
     const near = (a, b) => Math.abs(a - b) < 1e-9

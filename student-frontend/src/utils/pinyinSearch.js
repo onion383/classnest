@@ -18,11 +18,3 @@ export function pinyinHit(text, query) {
   if (!q) return false
   try { return !!match(String(text == null ? '' : text), q) } catch (_) { return false }
 }
-
-// 「纯文本子串 或 拼音」的统一判定：调用方就不用各自写两遍。
-export function textOrPinyinHit(text, query) {
-  const q = String(query == null ? '' : query).trim().toLowerCase()
-  if (!q) return true
-  if (String(text == null ? '' : text).toLowerCase().includes(q)) return true
-  return pinyinHit(text, q)
-}

@@ -1155,7 +1155,6 @@
 | 976 | dutyMode.js | 19 | 42 | 1403 | .js | student-backend | student-backend/services/dutyMode.js |
 | 977 | latestOnly.js | 18 | 68 | 2172 | .js | student-frontend | student-frontend/src/utils/latestOnly.js |
 | 978 | killTree.cjs | 18 | 51 | 2020 | .cjs | testjs | testjs/tools/killTree.cjs |
-| 979 | useDialogEscape.js | 18 | 31 | 1077 | .js | student-frontend | student-frontend/src/composables/useDialogEscape.js |
 | 980 | VideoThumb.vue | 18 | 27 | 1003 | .vue | student-frontend | student-frontend/src/components/import-export/VideoThumb.vue |
 | 981 | undoNotices.js | 17 | 26 | 768 | .js | student-frontend | student-frontend/src/views/SettingsView/undoNotices.js |
 | 982 | userScopedCache.js | 17 | 52 | 1509 | .js | student-frontend | student-frontend/src/utils/userScopedCache.js |

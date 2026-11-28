@@ -29,7 +29,6 @@ classnest/
         │   ├── useAlbumTaskResume.js  # 断点续扫
         │   ├── useCardHeightAnimation.js  # 卡片高度过渡
         │   ├── useDashboardData.js  # 首页聚合
-        │   ├── useDialogEscape.js  # 手写弹窗的 Esc 关闭
         │   ├── useElasticScroll.js  # 橡皮筋滚动
         │   ├── useModalFocus.js  # 全屏查看器的焦点管理
         │   ├── useNotification.js  # 全局通知
@@ -54,7 +53,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-37 个文件：根目录 30 个 + `ai/` 子目录 7 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
+36 个文件：根目录 30 个 + `ai/` 子目录 7 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
 
 ---
 
@@ -224,13 +223,6 @@ classnest/
 - **内部时序**：`ResizeObserver` 观察卡片元素 → 回调里用 `lastHeight` 当起点、`offsetHeight` 当终点 → 先把 `style.height` 钉回起点（WAAPI 起始帧要到下一次渲染步骤才生效，不钉会先闪一下新高度）→ `el.animate` 播 `height` → 结束后交还 `auto` 并恢复观察。动画期间 `unobserve` + `overflow: hidden`（前者避免每帧回调，后者防止变矮时旧内容溢出）。
 - **调用方**：`ExportExcel`（导出选项弹窗）。
 - **注意事项**：用 `ResizeObserver` 而不是让调用方 `watch` 状态，是因为弹窗的高度变化常来自**插槽内容**（勾选开关多出两个输入框），组件内部看不到那些状态。改这里必须跑 `testjs/probe/card-height-anim-probe.cjs`；用 `show: false` 的隐藏窗口测会得到「动画瞬间到终点」的假结论（合成器不跑）。登录页 `Login.vue` 另有一份**状态驱动**的高度动画（`watch` + WAAPI），两者触发源不同，暂未合并。
-
-#### [`useDialogEscape.js`](../../../student-frontend/src/composables/useDialogEscape.js) · 手写弹窗的 Esc 关闭
-- **签名**：`useDialogEscape(isOpen, close)`（`isOpen` 为返回布尔值的 getter，`close` 为关闭回调）。
-- **返回**：无（只挂副作用）。
-- **内部时序**：弹窗打开时 `pushDialog` 入 `dialogStack`，关闭或卸载时 `removeDialog`；按键事件经 `dialogStack.consumeEscape` 处理，只有栈顶弹窗响应，内层下拉/确认框已消费的事件放行。
-- **调用方**：尚未迁移到 `DialogShell`、仍手写 `fixed inset-0` 遮罩的少数弹窗。
-- **注意事项**：新弹窗应直接用 `DialogShell`（`role`/焦点陷阱/Esc 一次到位）；本组合式只用于迁移过渡期，保证「Esc 只关最上层」的两套写法语义一致。
 
 ### AI 组合式（`composables/ai/`）
 

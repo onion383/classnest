@@ -332,6 +332,23 @@ for (const s of suite) {
   checks.push({ name: '测试脚本覆盖', ok: testNotDocumented.length === 0, detail: `脚本 ${testFiles.length} 个，未写入 testing/ ${testNotDocumented.length}` })
   for (const p of testNotDocumented) problems.push(`测试脚本未写入 testing/：${rel(p)}`)
 
+  // 6-2：AI 专题文档里的写类工具名必须与 tools.schema.js 双向相等。
+  // 只查「文档写了但源码没有」不够——漏写（源码有、文档缺）同样算漂移，
+  // 所以两边各求一次差集，任何一边非空即 FAIL。
+  const schemaSrc = exists(path.join(ROOT, 'student-backend/routes/ai/ai.tools/tools.schema.js'))
+    ? read(path.join(ROOT, 'student-backend/routes/ai/ai.tools/tools.schema.js')) : ''
+  const schemaTools = new Set(Array.from(schemaSrc.matchAll(/name:\s*'(propose_\w+)'/g), (m) => m[1]))
+  const aiDocFile = path.join(DOC_DIR, 'development/topics/ai.md')
+  const aiDoc = exists(aiDocFile) ? read(aiDocFile) : ''
+  const docTools = new Set(Array.from(aiDoc.matchAll(/`(propose_\w+)`/g), (m) => m[1]))
+  const missingDoc = [...schemaTools].filter((t) => !docTools.has(t))
+  const staleDoc = [...docTools].filter((t) => !schemaTools.has(t))
+  const toolsOk = schemaTools.size > 0 && missingDoc.length === 0 && staleDoc.length === 0
+  checks.push({ name: 'AI 提案工具名', ok: toolsOk,
+    detail: `schema ${schemaTools.size} 个，文档缺 ${missingDoc.length}，文档多余 ${staleDoc.length}` })
+  for (const t of missingDoc) problems.push(`AI 专题文档漏写工具名：${t}`)
+  for (const t of staleDoc) problems.push(`AI 专题文档工具名已不在 schema：${t}`)
+
   // doc-tree：标记成对，且树里每个路径在当前仓库真实存在（防止移动文件后目录树过期）
   const MARK = /<!-- doc-tree:start -->([\s\S]*?)<!-- doc-tree:end -->/g
   let treeDocs = 0

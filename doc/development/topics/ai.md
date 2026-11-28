@@ -59,7 +59,7 @@ classnest/
 - **定位**：AI 专题：前端组件 ↔ 后端工具链的一次完整对话链路与能力边界。
 - **边界**：组件接口与路由清单不在这里重复，见 [frontend/components/ai.md](../frontend/components/ai.md) 与 [backend/routes.md](../backend/routes.md)。
 - 模型**只读**：`query`（查询）/ `aggregate`（聚合统计）/ `resolve_student`（解析学生）/ `search_all`（全表搜索）等工具只查表。
-- 模型**不直接写库**：所有写操作走 `propose_write`（提议写入）/ `propose_batch`（批量提议）/ `propose_delete`（提议删除）等生成**提案**，前端展示「旧值 → 新值」，用户确认后才调用既有 `CRUD`（增删改查，`/api/students`、`/api/fee-records` 等）。
+- 模型**不直接写库**：所有写操作都生成**提案**，前端展示「旧值 → 新值」，用户确认后才调用既有 `CRUD`（增删改查，`/api/students`、`/api/fee-records` 等）。写类工具共 8 个，以 `tools.schema.js` 为准：`propose_write`（单条）/ `propose_add_many`（批量新增）/ `propose_update_many`（批量修改）/ `propose_delete_many`（批量删除）/ `propose_batch`（跨表一次确认）/ `propose_json_write`（整块 JSON）/ `propose_frontend_setting`（外观设置）/ `propose_skill`（技能）。
 - 后端负责：配置、会话、提示词、工具 `schema`（数据结构）、提案归一化与落库前校验、快照、记忆、技能。
 - 前端负责：对话 UI（界面）、流式渲染、提案确认、调用既有 CRUD、登记撤销。
 

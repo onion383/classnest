@@ -105,11 +105,17 @@ function iconOffsetInWindow() {
 
 // 工作区（DIP）。方向判定 / 限位与面板 CSS 共用 widgetLayout.js 的同一套几何。
 function workArea() {
+  // avail* 在多屏/远程桌面/异常配置下可能给出 undefined / NaN / 0（V10-TBX-05）。
+  // 脏值会让限位算出负宽度，把图标夹到屏幕外；这里逐项做有限数校验再兜底。
+  const s = window.screen || {}
+  const num = (v, fallback) => (Number.isFinite(v) && v > 0 ? v : fallback)
+  const w = num(s.availWidth, window.innerWidth || 1920)
+  const h = num(s.availHeight, window.innerHeight || 1040)
   return {
-    x: window.screen.availLeft || 0,
-    y: window.screen.availTop || 0,
-    w: window.screen.availWidth,
-    h: window.screen.availHeight,
+    x: Number.isFinite(s.availLeft) ? s.availLeft : 0,
+    y: Number.isFinite(s.availTop) ? s.availTop : 0,
+    w,
+    h,
   }
 }
 

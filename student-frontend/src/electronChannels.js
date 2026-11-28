@@ -4,7 +4,6 @@
 //
 // 常量命名：通道名中的非字母数字统一换成下划线并转大写
 //   'save-file'          -> INVOKE.SAVE_FILE
-//   'widget-drag-start'  -> SEND.WIDGET_DRAG_START
 //   'from-main'          -> RECEIVE.FROM_MAIN
 import channels from '../../electron/ipc-channels.json'
 

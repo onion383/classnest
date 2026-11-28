@@ -238,3 +238,42 @@ test('工具箱四向限位', async (t) => {
     assert.match(dragFn, /if \(isTool\) return/, '工具态松手不按图标偏移摆窗口')
   })
 })
+
+test('V10-TBX-02/03/04/05：固定窗残留清理 — 死分支/通道注释/重建夹位/workArea 兜底', async () => {
+  const main = fs.readFileSync(MAIN, 'utf8')
+  const vue = fs.readFileSync(VUE, 'utf8')
+
+  // ① 300×360 死分支已删（前端只发 48×48 回退，从没发过 menuStateSize）
+  // @pin electron/main/main.widget.js#WIDGET_RESIZE
+  assert.doesNotMatch(main, /const menuStateSize = \(width === 300 && height === 360\)/,
+    'menuStateSize 无生产者，死分支应删')
+  assert.match(main, /if \(iconStateSize\) \{/, '48×48 回退分支仍要保留')
+
+  // ② 已删通道的注释残留清零（to-widget 是真通道，必须留着）
+  for (const f of ['electron/main/main.js', 'electron/main/main.widget.js',
+    'student-frontend/src/electronChannels.js', 'doc/development/widgets.md']) {
+    const src = fs.readFileSync(abs(f), 'utf8')
+    const active = src.split('\n').filter((l) => !l.trimStart().startsWith('//') && !l.includes('已删除') && !l.includes('已删'))
+    // @pin electron/main/channels.js#TO_WIDGET
+    assert.ok(!active.some((l) => /to-main|(^|[^p-])widget-drag-(start|move|end)/.test(l)),
+      `${f} 仍有已删通道的活跃提及（desktop-widget-drag-* 是真通道，不算）`)
+  }
+  assert.ok(fs.readFileSync(abs('electron/main/channels.js'), 'utf8').includes("TO_WIDGET: 'to-widget'"),
+    'to-widget 是真通道，不能一起删')
+
+  // ③ 重建恢复位置按落点所在显示器夹一次（拔屏后不出屏）
+  const show = main.slice(main.indexOf('function showWidgetWindow()'), main.indexOf('function exitToolbox()'))
+  // @pin electron/main/main.widget.js#showWidgetWindow
+  assert.match(show, /screen\.getDisplayNearestPoint\(\{[\s\S]{0,120}lastWidgetBounds\.x/,
+    '重建要按保存坐标找最近显示器')
+  assert.match(show, /wa\.width - w[\s\S]{0,80}wa\.height - h/, '恢复位置要夹进工作区')
+
+  // ④ workArea 对 avail* 做有限数校验（脏值不把图标夹出屏）
+  const wa = vue.slice(vue.indexOf('function workArea()'), vue.indexOf('function placeWindowAtIcon()'))
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#workArea
+  assert.match(wa, /const num = \(v, fallback\) => \(Number\.isFinite\(v\) && v > 0 \? v : fallback\)/,
+    'avail* 要经有限数校验函数')
+  assert.match(wa, /num\(s\.availWidth, window\.innerWidth/, 'availWidth 走校验')
+  assert.match(wa, /num\(s\.availHeight, window\.innerHeight/, 'availHeight 走校验')
+  assert.match(wa, /window\.innerWidth \|\| 1920/, '脏值要有兜底')
+})

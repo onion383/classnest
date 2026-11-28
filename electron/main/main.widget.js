@@ -9,7 +9,7 @@
 //     SetParent 子窗口 —— 子窗口形态下移动会让 Electron 原生崩溃（0xC000041D）。
 //   - 相关 IPC：widgets-ready / desktop-widget-enabled / desktop-widget-content-ready /
 //     desktop-widget-drag-* / desktop-widget-open-page / get-desktop-layer-state /
-//     widget-* / to-widget / to-main 等
+//     widget-* / to-widget 等
 //
 // 桌面小组件为什么从独立进程合并回来（v0.1.x）：独立进程原本只为隔离「跨进程子窗口
 // 被移动 → 原生崩溃」这一类问题，而置底实现改成顶层窗口 + z 序之后该诱因已消失；
@@ -197,7 +197,19 @@ function showWidgetWindow() {
   if (!widgetWindow || widgetWindow.isDestroyed()) {
     createWidgetWindow()
     if (lastWidgetBounds && widgetWindow && !widgetWindow.isDestroyed()) {
-      try { widgetWindow.setPosition(lastWidgetBounds.x, lastWidgetBounds.y) } catch (_) { /* best-effort: 恢复位置时窗口状态异常可忽略 */ }
+      try {
+        // 重建时按落点所在显示器夹一次（V10-TBX-04）：拔掉副屏后上次坐标可能已出屏，
+        // 直接 setPosition 会把图标留在屏幕外。这里是一次性恢复，不参与拖拽，
+        // 所以不会和渲染层 window.screen.avail* 的逐帧夹位打架。
+        const wa = screen.getDisplayNearestPoint({
+          x: Math.round(lastWidgetBounds.x),
+          y: Math.round(lastWidgetBounds.y),
+        }).workArea
+        const [w, h] = widgetWindow.getSize()
+        const x = Math.max(wa.x, Math.min(lastWidgetBounds.x, wa.x + wa.width - w))
+        const y = Math.max(wa.y, Math.min(lastWidgetBounds.y, wa.y + wa.height - h))
+        widgetWindow.setPosition(x, y)
+      } catch (_) { /* best-effort: 恢复位置时窗口状态异常可忽略 */ }
     }
   }
   if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.show()
@@ -630,8 +642,9 @@ function registerWidgetIpc(opts = {}) {
   })
 
   // 调整小组件窗口大小。
-  // 固定尺寸方案：图标态(48×48)与菜单态(300×360)共用同一个窗口，尺寸恒定 MENU_SIZE+阴影，
-  // 这两种请求一律不写 setContentBounds —— 实验证明透明窗 resize 那一帧会让图标消失。
+  // 固定尺寸方案：图标态(48×48)回退请求一律不写 setContentBounds ——
+  // 实验证明透明窗 resize 那一帧会让图标消失。菜单态窗口尺寸恒定，前端不再发 300×360 请求
+  // （旧分支 menuStateSize 已删：无生产者，V10-TBX-02）。
   // 工具态（计时器/点名/截图等）仍按原逻辑 resize；工具态退出回图标态时也 resize 回固定尺寸。
   // 入参 [width, height] 为「视觉内容」尺寸；窗口实际比它大 2*M。
   IPC.on(CH.WIDGET_RESIZE, (event, payload) => {
@@ -643,9 +656,8 @@ function registerWidgetIpc(opts = {}) {
       const newW = width + M * 2
       const newH = height + M * 2
       const iconStateSize = (width === 48 && height === 48)
-      const menuStateSize = (width === 300 && height === 360)
 
-      if (iconStateSize || menuStateSize) {
+      if (iconStateSize) {
         // 固定尺寸：不 resize、不挪位，仅回执让前端流程继续（工具态退出回图标态时这里把尺寸恢复）。
         const wantW = WIDGET_CONTENT_W + M * 2
         const wantH = WIDGET_CONTENT_H + M * 2

@@ -227,7 +227,7 @@ backend.registerBackendIpc({
   getSetupWindow: () => setupWindow,
 })
 
-// 工具箱浮窗 / 桌面小组件 IPC（widgets-ready / widget-* / to-widget / to-main 等）
+// 工具箱浮窗 / 桌面小组件 IPC（widgets-ready / widget-* / to-widget 等）
 // 主窗口引用以 getter 注入，开发用「就绪后再导航」加载器以闭包注入
 widget.registerWidgetIpc({
   getMainWindow: () => mainWindow,
@@ -762,7 +762,7 @@ webviewGuard.registerWebviewGuard({ getMainWindow: () => mainWindow, isDev })
 // 见 apps.js：registerAppsIpc（apps-select-file / apps-launch）
 
 // 工具箱浮窗相关 IPC（widget-resize / widget-move-to / widget-center / widget-fullscreen /
-//   widget-set-visible / widget-drag-* / widget-context-menu / get-session-widget-visible /
+//   widget-set-visible / widget-context-menu / get-session-widget-visible /
 //   get-session-widget-visible / desktop-widget-* 等）已迁至 widget.js 的 registerWidgetIpc
 
 // 安全通道主密钥：提供给渲染进程（含工具箱/桌面组件）参与前后端 HKDF 派生态。
@@ -823,7 +823,7 @@ IPC.on(CH.THEME_CHROME, (event, { mode }) => {
   recreateMainWindow('frameless')
 })
 
-// 工具箱浮窗的拖动/移动/尺寸/全屏/鼠标穿透，以及 to-widget / to-main 转发，
+// 工具箱浮窗的拖动/移动/尺寸/全屏/鼠标穿透，以及 to-widget 转发，
 // 全部由 widget.js 的 registerWidgetIpc 注册（见本文件上方 widget.registerWidgetIpc 调用）。
 
 // ========== 文件/文件夹对话框与本地文件读写 ==========

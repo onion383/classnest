@@ -39,6 +39,7 @@ classnest/
         │   ├── ai-tool-evidence.test.js  # AI 工具调用证据跨轮可见 + 收尾对账（process_json 必须被读回）
         │   ├── mcp-forwarder-discovery.test.js  # MCP 转发器的后端地址发现：env → 端口发现文件 → 默认端口
         │   ├── ai-batch-cascade-undo.test.js  # AI 批量删学生的级联撤销（1-4 / 第二轮 N2）
+        │   ├── text-file-decode.test.js  # AI 附件文本解码：UTF-8 严格解失败回退 GBK（5-7 / 乱码）
         │   ├── ai-batch-rename-cascade.test.js  # AI 批量改学生姓名级联（3-1 / #44 / 独立 M2）
         │   ├── ai-busy-queue.test.js  # 忙碌队列丢附件 + 部分失败无法撤回（3-4 / #17）
         │   ├── ai-checks-read-scope.test.js  # 1-6 遗留：体检 / 冲突 / 指数工具的表级读闸门
@@ -132,6 +133,7 @@ classnest/
         │   ├── filter-present-identity.test.js  # 点名候选名单按 ID 排除请假，不按姓名（v7 §5-4 / #20）
         │   ├── fk-probe.test.js  # 外键探测（施工清单 P0-1）
         │   ├── import-transaction-rollback.test.js  # 导入失败不留孤儿临时学生（2-1 / #14 / 独立 M3）
+        │   ├── import-undo-same-tx.test.js  # 批量导入撤销同事务（V10-K03-01）：五路由 + 前端四调用点
         │   ├── not-found-404.test.js  # PUT/DELETE 不存在的 id 必须 404（4-3）
         │   ├── receipt-attach-rollback.test.js  # 收据关联写库失败要回滚弹窗列表（v7 §5-9 / #28）
         │   ├── receipt-media-token.test.js  # 收据预览/下载要走媒体凭据刷新（v7 §5-9 / #28）
@@ -352,7 +354,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），368 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），371 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -491,6 +493,7 @@ classnest/
 | [`zip64.test.js`](../../../testjs/units/storage/zip64.test.js) | 备份包**统一 ZIP64** 的写出结构：条目本地头 extra（0x0001/16）/ 24 字节 64 位数据描述符 / 中央目录 extra（0x0001/24）/ EOCD64 + locator + 经典 EOCD 哨兵；小包也写 ZIP64 且能被 yauzl 原样读回（结构统一不牺牲可读性）；写侧与读侧闸值（解包 + 上传）统一从 `ZIP64_LIMITS` 派生 | 稀疏 >4GB 源 + 丢弃型 sink（不落盘、只留结构字节）+ 落盘小包 yauzl 往返；4 条用例 |
 | [`zip-peek.test.js`](../../../testjs/units/storage/zip-peek.test.js) | 「这个备份包要不要口令」的判断必须与真包一致：误判「不用口令」会让用户卡在解不出钥匙，误判「要口令」只多问一句 | 前端 ESM + 真 zip；4 条用例 |
 | [`undo-batch-coverage.test.js`](../../../testjs/units/backend/undo-batch-coverage.test.js) | 一次动作改多行必须整批可撤（Q2-04 / Q2-05 / Q2-06）：`row_reorder` / `rows_batch_insert` / `rows_batch_delete` 真能回滚；导入端点与 `tableService.importRows` 都回传完整 `created`（否则几百行会被「每 key 50 条」上限截断） | 内存库 + 真 router；3 条用例 |
+| [`import-undo-same-tx.test.js`](../../../testjs/units/backend/import-undo-same-tx.test.js) | 批量导入撤销同事务（V10-K03-01）：五个导入端点都 `takeUndoSpec` + `writeWithUndo` 同事务登记、响应带 `undoId`，前端四调用点把 undoId 透传给 `recordRowsBatchInsert` 跳过第二次 POST；真跑导入断言 undo_history 有记录 + 变异反证 | 真 router + 内存库 + 源码判据；5 条用例 |
 | [`log-rotator.test.js`](../../../testjs/units/meta/log-rotator.test.js) | 日志体积收口（v6 · 1-1）：`rotateIfNeeded` 对不存在/未超限的文件不动，超限只留「提示行 + 最近尾部」且不整份读入内存；`appendWithRotation` 自动建目录、同一文件串行追加（20 行不乱序不丢行）、超限前先截断；接线判据锁 `backend.log` 建流与截断全程异步（不再有 `fs.appendFileSync`）、`inp.log` / `desktop-layer.log` 共用同一出口、运行期有 5 分钟低频巡检 | 临时目录；3 条用例 |
 | [`secure-bridge.test.js`](../../../testjs/units/security/secure-bridge.test.js) | 安全通道握手报文桥（v6 · 2-19）：请求体只有 `{ pub }`、URL 固定指向后端握手端点；公钥形状非法时不发出任何请求；后端非 2xx、响应缺 `sessionId`、响应非 JSON 都必须报错；接线判据锁 `ipc-channels.json` 已登记、授权与 `get-master-key` **完全一致**、渲染层走 IPC 且保留纯浏览器下的 `fetch` 兜底、私钥从不导出 | 注入 fake `fetchImpl`；4 条用例 |
 | [`photo-info-cache.test.js`](../../../testjs/units/album/photo-info-cache.test.js) | 相册「信息」缓存封顶（v6 · 1-4）：超过 200 条淘汰最久未使用、命中会刷新顺序；模块加载时已登记用户级清理（登出/换号后为空）；接线判据锁 `AlbumView` 不再自带无上限 `Map`、读写与卸载都走该模块 | 前端 ESM 动态 `import()`；3 条用例 |
@@ -562,9 +565,11 @@ classnest/
 | [`ipc-coverage.test.js`](../../../testjs/units/desktop/ipc-coverage.test.js) | IPC 包装层覆盖（档 C-5）：`ipcMain.once` 也过守卫、preload 预取主密钥走白名单、widget 两条通道有第二道 sender 闸 | 静态形态 + 假 `ipcMain` |
 | [`ipc-handler-contract.test.js`](../../../testjs/units/desktop/ipc-handler-contract.test.js) | 主进程 `IPC.handle` 统一错误出口（档 B-3 E01-03/X1-04）：例外白名单逐条写理由且不得留过期项 | 源码扫描 + 白名单对账 |
 | [`lifecycle-cleanup.test.js`](../../../testjs/units/runtime/lifecycle-cleanup.test.js) | 资源 / 会话 / 监听器生命周期（B-2）：连接硬顶摘除即关、撤销 TTL、信道会话硬顶、扫描计数 TTL、登出销毁会话、弹窗 Esc、轮询与拖拽回收等 | 源码 + 行为 |
+| [`scanworker-graceful-shutdown.test.js`](../../../testjs/units/runtime/scanworker-graceful-shutdown.test.js) | SIGTERM 优雅退出（V9-K01-05）：`shutdown()` 返回 Promise 等 worker 真 exit（或 2s 兜底强杀）才 resolve，SIGTERM 的 `finish()` 先 await 再 `process.exit(0)`，避免 worker 成孤儿继续扫库写库。`exit` 钩子里的同步 best-effort 调用保持不变 | `loadMutated` 真编译 + stub fork 假 child 时序断言 + 变异反证；4 条用例 |
 | [`login-throttle.test.js`](../../../testjs/units/account/login-throttle.test.js) | 登录失败节流与 `/accounts` 频控（F06-01 / N3-02）：同账号 + IP 失败 5 次锁 30 秒、10 次锁 15 分钟，成功清零 | 纯函数，显式 `now` 推时间 |
 | [`registry-parity.test.js`](../../../testjs/units/backend/registry-parity.test.js) | 注册表 / 名单对账（B-3）：凡是表名清单都必须落在 `tableRegistry` 的已知名字里；历史只读视图可查询 | 内存库 + 枚举 |
 | [`front-back-constant-parity.test.js`](../../../testjs/units/ai/front-back-constant-parity.test.js) | 前后端 AI 常量一致性（v8 · 5-3 / Q4-01 缺口 ④⑥）的**行为测试**：把后端提案下发的每个可写表 / 设置项 key 喂给前端真实函数 `tableLabel` / `frontProposalHint`，断言显示的是后端给定中文名而非静默退回的英文 key。不比对清单键集——前端漏映射时行为失败，正是 Q3-01 的用户可见后果 | 前端 ESM 动态 `import()` 真跑函数 + 后端 `require` 取下发值；4 条用例 |
+| [`text-file-decode.test.js`](../../../testjs/units/ai/text-file-decode.test.js) | AI 附件文本解码（5-7 残留）：真 import 前端纯函数 `decodeTextBuffer`，喂真实 UTF-8 / GBK 字节断言解码正确；变异反证真编译「删 GBK 回退 / 关 fatal」的源码，确认判据会红 | 前端 ESM 动态 `import()` 真跑 + data URL 编译变异源码；5 条用例 |
 | [`subagent-tool-dispatch.test.js`](../../../testjs/units/ai/subagent-tool-dispatch.test.js) | 子助手工具白名单无幽灵工具（v8 · 5-4 / G9）的**行为测试**：真跑 `getSubagentTools()` 拿实际下发清单，断言白名单每个工具都被真的下发、且下发工具都过执行侧校验 | 真跑后端函数（fixture 注入主密钥）；2 条用例 |
 | [`resource-bounds.test.js`](../../../testjs/units/backend/resource-bounds.test.js) | 资源上限 / 往返（B-4）：首屏聚合下推、访问时间线下推、解压闸、AI 上下文裁剪、排座 id 索引、点名并行 | 源码 + 行为 |
 | [`score-full-inflight.test.js`](../../../testjs/units/student/score-full-inflight.test.js) | 加分统计整表拉取的在途单飞：同一 mode 并发只发一次，`finally` 清槽可重试，`resetPaging` 不复用旧 Promise | 源码判据 |

@@ -2,6 +2,7 @@ import axios from 'axios'
 import { useNotification } from '../useNotification.js'
 import { saveBlobWithDialog } from '../../utils/saveFile.js'
 import { csvCell } from '../../utils/csvCell.js'
+import { decodeTextBuffer } from '../../utils/textDecode.js'
 
 export function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -17,10 +18,12 @@ export function readAsDataURL(file) {
 function readAsText(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = (e) => resolve(e.target.result)
+    // 读原始字节再解码：readAsText 只按 UTF-8 硬解，GBK 文件会乱码。
+    // decodeTextBuffer 先 UTF-8 严格解、失败回退 GBK，老师无感知。
+    reader.onload = (e) => resolve(decodeTextBuffer(e.target.result))
     reader.onerror = () => reject(reader.error || new Error('读取文件失败'))
     reader.onabort = () => reject(new Error('读取已取消'))
-    reader.readAsText(file)
+    reader.readAsArrayBuffer(file)
   })
 }
 

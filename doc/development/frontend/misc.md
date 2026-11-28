@@ -99,6 +99,7 @@ classnest/
 │   │       ├── studentLabel.js  # formatStudentLabel(name, xuehao) / studentRowL…
 │   │       ├── tablePaging.js  # 首屏分页的纯决策：limit/offset 参数、hasMore/全量游标
 │   │       ├── tableSearch.js  # 表格关键字过滤与「无结果」判定
+│   │       ├── textDecode.js  # 文本字节解码：UTF-8 严格解失败回退 GBK（AI 附件读 txt/csv 不乱码）
 │   │       ├── thumbCachePolicy.js  # 缩略图缓存淘汰策略：MAX_KEEP（1500 个真 blob）、IDLE_KEEP、MIS…
 │   │       ├── todoInvalidator.js  # 写成功后广播事件，通知中心收到即重拉待办，不新增 IPC 通道
 │   │       ├── tokenRenewal.js  # absorbRenewalTokens(headers, { generation, set…
@@ -163,7 +164,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，74 个）
+### 4. 工具（`src/utils/`，75 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -190,6 +191,7 @@ classnest/
 | [`csvCell.js`](../../../student-frontend/src/utils/csvCell.js) | CSV 单元格转义（逗号/引号/换行） | CSV 导出 |
 | [`importSheet.js`](../../../student-frontend/src/utils/importSheet.js) | Excel/CSV 解析、表头识别与模糊匹配：`normalizeLoose`（全角/空白/标点/星期写法归一）、`matchCandidate`（编辑距离 + 包含关系，同分返回候选）、`resolveHeader`（按同义词顺序解析实际列名） | `ImportExcel`、`DutyView`、`DutySettingsDialog` |
 | [`tableSearch.js`](../../../student-frontend/src/utils/tableSearch.js) | 表格关键字过滤与「无结果」判定 | `useTableCRUD`、`DynamicTable` |
+| [`textDecode.js`](../../../student-frontend/src/utils/textDecode.js) | `decodeTextBuffer`：按 UTF-8 严格解、失败回退 GBK，判断依据是「能否合法翻译完」而非「像不像乱码」 | `aiFiles`（AI 附件读取 txt/csv） |
 | [`albumMedia.js`](../../../student-frontend/src/utils/albumMedia.js) | 媒体类型判定、缩略图版本拼接、`parseThumbBatch` 二进制解析 | `AlbumView`、`useThumbBatch` |
 | [`heatColor.js`](../../../student-frontend/src/utils/heatColor.js) | 热力配色（分数/密度映射） | `DashboardView`、`ScoreManagement` |
 | [`chartHit.js`](../../../student-frontend/src/utils/chartHit.js) | 图表命中算法（柱/横条/饼扇区/图例） | `AiChart` |

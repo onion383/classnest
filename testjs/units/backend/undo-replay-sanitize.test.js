@@ -69,3 +69,19 @@ test('无列级规则的列原样写回：学生姓名不被 String() 化（本�
   assert.equal(row.姓名, '张三')
   assert.equal(row.年龄, 15, '年龄有 number 规则，数字原样')
 })
+
+test('doc 列写入口（slotStore.setDoc）：不可序列化 / 超长的整块值必须拒写', () => {
+  fx.reset()
+  const slotStore = require('../../../student-backend/services/slotStore')
+  // 循环引用：JSON.stringify 会抛，cleanDocValue 归一成可读业务错误
+  const cyclic = {}
+  cyclic.self = cyclic
+  assert.throws(() => slotStore.setDoc('schedule', { settings: cyclic }), /无法序列化为 JSON/)
+  // 超过 MAX_JSON_LEN（200000）：写进去就是一颗定时炸弹，宁可当场拒
+  assert.throws(() => slotStore.setDoc('schedule', { settings: { blob: 'x'.repeat(200001) } }), /内容过大/)
+  // 合法值不受影响：校验只做形状判断，不改内容
+  slotStore.setDoc('schedule', { settings: { a: 1 } })
+  const back = slotStore.getDoc('schedule')
+  // getDoc 返回的是库里的原文（packJson 会补 __v 版本号），这里只确认值确实写进去了
+  assert.match(String(back.settings), /"a":1/)
+})

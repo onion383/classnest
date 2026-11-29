@@ -32,6 +32,18 @@ const slugScopes = require('../utils/slugScopes');
 const albumThumbs = require('../albumThumbs');
 const loginThrottle = require('../services/loginThrottle');
 
+// 建库成功后立刻按用户名定位新库：极窄窗口里 registry 索引可能还没可见，
+// 重试一次；仍定位不到就回滚这次建库，避免留下"有库无账号"的半成品（V9-K03-05）。
+function resolveCreatedAccount(manager, username, slug) {
+  let resolved = manager.resolveByUsername(username)
+  if (!resolved) resolved = manager.resolveByUsername(username)
+  if (!resolved) {
+    manager.deleteTeacher(slug)
+    throw new Error('注册后未能定位新建账号，请重试')
+  }
+  return resolved
+}
+
 // 签发登录态：登录 token + 媒体凭据，并把 token 绑定到本次加密信道会话。
 // 绑定后前端后续请求只需发送不含 token 的信道凭据，登录 token 不再随每次请求上线；
 // mediaToken 只用于 <img>/CSS 这类无法携带自定义头的静态资源，且不能调用业务 API。
@@ -447,7 +459,7 @@ router.post('/register/confirm', async (req, res) => {
     // 明文模式的草稿会被建成加密库（下次登录直接进不去）。
     // 兼容旧草稿（没有该字段）：`!== false` 落回「加密」，与原行为一致。
     const { slug } = dbManager.createTeacher(draft.username, draft.passwordHash, draft.role, draft.encrypted !== false, draft.className || '');
-    const resolved = dbManager.resolveByUsername(draft.username);
+    const resolved = resolveCreatedAccount(dbManager, draft.username, slug);
     if (resolved && draft.restoreHash) {
       userStore.setRecoveryHashByName(resolved.conn, draft.username, draft.restoreHash);
     }
@@ -602,3 +614,5 @@ router.post('/recover-password', async (req, res) => {
 });
 
 module.exports = router;
+// 供单测真跑建库后定位逻辑（路由函数本身不好在无 Express 环境下调用）
+module.exports.resolveCreatedAccount = resolveCreatedAccount;

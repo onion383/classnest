@@ -19,7 +19,7 @@ const geo = () => import(pathToFileURL(GEO).href)
 test('移动：同一 id 占两格时，清掉旧格、保留新格', async () => {
   const seats = [[7, null, 3], [null, 7, null]]
   // changed = 新格 (1,1) 刚被填成 7；旧格 (0,0) 没变
-  const { seats: out, moved } = (await geo()).relocateDuplicateSeats(seats, [[1, 1]], [])
+  const { seats: out, moved } = (await geo()).relocateDuplicateSeats(seats, [[1, 1]])
   assert.equal(out[1][1], 7, '新格保留')
   assert.equal(out[0][0], null, '旧格必须清空')
   assert.equal(out[0][2], 3, '其他学生不动')
@@ -28,14 +28,14 @@ test('移动：同一 id 占两格时，清掉旧格、保留新格', async () =
 })
 
 test('姓名串不参与移动（两个同名字符串不能互相清）', async () => {
-  const { seats: out, moved } = (await geo()).relocateDuplicateSeats([['张三', '张三']], [[0, 1]], [])
+  const { seats: out, moved } = (await geo()).relocateDuplicateSeats([['张三', '张三']], [[0, 1]])
   assert.equal(out[0][0], '张三')
   assert.equal(out[0][1], '张三')
   assert.equal(moved.length, 0)
 })
 
 test('原地编辑（只有一个格有这个 id）不产生移动', async () => {
-  const { seats: out, moved } = (await geo()).relocateDuplicateSeats([[7, null]], [[0, 0]], [])
+  const { seats: out, moved } = (await geo()).relocateDuplicateSeats([[7, null]], [[0, 0]])
   assert.equal(out[0][0], 7)
   assert.equal(moved.length, 0)
 })

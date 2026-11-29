@@ -295,7 +295,20 @@ function restoreReceipt(key) {
     // 硬链接创建是排他的：目标已存在时 EEXIST 直接失败，不像 rename 那样静默覆盖。
     // 预检 existsSync 与落盘之间若有并发同名到达，这里会挡住（V10-K04-02 的 TOCTOU）。
     fs.linkSync(found.path, target)
-    fs.unlinkSync(found.path)
+    try {
+      fs.unlinkSync(found.path)
+    } catch (srcErr) {
+      // 硬链接已建成但删源失败：目标与源指向同一 inode，若就此返回成功会留
+      // 「回收站 + uploads」双份。回滚本次新建的目标，让下次还能干净重试。
+      // 只删 target，不碰 found.path（删它失败的正是这一步）（V9-K04-02）。
+      try { fs.unlinkSync(target) } catch (_) { /* best-effort: 目标可能已被并发搬走 */ }
+      // leftover：源归档还留在回收站，用户可以稍后重试（V9-K04-02 的「结果标注」）。
+      return {
+        ok: false,
+        leftover: true,
+        error: '恢复失败（源文件无法移除）：' + (srcErr && srcErr.message) + '；文件仍在回收站，可稍后重试',
+      }
+    }
   } catch (e) {
     // 跨盘（link 不能跨文件系统）或源已被搬走：退回复制后删源，
     // 但用 'wx' 排他创建目标，仍然不会覆盖并发到达的同名文件。
@@ -307,7 +320,12 @@ function restoreReceipt(key) {
       if (back.code !== 'EEXIST') {
         try { fs.unlinkSync(target) } catch (_) { /* best-effort: 目标没建成，忽略 */ }
       }
-      return { ok: false, error: '恢复失败：' + (back.code === 'EEXIST' ? '原位置已有同名文件，未覆盖' : back.message) }
+      return {
+        ok: false,
+        leftover: true,
+        error: '恢复失败：' + (back.code === 'EEXIST' ? '原位置已有同名文件，未覆盖' : back.message)
+          + '；文件仍在回收站，可稍后重试',
+      }
     }
   }
   return { ok: true, name: original }

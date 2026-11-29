@@ -157,6 +157,63 @@ test('[行为] F03-07 清空内容时只清 _studentId，装饰字段仍然保�
   assert.equal(emitted[0].cells[0]._bg, '#eef', '清内容不等于清装饰')
 })
 
+// C-019（V9-F03-01）：浅拷贝会让原格子的 _studentId 跟着新内容走。清空已覆盖，
+// 但「改成另一个名字」是最容易被漏的一条 —— 用户把「张三」手改成「李四」，
+// 若旧 id 留着，调用方按 id 绑定，改的其实是张三。
+test('[行为] C-019 手输改名：旧 id 不跟着新姓名落库', () => {
+  const src = read('student-frontend/src/components/tables/GridView/GridView.vue')
+  const run = new Function('ctx', 'emit', extractMethodBody(src, 'saveEditCell'))
+  const ctx = {
+    editingCell: { value: { row: 0, col: 0 } },
+    rows: { value: [{ cells: [{ course: '张三', _studentId: 9 }] }] },
+    // 手输：编辑器里只有文本，没有 _studentId（onEditInput 已清）
+    editingCellData: { value: { course: '李四' } },
+    candidateIdField: { value: 'student_id' },
+    closeEditor() {},
+  }
+  let emitted = null
+  run(ctx, (ev, rows) => { emitted = rows })
+  assert.equal(emitted[0].cells[0].course, '李四')
+  assert.equal(emitted[0].cells[0]._studentId, null,
+    '改名后仍带旧 id → 调用方按旧 id 绑定，用户改名被丢弃')
+})
+
+test('[行为] C-019 候选点选：id 跟着格子落库', () => {
+  const src = read('student-frontend/src/components/tables/GridView/GridView.vue')
+  const run = new Function('ctx', 'emit', extractMethodBody(src, 'saveEditCell'))
+  const ctx = {
+    editingCell: { value: { row: 0, col: 0 } },
+    rows: { value: [{ cells: [{ course: '张三', _studentId: 9 }] }] },
+    editingCellData: { value: { course: '张三', _studentId: 7 } },
+    candidateIdField: { value: 'student_id' },
+    closeEditor() {},
+  }
+  let emitted = null
+  run(ctx, (ev, rows) => { emitted = rows })
+  assert.equal(emitted[0].cells[0]._studentId, 7, '点选的是 7 号张三，不能留成 9')
+})
+
+test('变异反证：保存段不再清旧 id 后，改名判据必须失败', () => {
+  const src = read('student-frontend/src/components/tables/GridView/GridView.vue')
+  const body = extractMethodBody(src, 'saveEditCell')
+  // @pin student-frontend/src/components/tables/GridView/GridView.vue#*
+  assert.match(body, /cell\._studentId = null/, '前置：真实实现有「清旧 id」分支')
+  const mutated = body.replace(/\}\s*else\s*\{[\s\S]*?cell\._studentId = null;?[\s\S]*?\}/, '}')
+  assert.notEqual(mutated, body, '变异没匹配到 else 分支')
+  const run = new Function('ctx', 'emit', mutated)
+  const ctx = {
+    editingCell: { value: { row: 0, col: 0 } },
+    rows: { value: [{ cells: [{ course: '张三', _studentId: 9 }] }] },
+    editingCellData: { value: { course: '李四' } },
+    candidateIdField: { value: 'student_id' },
+    closeEditor() {},
+  }
+  let emitted = null
+  run(ctx, (ev, rows) => { emitted = rows })
+  assert.equal(emitted[0].cells[0]._studentId, 9,
+    '去掉清 id 后旧 id 必然残留 —— 说明改名判据抓得住这个缺陷')
+})
+
 // ---------------------------------------------------------------------------
 // K05-06：真库 + 真执行器
 // ---------------------------------------------------------------------------
@@ -216,6 +273,7 @@ test('[静态] K03-15 restartWindow 声明在 scheduleRestart 之前', () => {
   const src = read('student-backend/scanWorker.js')
   const decl = src.indexOf('let restartWindow')
   const fn = src.indexOf('function scheduleRestart')
+  // @pin student-frontend/src/components/tables/GridView/GridView.vue#*
   assert.ok(decl >= 0 && fn >= 0)
   // @pin student-backend/scanWorker.js#scheduleRestart
   assert.ok(decl < fn, 'let restartWindow 必须在使用它的 scheduleRestart 之前声明')

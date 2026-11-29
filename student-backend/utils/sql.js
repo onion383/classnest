@@ -7,7 +7,7 @@
 
 const { db, getFields } = require('../db');
 const { sanitizeField } = require('../services/sanitize');
-const { validateRow } = require('../services/businessRules');
+const { validateRow, ValidationError } = require('../services/businessRules');
 
 // 统一时间戳：YYYY-MM-DD HH:mm
 function now() {
@@ -28,14 +28,23 @@ function typeMapOf(table) {
 
 // 按白名单从请求体中挑出可写字段，并做清洗与业务校验（文本/类型/枚举/数值范围/日期/路径/JSON 形状；空串 → null）
 function cleanUp(data, editable, table) {
-  const typeMap = typeMapOf(table);
-  const row = {};
-  editable.forEach(k => {
-    if (data[k] !== undefined) row[k] = sanitizeField(data[k], table, k, typeMap[k]);
-  });
-  // 依赖既有数据的跨列校验（如请假「结束时间」必须晚于「开始时间」）
-  validateRow(table, row, null);
-  return row;
+  try {
+    const typeMap = typeMapOf(table);
+    const row = {};
+    editable.forEach(k => {
+      if (data[k] !== undefined) row[k] = sanitizeField(data[k], table, k, typeMap[k]);
+    });
+    // 依赖既有数据的跨列校验（如请假「结束时间」必须晚于「开始时间」）
+    validateRow(table, row, null);
+    return row;
+  } catch (err) {
+    // 根因收敛（V10-SE 家族）：sanitizeField 抛普通 Error、validateRow 抛 ValidationError，
+    // 两种业务校验错误形态不一，路由 catch 只能一律 400 裸抛 err.message，连带把原生
+    // 异常细节也回给客户端。这里把所有校验失败统一成带 status=400 的 ValidationError，
+    // 路由侧就能统一走 sendError：4xx 保留可读文案，5xx 只回通用文案 + 日志。
+    if (err instanceof ValidationError) throw err;
+    throw new ValidationError(err.message);
+  }
 }
 
 // 取某表当前最大 position（空表返回 0）

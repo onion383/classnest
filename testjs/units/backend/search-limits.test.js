@@ -261,15 +261,58 @@ test('中英混合词：只有字母词走拼音，中文词仍按 LIKE 限定',
 
 // —— 接线源码判据（防「纯函数全绿但调用点没接」）——
 
+// —— 分页归属判据的底座 ——
+// 目标不是「文件里出现过 4 次 OFFSET」，而是「每一处分页调用的结果都被裁成一页」。
+// 合并/拆分结果源、改变量名都不该误红；塞同义调用也骗不过（必须用同一个变量名接上）。
+function limitSites(code) {
+  const out = []
+  let i = -1
+  while ((i = code.indexOf('LIMIT ? OFFSET ?', i + 1)) >= 0) {
+    // 往前找最近的 `const X =`，并要求它与 SQL 之间出现 db.prepare(
+    // —— 有的源写成 `const found = pw ? db.prepare(...)`，SQL 还跨很多行，
+    //    所以窗口要放宽，且不能要求 `= db.prepare(` 紧邻。
+    const before = code.slice(Math.max(0, i - 900), i)
+    const decls = [...before.matchAll(/const\s+(\w+)\s*=/g)]
+    const last = decls[decls.length - 1]
+    const between = last ? before.slice(last.index) : ''
+    const variable = last && between.includes('db.prepare(') ? last[1] : null
+    const after = code.slice(i, i + 600)
+    out.push({
+      variable,
+      piped: variable ? new RegExp(`clipPage\\(\\s*${variable}\\b`).test(after) : false,
+    })
+  }
+  return out
+}
+
+function windowSites(code) {
+  const out = []
+  let i = -1
+  while ((i = code.indexOf('windowOf(', i + 1)) >= 0) {
+    // 往前看一小段，确认它包在 clipPage( ... ) 里
+    const before = code.slice(Math.max(0, i - 60), i)
+    out.push({ at: i, wrapped: /clipPage\([^;]{0,40}$/.test(before) })
+  }
+  return out
+}
+
 test('接线：后端每个结果源都走分页，SQL 与内存 JSON 都不例外', () => {
   const src = read('student-backend/services/searchQuery.js').replace(/^[ \t]*\/\/.*$/gm, '')
   assert.ok(!/const (PER_GROUP|MAX_TERMS|PINYIN_VALUES)\s*=/.test(src), '又冒出硬编码常量')
   assert.match(src, /resolveSearchLimits, clipPage, windowOf/)
   assert.match(src, /const limits = resolveSearchLimits\(query\)/)
-  assert.equal((src.match(/LIMIT \? OFFSET \?/g) || []).length, 4, '四个 SQL 源都要 OFFSET')
-  assert.equal((src.match(/clipPage\(/g) || []).length, 8, '八个结果源都要裁成一页')
-  assert.equal((src.match(/windowOf\(/g) || []).length, 4, '四个内存型源都要按页取窗口')
-  assert.equal((src.match(/const collectUpTo = limits\.offset \+ limits\.probeLimit/g) || []).length, 4)
+  // 旧判据数出现次数（4/8/4/4）：源合并或改名就误红，塞几个同义调用又能凑数假绿（D-010）。
+  // 现在按**调用点归属**对账：每一处 `LIMIT ? OFFSET ?` 的结果变量都必须真的进 clipPage，
+  // 每一处 windowOf 都必须被 clipPage 包着 —— 数量和变量名都不写死。
+  const sqlSites = limitSites(src)
+  assert.ok(sqlSites.length > 0, '没找到任何带 LIMIT ? OFFSET ? 的 SQL 源（查询实现被搬走了？）')
+  const badSql = sqlSites.filter((x) => !x.variable || !x.piped)
+  assert.deepEqual(badSql, [], `这些 SQL 源没有把查询结果交给 clipPage：${JSON.stringify(badSql)}`)
+
+  const memSites = windowSites(src)
+  assert.ok(memSites.length > 0, '没找到任何 windowOf 内存源')
+  const badMem = memSites.filter((x) => !x.wrapped)
+  assert.deepEqual(badMem, [], `这些内存源没用 clipPage 包住 windowOf：${JSON.stringify(badMem)}`)
   assert.match(src, /meta\.hasMore = pageState\.hasMore/)
   assert.match(src, /return \{ groups, meta \}/)
   assert.ok(!/maxPerGroup|truncatedPage/.test(src), '不能退回「放大上限重查」那条路')
@@ -285,6 +328,14 @@ test('接线：后端每个结果源都走分页，SQL 与内存 JSON 都不例�
   const routeSrc = read('student-backend/routes/search.js')
   assert.match(routeSrc, /runSearch\(req\.query\)/)
   assert.ok(!/\.prepare\(/.test(routeSrc), 'search 路由不许再有裸 SQL（显式 conn 也不行）')
+})
+
+test('变异反证：某个 SQL 源不再把结果交给 clipPage 时，归属判据必须报出来', () => {
+  const code = read('student-backend/services/searchQuery.js').replace(/\r\n/g, '\n')
+  const mutated = code.replace('const rows = clipPage(found, limits, pageState)', 'const rows = found')
+  assert.notEqual(mutated, code, '变异没匹配到 clipPage 收口')
+  const bad = limitSites(mutated).filter((x) => !x.variable || !x.piped)
+  assert.ok(bad.length > 0, '某一源不再裁剪时判据仍全绿 —— 归属对账是假绿')
 })
 
 test('接线：前端按页追加，不再放大上限重查', () => {

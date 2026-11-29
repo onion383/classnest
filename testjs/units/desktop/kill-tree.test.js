@@ -95,7 +95,7 @@ test('V9-RUN-01：裸 {pid}（无 .kill 方法）也必须能杀掉进程', asyn
   assert.ok(ok, '裸 {pid} 传入后子进程必须被杀掉，不能残留')
 })
 
-test('静态接线：三处 POSIX 分支都必须走进程组', () => {
+test('静态接线：四处 POSIX 分支都必须走进程组', () => {
   const read = (rel) => fs.readFileSync(abs(rel), 'utf8')
 
   const tool = read('testjs/tools/killTree.cjs')
@@ -109,4 +109,12 @@ test('静态接线：三处 POSIX 分支都必须走进程组', () => {
   const iso = read('testjs/smoke/_isolated-backend.cjs')
   assert.ok(/process\.kill\(-child\.pid/.test(iso), '_isolated-backend 的 POSIX 分支必须按进程组杀')
   assert.ok(/detached: process\.platform !== 'win32'/.test(iso), '后端 spawn 必须 detached 才成组')
+
+  // 第四处：dev-update-mock 起的是 npm → sh → electron 一条链，旧实现 shell:true + child.kill('SIGTERM')
+  // 只结束最外层，孙进程继续占端口（下次跑 EADDRINUSE）（V9-T02b-01）。
+  const devMock = read('testjs/tools/dev-update-mock.cjs')
+  assert.ok(/killTree\(child\)/.test(devMock), 'dev-update-mock 必须用 killTree 收整条链')
+  assert.ok(!/child\.kill\('SIGTERM'\)/.test(devMock), '不许只杀直接子进程')
+  assert.ok(/shell: useShell/.test(devMock), '只有 Windows 需要 shell（npm 是 .cmd）')
+  assert.ok(/detached: !useShell/.test(devMock), 'POSIX 上 spawn 必须 detached 才自成进程组')
 })

@@ -76,7 +76,8 @@ router.get('/trash-file', (req, res) => {
 // 相册不提供恢复：归档名没记原目录，猜回去会放错地方。
 router.post('/restore-receipt', (req, res) => {
   const r = retention.restoreReceipt((req.body || {}).key)
-  if (!r.ok) return res.status(400).json({ error: r.error })
+  // leftover：源归档还留在回收站 → 前端提示「可稍后重试」，而不是让用户以为文件丢了。
+  if (!r.ok) return res.status(400).json({ error: r.error, leftover: !!r.leftover })
   res.json({ ok: true, name: r.name, stats: retention.stats() })
 })
 

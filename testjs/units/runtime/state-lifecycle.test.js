@@ -10,6 +10,7 @@
 // =========================================================================
 const test = require('node:test')
 const { read } = require('#testjs/paths')
+const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 
 
@@ -52,15 +53,82 @@ test('F06-06：活动/倒计时加载只认最后一次', () => {
   assert.match(fn, /if \(!loadAllGuard\.isCurrent\(token\)\) return false/)
 })
 
-test('F06-08 → V9-F06-01：登录成功/失败都清空口令（统一函数）', () => {
-  const src = read('student-frontend/src/views/Login.vue')
-  const fn = src.slice(src.indexOf('function login()'), src.indexOf('function register()'))
-  // 旧断言数 `password.value=''` 出现次数；V9-F06-01 把成功路径收口到 clearPlainPassword，
-  // 这里改为验证两条分支都调用了统一函数（失败分支保留清空以便重试）。
-  // @pin student-frontend/src/views/Login.vue#clearPlainPassword
-  assert.match(fn, /clearPlainPassword\(\)/, '成功分支必须走统一清口令函数')
-  // @pin student-frontend/src/views/Login.vue#clearPlainPassword
-  assert.match(fn, /password\.value\s*=\s*''/, '失败分支仍需清空以便用户重试')
+// F06-08 → V9-F06-01 / D-014：真跑 login()，按**分支**看口令清没清。
+// 旧断言只检查「函数里出现过 clearPlainPassword()」——把它挪到 catch 里仍会绿，
+// 而那样一来登录成功跳转前明文口令还留在内存里（正是要防的）。
+const LOGIN = 'student-frontend/src/views/Login.vue'
+
+function buildLogin() {
+  const src = read(LOGIN)
+  const factory = new Function(
+    'loginError', 'busy', 'username', 'password', 'confirm', 'axios',
+    'setToken', 'storeMediaToken', 'setCurrentUser', 'router',
+    `${extractFunctionDecl(src, 'clearPlainPassword')}
+${extractFunctionDecl(src, 'login')}
+return { login, clearPlainPassword };`,
+  )
+  return (post) => {
+    const state = {
+      loginError: { value: '' }, busy: { value: false },
+      username: { value: 'teacher' }, password: { value: 'plain-secret' },
+      confirm: { value: 'plain-secret' },
+      token: null, media: null, user: null, pushed: [],
+    }
+    const api = factory(
+      state.loginError, state.busy, state.username, state.password, state.confirm,
+      { post },
+      (t) => { state.token = t },
+      (m) => { state.media = m },
+      (u) => { state.user = u },
+      { push: (p) => state.pushed.push(p) },
+    )
+    return { ...state, api }
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+test('F06-08 行为：登录成功 → 跳转前清掉明文口令（password + confirm）', async () => {
+  const env = buildLogin()(async () => ({ data: { token: 'tk', mediaToken: 'mt', user: { id: 1 } } }))
+  env.api.login()
+  await settle()
+  assert.deepEqual(env.pushed, ['/'], '成功后应跳转')
+  assert.equal(env.password.value, '', '跳转前必须清口令 —— 否则明文一直留在内存里')
+  assert.equal(env.confirm.value, '', '确认框里的明文同样要清')
+  assert.equal(env.busy.value, false, 'finally 必须收掉 busy')
+  assert.equal(env.loginError.value, '')
+})
+
+test('F06-08 行为：登录失败 → 清口令并把错误写进表单，不跳转', async () => {
+  const env = buildLogin()(async () => { throw { response: { data: { error: '密码错误' } } } })
+  env.api.login()
+  await settle()
+  assert.deepEqual(env.pushed, [], '失败不能跳转')
+  assert.equal(env.loginError.value, '密码错误', '后端原因要显示出来')
+  assert.equal(env.password.value, '', '失败也要清空，方便用户重试且不留明文')
+  assert.equal(env.busy.value, false)
+})
+
+test('变异反证：把 clearPlainPassword() 从成功分支挪走，成功判据必须失败', async () => {
+  const src = read(LOGIN)
+  const decl = extractFunctionDecl(src, 'login').replace('\n    clearPlainPassword();', '')
+  assert.notEqual(decl, extractFunctionDecl(src, 'login'), '变异没匹配到成功分支里的清口令调用')
+  const factory = new Function(
+    'loginError', 'busy', 'username', 'password', 'confirm', 'axios',
+    'setToken', 'storeMediaToken', 'setCurrentUser', 'router',
+    `${extractFunctionDecl(src, 'clearPlainPassword')}
+${decl}
+return { login, clearPlainPassword };`,
+  )
+  const password = { value: 'plain-secret' }
+  const state = { loginError: { value: '' }, busy: { value: false }, username: { value: 'u' }, confirm: { value: '' } }
+  const api = factory(state.loginError, state.busy, state.username, password, state.confirm,
+    { post: async () => ({ data: { token: 't', user: {} } }) },
+    () => {}, () => {}, () => {}, { push: () => {} })
+  api.login()
+  await settle()
+  assert.equal(password.value, 'plain-secret',
+    '挪走清口令后明文仍在 —— 说明「成功分支必须清」这条判据抓得住（旧的源码出现性断言抓不住）')
 })
 
 test('F02-04：推理开关失败回滚数据模型，不只回滚 DOM', () => {

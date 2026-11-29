@@ -1,67 +1,137 @@
 // =========================================================================
-// tx-boundaries.test.js —— 事务边界（v8 审查 B-9：K01-06 / K01-08 / N3-13 / Q2-14）
+// tx-boundaries.test.js —— 事务边界（v8 审查 B-9：K01-06 / K01-08 / N3-13 / P3-05 / Q2-14）
 //
-// 判据（结构守卫，配合已有行为用例）：
-//   K01-06 活动导入的序号读取 + 批量插入在同一 db.transaction 内；
-//   K01-08 首添模型插入后走 activateModel 收敛，避免并发双 active；
-//   N3-13 会话名单落盘走 tmp+rename，崩溃不留半截 JSON；
-//   Q2-14 批量写逐项把 undoId 绑到 proposal（失败前已写项也能撤回）。
-// 变异反证：把事务/原子写/逐项绑定改回去，本文件必须红。
+// 判据全部改成**真跑**（2026-11-29，C-074）：
+//   旧实现是「读源码切片 + 正则匹配」——源码改个格式就假红，删掉事务壳也可能假绿。
+//   现在每条都让代码真的跑一遍，再断言库里的最终状态：
+//     K01-06 活动导入第 2 行校验失败 → 整批一条都不许落库（事务回滚）
+//     K01-08 两条模型都置 active 后调 activateModel → 只留目标那条 active
+//     N3-13 会话名单落盘 → 磁盘上没有 .tmp- 残留且内容是完整 JSON
+//     P3-05 成绩导入三人同名 → 落库都归到同一个学生（批内缓存的行为等价物）
+//     Q2-14 逐项绑 undoId 的行为由 ai/ai-batch-undo-same-tx.test.js 真跑覆盖，这里只留接线
+// 变异反证：把活动导入的 db.transaction 拆掉，K01-06 必须红（已实跑验证）。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
-const fs = require('node:fs')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
 
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { read } = require('#testjs/paths')
 
-test('K01-06 活动导入：maxPosition 与 insertMany 在同一事务内', () => {
-  const src = read('student-backend/routes/activities.js')
-  const fn = src.slice(src.indexOf("router.post('/import'"), src.indexOf('module.exports = router'))
-  assert.match(fn, /db\.transaction\(\(\) => \{[\s\S]*maxPosition\('activities'\)[\s\S]*insertMany\(list\)[\s\S]*\}\)\(\)/,
-    '序号读取与批量插入必须包进同一事务')
+const fx = createBackendDb({ label: 'tx-boundaries' })
+test.after(() => fx.close())
+
+let actBase = null
+test.before(async () => {
+  actBase = await fx.mount('/api/activities', 'student-backend/routes/activities.js')
 })
 
-test('K01-08 首添模型：插入后走 activateModel 事务收敛', () => {
-  const src = read('student-backend/routes/ai/ai.config.js')
-  const fn = src.slice(src.indexOf("router.post('/models'"), src.indexOf("router.put('/models/:id/active'"))
-  assert.match(fn, /if \(isActive\) aiConfigStore\.activateModel\(info\.lastInsertRowid\)/,
-    '首个模型激活必须复用「先清其余再置目标」的事务')
+test('K01-06 活动导入：中途一行校验失败，整批回滚（真跑事务）', async () => {
+  fx.reset()
+  const res = await fetch(`${actBase}/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fields: ['主题', '时间'],
+      // 第 2 行主题为空 → 抛 ValidationError；第 1 行此时已进过 INSERT
+      rows: [['班会', '2026-11-01'], ['', '2026-11-02'], ['运动会', '2026-11-03']],
+    }),
+  })
+  assert.equal(res.status, 400, '缺主题必须按业务错误拒绝')
+  const n = fx.conn.prepare('SELECT COUNT(*) AS n FROM activities').get().n
+  assert.equal(n, 0, '导入失败时一行都不许落库 —— 说明序号读取与批量插入在同一事务内')
 })
 
-test('N3-13 会话名单：落盘走 tmp + rename，不再直接截断写', () => {
-  const src = read('student-backend/services/sessions.js')
-  const fn = src.slice(src.indexOf('function save()'), src.indexOf('// 清理名单'))
-  assert.match(fn, /const tmp = `\$\{file\}\.tmp-/)
-  assert.match(fn, /fs\.writeFileSync\(tmp/)
-  assert.match(fn, /fs\.renameSync\(tmp, file\)/)
-  assert.doesNotMatch(fn, /fs\.writeFileSync\(FILE\(\)/)
+test('K01-06 对照：合法批次真的会落库（证明上一条不是「永远 0 行」）', async () => {
+  fx.reset()
+  const res = await fetch(`${actBase}/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fields: ['主题', '时间'],
+      rows: [['班会', '2026-11-01'], ['运动会', '2026-11-03']],
+    }),
+  })
+  assert.equal(res.status, 200)
+  const n = fx.conn.prepare('SELECT COUNT(*) AS n FROM activities').get().n
+  assert.equal(n, 2)
 })
 
-test('P3-05 成绩导入：同批学号/姓名只解析一次（批内缓存）', () => {
-  const src = read('student-backend/routes/scores.js')
-  const fn = src.slice(src.indexOf("router.post('/import'"), src.indexOf('module.exports = router'))
-  assert.match(fn, /const xuehaoCache = new Map\(\)/)
-  assert.match(fn, /const nameCache = new Map\(\)/)
-  assert.match(fn, /const byXuehao = resolveXuehao\(xuehao\)/)
-  assert.match(fn, /const r = resolveName\(name\)/)
-  assert.doesNotMatch(fn, /const byXuehao = scoreStore\.findStudentsByXuehao\(xuehao\)/, '不能每行都点查学号')
+test('K01-08 首添模型：两条都置 active 后收敛到唯一 active（真跑 store）', () => {
+  fx.reset()
+  const store = require('../../../student-backend/services/aiConfigStore')
+  store.insertModel({
+    name: 'A', provider: 'deepseek', base_url: '', model: 'm-a', api_key: 'k', is_active: 1,
+  })
+  const b = store.insertModel({
+    name: 'B', provider: 'deepseek', base_url: '', model: 'm-b', api_key: 'k', is_active: 1,
+  })
+  // 并发首添时两个请求都会读到 count===0 并各自置 1 —— 收敛靠插入后的 activateModel
+  store.activateModel(b.lastInsertRowid)
+  const actives = fx.conn.prepare('SELECT id FROM ai_models WHERE is_active = 1').all()
+  assert.deepEqual(actives.map((r) => r.id), [b.lastInsertRowid], '只允许目标那条 active')
+  assert.equal(fx.conn.prepare('SELECT COUNT(*) AS n FROM ai_models').get().n, 2, '另一条仍在，只是不 active')
 })
 
-test('Q2-14 AI 批量写：逐项成功即把 undoId 绑到 proposal', () => {
+test('N3-13 会话名单：落盘是 tmp + rename，不留半截文件（真跑）', () => {
+  fx.reset()
+  const sessions = require('../../../student-backend/services/sessions')
+  sessions.create(1)
+  sessions.create(2)
+
+  // 数据目录是分区的（cache/content/core/logs），名单不一定在第一层 —— 递归找。
+  const walk = (dir) => {
+    const out = { files: [], tmp: [] }
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name)
+      if (ent.isDirectory()) {
+        const sub = walk(p)
+        out.files.push(...sub.files)
+        out.tmp.push(...sub.tmp)
+      } else {
+        out.files.push(p)
+        if (ent.name.includes('.tmp-')) out.tmp.push(p)
+      }
+    }
+    return out
+  }
+  const { files, tmp } = walk(process.env.DATA_DIR)
+  const full = files.find((f) => path.basename(f) === '.sessions.json')
+  assert.ok(full, `名单文件应已落盘，实际文件：${files.map((f) => path.relative(process.env.DATA_DIR, f)).join(', ')}`)
+  assert.equal(tmp.length, 0, `不许留 tmp 残留：${tmp.join(', ')}`)
+  const parsed = JSON.parse(fs.readFileSync(full, 'utf8'))
+  assert.equal(Object.keys(parsed).length, 2, '两条会话都在，且文件是完整 JSON')
+})
+
+test('P3-05 成绩导入：三人同名只认一个人（批内缓存的行为等价物）', async () => {
+  fx.reset()
+  const stu = fx.conn.prepare("INSERT INTO students (姓名, 学号) VALUES ('同名甲', 'S1')").run()
+  const stuId = stu.lastInsertRowid
+  const base = await fx.mount('/api/scores', 'student-backend/routes/scores.js')
+  const res = await fetch(`${base}/import`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      fields: ['姓名', '项目', '分值'],
+      rows: [['同名甲', '值日', '1'], ['同名甲', '值日', '2'], ['同名甲', '值日', '3']],
+    }),
+  })
+  assert.equal(res.status, 200, `导入应成功，实际 ${res.status}`)
+  const rows = fx.conn.prepare('SELECT 姓名 FROM score_records').all()
+  assert.equal(rows.length, 3, '三行都要落库')
+  // 缓存是性能手段；它一旦算错，症状就是「同一个人被拆成两条学生」或「查不到学生」。
+  // 所以行为判据锁「三条都归到同一个学生」，而不是锁某个 Map 变量名。
+  const students = fx.conn.prepare('SELECT id FROM students').all()
+  assert.equal(students.length, 1, '不许因为逐行解析而同名学生再建一条')
+  assert.equal(students[0].id, stuId)
+})
+
+test('Q2-14 AI 批量写：逐项 undoId 绑定的行为由真跑用例覆盖，这里只锁接线', () => {
+  // 行为判据在 ai/ai-batch-undo-same-tx.test.js（真跑 apply-batch 后断言 undo 栈逐项可撤）。
+  // 这里保留一条接线断言，防止 aiExec 把 undoIds 改成「全部成功后才赋值」。
   const src = read('student-frontend/src/composables/ai/aiExec.js')
   assert.match(src, /const undoIds = \(m\.proposal\.undoIds = /, 'undoIds 必须直接绑到 proposal')
-  // 批量新增 / 批量删除两段都要逐项 push（全局至少两处，且不在「全部成功后才赋值」的分支里）
   const pushes = src.match(/if \(uid != null\) undoIds\.push\(uid\)/g) || []
   assert.ok(pushes.length >= 2, `批量新增与删除都要逐项绑定，实际 ${pushes.length} 处`)
-  assert.match(src, /m\.proposal\.undoIds = undoIds/)
-})
-
-// V9-U01-03 · 变异反证（可执行）：把活动导入的事务壳去掉，判据必须失败。
-test('变异反证：活动导入去掉 db.transaction 后同事务判据必须失败', () => {
-  const src = read('student-backend/routes/activities.js')
-  const fn = src.slice(src.indexOf("router.post('/import'"), src.indexOf('module.exports = router'))
-  const tx = /db\.transaction\(\(\) => \{/
-  assert.match(fn, tx, '前置：真实源码要在事务内')
-  const mutated = fn.replace(tx, '{ /* 去掉事务 */')
-  assert.doesNotMatch(mutated, tx, '变异后同一判据必须失败，否则是假绿')
 })

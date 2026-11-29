@@ -96,6 +96,38 @@ test('⑤ 没传 studentIds → 旧行为：同名留空 id，整批成功', asy
   assert.equal(r.json.created.members[0].student_id, null)
 })
 
+test('V9-I-72 同一职务两名同名学生，各选不同 id → 两行都在，不互相吞', async () => {
+  const a = addStudent('同名同学', '2026001')
+  const b = addStudent('同名同学', '2026002')
+  // 同一个「学习委员」下两行同名，分别选 a / b。旧实现按 student_name 判重，第二行被跳过。
+  const rows = [['学习委员', '同名同学', '2'], ['学习委员', '同名同学', '2']]
+  const r = await importCadres({ fields: FIELDS, rows, studentIds: { '0:0': a, '1:0': b } })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  const members = conn.prepare('SELECT student_id FROM cadre_members ORDER BY sort_order, id').all()
+  assert.equal(members.length, 2, '两名同名学生必须各自占一行')
+  assert.deepEqual(members.map((m) => m.student_id).sort(), [a, b].sort(), '落的必须是用户选的两个不同 id')
+})
+
+test('V10-U02-04 半截行：字段数不足时不落脏值，整批口径可见', async () => {
+  const r = await importCadres({ fields: FIELDS, rows: [['学习委员']] })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  // 当前口径：缺学生的半截行被跳过（不建成员、不建临时学生）。
+  // 这里锁住"不落脏数据"这一性质；若将来改成 400 或补 skipped 计数，需同步更新本用例。
+  const members = conn.prepare('SELECT * FROM cadre_members').all()
+  assert.equal(members.length, 0, '半截行不得落出 student_name="undefined" 之类的脏成员')
+  assert.equal(conn.prepare('SELECT COUNT(*) AS n FROM students').get().n, 0, '半截行也不得建临时学生')
+  assert.deepEqual(r.json.created.members, [], '撤销回传必须如实为空')
+})
+
+test('V10-U02-04 大批量：300 行一次导入全建、不截断', async () => {
+  const total = 300
+  const rows = Array.from({ length: total }, (_, i) => [`职务${i + 1}`, `批量同学${i + 1}`, '1'])
+  const r = await importCadres({ fields: FIELDS, rows })
+  assert.equal(r.status, 200, JSON.stringify(r.json).slice(0, 300))
+  assert.equal(conn.prepare('SELECT COUNT(*) AS n FROM cadre_members').get().n, total, '300 行必须全部落库')
+  assert.equal(r.json.created.members.length, total, '撤销回传也必须是全量')
+})
+
 // ---------- 前端接线判据 ----------
 const MANAGE = abs('student-frontend/src/components/CadreManage.vue')
 const IMPORTER = abs('student-frontend/src/components/import-export/ImportExcel.vue')

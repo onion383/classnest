@@ -95,6 +95,20 @@ function checkCompositeUndo(rec, mode) {
     const hit = (p.cadres || []).find((c) => c && exists('cadres', c.id))
       || (p.members || []).find((m) => m && exists('cadre_members', m.id))
     if (hit) return `职务/成员 id=${hit.id} 已被重新创建，无法重做本次导入`
+  } else if (!undoing && rec.type === 'album_add') {
+    // 相册是 Q2-04 收敛之后新增的回插类型：redo 按原 id INSERT albums（不是 OR IGNORE），
+    // id 被占用时整条撤销记录会以主键冲突失败，先业务化拒绝（C-010）。
+    const a = p.album || {}
+    if (exists('albums', a.id)) return `相册「${a.name || a.id}」已被重新创建，无法重做本次添加`
+  } else if (undoing && rec.type === 'photo_trash') {
+    const ph = p.photo || {}
+    if (exists('album_photos', ph.id)) return `照片 id=${ph.id} 已被重新创建，无法撤销本次删除`
+  } else if (undoing && rec.type === 'album_photo_move') {
+    // 撤销时来源侧 id 用 INSERT_OR_IGNORE 插回（redo 方向是删该 id，不会冲突）：
+    // id 被占用时静默丢一张照片，比报错更隐蔽，必须预检。
+    const hit = (p.records || []).find((r) => r && r.source_removed
+      && Number.isInteger(r.source_photo_id) && exists('album_photos', r.source_photo_id))
+    if (hit) return `照片 id=${hit.source_photo_id} 已被重新创建，无法回退本次移动`
   }
   return null
 }

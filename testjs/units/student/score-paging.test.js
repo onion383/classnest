@@ -13,6 +13,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { localDateStr } = require('../../../student-backend/utils/date')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 // 公共夹具会在 require 任何 student-backend 模块之前设好主密钥与 DATA_DIR
 const fx = createBackendDb({ label: 'score-paging' })
@@ -150,6 +151,36 @@ test('dashboard 聚合：Top4 与「全量 + filter/sort/slice」旧逻辑逐项
   assert.equal(agg.count, all.length, '条数口径必须与全量行数一致')
   assert.deepEqual(now, legacy, 'SQL 聚合的 Top4 必须与旧 JS 逻辑逐项一致')
   assert.equal(now.length, 4, '要截断到 4 条')
+})
+
+test('V10-U02-05：dashboard Top4 分值 ORDER BY 必须按数值（含小数），不按字符串/整数截断', () => {
+  // 上面 6 条里有 10/9/7/5/3/1；此处独立 fixture 用小数与两位整数验证排序精度。
+  // 分值列历史库可能是 TEXT 亲和性：字符串排序会把 "9" 排到 "10.5" 前面。
+  fx.reset()
+  const t = `${TODAY} 09:00:00`
+  const rows = [
+    ['甲', 10.5], ['乙', 9], ['丙', 2.25], ['丁', 8.75], ['戊', 10],
+  ]
+  for (const [name, v] of rows) {
+    ins().run(null, name, null, '加分', '课堂表现', v, '', t, t, 'personal', null)
+  }
+  const agg = fx.router.dashboardSummary(TODAY)
+  const got = agg.top.map((s) => s['分值'])
+  // 数值降序：10.5 / 10 / 9 / 8.75（2.25 掉出 Top4）
+  assert.deepEqual(got, [10.5, 10, 9, 8.75], 'Top4 必须按数值排序，小数不能被截断成整数')
+
+  // 变异反证：把 CAST(分值 AS REAL) 改成 CAST(分值 AS INTEGER)，小数被截断，判据必须红
+  const broken = loadMutated('student-backend/services/scoreStore.js',
+    (s) => s.replace('CAST(分值 AS REAL) DESC', 'CAST(分值 AS INTEGER) DESC'))
+  const badTop = broken.dashboardSummary(TODAY).top.map((s) => s['分值'])
+  assert.notDeepEqual(badTop, got, '变异后排序变化才能证明判据锁住了数值精度')
+})
+
+test('V10-U02-05：分页读取保留小数分值（TEXT/REAL 混合不丢精度）', async () => {
+  const rows = (await get()).data
+  const dec = rows.filter((r) => [10.5, 2.25, 8.75].includes(Number(r['分值'])))
+  assert.equal(dec.length, 3, '小数分值必须原样出现在全量结果里')
+  assert.ok(dec.some((r) => Number(r['分值']) === 2.25), '两位小数 2.25 不能丢精度')
 })
 
 test('date 过滤：某一天的全部记录，供今日时间轴单独拉', async () => {

@@ -295,6 +295,50 @@ test('rows_batch_delete：批内某行 id 已被占用 → 拒绝整批回插（
 })
 
 // ---------------------------------------------------------------------------
+// C-010 · 相册类复合回插的 expected 预检（Q2-04 收敛后新增的类型曾漏掉）
+// 真跑 checkExpected（getRecord 同款 parse 后的 payload），不跑 executor 的文件副作用。
+// ---------------------------------------------------------------------------
+function expectedFor(type, payload, mode) {
+  const rec = { type, payload, dir: 1 }
+  return expectedMod.checkExpected(rec, mode)
+}
+
+test('C-010 album_add：相册 id 已被重新创建 → redo 业务化拒绝', () => {
+  fx.reset()
+  fx.conn.prepare('INSERT INTO albums (id, name, folder_path, kind) VALUES (?, ?, ?, ?)').run(7, '新相册', '/new', 'folder')
+  const err = expectedFor('album_add', { album: { id: 7, name: '旧相册' } }, 'redo')
+  assert.match(err || '', /已被重新创建/, '必须业务化拒绝，不能让 INSERT 撞主键')
+})
+
+test('C-010 photo_trash：照片 id 已被重新占用 → undo 业务化拒绝', () => {
+  fx.reset()
+  fx.conn.prepare('INSERT INTO albums (id, name, folder_path) VALUES (?, ?, ?)').run(1, '父相册', '/p')
+  fx.conn.prepare('INSERT INTO album_photos (id, album_id, file_path, file_name) VALUES (?, ?, ?, ?)').run(11, 1, '/new.jpg', 'new.jpg')
+  const err = expectedFor('photo_trash', { photo: { id: 11, album_id: 1 } }, 'undo')
+  assert.match(err || '', /已被重新创建/, '不能把新照片的记录当成旧照片回插')
+})
+
+test('C-010 album_photo_move：来源 photo id 已被占用 → undo 拒绝（OR IGNORE 会静默丢）', () => {
+  fx.reset()
+  fx.conn.prepare('INSERT INTO albums (id, name, folder_path) VALUES (?, ?, ?)').run(9, '来源相册', '/s')
+  fx.conn.prepare('INSERT INTO album_photos (id, album_id, file_path, file_name) VALUES (?, ?, ?, ?)').run(13, 9, '/occupied.jpg', 'occupied.jpg')
+  const err = expectedFor('album_photo_move', {
+    target_album_id: 2,
+    records: [{ inserted: false, source_removed: true, source_photo_id: 13, file_path: '/x.jpg' }],
+  }, 'undo')
+  assert.match(err || '', /已被重新创建/, 'OR IGNORE 静默丢照片比报错更隐蔽，必须预检')
+})
+
+test('C-010 正常路径：id 未被占用 → 三条都放行（预检不误杀）', () => {
+  fx.reset()
+  assert.equal(expectedFor('album_add', { album: { id: 777 } }, 'redo'), null)
+  assert.equal(expectedFor('photo_trash', { photo: { id: 778 } }, 'undo'), null)
+  assert.equal(expectedFor('album_photo_move', {
+    records: [{ source_removed: true, source_photo_id: 779, file_path: '/x.jpg' }],
+  }, 'undo'), null)
+})
+
+// ---------------------------------------------------------------------------
 // 变异反证：把 checkExpected 换成「永远通过」，跳批拒绝用例必须变成成功吞数据
 // ---------------------------------------------------------------------------
 test('变异反证：去掉 expected 校验后，跳批撤销会成功覆盖手改（证明拦截确实生效）', async () => {

@@ -13,14 +13,13 @@
 const test = require('node:test')
 const { read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const os = require('node:os')
-const path = require('node:path')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
 
 // 真库验证：/stats 复用的 feeSummary 返回结构与前端三张卡消费的字段一致，
 // 且口径正确（支出记负、只算所选月份）——避免「接线对了但数不对」。
-const fx = createBackendDb({ label: 'fee-stats-backend', dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'fee-stats-')) })
+// 数据目录交给夹具自己的临时目录（它登记后统一清理）——原来这里自己 mkdtemp 却从不删，
+// 每跑一次测试就往系统 temp 里漏一个目录（pattern-sweep 的 tmp-leak 抓到的就是它）。
+const fx = createBackendDb({ label: 'fee-stats-backend' })
 
 test('真库：feeSummary 聚合口径与前端三张卡字段对齐', () => {
   const conn = fx.conn

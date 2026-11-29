@@ -46,8 +46,11 @@ test('K05-03 / N3-10：两条解压路径都有条目数/体积闸', () => {
 
 test('F03-13：AI 历史消息有客户端条数/字符上限', () => {
   const src = read('student-frontend/src/composables/ai/aiChat.js')
+  // @pin student-frontend/src/composables/ai/aiChat.js#*
   assert.match(src, /kept\.length >= 60/)
+  // @pin student-frontend/src/composables/ai/aiChat.js#*
   assert.match(src, /historyChars \+ len > 30000/)
+  // @pin student-frontend/src/composables/ai/aiChat.js#*
   assert.match(src, /for \(const m of kept\)/, '附件聚合也必须用裁剪后的消息')
 })
 
@@ -63,8 +66,12 @@ test('P3-02：排座初始化先建 id 索引，不再逐格 find', () => {
 test('P3-16：点名器并行取学生与请假记录（分路判失败）', () => {
   const src = read('student-frontend/src/subwindows/widget/RollCall.vue')
   // V9-F01-05：从 all 改 allSettled，两路各自判失败、给对应文案，不再共享 catch。
+  // V9-I-81：请假请求提前发出，allSettled 复用同一个 Promise（leavesReq）。
   // @pin student-frontend/src/subwindows/widget/RollCall.vue#allSettled
-  assert.match(src, /Promise\.allSettled\(\[\s*studentsReq,\s*axios\.get\('\/api\/leaves'\)/)
+  assert.match(src, /Promise\.allSettled\(\[\s*studentsReq,\s*leavesReq,\s*\]/)
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
+  assert.match(src, /const leavesReq = axios\.get\('\/api\/leaves'\)/)
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
   assert.match(src, /studentsResult\.status === 'rejected'/)
 })
 

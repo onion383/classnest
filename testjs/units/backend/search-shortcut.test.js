@@ -8,9 +8,35 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
 const SRC = abs('student-frontend/src')
 const APP = fs.readFileSync(path.join(SRC, 'App.vue'), 'utf8')
+
+// D-022：把产品里的 onGlobalSearchKeydown 真抽出来跑，注入假的 chromeReady / route /
+// searchOpen / preload / 判定函数。不再只钉源码写法 —— 改坏守卫分支就要红。
+function makeHandler(appSrc = APP) {
+  const body = extractFunctionInner(appSrc, 'onGlobalSearchKeydown')
+  const state = {
+    chromeReady: { value: false },
+    route: { path: '/' },
+    searchOpen: { value: false },
+    preloaded: 0,
+  }
+  // body 是函数体的内部文本（无 function 头），要包成具名函数再返回。
+  const run = new Function(
+    'chromeReady', 'route', 'searchOpen', 'preloadSearchDialog', 'isGlobalSearchShortcut',
+    `return function onGlobalSearchKeydown(e) {\n${body}\n};`,
+  )(
+    state.chromeReady,
+    state.route,
+    state.searchOpen,
+    () => { state.preloaded++ },
+    () => true,
+  )
+  return { run, state }
+}
+const shortEvent = () => ({ preventDefault() { this.prevented = true } })
 
 test('纯函数：Ctrl+K / Cmd+K 命中，大小写与非 k 键不命中', async () => {
   const { isGlobalSearchShortcut } = await import(pathToFileURL(path.join(SRC, 'utils/searchShortcut.js')).href)
@@ -55,4 +81,44 @@ test('App.vue 接线：再按一次收起搜索弹窗（toggle）', () => {
 test('App.vue 用 disposables 注册全局监听（卸载自动摘）', () => {
   assert.match(APP, /disposables\.listen\(window, 'keydown', onGlobalSearchKeydown\)/, '必须登记进 disposables')
   assert.match(APP, /import \{ isGlobalSearchShortcut \} from '\.\/utils\/searchShortcut\.js'/)
+})
+
+// D-022 行为回放：首屏占位期（chromeReady=false）按 Ctrl+K 不得置 searchOpen，
+// 否则等 chromeReady 一翻转，带 v-if="chromeReady" 的 SearchDialog 会凭空弹出。
+test('[行为·D-022] chromeReady=false 时快捷键不置 searchOpen，置真后才响应', () => {
+  const { run, state } = makeHandler()
+  // 首屏占位期：按了也不该留下打开的意图
+  run(shortEvent())
+  assert.equal(state.searchOpen.value, false, 'chromeReady=false 时不得打开搜索（占位期弹窗未挂载）')
+  assert.equal(state.preloaded, 0, '占位期也不该预取组件')
+
+  // 首屏就绪后：正常打开 + 预取
+  state.chromeReady.value = true
+  run(shortEvent())
+  assert.equal(state.searchOpen.value, true, 'chromeReady=true 后快捷键应正常打开')
+  assert.equal(state.preloaded, 1, '打开前预取一次')
+
+  // 已打开再按一次收起，且收起不重复预取
+  run(shortEvent())
+  assert.equal(state.searchOpen.value, false, '再按一次收起')
+  assert.equal(state.preloaded, 1, '收起分支不预取')
+
+  // 登录页始终不响应
+  state.route.path = '/login'
+  state.chromeReady.value = true
+  run(shortEvent())
+  assert.equal(state.searchOpen.value, false, '登录页不响应')
+})
+
+test('[变异反证·D-022] 摘掉 chromeReady 守卫后，占位期同样用例必须红', () => {
+  const norm = (s) => s.replace(/\r\n/g, '\n')
+  const src = norm(APP)
+  const broken = src.replace(
+    "  if (!chromeReady.value) return\n  if (route.path === '/login') return",
+    "  if (route.path === '/login') return",
+  )
+  assert.notEqual(broken, src, '变异未匹配：守卫源码写法变了，需同步更新变异串')
+  const { run, state } = makeHandler(broken)
+  run(shortEvent()) // chromeReady 仍为 false
+  assert.equal(state.searchOpen.value, true, '守卫被摘后占位期会置开 —— 判据必须抓到这个症状')
 })

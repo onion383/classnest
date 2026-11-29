@@ -92,6 +92,47 @@ test('④ 批次与写记录同事务：写入中途失败不留半条批次', a
   assert.equal(rowsOf().length, 0)
 })
 
+test('V10-U02-04 半截行：字段数不足时按既有清洗口径落库，不留脏值', async () => {
+  fx.reset()
+  const broken = {
+    fields: ['姓名', '类型', '分值', '项目', '加分时间'],
+    // 第三行只写了一半（缺项目与时间）：解析出来的“半截文件”不能被静默补 null 落库
+    rows: [
+      ['正常学生1', '加分', '5', '测试项目', '2026-11-25'],
+      ['正常学生2', '加分', '3', '测试项目', '2026-11-25'],
+      ['半截学生', '加分'],
+    ],
+    mode: 'personal',
+  }
+  const r = await post(broken)
+  assert.equal(r.status, 200, `半截行应走既有清洗口径，实际 ${r.status} ${String(r.text).slice(0, 200)}`)
+  const rows = rowsOf()
+  assert.equal(rows.length, 3, '半截行按缺字段补 null 入库，不能把前两行之后的整批丢掉')
+  const half = rows.find((x) => x['姓名'] === '半截学生')
+  assert.ok(half, '半截行必须仍然 identifiable（姓名列保留）')
+  // 锁定既有清洗口径：缺失数值列落成 0、文本列落 null，不能变成 "undefined" 字符串或 NaN
+  assert.equal(half['分值'], 0, '缺失分值按既有口径落 0（不是 NaN）')
+  assert.equal(half['项目'], null, '缺失文本列落 null')
+  const batches = fx.conn.prepare('SELECT * FROM import_batches').all()
+  assert.equal(batches.length, 1, '半截行也是一次完整导入，只记一个批次')
+})
+
+test('V10-U02-04 大批量：300 行一次导入全建、只记一个批次', async () => {
+  fx.reset()
+  const total = 300
+  const payload = {
+    fields: ['姓名', '类型', '分值', '项目', '加分时间'],
+    rows: Array.from({ length: total }, (_, i) => [`批量学生${i + 1}`, '加分', '1', '大批量项目', '2026-11-25']),
+    mode: 'personal',
+  }
+  const r = await post(payload)
+  assert.equal(r.status, 200, `300 行导入应成功，实际 ${r.status} ${String(r.text).slice(0, 200)}`)
+  assert.equal(rowsOf().length, total, '300 行必须全部落库，不能被上限截断')
+  assert.equal(r.json.created.length, total, '回传的撤销行也必须是全量')
+  const batches = fx.conn.prepare('SELECT * FROM import_batches').all()
+  assert.equal(batches.length, 1, '一次导入只记一个批次')
+})
+
 // ---- 前端接线：重复导入给出口、不登记撤销（源码结构断言，配 @pin 供变异反证）----
 const { read } = require('#testjs/paths')
 const vueSrc = () => read('student-frontend/src/views/ScoreManagement.vue')

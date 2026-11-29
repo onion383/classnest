@@ -12,6 +12,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+const TMP_SWEEP = 'student-backend/services/tmpSweep.js'
 const { sweepTempOrphans, DEFAULT_MAX_AGE_MS } = require('../../../student-backend/services/tmpSweep')
 
 function old(file) {
@@ -83,6 +85,47 @@ test('sweepTempOrphans：缩略图半成品按「多点文件名」识别并清�
 
   fs.rmSync(tmpRoot, { recursive: true, force: true })
   fs.rmSync(dataDir, { recursive: true, force: true })
+})
+
+// 头注承诺的两条变异反证（V9-U04-01）：真改坏服务端函数再跑，判据必须红。
+function sweepGuard(mod) {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-mutant-'))
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-mutant-data-'))
+  try {
+    fs.mkdirSync(path.join(tmpRoot, 'ai-uploads'))
+    const stale = path.join(tmpRoot, 'ai-uploads', 'stale.png')
+    const fresh = path.join(tmpRoot, 'ai-uploads', 'fresh.png')
+    fs.writeFileSync(stale, 'x'); old(stale)
+    fs.writeFileSync(fresh, 'x')
+    const restoreDir = path.join(dataDir, '.restore-100')
+    fs.mkdirSync(restoreDir)
+    fs.writeFileSync(path.join(restoreDir, 'child'), 'x'); old(restoreDir)
+
+    const removed = mod.sweepTempOrphans({ dataDir, tmpRoot, maxAgeMs: mod.DEFAULT_MAX_AGE_MS })
+    assert.equal(removed, 2, '超龄附件 + .restore 目录都要清')
+    assert.equal(fs.existsSync(stale), false, '超龄件必须删')
+    assert.equal(fs.existsSync(fresh), true, '新件必须留')
+    assert.equal(fs.existsSync(restoreDir), false, '.restore 目录必须删')
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true })
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+}
+
+test('V9-U04-01 变异反证：mtime 判断改反 → 判据红', () => {
+  // @pin student-backend/services/tmpSweep.js#removeIfOld
+  const broken = loadMutated(TMP_SWEEP,
+    (s) => s.replace('if (now - st.mtimeMs <= maxAgeMs) return 0', 'if (now - st.mtimeMs >= maxAgeMs) return 0'))
+  assert.throws(() => sweepGuard(broken), /超龄件必须删|都要清/,
+    '年龄判断改反还判绿 = 清理判据是假绿')
+})
+
+test('V9-U04-01 变异反证：删掉 .restore 分支 → 判据红', () => {
+  // @pin student-backend/services/tmpSweep.js#sweepTempOrphans
+  const broken = loadMutated(TMP_SWEEP,
+    (s) => s.replace("(name) => name.startsWith('.restore-')", '() => false'))
+  assert.throws(() => sweepGuard(broken), /\.restore 目录必须删|都要清/,
+    '删掉解包目录清理还判绿 = 分支判据是假绿')
 })
 
 test('sweepTempOrphans：目录不存在时不抛错（全新机器）', () => {

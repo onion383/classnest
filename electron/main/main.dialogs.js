@@ -273,15 +273,23 @@ function registerDialogsIpc(opts = {}) {
       try {
         await fsp.rename(src, target)
       } catch (_) {
-        // 跨盘 rename 会 EXDEV：退回流式复制，主进程不整包驻留
-        await new Promise((resolve, reject) => {
-          const rs = fs.createReadStream(src)
-          const ws = fs.createWriteStream(target)
-          rs.on('error', reject)
-          ws.on('error', reject)
-          ws.on('finish', resolve)
-          rs.pipe(ws)
-        })
+        // 跨盘 rename 会 EXDEV：退回流式复制，主进程不整包驻留。
+        // 'wx' 排他创建：用户刚在对话框里选了已存在的文件时不覆盖（与 rename 行为一致）。
+        try {
+          await new Promise((resolve, reject) => {
+            const rs = fs.createReadStream(src)
+            const ws = fs.createWriteStream(target, { flags: 'wx' })
+            rs.on('error', reject)
+            ws.on('error', reject)
+            ws.on('finish', resolve)
+            rs.pipe(ws)
+          })
+        } catch (copyErr) {
+          // 复制中途失败会留下半截 zip（V9-E01-03）：删掉本次刚建的目标，
+          // 不能留一个打不开的包给用户；'wx' 保证目标是本次新建、不碰用户既有文件。
+          try { await fsp.unlink(target) } catch (_) { /* best-effort: 删不掉留系统清理 */ }
+          throw copyErr
+        }
         try { await fsp.unlink(src) } catch (_) { /* best-effort: 留到 TTL 清理 */ }
       }
       lastDialogDir = path.dirname(target)

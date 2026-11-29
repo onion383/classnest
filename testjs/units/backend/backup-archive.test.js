@@ -87,7 +87,7 @@ test('包里带全了库 + 用户目录 + 记忆，manifest 逐项可校验', as
   const entries = await readZip(zipPath)
   const byName = new Map(entries.map((e) => [e.name, e.data]))
   for (const want of ['bundle.json', 'manifest.json', 'db/@abc.db', 'db/@abc.db-wal', 'memory.md',
-    'uploads/收据A.pdf', 'uploads/2026/收据B.png', 'ai-skills/习恢.md'.replace('恢', '惯'), 'receipt-trash/20261111-旧收据.pdf']) {
+    'uploads/收据A.pdf', 'uploads/2026/收据B.png', 'ai-skills/习惯.md', 'receipt-trash/20261111-旧收据.pdf']) {
     assert.ok(byName.has(want), `包里缺少 ${want}`)
   }
   assert.equal(byName.has('db/不存在.db'), false, '不存在的文件跳过，不能留空条目')

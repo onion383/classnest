@@ -22,6 +22,7 @@ const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 const fx = createBackendDb({ label: 'not-found-404', currentSlug: 'not-found-class' })
 let conn
@@ -30,6 +31,11 @@ test.before(async () => {
   await fx.mount('/api/activities', 'student-backend/routes/activities.js')
   await fx.mount('/api/countdowns', 'student-backend/routes/countdowns.js')
   await fx.mount('/api/album', 'student-backend/routes/album.js')
+  // K03-01/02/03：分数 / 请假 / 班干部的 404 以前只靠源码正则钉，
+  // 这里一并真挂路由（B-014）。
+  await fx.mount('/api/scores', 'student-backend/routes/scores.js')
+  await fx.mount('/api/leaves', 'student-backend/routes/leaves.js')
+  await fx.mount('/api/cadres', 'student-backend/routes/cadres.js')
 })
 test.after(() => fx.close())
 test.beforeEach(() => { conn = fx.reset() })
@@ -117,4 +123,58 @@ test('变异反证：抹掉 changes 判据后，接线判据必须失败', () =>
     assert.doesNotMatch(mutated, /changes === 0\)[\s\S]{0,80}status\(404\)/,
       `${file} 变异后应无 changes 判据，接线判据须判失败`)
   }
+})
+
+// ---------------------------------------------------------------------------
+// K03-01/02/03（B-014）：分数 / 请假 / 班干部的「不存在 id → 404」真跑
+// ---------------------------------------------------------------------------
+test('分数：改/删不存在的 id → 404（不能静默回成功）', async () => {
+  const put = await fx.call('PUT', `/api/scores/${MISSING}`, { 姓名: '不存在', 分值: 1 })
+  assert.equal(put.status, 404, `改不存在的分数必须 404，实际 ${put.status}：${put.text}`)
+  const del = await fx.call('DELETE', `/api/scores/${MISSING}`)
+  assert.equal(del.status, 404, `删不存在的分数必须 404，实际 ${del.status}：${del.text}`)
+})
+
+test('请假：改/删不存在的 id → 404', async () => {
+  const put = await fx.call('PUT', `/api/leaves/${MISSING}`, { 开始时间: '2026-11-01 08:00:00' })
+  assert.equal(put.status, 404, `改不存在的请假必须 404，实际 ${put.status}：${put.text}`)
+  const del = await fx.call('DELETE', `/api/leaves/${MISSING}`)
+  assert.equal(del.status, 404, `删不存在的请假必须 404，实际 ${del.status}：${del.text}`)
+})
+
+test('班干部：改/删不存在的职务与担任学生 → 404', async () => {
+  const put = await fx.call('PUT', `/api/cadres/${MISSING}`, { name: '不存在的职务' })
+  assert.equal(put.status, 404, `改不存在的职务必须 404，实际 ${put.status}：${put.text}`)
+  const del = await fx.call('DELETE', `/api/cadres/${MISSING}`)
+  assert.equal(del.status, 404, `删不存在的职务必须 404，实际 ${del.status}：${del.text}`)
+  const member = await fx.call('DELETE', `/api/cadres/members/${MISSING}`)
+  assert.equal(member.status, 404, `删不存在的担任学生必须 404，实际 ${member.status}：${member.text}`)
+})
+
+test('404 之后三张表都没有多出记录（失败路径无副作用）', () => {
+  const n = (table) => conn.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n
+  assert.equal(n('score_records'), 0)
+  assert.equal(n('leave_records'), 0)
+  assert.equal(n('cadres'), 0)
+  assert.equal(n('cadre_members'), 0)
+})
+
+test('变异反证：真编译去掉 404 分支的 scores 路由，行为判据必须红', async () => {
+  const broken = loadMutated('student-backend/routes/scores.js', (src) => {
+    const anchor = "if (!row) return res.status(404).json({ error: '记录不存在' })"
+    if (!src.includes(anchor)) throw new Error('变异锚点未命中')
+    // 只改 DELETE 那一处（PUT 里的同名判断留着，保证变异确实落在被测分支）
+    const at = src.indexOf('router.delete(\'/:id\'')
+    const head = src.slice(0, at)
+    // DELETE 里有两道不同写法的 404（预检 + changes===0 双保险），都摘掉才会真的往下走
+    const anchor2 = "if (!result || result.changes === 0) return res.status(404).json({ error: '记录不存在' })"
+    let tail = src.slice(at).split(anchor).join('/* MUTATED: 去掉预检 404 */')
+    tail = tail.split(anchor2).join('/* MUTATED: 去掉 changes 404 */')
+    if (!tail.includes('MUTATED')) throw new Error('变异没命中 DELETE 段')
+    return head + tail
+  })
+  await fx.mount('/api/scores-mutant', broken)
+  const r = await fx.call('DELETE', `/api/scores-mutant/${MISSING}`)
+  assert.notEqual(r.status, 404,
+    `把 404 分支拿掉后仍返回 404 —— 说明行为用例没在测产品代码（实际 ${r.status}：${r.text}）`)
 })

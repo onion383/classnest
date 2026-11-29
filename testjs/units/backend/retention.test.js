@@ -35,10 +35,47 @@ test('V10-K04-02：收据恢复 TOCTOU——预检通过后目标被占，不得
   try { out = retention.restoreReceipt(archived) } finally { fs.existsSync = realExists }
 
   assert.equal(out.ok, false, '目标被占时必须拒绝恢复')
+  // 结果标注：源归档还在回收站，用户能重试，不能让人以为文件丢了
+  assert.equal(out.leftover, true, '源文件没被搬走时必须标 leftover')
+  assert.match(out.error, /仍在回收站.*可稍后重试/, '错误文案要告诉用户文件还在、可以重试')
   // @pin student-backend/services/retentionStore.js#restoreReceipt
   assert.equal(fs.readFileSync(target, 'utf8'), ' original-content ', '并发占用的文件不能被覆盖或删除')
   // @pin student-backend/services/retentionStore.js#restoreReceipt
   assert.ok(fs.existsSync(src), '源归档仍留着，供用户重试')
+})
+
+test('V9-K04-02：硬链接建成后删源失败——回滚目标，不留「源+目标」双份', () => {
+  const dbm = require('../../../student-backend/dbManager/dbManager')
+  const archived = '1700000000000-123456-linkfail.jpg'
+  const trashDir = dbm.receiptTrashDir
+  fs.mkdirSync(trashDir, { recursive: true })
+  const src = path.join(trashDir, archived)
+  fs.writeFileSync(src, ' archived-bytes ')
+  const uploads = dbm.uploadsDir
+  fs.mkdirSync(uploads, { recursive: true })
+  const target = path.join(uploads, 'linkfail.jpg')
+  try { fs.unlinkSync(target) } catch (_) { /* 用例前清干净 */ }
+
+  // 让删「源」失败：删 target 正常。模拟 link 成功后源无法移除的半失败。
+  const realUnlink = fs.unlinkSync
+  fs.unlinkSync = (p) => {
+    if (path.resolve(p) === path.resolve(src)) {
+      const e = new Error('EPERM: source locked')
+      e.code = 'EPERM'
+      throw e
+    }
+    return realUnlink(p)
+  }
+  let out
+  try { out = retention.restoreReceipt(archived) } finally { fs.unlinkSync = realUnlink }
+
+  assert.equal(out.ok, false, '删源失败必须报失败，不能谎称成功')
+  assert.equal(out.leftover, true, '源归档没删掉时必须标 leftover')
+  assert.match(out.error, /仍在回收站.*可稍后重试/, '错误文案要告诉用户文件还在、可以重试')
+  // @pin student-backend/services/retentionStore.js#restoreReceipt
+  assert.equal(fs.existsSync(target), false, '本次新建的目标必须回滚，不能留双份')
+  // @pin student-backend/services/retentionStore.js#restoreReceipt
+  assert.equal(fs.readFileSync(src, 'utf8'), ' archived-bytes ', '源归档保留供重试')
 })
 
 test.after(() => fx.close())

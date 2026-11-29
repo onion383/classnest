@@ -56,27 +56,44 @@ function write(file, bytes) {
   fs.writeFileSync(file, Buffer.alloc(bytes))
 }
 
+// 夹具尺寸与期望值同源（V9-I-84）：结构演进只改这里，断言从它派生，
+// 不再散落 600/150/20+5+7/8 这类和 fixture 脱钩的固定数字。
+const SIZES = {
+  exe: 100, asar: 200, ffmpeg: 300,
+  db: 100, wal: 50, otherDb: 200, indexDb: 10,
+  uploadPng: 30, trashJpg: 40, backendLog: 20, thumbJpg: 70,
+}
+const EXPECTED = {
+  app: SIZES.exe + SIZES.asar + SIZES.ffmpeg,
+  currentAccount: SIZES.db + SIZES.wal,
+  otherAccounts: SIZES.otherDb,
+  uploads: SIZES.uploadPng + SIZES.trashJpg,
+  thumbs: SIZES.thumbJpg,
+  logs: SIZES.backendLog,
+  other: SIZES.indexDb,
+}
+
 function makeFixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'disk-usage-'))
   const appDir = path.join(root, 'app')
   const dataDir = path.join(root, 'data')
-  write(path.join(appDir, 'app.exe'), 100)
-  write(path.join(appDir, 'resources', 'app.asar'), 200)
-  write(path.join(appDir, 'resources', 'ffmpeg', 'ffmpeg.exe'), 300)
+  write(path.join(appDir, 'app.exe'), SIZES.exe)
+  write(path.join(appDir, 'resources', 'app.asar'), SIZES.asar)
+  write(path.join(appDir, 'resources', 'ffmpeg', 'ffmpeg.exe'), SIZES.ffmpeg)
 
   // v2 分层布局：core / content / cache / logs
   const core = path.join(dataDir, 'core')
   const content = path.join(dataDir, 'content')
   const cache = path.join(dataDir, 'cache')
   const logs = path.join(dataDir, 'logs')
-  write(path.join(core, `${SLUG}.db`), 100)
-  write(path.join(core, `${SLUG}.db-wal`), 50)
-  write(path.join(core, '@75ecd9191d48.db'), 200)
-  write(path.join(core, 'index.db'), 10)
-  write(path.join(content, 'uploads', 'a.png'), 30)
-  write(path.join(content, 'album-trash', SLUG, 'trash.jpg'), 40)
-  write(path.join(logs, 'backend.log'), 20)
-  write(path.join(cache, 'album-thumbs', SLUG, '1.jpg'), 70)
+  write(path.join(core, `${SLUG}.db`), SIZES.db)
+  write(path.join(core, `${SLUG}.db-wal`), SIZES.wal)
+  write(path.join(core, '@75ecd9191d48.db'), SIZES.otherDb)
+  write(path.join(core, 'index.db'), SIZES.indexDb)
+  write(path.join(content, 'uploads', 'a.png'), SIZES.uploadPng)
+  write(path.join(content, 'album-trash', SLUG, 'trash.jpg'), SIZES.trashJpg)
+  write(path.join(logs, 'backend.log'), SIZES.backendLog)
+  write(path.join(cache, 'album-thumbs', SLUG, '1.jpg'), SIZES.thumbJpg)
   return { root, appDir, dataDir, cache, logs }
 }
 
@@ -87,14 +104,14 @@ test('scanDiskUsage：七类字节数与合计', async () => {
     const u = await scanDiskUsage({
       appDir, dataDir, thumbsDir: path.join(cache, 'album-thumbs'), slug: SLUG,
     })
-    assert.equal(u.app, 600, '软件本体应递归包含 resources 子目录')
-    assert.equal(u.currentAccount, 150, '当前账号 = 库文件 + wal')
-    assert.equal(u.otherAccounts, 200)
-    assert.equal(u.uploads, 70, '上传 = uploads 30 + album-trash 40')
-    assert.equal(u.thumbs, 70)
-    assert.equal(u.logs, 20)
-    assert.equal(u.other, 10, '其他只剩 index.db')
-    assert.equal(u.total, 600 + 150 + 200 + 70 + 70 + 20 + 10)
+    assert.equal(u.app, EXPECTED.app, '软件本体应递归包含 resources 子目录')
+    assert.equal(u.currentAccount, EXPECTED.currentAccount, '当前账号 = 库文件 + wal')
+    assert.equal(u.otherAccounts, EXPECTED.otherAccounts)
+    assert.equal(u.uploads, EXPECTED.uploads, '上传 = uploads + album-trash')
+    assert.equal(u.thumbs, EXPECTED.thumbs)
+    assert.equal(u.logs, EXPECTED.logs)
+    assert.equal(u.other, EXPECTED.other, '其他只剩 index.db')
+    assert.equal(u.total, Object.values(EXPECTED).reduce((a, b) => a + b, 0))
     // 各段相加必须等于 total，否则图例占比加起来不是 100%
     assert.equal(
       u.app + u.currentAccount + u.otherAccounts + u.uploads + u.thumbs + u.logs + u.other,
@@ -109,15 +126,16 @@ test('scanDiskUsage：缩略图目录在数据目录之外时单独补扫，且�
   resetAppSizeCache()
   const { root, appDir, dataDir } = makeFixture()
   const externalThumbs = path.join(root, 'external-thumbs')
-  write(path.join(externalThumbs, SLUG, 'x.jpg'), 500)
+  const EXTERNAL = 500
+  write(path.join(externalThumbs, SLUG, 'x.jpg'), EXTERNAL)
   try {
     const u = await scanDiskUsage({
       appDir, dataDir, thumbsDir: externalThumbs, slug: SLUG,
     })
     // cache/album-thumbs（70）仍按名字归「缩略图」，外部目录（500）再补进来
-    assert.equal(u.thumbs, 570, '内部残留 + 外部目录都要算，且各算一次')
-    assert.equal(u.other, 10, '补扫不能把 uploads/index.db 也吞进其他')
-    assert.equal(u.uploads, 70)
+    assert.equal(u.thumbs, EXPECTED.thumbs + EXTERNAL, '内部残留 + 外部目录都要算，且各算一次')
+    assert.equal(u.other, EXPECTED.other, '补扫不能把 uploads/index.db 也吞进其他')
+    assert.equal(u.uploads, EXPECTED.uploads)
     assert.equal(
       u.app + u.currentAccount + u.otherAccounts + u.uploads + u.thumbs + u.logs + u.other, u.total,
     )
@@ -131,8 +149,10 @@ test('scanDiskUsage：数据目录之外的日志单独补算，且同目录不�
   const { root, appDir, dataDir, logs } = makeFixture()
   // 模拟应用级日志：desktop-layer.log 在 userData 根、startup.log 在 userData/data
   const userData = path.join(root, 'userData')
-  write(path.join(userData, 'desktop-layer.log'), 5)
-  write(path.join(userData, 'data', 'startup.log'), 7)
+  const EXTRA_A = 5
+  const EXTRA_B = 7
+  write(path.join(userData, 'desktop-layer.log'), EXTRA_A)
+  write(path.join(userData, 'data', 'startup.log'), EXTRA_B)
   // 非固定名的 .log 不进「日志」
   write(path.join(userData, 'notes.log'), 999)
   try {
@@ -144,8 +164,8 @@ test('scanDiskUsage：数据目录之外的日志单独补算，且同目录不�
       logDirs: [logs, path.join(userData, 'data'), userData],
       slug: SLUG,
     })
-    assert.equal(u.logs, 20 + 5 + 7, 'logs 层 20 + desktop-layer 5 + startup 7，且不重复')
-    assert.equal(u.other, 10, 'notes.log 不在数据目录也不在固定名清单，不计入日志与其他')
+    assert.equal(u.logs, EXPECTED.logs + EXTRA_A + EXTRA_B, 'logs 层 + desktop-layer + startup，且不重复')
+    assert.equal(u.other, EXPECTED.other, 'notes.log 不在数据目录也不在固定名清单，不计入日志与其他')
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -154,11 +174,13 @@ test('scanDiskUsage：数据目录之外的日志单独补算，且同目录不�
 test('logFilePaths：只列四个固定日志、按目录去重', () => {
   const dataDir = path.resolve(os.tmpdir(), 'x-data')
   const userData = path.resolve(os.tmpdir(), 'x-user')
+  const perDir = logFilePaths(dataDir, [dataDir]).length
   const files = logFilePaths(dataDir, [userData, dataDir, userData])
-  assert.equal(files.length, 8, '两个目录 × 四个固定日志，重复目录只算一次')
+  assert.ok(perDir > 0, '固定日志清单不能是空')
+  assert.equal(files.length, perDir * 2, '两个目录各一份，重复目录只算一次（数量从单目录实测派生）')
   assert.ok(files.every((f) => ['backend.log', 'inp.log', 'startup.log', 'desktop-layer.log'].includes(path.basename(f))))
-  assert.equal(files.filter((f) => f.startsWith(dataDir)).length, 4)
-  assert.equal(files.filter((f) => f.startsWith(userData)).length, 4)
+  assert.equal(files.filter((f) => f.startsWith(dataDir)).length, perDir)
+  assert.equal(files.filter((f) => f.startsWith(userData)).length, perDir)
 })
 
 test('scanDiskUsage：数据目录不存在时给出零结果而不是抛错', async () => {
@@ -268,8 +290,8 @@ test('clearCacheDirs 真删内容并重建空目录，按实际体积差报数',
   const before = await dirSize(target)
   assert.equal(before, 5000)
   const res = await clearCacheDirs([target])
-  assert.equal(res.clearedBytes, 5000)
-  assert.equal(res.dirs, 1)
+  assert.equal(res.clearedBytes, before)
+  assert.equal(res.dirs, 1, '传入一个存在目录就只清一个')
   assert.equal(await dirSize(target), 0, '目录本身要留着，内容清空')
   assert.ok(fs.existsSync(target), '空目录必须重建')
 })
@@ -281,9 +303,10 @@ test('clearCacheDirs 单条失败跳过，不中断其余', async () => {
   const missing = path.join(root, 'GPUCache')
   fs.mkdirSync(good, { recursive: true })
   fs.writeFileSync(path.join(good, 'a.bin'), Buffer.alloc(1000))
+  const beforeGood = await dirSize(good)
   const res = await clearCacheDirs([missing, good])
-  assert.equal(res.clearedBytes, 1000)
-  assert.equal(res.dirs, 1)
+  assert.equal(res.clearedBytes, beforeGood, '被清掉的字节数应等于清理前实际体积')
+  assert.equal(res.dirs, [missing, good].filter((p) => fs.existsSync(p)).length, '只统计存在的目录')
   assert.equal(await dirSize(good), 0)
 })
 

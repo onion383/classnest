@@ -463,7 +463,7 @@ import { recordUndo as recordUndoSpec } from '../utils/undoRecorder.js';
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js';
 import { useDisposables } from '../utils/disposables.js';
 import { apiFetch } from '../utils/apiUrl.js';
-import { normSearchText } from '../utils/tableSearch.js';
+import { studentCandidateHit } from '../utils/tableSearch.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 const ConfirmDialog = defineAsyncComponent(() => import('../components/base/ConfirmDialog.vue'));
@@ -632,11 +632,12 @@ const suggestedStudents = computed(() => {
   const raw = (suggestState.keyword || '').trim();
   const list = allStudents.value;
   if (!raw) return list.slice(0, MAX_SUGGEST);
-  const kw = normSearchText(raw);
+  // 与其它五处学生候选下拉同一口径（studentCandidateHit：归一化子串 + 全拼/首字母），
+  // 这里过去只做 normSearchText().includes，输入 zs 搜不到张三（V9-I-12 / C-009）。
   const matched = [];
   for (let i = 0; i < list.length && matched.length < MAX_SUGGEST; i++) {
     const s = list[i];
-    if (normSearchText(s.姓名).includes(kw)) matched.push(s);
+    if (studentCandidateHit(s.姓名, raw)) matched.push(s);
   }
   // 名册里没有这个人：把输入的名字本身变成一条「临时」候选（id 用固定哨兵，不与真实学生冲突）。
   // 这样它就和普通候选一样可点选、可回车选中，落库时后端 ensureProvisionalStudent 会建临时学生 ——

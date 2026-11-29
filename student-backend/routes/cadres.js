@@ -353,15 +353,19 @@ router.post('/import', (req, res) => {
         }
         for (let slotIdx = 0; slotIdx < item.students.length; slotIdx++) {
           const name = item.students[slotIdx];
-          if (cadreStore.findMemberByName(node.id, name)) continue;
-          if (cadreStore.countMembers(node.id) >= node.max_count) {
-            throw new Error(`第 ${item.rowNo} 行：「${node.name}」人数已达上限 ${node.max_count} 人`);
-          }
           // 同名选人：前端带 studentIds 时按用户选的人落 id（数字 id 不存在会抛 400，
           // 由外层 catch 回给前端）；没带则维持旧的按姓名解析（歧义留空）。
+          // 判重必须在解析之后：显式选了 id 时按 student_id 判重，同一职务下两个同名
+          // 学生（不同 id）才能各自独立占一行；只有没 id 的 legacy 行才按姓名兜底判重。
           const picked = studentIds && studentIds[`${item.rowIdx}:${slotIdx}`];
           const resolved = picked === undefined ? resolveMember(name) : resolvePickedForImport(picked, name);
           const studentId = resolved ? resolved.id : null;
+          if (studentId
+            ? cadreStore.findMemberByStudent(node.id, studentId)
+            : cadreStore.findMemberByName(node.id, name)) continue;
+          if (cadreStore.countMembers(node.id) >= node.max_count) {
+            throw new Error(`第 ${item.rowNo} 行：「${node.name}」人数已达上限 ${node.max_count} 人`);
+          }
           // 用户选中的人姓名以库为准（可能是临时学生），不再 blindly 用表格里的姓名快照
           const memberName = studentId ? (resolved.name || name) : name;
           const sort = cadreStore.maxMemberSort(node.id) + 1;

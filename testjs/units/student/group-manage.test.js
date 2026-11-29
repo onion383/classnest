@@ -297,6 +297,22 @@ test('导入：合并追加、同组重名跳过、内置宿舍组不许新建�
   assert.match(r.json.error, /第 1 行缺少「姓名」/)
 })
 
+test('V10-U02-04 大批量边界：99 人整批成功，第 100 人被拒且不落库', async () => {
+  fx.reset()
+  const { id, groupIds } = await makeDim('学习小组', 1, 120)
+  await put(`/groups/${groupIds[0]}`, { name: '第一组' })
+  const rowsOf = (start, end) => Array.from({ length: end - start + 1 }, (_, i) => ['第一组', `批量成员${start + i}`])
+
+  const ok = await post(`/dimensions/${id}/import`, { fields: ['小组', '姓名'], rows: rowsOf(1, 99) })
+  assert.equal(ok.status, 200, ok.text.slice(0, 300))
+  assert.equal(membersOf(groupIds[0]).length, 99, '99 人是现有上限，必须一次全建')
+
+  const overflow = await post(`/dimensions/${id}/import`, { fields: ['小组', '姓名'], rows: rowsOf(100, 100) })
+  assert.equal(overflow.status, 400, '第 100 人必须被现有上限拒绝')
+  assert.match(overflow.json.error, /人数已达上限/)
+  assert.equal(membersOf(groupIds[0]).length, 99, '超限行不得落库')
+})
+
 // ---------------------------------------------------------------------------
 // 源码判据：M12-B1 之后分组路由不该再有裸 SQL
 // ---------------------------------------------------------------------------

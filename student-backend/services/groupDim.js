@@ -455,6 +455,8 @@ function importMembers({ dimId, entries, allowCreateGroups, perGroupLimit, maxGr
     const findGroup = db.prepare('SELECT id, name FROM groups WHERE dimension_id = ? AND name = ? ORDER BY sort_order, id LIMIT 1')
     const insertGroup = db.prepare('INSERT INTO groups (dimension_id, name, sort_order) VALUES (?, ?, ?)')
     const findMember = db.prepare('SELECT id FROM group_members WHERE group_id = ? AND member_name = ?')
+    // 显式选了人时按 student_id 判重（V9-I-73）：同名两人各占一行；没 id 的 legacy 行仍按姓名兜底
+    const findMemberByStudent = db.prepare('SELECT id FROM group_members WHERE group_id = ? AND student_id = ?')
     const insertMember = db.prepare('INSERT INTO group_members (group_id, student_id, member_name, remark, sort_order) VALUES (?, ?, ?, ?, ?)')
     const countMembers = db.prepare('SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?')
     const maxGroupSort = db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM groups WHERE dimension_id = ?')
@@ -476,7 +478,16 @@ function importMembers({ dimId, entries, allowCreateGroups, perGroupLimit, maxGr
         createdGroups += 1
       }
 
-      if (findMember.get(group.id, memberName)) {
+      // 同名选人优先：用户选了具体人（含 'new'）就落那个 id；没选维持旧的按姓名认人。
+      // 非法 id 由 resolvePickedForImport 抛 400，外层事务整体回滚。
+      // 判重必须在解析之后：有 id 按 student_id（同名两人各自独立），无 id 才按姓名兜底。
+      const stu = picked === undefined || picked === null
+        ? ensureProvisionalStudent(memberName)
+        : resolvePickedForImport(picked, memberName)
+      const studentId = stu && stu.id ? stu.id : null
+      if (studentId
+        ? findMemberByStudent.get(group.id, studentId)
+        : findMember.get(group.id, memberName)) {
         skippedMembers += 1
         continue
       }
@@ -485,11 +496,6 @@ function importMembers({ dimId, entries, allowCreateGroups, perGroupLimit, maxGr
         throw new Error(`第 ${rowNo} 行：「${group.name}」人数已达上限 ${perGroupLimit} 人`)
       }
       const sort = (maxMemberSort.get(group.id).m || 0) + 1
-      // 同名选人优先：用户选了具体人（含 'new'）就落那个 id；没选维持旧的按姓名认人。
-      // 非法 id 由 resolvePickedForImport 抛 400，外层事务整体回滚。
-      const stu = picked === undefined || picked === null
-        ? ensureProvisionalStudent(memberName)
-        : resolvePickedForImport(picked, memberName)
       const memberNameStored = stu && stu.name ? stu.name : memberName
       insertMember.run(group.id, stu && stu.id ? stu.id : null, memberNameStored, remark, sort)
       addedMembers += 1

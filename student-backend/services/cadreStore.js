@@ -116,10 +116,15 @@ function findCadreByNameAndParent(name, parentId) {
   return db.prepare('SELECT id, name, max_count FROM cadres WHERE name = ? AND parent_id = ? ORDER BY id LIMIT 1').get(name, parentId)
 }
 
-// 导入查重专用：**这里按姓名比较是刻意的，不要改成 student_id**。
-// 理由：Excel 导入只有「担任学生」一列姓名文本，同一职务下两个同名学生本来就无法区分；
-// 而按姓名去重才能拦住「重复导入同一张表」这种最常见的操作（否则每导一次就多一批成员）。
-// 单条新增走的是 routes/cadres.js POST /:id/members，那里有 student_id，按 id 定人。
+// 导入查重：两条口径，按是否明确选了人分流（V9-I-72，同名两人要能各自独立）。
+//   · 用户在「同名选人」里选了具体 id → 按 student_id 判重：同名两人各占一行，不互相吞掉；
+//     重复导入同一张表时 id 相同，照样能拦住。
+//   · 没选（含 'new' / legacy 仅姓名）→ 按 student_name 判重：拦「重复导入同一张表」这种
+//     最常见操作；这时确实分不开同名，与单条新增 POST /:id/members 的 id 权威口径不同，
+//     但那是用户没选人的结果，不是系统替他猜。
+function findMemberByStudent(cadreId, studentId) {
+  return db.prepare('SELECT id FROM cadre_members WHERE cadre_id = ? AND student_id = ?').get(cadreId, studentId)
+}
 function findMemberByName(cadreId, name) {
   return db.prepare('SELECT id FROM cadre_members WHERE cadre_id = ? AND student_name = ?').get(cadreId, name)
 }
@@ -147,4 +152,5 @@ module.exports = {
   findCadresByName,
   findCadreByNameAndParent,
   findMemberByName,
+  findMemberByStudent,
 }

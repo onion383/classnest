@@ -15,6 +15,7 @@
 const { db } = require('../db');
 const semesterStore = require('./semesterStore');
 const { packJson, stripVersion } = require('../utils/json');
+const { cleanDocValue } = require('./sanitize');
 
 // 逻辑表名 → { 物理表, kind, 该 kind 允许读写的列 }
 const SPEC = {
@@ -57,7 +58,16 @@ function getDoc(name) {
 
 // 对象形态的列写入时补上结构版本（数组形态原样序列化，见 utils/json 的 packJson）
 function serialize(v, col) {
-  if (v != null && typeof v === 'object') return packJson(v, col);
+  if (v != null && typeof v === 'object') {
+    // 整块 JSON 列（cells / settings / weights …）在这里做唯一一次形状校验：
+    // 不可序列化（循环引用）或超过 MAX_JSON_LEN 时直接拒写，而不是把坏值落库。
+    // 为什么放在写入的唯一出口而不是撤销回放里：doc 列的所有写路径（路由 setDoc、
+    // 撤销 writeDocCols）都收敛到本函数，一处把关即可同时覆盖；只在回放侧加会变成
+    // 「写新值不校验、撤回来才校验」的口径分裂（V9-X3-06）。
+    // 只校验不改变值：二维数组/嵌套对象原样交给 packJson，不做逐字段归一。
+    cleanDocValue(v, col)
+    return packJson(v, col)
+  }
   if (typeof v === 'boolean') return v ? 1 : 0;
   return v;
 }

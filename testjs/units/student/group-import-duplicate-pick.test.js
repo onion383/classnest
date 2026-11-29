@@ -50,6 +50,19 @@ test('① 指定同名其中一位 → 落那位 id，姓名以库为准', async
   assert.equal(got.member_name, '同名同学')
 })
 
+test('V9-I-73 同一小组两名同名学生，各选不同 id → 两行都在，不互相吞', async () => {
+  fx.reset()
+  const a = addStudent('同名同学', '2026001')
+  const b = addStudent('同名同学', '2026002')
+  const dimId = makeDim()
+  const rows = [['第1组', '同名同学', ''], ['第1组', '同名同学', '']]
+  const r = await importRows(dimId, { fields: FIELDS, rows, studentIds: { '0': a, '1': b } })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  const members = fx.conn.prepare('SELECT student_id FROM group_members WHERE group_id = (SELECT id FROM groups WHERE dimension_id = ?) ORDER BY sort_order, id').all(dimId)
+  assert.equal(members.length, 2, '两名同名学生必须各自占一行')
+  assert.deepEqual(members.map((m) => m.student_id).sort(), [a, b].sort(), '落的必须是用户选的两个不同 id')
+})
+
 test('② 选新同学 → 建临时学生并回填 id', async () => {
   fx.reset()
   addStudent('同名同学', '2026001')

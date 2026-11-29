@@ -4,9 +4,11 @@
     <button
       type="button"
       class="av-select__trigger"
+      role="combobox"
       :disabled="disabled"
       :aria-expanded="open"
       aria-haspopup="listbox"
+      :aria-controls="menuId"
       :aria-label="ariaLabel || undefined"
       @click="toggle"
       @keydown.down.prevent="move(1)"
@@ -24,7 +26,7 @@
 
     <!-- 下拉菜单（Teleport 到 body 避免被父容器 overflow/transform/backdrop-filter 裁剪） -->
     <Teleport to="body">
-      <ul v-if="open" ref="menuRef" class="av-select__menu" :style="menuStyle" role="listbox">
+      <ul v-if="open" :id="menuId" ref="menuRef" class="av-select__menu" :style="menuStyle" role="listbox">
         <li
           v-for="(opt, i) in list"
           :key="opt.value == null ? i : opt.value"
@@ -61,13 +63,16 @@
 // 用法：
 //   <AppSelect v-model="xxx" :options="[{value:'a', label:'A'}, 'B']" placeholder="请选择" />
 import '../../styles/select.css'
-import { ref, computed, watch, onMounted, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, computed, watch, useId, onMounted, onBeforeUnmount, onDeactivated } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
 import IconGlyph from '../../components/base/IconGlyph.vue'
 import CustomScrollbar from './CustomScrollbar.vue'
 import { pushEscLayer, removeEscLayer, consumeEscape } from '../../utils/dialogStack.js'
 
 defineOptions({ name: 'AppSelect' })
+
+// combobox → listbox 关联用的稳定 id（useId 保证多实例不撞、SSR/CSR 一致）。
+const menuId = `av-select-listbox-${useId()}`
 
 const props = defineProps({
   modelValue: { type: [String, Number], default: '' },

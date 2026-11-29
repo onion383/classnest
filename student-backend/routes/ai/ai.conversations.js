@@ -150,10 +150,14 @@ router.put('/conversations/:id/messages/:mid', (req, res) => {
 // DELETE /api/ai/conversations/:id/messages/last-assistant —— 重试前移除最近一条助手回复
 router.delete('/conversations/:id/messages/last-assistant', (req, res) => {
   // 与同文件其余 PUT/DELETE 一致：不存在的会话回 404，不静默回 success:true（coverage route.not_found_404）。
-  if (!conversationExists(req.params.id)) return res.status(404).json({ error: '会话不存在' });
+  try {
+    if (!conversationExists(req.params.id)) return res.status(404).json({ error: '会话不存在' });
     const row = aiConversationStore.lastAssistantId(req.params.id);
-  if (row) aiConversationStore.deleteMessage(row.id);
-  res.json({ success: true, removed: !!row });
+    if (row) aiConversationStore.deleteMessage(row.id);
+    res.json({ success: true, removed: !!row });
+  } catch (err) {
+    sendError(res, err, req);
+  }
 });
 
 // POST /api/ai/conversations/:id/messages/delete —— 回退本轮时按消息 id 精确删除（body: { ids }）

@@ -488,6 +488,9 @@ function openCountdownExport() {
 // ---------- 导入 ----------
 async function onImportData({ fields, rows }) {
   importDialogVisible.value = false
+  // 导入 await 期间用户切标签/离开页面：旧回包不得再写状态、提示或登记撤销。
+  // 复用全库唯一的 latestOnly 守卫，不另写序号（F06-06 / V9-F06-02）。
+  const guardToken = loadAllGuard.begin()
   const isCountdown = activeTab.value === 'countdown'
   // 撤销 key 必须在异步前固定：导入 + loadAll 期间用户可能切了标签，
   // 用动态 resolveKey() 会把这次导入的撤销记到另一类数据的历史栈里（#49）。
@@ -495,11 +498,13 @@ async function onImportData({ fields, rows }) {
   try {
     const spec = { key: undoKey, type: 'rows_batch_insert', label: '批量导入', payload: {} }
     const res = await axios.post(`${API}/${isCountdown ? 'countdowns' : 'activities'}/import`, { fields, rows, _undoSpec: spec })
+    if (!loadAllGuard.isCurrent(guardToken)) return false
     useNotification().success(res.data.message || '导入成功')
     await loadAll()
     // 后端回传本次真正新建的行：一次导入只记一条撤销（活动与倒计时各自独立的历史栈）
     recordRowsBatchInsert(undoKey, res.data?.created, res.data?.undoId)
   } catch (err) {
+    if (!loadAllGuard.isCurrent(guardToken)) return false
     reportError(err, { action: isCountdown ? '导入倒计时' : '导入活动' })
   }
 }

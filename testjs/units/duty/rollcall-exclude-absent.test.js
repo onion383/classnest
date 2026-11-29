@@ -118,8 +118,13 @@ function rollCallOk(src) {
   const filterAt = src.indexOf('filterPresentStudents(all')
   if (filterAt < 0) return false
   const before = src.slice(0, filterAt)
+  // V9-I-81：请假记录不依赖设置项，必须在 await settings 之前发出去并行。
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
+  const leavesAt = src.indexOf("axios.get('/api/leaves')")
+  const settingsAt = src.indexOf("axios.get('/api/widget-settings')")
   // 开关门必须在过滤之前；请假数据取不到时不能静默退回全员名单
-  return /axios\.get\('\/api\/widget-settings'\)/.test(before)
+  return leavesAt > 0 && settingsAt > 0 && leavesAt < settingsAt
+    && /axios\.get\('\/api\/widget-settings'\)/.test(before)
     // 必须是完整的「开关关 → 直接返回全员」门，不能只在注释里出现开关名
     && /if \(!settings\?\.data\?\.data\?\.rollcallExcludeAbsent\) \{[\s\S]{0,220}?return \{ list: [^}]*excludedCount: 0 \}/.test(before)
     && /axios\.get\('\/api\/leaves'\)/.test(before)
@@ -199,4 +204,12 @@ test('反证：漏掉建库列 / 补丁式守卫 / ctx 解构 / 开关门，判�
   )), false, '退回共享 catch 还能判绿 = 名单失败仍被错报成请假失败')
   assert.equal(rollCallOk(rollcall.replace("throw new Error('无法获取学生名单，本次点名已取消')", '')), false,
     '去掉名单失败文案还能判绿 = 分路判断是假的')
+  // V9-I-81 变异：把请假请求挪回 settings 之后（串行）必须红
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
+  const serial = rollcall.replace(
+    /const leavesReq = axios\.get\('\/api\/leaves'\)\r?\n\s*leavesReq\.catch\(\(\) => \{\}\)/,
+    '// 变异：不再提前发请假请求'
+  )
+  assert.notEqual(serial, rollcall, '变异没匹配到提前发请求的两行')
+  assert.equal(rollCallOk(serial), false, '请假请求退回串行还能判绿 = 并行化判据是假的')
 })

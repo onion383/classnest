@@ -20,22 +20,29 @@ const fs = require('node:fs')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
 
 const fx = createBackendDb({ label: 'leave-return-batch' })
-const conn = fx.conn
+let conn = fx.conn
+let ids = []
 
-const ins = conn.prepare(
-  'INSERT INTO leave_records (student_id, 姓名, 类型, 开始时间, 结束时间, 状态, 返校时间, 备注, position) VALUES (?,?,?,?,?,?,?,?,?)'
-)
-conn.transaction(() => {
-  for (let i = 0; i < 4; i++) {
-    ins.run(null, `学生${i + 1}`, '事假', '2026-09-01 08:00', '2026-09-01 17:00', '请假中', null, '', i + 1)
-  }
-})()
-const ids = conn.prepare('SELECT id FROM leave_records ORDER BY id').all().map((r) => r.id)
+// 每个用例独立播种（V9-U03-02）：顶层播种会让用例共享状态，
+// 换顺序或新增用例就会互相踩（前一条已销假，后一条却断言"请假中"）。
+function seed() {
+  conn = fx.reset()
+  const ins = conn.prepare(
+    'INSERT INTO leave_records (student_id, 姓名, 类型, 开始时间, 结束时间, 状态, 返校时间, 备注, position) VALUES (?,?,?,?,?,?,?,?,?)'
+  )
+  conn.transaction(() => {
+    for (let i = 0; i < 4; i++) {
+      ins.run(null, `学生${i + 1}`, '事假', '2026-09-01 08:00', '2026-09-01 17:00', '请假中', null, '', i + 1)
+    }
+  })()
+  ids = conn.prepare('SELECT id FROM leave_records ORDER BY id').all().map((r) => r.id)
+}
 
 let base
 test.before(async () => {
   base = await fx.mount('/api/leaves', 'student-backend/routes/leaves.js')
 })
+test.beforeEach(() => seed())
 test.after(() => fx.close())
 
 const statusOf = (id) => conn.prepare('SELECT 状态, 返校时间 FROM leave_records WHERE id = ?').get(id)
@@ -81,6 +88,19 @@ test('单条销假端点仍保留', async () => {
   const j = await post(`/${ids[3]}/return`, {})
   assert.equal(j.message, '已销假')
   assert.equal(statusOf(ids[3]).状态, '已返校')
+})
+
+test('用例间状态隔离：进入用例时四条记录都是干净的「请假中」', async () => {
+  // 这条不是走过场：上面几个用例都会把记录改成「已返校」。如果 beforeEach 的
+  // reset+重播种被删掉（退回 V9-U03-02 的顶层播种），这四条里就会残留已返校，
+  // 这里必须红。它守的正是「夹具隔离」这个看不见的前置条件。
+  const rows = conn.prepare('SELECT id, 状态, 返校时间 FROM leave_records ORDER BY id').all()
+  assert.equal(rows.length, 4, '每个用例都从 4 条重新播种，不能在上一轮基础上累加')
+  assert.deepEqual(rows.map((r) => r.id), ids, '本条用例拿到的 id 就是本次播种的 id')
+  for (const row of rows) {
+    assert.equal(row.状态, '请假中', `记录 ${row.id} 必须回到初始状态`)
+    assert.equal(row.返校时间, null, `记录 ${row.id} 的返校时间必须清空`)
+  }
 })
 
 test('前端接线：全部销假只发 1 个 return-batch 请求', () => {

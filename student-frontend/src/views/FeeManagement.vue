@@ -456,8 +456,7 @@ async function loadStats() {
   try {
     const { data } = await axios.get(`${API_BASE}/fee-records/stats`)
     feeStats.value = data || { balance: 0, income: 0, expense: 0 }
-  } catch (_) {
-    // 统计拉失败保留上一次的值，不清零——清零会让老师以为账目突然没了
+  } catch (_) { // best-effort: 统计拉失败保留上一次的值，不清零——清零会让老师以为账目突然没了
   }
 }
 

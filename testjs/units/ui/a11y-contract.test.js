@@ -101,6 +101,53 @@ test('[静态] F01-06 / N5-18 AppSelect 触发器与选项都有 ARIA，且支�
   assert.match(src, /:aria-disabled="opt\.disabled \? 'true' : undefined"/)
 })
 
+// D-021（F01-06 残留）：trigger 要有 combobox 角色，并通过 aria-controls 指向真正的
+// listbox。判据不钉具体变量名：从源码抽 trigger/menu 两个开标签，取出 aria-controls
+// 绑定的表达式与 menu 的 id 绑定表达式，要求两者相同；id 必须由 useId 生成（多实例不撞）。
+function appSelectAria(src) {
+  const norm = src.replace(/\r\n/g, '\n')
+  const trigger = norm.match(/<button\b[\s\S]*?class="av-select__trigger"[\s\S]*?>/)
+  const menu = norm.match(/<ul\b[^>]*role="listbox"[^>]*>/)
+  if (!trigger || !menu) return { trigger: false, menu: false }
+  const attr = (tag, name) => {
+    const m = tag.match(new RegExp(`:?${name}="([^"]*)"`))
+    return m ? m[1] : null
+  }
+  return {
+    trigger: true,
+    menu: true,
+    role: attr(trigger[0], 'role'),
+    controls: attr(trigger[0], 'aria-controls'),
+    menuId: attr(menu[0], 'id'),
+    hasHaspopup: /aria-haspopup="listbox"/.test(trigger[0]),
+    hasExpanded: /:aria-expanded="open"/.test(trigger[0]),
+  }
+}
+
+test('[结构·D-021] AppSelect trigger 有 combobox 角色且 aria-controls 指向真 listbox', () => {
+  const a = appSelectAria(read(SELECT))
+  assert.ok(a.trigger && a.menu, '找不到 trigger / listbox 开标签')
+  assert.equal(a.role, 'combobox', 'trigger 缺 role=combobox')
+  assert.ok(a.controls, 'trigger 缺 :aria-controls')
+  assert.ok(a.menuId, 'listbox 缺 :id')
+  assert.equal(a.controls, a.menuId, 'aria-controls 必须指向 listbox 的 id（同一表达式）')
+  assert.ok(a.hasHaspopup && a.hasExpanded, 'aria-haspopup / aria-expanded 不能丢')
+  // id 由 useId 生成：多实例不撞 id，否则一个组件展开会控制到另一个的 listbox
+  assert.match(read(SELECT), /const \w+ = `[^`]*\$\{useId\(\)\}`/, 'listbox id 必须由 useId() 生成')
+})
+
+test('[变异反证·D-021] 摘掉 combobox 角色 / 改坏 aria-controls 都要红', () => {
+  const norm = read(SELECT).replace(/\r\n/g, '\n')
+  const noRole = norm.replace('      role="combobox"\n', '')
+  assert.notEqual(noRole, norm, '变异未匹配：combobox 角色源码写法变了')
+  assert.notEqual(appSelectAria(noRole).role, 'combobox', '摘掉角色后判据必须红')
+
+  const badControls = norm.replace(/:aria-controls="([^"]+)"/, ':aria-controls="wrongId"')
+  assert.notEqual(badControls, norm, '变异未匹配：aria-controls 源码写法变了')
+  const a = appSelectAria(badControls)
+  assert.notEqual(a.controls, a.menuId, 'aria-controls 指错后判据必须红')
+})
+
 test('[静态] F01-07 ContextMenu 打开进焦点、方向键移动、Esc 关闭、禁用项不执行', () => {
   const src = read(MENU)
   // @pin student-frontend/src/components/base/ContextMenu.vue#onKeydown

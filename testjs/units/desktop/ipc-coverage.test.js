@@ -127,3 +127,15 @@ test('V10-E02-01：WIDGET_CONTEXT_MENU handler 必须有浮窗来源校验', () 
   assert.match(block, /if \(!fromWidgetWindow\(event\)\) return/,
     '上下文菜单通道必须只认浮窗自己发的，主窗口渲染进程不能借它弹系统菜单')
 })
+
+test('V9-K03-02：preload 的 get-master-key 字面量必须与 channels.js 一致', () => {
+  // preload 跑在 sandbox 里，require 不到本地模块，只能把通道名再写一份字面量。
+  // 通道改名时两处不同步 → 预取静默失效（不报错，启动只是慢 18~30ms），
+  // 所以这条判据专门盯这对常量（C-037 的「不能改代码」其实只是不能抽常量，防漂移是能做的）。
+  const code = stripComments(read(PRELOAD))
+  const m = code.match(/const GET_MASTER_KEY_CHANNEL = '([^']+)'/)
+  assert.ok(m, 'preload 里应有 GET_MASTER_KEY_CHANNEL 常量')
+  const { CH } = require(abs('electron/main/channels.js'))
+  assert.equal(m[1], CH.GET_MASTER_KEY,
+    'preload 的字面量必须与 main/channels.js 的 CH.GET_MASTER_KEY 完全相同')
+})

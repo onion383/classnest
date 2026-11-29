@@ -69,6 +69,11 @@ async function fetchStudents() {
   const token = getToken()
   if (!token) throw new Error('未登录，请先登录主应用')
 
+  // 请假记录不依赖设置项，先发出去和设置请求并行，少一个往返（V9-I-81）。
+  // 预挂一个空 catch：设置读取失败时本函数提前抛错，不能让在途请求变成 unhandled rejection。
+  const leavesReq = axios.get('/api/leaves')
+  leavesReq.catch(() => {}) // best-effort: 下面读设置会给出明确错误，此处只吞掉在途请求
+
   // 开关取设置页的持久值。读不到就明确报错，不能静默退回「全员点名」——
   // 那样用户以为开关生效了，结果还是可能点到请假的同学。
   let settings
@@ -91,7 +96,7 @@ async function fetchStudents() {
   // 仍并行，只是用 allSettled 保留每路的结果/失败，分别给对应文案。
   const [studentsResult, leavesResult] = await Promise.allSettled([
     studentsReq,
-    axios.get('/api/leaves'),
+    leavesReq,
   ])
   if (studentsResult.status === 'rejected') {
     throw new Error('无法获取学生名单，本次点名已取消')

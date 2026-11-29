@@ -164,8 +164,9 @@ async function loadSemesters() {
     const cur = (data && data.current) || semesters.value.find(s => s.is_current) || semesters.value[0] || null
     semesterId.value = cur ? cur.id : ''
   } catch (_) {
-    semesters.value = []
-    semesterId.value = ''
+    // 与周列表同口径（V10-F02-04）：失败不清空/不表现成「暂无学期」，
+    // 提示一次即可，不占常驻行。
+    useNotification().error('学期列表加载失败，请重试')
   } finally {
     loadingSemesters.value = false
   }

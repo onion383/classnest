@@ -41,6 +41,7 @@ classnest/
         ├── main.webview-guard.js  # 安全护栏：只允许 http(s)、剥离 preload、强制 sandbox/context…
         ├── main.widget.js  # 工具箱浮窗 + 桌面小组件两个窗口的生命周期与 IPC（创建/隐藏/显示、拖动、缩放、全屏、…
         ├── main.window-material.js  # 窗口原生背景材质：setBackgroundMaterial('acrylic'
+        ├── main.write-probe.js  # 数据目录「可写」预检的残留清扫（V9-E01-02）：启动时删掉强杀/断电留下的 `.write-probe-<纯数字 pid>` 空文件；正则锚定 pid 段，不碰用户数据
         └── widget-relay.js  # 「主应用 → 浮窗」消息中继的唯一发送实现：to-widget 原先只扇出到工具箱浮窗，桌面…
 ```
 <!-- doc-tree:end -->
@@ -49,7 +50,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：32 个 `main.*.js` 模块，按职责拆分；`main.js` 入口编排见 [entry.md](./entry.md)，整体机制与标准见 [README.md](./README.md)。
+- **定位**：33 个 `main.*.js` 模块，按职责拆分；`main.js` 入口编排见 [entry.md](./entry.md)，整体机制与标准见 [README.md](./README.md)。
 - **公共逻辑**：模块统一以 `registerXxxIpc(opts)`（注册 IPC 的函数）对外；窗口、后端进程等引用通过 getter 闭包注入，模块内部不持有全局窗口变量；启动关键路径之外的模块由 `main.js` 用 `lazyModule()`（惰性加载）推迟到建窗之后。
 - **局限**：本页是清单，只列职责、关键导出/IPC 与依赖；内部时序、重连策略等实现细节见 [README.md](./README.md) 第二节，改代码前先读对应机制段。
 
@@ -93,6 +94,7 @@ classnest/
 | [`main.logRotator.js`](../../../electron/main/main.logRotator.js) | 日志体积收口（v6 · 1-1）：`rotateIfNeeded` 超限时只保留「提示行 + 最近 `keepBytes`」（句柄定点读尾部，不整份进内存）；`appendWithRotation` 按文件串行追加、写前按需截断。供 `backend.log`（2MB→1MB）/ `inp.log`、`desktop-layer.log`（1MB→512KB）复用 | 导出：`rotateIfNeeded`、`appendWithRotation`、`DEFAULT_MAX`、`DEFAULT_KEEP`、`NOTICE` | 只依赖 `fs/promises` + `path`（不依赖 electron，可 node 单测）；被 `main.backend.js`、`main.inpLog.js`、`main.widget.js` 引用；单测 `testjs/units/log-rotator.test.js` |
 | [`main.secure-bridge.js`](../../../electron/main/main.secure-bridge.js) | 安全通道握手报文桥（v6 · 2-19）：渲染层把握手公钥经 IPC 交过来，本模块直连当前后端 origin 的 `/api/secure/handshake`（默认 `127.0.0.1:38120`，每次握手现取、顺延后自动跟上）换回后端公钥 + `sessionId`。**只搬报文不搬密钥**——临时私钥、ECDH 共享密、会话密钥全在渲染层 WebCrypto 内（省掉 `app://` 一次派发与回程，过 IPC 的只有公开值） | 导出：`createHandshakeBridge({ fetchImpl, backendOrigin })`、`registerSecureBridgeIpc`；IPC：`secure-handshake` | 依赖 `main.api-proxy`（`nodeFetch`）与 `main.ipc-contract`（`ok`/`fail`）；electron 惰性 require，纯逻辑可 node 单测；被 `main.js` 在 `get-master-key` 旁注册；单测 `testjs/units/secure-bridge.test.js` |
 | [`main.atomic-write.js`](../../../electron/main/main.atomic-write.js) | 配置/状态文件原子写：写同目录临时文件 → `fsync` → `rename` 覆盖目标，掉电/强杀不会留下半截 JSON（`writeFileSync` 先截断再写，失败会静默回退默认值）。同步/异步两版语义一致 | 导出：`atomicWriteFileSync`、`atomicWriteFile` | 只依赖 `node:fs` 的叶子模块，不反向依赖业务模块；供主进程各配置写入点复用；单测 `testjs/units/atomic-write.test.js` |
+| [`main.write-probe.js`](../../../electron/main/main.write-probe.js) | 数据目录「可写」预检的残留清扫（V9-E01-02）：写探针 `.write-probe-<pid>` 正常路径写完即删，强杀/断电时走不到删除，启动时按命名规则清掉。只认 `<.write-probe-><纯数字 pid>`，放宽成前缀匹配会误删用户文件 | 导出：`sweepStaleWriteProbes`、`WRITE_PROBE_RE` | 依赖 fs/path，无 electron 依赖（因此可被单测真跑）；被 `main.backend.js` 在 `compileBackendProcess` 里调用 |
 
 ---
 

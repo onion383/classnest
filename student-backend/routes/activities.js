@@ -5,6 +5,8 @@ const { now, cleanUp, maxPosition, buildInsert, buildUpdate } = require('../util
 const { readRowsByIds } = require('../services/createdRows');
 const activityStore = require('../services/activityStore');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
+const { sendError } = require('../utils/sendError');
+const { ValidationError } = require('../services/businessRules');
 
 // 允许前端更新的字段白名单
 const EDITABLE = ['时间', '主题', '地点', '简介', '参与人员'];
@@ -33,7 +35,7 @@ router.post('/', (req, res) => {
     })(), (result, hint) => ({ ...hint, row: { ...hint, id: result.lastInsertRowid } }));
     res.json({ id: result.lastInsertRowid, message: '添加活动成功', undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
@@ -56,7 +58,7 @@ router.put('/:id', (req, res) => {
     if (result.changes === 0) return res.status(404).json({ error: '活动不存在' });
     res.json({ message: '修改成功', undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
@@ -104,7 +106,7 @@ router.post('/import', (req, res) => {
         list = rows.map((row, idx) => {
           const rowNo = idx + 1;
           const theme = cell(row, ['主题', '活动主题', '名称']);
-          if (!theme) throw new Error(`第 ${rowNo} 行缺少「主题」`);
+          if (!theme) throw new ValidationError(`第 ${rowNo} 行缺少「主题」`);
           const data = cleanUp({
             时间: cell(row, ['时间', '活动时间']),
             主题: theme,
@@ -125,7 +127,7 @@ router.post('/import', (req, res) => {
       undoId: result.undoId,
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

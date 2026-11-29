@@ -90,7 +90,7 @@ classnest/
 │   ├── vue36/                   # Vue 3.6 预览依赖（与主线隔离）
 │   └── src/
 │       ├── views/               # 15 个页面（SettingsView、ScheduleView 为目录）
-│       ├── components/          # 96 个组件（base/tables/dialogs/ai/album/data-manage/...）
+│       ├── components/          # 101 个组件（base/tables/dialogs/ai/album/data-manage/...）
 │       ├── composables/         # 36 个组合式函数（表格 CRUD、网格、撤销、相册时间轴等）
 │       ├── subwindows/          # setup / migration / widget / desktop-widget 入口
 │       ├── stores/ router/ styles/ utils/ api/ config/ wasm/

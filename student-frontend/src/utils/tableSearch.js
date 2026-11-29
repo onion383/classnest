@@ -48,18 +48,25 @@ function lowerOf(row, field) {
   return lower
 }
 
-// 按关键字过滤行：不区分大小写的子串匹配；单元格值为 null/undefined 视为不匹配。
-// 没选搜索列或关键字为空 → 原样返回（不过滤）。
+// 按关键字过滤行：不区分大小写的子串匹配（含拼音）；单元格值为 null/undefined 视为不匹配。
+// 关键字为空 → 原样返回（不过滤）。
+//
+// 没选搜索列时**搜所有列**（排除内部主键 `id`），而不是原样返回：
+// 旧实现 `if (!field || !keyword) return rows` 会把用户已经输入的关键字静默丢掉，
+// 界面上看起来「搜了但没反应」，也不给任何提示（C-027）。全列搜与全局搜索、
+// 候选下拉的口径一致，用户不必先去选列再搜。
 export function filterRowsByKeyword(rows, field, keyword) {
-  if (!field || !keyword) return rows
   const kw = normSearchText(keyword)
   if (!kw) return rows
-  return rows.filter(s => {
+  return rows.filter((s) => {
     if (!s) return false
-    const val = s[field]
-    if (val == null) return false
-    // 与全局搜索同口径：文字子串 + 拼音（全拼/首字母）都算命中（Q1-01）
-    return lowerOf(s, field).includes(kw) || pinyinHit(val, kw)
+    const fields = field ? [field] : Object.keys(s).filter((k) => k !== 'id')
+    return fields.some((f) => {
+      const val = s[f]
+      if (val == null) return false
+      // 与全局搜索同口径：文字子串 + 拼音（全拼/首字母）都算命中（Q1-01）
+      return lowerOf(s, f).includes(kw) || pinyinHit(val, kw)
+    })
   })
 }
 
@@ -70,8 +77,9 @@ export function filterRowsByKeyword(rows, field, keyword) {
 //
 // field/keyword 必须与 filterRowsByKeyword 用的是同一份，否则会出现
 // 「提示无结果但表里其实有行」的矛盾（过滤口径和判定口径不一致）。
+// 未选列也算「在搜」：filterRowsByKeyword 此时按全列匹配，两边口径保持一致。
 export function isSearchNoResult(rows, filtered, field, keyword) {
-  if (!field || !keyword) return false
+  if (!keyword) return false
   if (!rows || rows.length === 0) return false
   return !filtered || filtered.length === 0
 }

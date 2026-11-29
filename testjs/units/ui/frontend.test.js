@@ -338,10 +338,21 @@ const ROWS = [
   { 姓名: '王五', 年级: '高一' },
 ]
 
-test('filterRowsByKeyword：未选列或关键字为空时不过滤', async () => {
+test('filterRowsByKeyword：未选列时按全列匹配（不再静默丢弃关键字）', async () => {
   const { filterRowsByKeyword } = await loadTableSearch()
-  assert.equal(filterRowsByKeyword(ROWS, null, '张').length, 3)   // 没选列
-  assert.equal(filterRowsByKeyword(ROWS, '姓名', '').length, 3)    // 关键字空
+  // 旧实现这里返回 3 条 = 用户输入的关键字被静默忽略（C-027）；现在应真的筛出张三
+  assert.deepEqual(filterRowsByKeyword(ROWS, null, '张').map(r => r.姓名), ['张三'])
+  // 命中发生在非首列：证明是全列，不是只看第一列
+  assert.deepEqual(filterRowsByKeyword(ROWS, null, '高二').map(r => r.姓名), ['李四'])
+  // 内部主键 id 不参与全列搜：否则搜「2」会命中一半的行
+  const withId = [{ id: 1, 姓名: '张三' }, { id: 2, 姓名: '李四' }]
+  assert.deepEqual(filterRowsByKeyword(withId, null, '2').map(r => r.姓名), [])
+})
+
+test('filterRowsByKeyword：关键字为空时不过滤', async () => {
+  const { filterRowsByKeyword } = await loadTableSearch()
+  assert.equal(filterRowsByKeyword(ROWS, '姓名', '').length, 3)
+  assert.equal(filterRowsByKeyword(ROWS, null, '').length, 3)
 })
 
 test('filterRowsByKeyword：子串匹配且忽略大小写', async () => {
@@ -382,9 +393,10 @@ test('isSearchNoResult：表里本来就没数据 → false（该说「还没有
   assert.equal(isSearchNoResult([], [], '姓名', '张'), false)
 })
 
-test('isSearchNoResult：没在搜（无列/无关键字）→ false', async () => {
+test('isSearchNoResult：没输入关键字 = 没在搜；未选列但有关键字 = 在搜', async () => {
   const { isSearchNoResult } = await loadTableSearch()
-  assert.equal(isSearchNoResult(ROWS, [], null, '张'), false)
+  // 未选列时过滤走全列匹配，所以「筛空了」就是真的无结果，不能再说「没在搜」
+  assert.equal(isSearchNoResult(ROWS, [], null, '张'), true)
   assert.equal(isSearchNoResult(ROWS, [], '姓名', ''), false)
 })
 

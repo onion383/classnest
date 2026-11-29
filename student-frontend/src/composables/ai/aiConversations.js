@@ -202,7 +202,7 @@ export function useAiConversations(ctx) {
       const my = convSeq.begin()
       ctx.conversationId.value = latest.id
       try {
-        // 默认只取最近 5 条；更早的消息在滚动到顶部时按需补载
+        // 默认只取最近 10 条（INITIAL_MSG_LIMIT）；更早的消息在滚动到顶部时按需补载
         const { data } = await axios.get(`/api/ai/conversations/${latest.id}/messages?limit=${INITIAL_MSG_LIMIT}`)
         if (!convSeq.isCurrent(my)) return
         ctx._applyInitialMessages(data)
@@ -225,7 +225,7 @@ export function useAiConversations(ctx) {
       ctx.hasEarlier.value = false
       ctx.earliestMsgId.value = null
       try {
-        // 默认只取最近 5 条；更早的消息在滚动到顶部时按需补载
+        // 默认只取最近 10 条（INITIAL_MSG_LIMIT）；更早的消息在滚动到顶部时按需补载
         const { data } = await axios.get(`/api/ai/conversations/${id}/messages?limit=${INITIAL_MSG_LIMIT}`)
         if (!convSeq.isCurrent(my)) return   // 期间又切了会话 → 旧会话消息不能落进来
         ctx._applyInitialMessages(data)

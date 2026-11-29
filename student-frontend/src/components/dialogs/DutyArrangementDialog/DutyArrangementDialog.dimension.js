@@ -33,7 +33,13 @@ export function useDutyArrangementDimension(ctx) {
         const res = await axios.get(`${API_BASE}/group-manage/${dimId}`)
         ctx.groups.value = (res.data && res.data.groups) || []
         ctx.arranged.value = false
-      } catch (e) { console.error(e) }
+      } catch (e) {
+        console.error(e);
+        // 与 fetchDimensions 同口径：切换维度失败必须让用户看见。
+        // 否则界面停在旧维度的名单上，用户以为已经切过去，接着排表就排到了错的人。
+        ctx.rejectText.value = '切换分组维度失败';
+        ctx.showReject();
+      }
     },
     // 当前选中维度各组成员（**key 数组**：`id:<学生id>` 或 `name:<姓名>`）。
     // 排表内部一律用 key 标识人，这样两个同名成员才能各自被排到不同的天；

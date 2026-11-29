@@ -76,6 +76,66 @@ test('例外白名单没有过期项（避免删了通道还留着豁免）', ()
   assert.deepEqual(stale, [], `白名单里的通道已不存在：${stale.join(', ')}`)
 })
 
+// ---------------------------------------------------------------------------
+// 例外白名单「自证」：ALLOW 里的理由以前只是一句注释承诺 ——
+// 谁把 handler 里那段 try/catch 删了，豁免照样生效，守卫静默放行（C-039 / C-059 的
+// 原症状就是「一部分 handler 没统一出口」）。这里按理由去核代码：
+//   · 理由含 try/catch 或 .catch → handler 体内必须真的有 try 或 .catch(
+//   · 理由含「纯内存」→ handler 体内不许出现 await / fsp.（那已经不是纯内存了）
+// 这样「例外」不是永久免检，而是可被代码推翻的断言。
+// ---------------------------------------------------------------------------
+function handlerBodies(src) {
+  const out = new Map()
+  for (const m of src.matchAll(/IPC\.handle\(\s*CH\.([A-Z0-9_]+)\s*,/g)) {
+    const start = m.index + m[0].length
+    let depth = 0
+    let quote = null
+    let i = start
+    for (; i < src.length; i += 1) {
+      const c = src[i]
+      if (quote) {
+        if (c === '\\') { i += 1; continue }
+        if (c === quote) quote = null
+        continue
+      }
+      if (c === '"' || c === "'" || c === '`') { quote = c; continue }
+      if (c === '(') depth += 1
+      else if (c === ')') {
+        if (depth === 0) break
+        depth -= 1
+      }
+    }
+    out.set(m[1], src.slice(start, i))
+  }
+  return out
+}
+
+test('例外白名单的「内部已兜住」必须与代码一致（不是注释承诺）', () => {
+  const bodies = new Map()
+  for (const file of fs.readdirSync(MAIN_DIR)) {
+    if (!file.endsWith('.js')) continue
+    for (const [k, v] of handlerBodies(fs.readFileSync(path.join(MAIN_DIR, file), 'utf8'))) {
+      bodies.set(k, v)
+    }
+  }
+  const broken = []
+  for (const [channel, reason] of ALLOW) {
+    const body = bodies.get(channel)
+    if (body == null) { broken.push(`${channel}：找不到 handler 体`); continue }
+    if (/try\/catch|\.catch/.test(reason)) {
+      if (!/\btry\s*\{/.test(body) && !/\.catch\(/.test(body)) {
+        broken.push(`${channel}：白名单说「${reason}」，但 handler 里既没有 try 也没有 .catch —— 豁免应撤销`)
+      }
+    }
+    if (/纯内存/.test(reason)) {
+      if (/\bawait\b|\bfsp\.|\bfetch\(/.test(body)) {
+        broken.push(`${channel}：白名单说「${reason}」，但 handler 里有异步/磁盘调用 —— 已经不是纯内存`)
+      }
+    }
+  }
+  assert.deepEqual(broken, [], broken.join('\n'))
+})
+
 test('V9-F06-02：数据目录初始化失败要弹可读错误框，不再只写日志', () => {
   const src = fs.readFileSync(path.join(MAIN_DIR, 'main.js'), 'utf8')
   const at = src.indexOf('ensureDataDirs()')

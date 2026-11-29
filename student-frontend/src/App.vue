@@ -570,6 +570,9 @@ function preloadSearchDialog() { prefetch(loadSearchDialog) }
 // 全局搜索快捷键 Ctrl/Cmd+K：再按一次收起（toggle）。
 // 登录页不响应——那里搜索按钮本身也不渲染；打开时顺手预取，避免首按等 chunk。
 function onGlobalSearchKeydown(e) {
+  // 首屏占位期 chromeReady 未置真，SearchDialog 还没挂载（v-if）；
+  // 这时置 searchOpen=true 会被记下，等占位页一消失弹窗就凭空弹出。直接不响应。
+  if (!chromeReady.value) return
   if (route.path === '/login') return
   if (!isGlobalSearchShortcut(e)) return
   e.preventDefault()

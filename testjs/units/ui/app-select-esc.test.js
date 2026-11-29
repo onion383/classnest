@@ -18,6 +18,7 @@ const assert = require('node:assert')
 const path = require('path')
 const fs = require('fs')
 const { pathToFileURL } = require('url')
+const { analyzeSfc, walk } = require('#testjs/units/_mechanism.cjs')
 
 const APP_SELECT = 'student-frontend/src/components/base/AppSelect.vue'
 const APP_HELP = 'student-frontend/src/components/base/AppHelp.vue'
@@ -50,12 +51,67 @@ function dialogShellSrc() {
   return read(DIALOG_SHELL)
 }
 
-test('[静态] DialogShell 的 Esc 关闭判据四条齐全（T04-02）', () => {
+// DialogShell 的四条关闭守卫用 AST 取，不用正则钉源码写法：`if (x) return` 改成
+// `if (x) { return }`、加注释、换行都不该让判据翻面（C-054 / C-045 同一类脆性）。
+const mentions = (node, pred) => {
+  let hit = false
+  walk(node, (n) => { if (!hit && pred(n)) hit = true })
+  return hit
+}
+const isBareReturn = (stmt) => stmt.consequent.type === 'ReturnStatement'
+  || (stmt.consequent.type === 'BlockStatement'
+    && stmt.consequent.body.filter((x) => x.type !== 'CommentLine' && x.type !== 'CommentBlock').length === 1
+    && stmt.consequent.body.some((x) => x.type === 'ReturnStatement'))
+
+function dialogShellEscGuards(source) {
+  // SFC 的模板不是合法 JS：用 analyzeSfc 逐 <script> 块拼一份再解析（只取结构，不用回切原文）
+  const { ast } = analyzeSfc(source)
+  // 找「处理 Escape 的那个 keydown 处理函数」：函数体内出现 'Escape' 字面量
+  let handler = null
+  walk(ast.program, (n) => {
+    if (handler || !/Function/.test(n.type) || !n.body || n.body.type !== 'BlockStatement') return
+    if (mentions(n.body, (m) => m.type === 'StringLiteral' && m.value === 'Escape')) handler = n
+  })
+  if (!handler) return { found: false }
+  const guards = handler.body.body.filter((st) => st.type === 'IfStatement' && isBareReturn(st))
+  return {
+    found: true,
+    visible: guards.some((g) => mentions(g.test, (n) => n.type === 'Identifier' && n.name === 'visible')),
+    escKey: guards.some((g) => mentions(g.test, (n) => n.type === 'StringLiteral' && n.value === 'Escape')),
+    top: guards.some((g) => mentions(g.test, (n) => n.type === 'CallExpression'
+      && n.callee.type === 'Identifier' && n.callee.name === 'isTopDialog')),
+    consumed: guards.some((g) => mentions(g.test, (n) => n.type === 'MemberExpression'
+      && n.property && n.property.name === 'defaultPrevented')),
+  }
+}
+
+test('[结构] DialogShell 的 Esc 关闭判据四条齐全（T04-02）', () => {
+  const g = dialogShellEscGuards(dialogShellSrc())
+  assert.ok(g.found, '找不到处理 Escape 的 keydown 处理函数')
+  assert.ok(g.visible, '未打开时不得响应（缺 `!props.visible → return`）')
+  assert.ok(g.escKey, '只处理 Escape（缺「key !== Escape → return」）')
+  assert.ok(g.top, '不是栈顶不得关闭（缺 `!isTopDialog(self) → return`）')
+  assert.ok(g.consumed, '内层已消费则不得关闭（缺 `defaultPrevented → return`）')
+})
+
+test('[结构] 判据对写法免疫：`if (x) { return }` 与加注释都不误红', () => {
   const src = dialogShellSrc()
-  assert.match(src, /if \(!props\.visible\) return/, '未打开时不得响应')
-  assert.match(src, /if \(e\.key !== 'Escape'\) return/, '只处理 Escape')
-  assert.match(src, /if \(!isTopDialog\(self\)\) return/, '不是栈顶不得关闭')
-  assert.match(src, /if \(e\.defaultPrevented\) return/, '内层已消费则不得关闭')
+  const reformatted = src
+    .replace('if (e.defaultPrevented) return', 'if (e.defaultPrevented) {\n    // 内层已消费\n    return\n  }')
+    .replace('if (!isTopDialog(self)) return', 'if (!isTopDialog(self)) {\n    return\n  }')
+  assert.notEqual(reformatted, src, '构造的写法变异没匹配到目标')
+  const g = dialogShellEscGuards(reformatted)
+  assert.deepEqual(
+    { visible: g.visible, escKey: g.escKey, top: g.top, consumed: g.consumed },
+    { visible: true, escKey: true, top: true, consumed: true },
+  )
+})
+
+test('变异反证：删掉「内层已消费」守卫后，同一结构判据必须失败', () => {
+  const mutated = dialogShellSrc().replace('if (e.defaultPrevented) return', '')
+  assert.notEqual(mutated, dialogShellSrc(), '变异没匹配到 defaultPrevented 守卫')
+  assert.equal(dialogShellEscGuards(mutated).consumed, false,
+    '守卫被删后判据仍报 true —— 说明这条判据抓不住（假绿）')
 })
 
 test('[静态] AppSelect 的 Esc 由弹层自己接管，不再裸绑触发器', () => {

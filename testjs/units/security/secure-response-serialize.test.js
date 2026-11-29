@@ -9,6 +9,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
+const { fakeRes } = require('#testjs/units/_mechanism.cjs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
@@ -23,16 +24,6 @@ function clientPub() {
   return ecdh.getPublicKey().toString('base64')
 }
 
-function fakeRes() {
-  const calls = { set: [], type: [], send: [], json: [] }
-  const res = {
-    set: (k, v) => { calls.set.push([k, v]); return res },
-    type: (t) => { calls.type.push(t); return res },
-    send: (body) => { calls.send.push(body); return res },
-    json: (data) => { calls.json.push(data); return res },
-  }
-  return { res, calls }
-}
 
 // 挂上中间件后替换 res.json，返回替换后的 res（中间件里改的就是它）
 function mount(req, res) {

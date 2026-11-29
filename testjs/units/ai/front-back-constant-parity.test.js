@@ -14,6 +14,8 @@ const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
 const { abs } = require('#testjs/paths')
 const { backendRequire } = require('#testjs/units/_db-express-fixture.cjs')
+const { analyze, walk } = require('#testjs/units/_mechanism.cjs')
+const fs = require('node:fs')
 
 const loadMessages = () => import(pathToFileURL(abs('student-frontend/src/composables/ai/aiMessages.js')).href)
 
@@ -96,4 +98,50 @@ test('变异反证：抹掉前端一个值标签后集合相等断言必须红',
   delete mutated.glass2
   const missing = [...schemaValues].filter((v) => !Object.keys(mutated).includes(v))
   assert.ok(missing.includes('glass2'), '变异后判据应检出 glass2 缺失，否则集合相等是假绿')
+})
+
+// V9-I-31 的另一半：**键**（不是值）也要单一源。schema 的 enum 已由 Object.keys 派生，
+// 但前端两个 switch 是手抄的 —— 后端加一个设置项而前端没加 case，AI 提案会「成功」
+// 但什么都不会发生（静默失效）。这里按 AST 取 case 标签，与 FRONT_SETTINGS 双向对账。
+function switchCaseKeys(file, methodName) {
+  const src = fs.readFileSync(abs(file), 'utf8')
+  const { ast } = analyze(src)
+  let fn = null
+  walk(ast.program, (n) => {
+    if (fn) return
+    const name = (n.key && n.key.name) || (n.id && n.id.name)
+    if (name === methodName && n.body) fn = n
+  })
+  assert.ok(fn, `在 ${file} 里找不到 ${methodName}`)
+  const keys = []
+  walk(fn.body, (n) => {
+    if (n.type !== 'SwitchStatement') return
+    for (const c of n.cases) if (c.test && c.test.type === 'StringLiteral') keys.push(c.test.value)
+  })
+  return keys
+}
+
+test('⑥ 设置项「键」三处对账：schema 声明 ↔ 前端读/写 switch ↔ 工具描述（V9-I-31）', () => {
+  const schemaKeys = Object.keys(schema.FRONT_SETTINGS).sort()
+  assert.ok(schemaKeys.length >= 8, 'schema 设置项不该被清空导致空集合假绿')
+
+  const EXEC = 'student-frontend/src/composables/ai/aiExec.js'
+  for (const method of ['_readFrontSetting', '_setFrontSetting']) {
+    const got = switchCaseKeys(EXEC, method).sort()
+    assert.deepEqual(got, schemaKeys,
+      `${method} 的 case 与 FRONT_SETTINGS 键集不一致（多：${got.filter((k) => !schemaKeys.includes(k))}；少：${schemaKeys.filter((k) => !got.includes(k))}）`)
+  }
+
+  // 散文是给模型看的「可改项」清单，漏一个模型就不知道能改
+  const desc = schema.frontSettingTool.function.description
+  for (const key of schemaKeys) assert.ok(desc.includes(key), `工具描述漏了设置项 ${key}`)
+})
+
+test('变异反证：给 schema 加一个前端没实现的设置项后，同一对账判据必须失败', () => {
+  const EXEC = 'student-frontend/src/composables/ai/aiExec.js'
+  const front = switchCaseKeys(EXEC, '_setFrontSetting').sort()
+  const mutatedSchemaKeys = [...Object.keys(schema.FRONT_SETTINGS), 'fakeSetting'].sort()
+  const missing = mutatedSchemaKeys.filter((k) => !front.includes(k))
+  assert.deepEqual(missing, ['fakeSetting'],
+    '后端多一个键、前端没实现时，对账判据必须报出来（否则静默失效抓不到）')
 })

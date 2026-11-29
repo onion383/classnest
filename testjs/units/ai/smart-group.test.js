@@ -15,6 +15,7 @@ const test = require('node:test')
 const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
+const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 
 const loadPipeline = () => import(pathToFileURL(abs('student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.pipeline.js')).href)
 
@@ -263,4 +264,44 @@ test('F03-03 回归：单个组长正常 100%，不被误撤销', async () => {
   const { res, pct } = await assignAccum(roster, 1, stages)
   assert.equal(roster[res.leaders[0]].姓名, '甲')
   assert.equal(pct('k1'), 100, '只有一条组长条件时不该被撤销')
+})
+
+// =========================================================================
+// C-048：buildRoster 姓名认人必须是 O(1) 索引，不是逐成员线性 find（O(n²)）。
+// 早轮已把 byName 改成 Map，这里补一条真跑性能判据坐实「症状已消失」：
+// 2000 名册 × 2000 分组表成员，Map 版毫秒级、线性 find 版百毫秒级。
+// 变异反证：把 byName.get(n) 换回 filter 线性查找，同一判据必须超时红。
+// =========================================================================
+const ROSTER_2000 = {
+  students: Array.from({ length: 2000 }, (_, i) => ({ id: i + 1, 姓名: '学生' + i, 性别: '男' })),
+  groups: [{ members: Array.from({ length: 2000 }, (_, i) => ({ member_name: '学生' + i })) }],
+}
+const C048_REL = 'student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.pipeline.js'
+function benchRoster(mod) {
+  const t = process.hrtime.bigint()
+  const roster = mod.buildRoster({ dataSource: 'table', ...ROSTER_2000 })
+  const ms = Number(process.hrtime.bigint() - t) / 1e6
+  return { roster, ms }
+}
+
+test('[行为·C-048] 2000×2000 buildRoster 用索引认人，快速且结果正确', async () => {
+  const { buildRoster } = await loadBundledEsm(C048_REL)
+  const { roster, ms } = benchRoster({ buildRoster })
+  assert.equal(roster.length, 2000, '2000 名成员一个不能丢')
+  assert.equal(roster[0].id, 1, '唯一命中姓名的成员要取回真实 id')
+  assert.equal(roster[1999].id, 2000)
+  assert.ok(ms < 60, `Map 索引版应在 60ms 内完成，实测 ${ms.toFixed(1)}ms —— 退化成线性 find 了`)
+})
+
+test('[变异反证·C-048] 换回线性 find 后，同一性能判据必须超时红', async () => {
+  const { buildRoster } = await loadBundledEsm(C048_REL, (s) => {
+    const out = s.replace(
+      'const hits = byName.get(n)',
+      'const hits = rosterStudents.filter(s => String((s && s.姓名) || "").trim() === n)',
+    )
+    if (out === s) throw new Error('变异未匹配：byName 索引写法变了，需同步更新变异串')
+    return out
+  })
+  const { ms } = benchRoster({ buildRoster })
+  assert.ok(ms >= 60, `线性 find 版应超 60ms（实测 ${ms.toFixed(1)}ms），否则这条判据抓不住 O(n²) 退化`)
 })

@@ -167,6 +167,52 @@ test('静态：静默安装线索清零（child_process / SILENT / app.quit / st
   assert.match(CODE, /shell\.showItemInFolder\(resolved\)/)
 })
 
+test('V10-E02-02：friendlyUpdateError 兜底不外抛本地路径 / errno（真跑）', () => {
+  const quiet = console.log
+  console.log = () => {}
+  try {
+    // 已知网络/404 文案照常映射
+    assert.equal(updater.friendlyUpdateError(new Error('fetch failed')), '网络连接失败，请检查网络后重试')
+    assert.equal(updater.friendlyUpdateError(new Error('HTTP 404 not found')), '未找到可用更新（仓库中暂无发布版本）')
+    // 友好文案（不含路径）原样显示
+    assert.equal(updater.friendlyUpdateError(new Error('更新包文件名非法')), '更新包文件名非法')
+    // 兜底路径 / errno 必须脱敏
+    for (const msg of [
+      "ENOENT: no such file or directory, open 'C:\\Users\\someone\\AppData\\Roaming\\ClassNest\\update-cache\\x.exe'",
+      'EPERM: operation not permitted, unlink /home/someone/.config/classnest/update-cache/a.exe',
+      '解压失败：/Users/someone/update-cache/bad.zip',
+    ]) {
+      const out = updater.friendlyUpdateError(new Error(msg))
+      assert.equal(out, '更新失败，请稍后重试', `路径/errno 不得外抛：${msg}`)
+      assert.doesNotMatch(out, /Users|home|update-cache|ENOENT|EPERM|[A-Za-z]:\\/)
+    }
+  } finally {
+    console.log = quiet
+  }
+  // 变异反证：用脱敏文案替换成裸 err.message，真跑后路径就会外抛 → 判据必须红
+  const broken = CODE.replace("return '更新失败，请稍后重试'", 'return msg')
+  assert.notEqual(broken, CODE, '变异锚点必须命中兜底脱敏分支')
+  const quiet2 = console.log
+  console.log = () => {}
+  let leaked
+  try {
+    // 用变异后的源码重新加载模块，验证真跑时路径确实外抛
+    const badMod = new Module(UPDATER, null)
+    badMod.filename = UPDATER
+    badMod.paths = Module._nodeModulePaths(path.dirname(UPDATER))
+    const origLoad = Module._load
+    Module._load = function (req) {
+      if (req === 'electron') return { app: { getVersion: () => '0.1.0' }, shell: {} }
+      return origLoad.apply(this, arguments)
+    }
+    try { badMod._compile(broken, UPDATER) } finally { Module._load = origLoad }
+    leaked = badMod.exports.friendlyUpdateError(new Error('ENOENT: /home/someone/update-cache/x.exe'))
+  } finally {
+    console.log = quiet2
+  }
+  assert.match(leaked, /home|update-cache|ENOENT/, '变异后路径原样外抛，判据要能抓到')
+})
+
 test('V10-E02-02：校验失败 catch 文案固定，原始异常只进日志', () => {
   // @pin electron/main/main.updater.js#UPDATE_INSTALL
   assert.match(CODE, /console\.error\('\[updater\] 安装包校验失败：', err\)/, '原始异常要进主进程日志')

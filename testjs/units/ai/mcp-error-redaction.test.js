@@ -24,6 +24,23 @@ test('行为：SQL / 路径 / SQLITE_ 都脱敏成通用文案', () => {
   }
 })
 
+test('行为：SQL 结构/约束类报错同样脱敏（会带表名与列名）', () => {
+  // 这类文案不是 SQL 语句也不是错误码，但 SQLite 会把表名/列名直接写进消息，
+  // 对外部 AI 客户端仍是内部细节（V9-K02-06）。
+  for (const bad of [
+    'no such table: students',
+    'no such column: 姓名',
+    'table students has no column named 备注',
+    'UNIQUE constraint failed: students.学号',
+    'FOREIGN KEY constraint failed',
+    'NOT NULL constraint failed: album_photos.file_path',
+    'too many SQL variables',
+    'cannot start a transaction within a transaction',
+  ]) {
+    assert.equal(publicToolError(bad), GENERIC, `结构类内部细节不该外泄：${bad}`)
+  }
+})
+
 test('行为：业务文案原样保留，空值兜底', () => {
   assert.equal(publicToolError('班级名不能为空'), '班级名不能为空')
   assert.equal(publicToolError(''), '工具执行失败')
@@ -36,6 +53,8 @@ test('接线：server 与 forwarder 都走共享脱敏，没有裸 e.message 回
   assert.match(server, /publicToolError\(e && e\.message\)/, 'server 回包必须脱敏')
   assert.match(fwd, /publicToolError\(e && e\.message\)/, 'stdio 转发器回包必须脱敏')
   assert.doesNotMatch(fwd, /error:\s*e\.message/, '不许有裸 e.message 回包')
+  // 启动失败时抛出的「所有候选地址都连不上」也会进对方日志，聚合信息同样要脱敏
+  assert.match(fwd, /failures\.push\([\s\S]{0,60}publicToolError\(e && e\.message\)/, '候选地址失败原因要走脱敏')
 })
 
 test('V10-SE-03/05：AI 连接测试与批量撤销的工具返回值也走脱敏', () => {

@@ -12,21 +12,12 @@ const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
-const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+const { loadMutated, fakeRes } = require('#testjs/units/_mechanism.cjs')
 
 const sc = require(abs('student-backend/services/secureChannel.js'))
 const MASTER = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90'
 sc.initMaster(MASTER)
 
-function fakeRes() {
-  const calls = { status: [], json: [], headers: [] }
-  const res = {
-    status(s) { calls.status.push(s); return res },
-    set(k, v) { calls.headers.push([k, v]); return res },
-    json(d) { calls.json.push(d); return res },
-  }
-  return { res, calls }
-}
 function reqOf(method, sessionId, proof) {
   return { method, sessionId, headers: proof ? { 'x-auth-proof': proof } : {} }
 }
@@ -40,7 +31,7 @@ test('缺 proof 的安全信道写请求被拒（重放绕过的口子）', () =
     sc.requestAuthProof(reqOf(method, 'sid-replay'), res, () => { nextCalled = true })
     assert.equal(nextCalled, false, `${method} 缺 proof 不该放行`)
     assert.equal(calls.status[0], 401)
-    assert.ok(calls.headers.some(([k, v]) => k === 'X-Auth-Required' && v === '1'))
+    assert.ok(calls.set.some(([k, v]) => k === 'X-Auth-Required' && v === '1'))
   }
 })
 

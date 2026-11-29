@@ -5,10 +5,12 @@
 //   ① 行为：只放行 http/https；拒绝 file:/ftp:/非 URL/云元数据地址；
 //   ② 不误伤：localhost / 局域网地址必须仍然可用（本地 LLM 是核心用法）；
 //   ③ 接线：模型发现、连通测试、对话、记忆四条出站路径都走同一校验入口。
-// 变异反证：把 resolveEndpoint 改回字符串直拼 / 删掉 normalize 调用，本文件必须红。
+// 变异反证：用 loadMutated 真编译变异模块再跑同一批断言（不是改源码串自证）——
+//   去掉协议白名单 / 去掉元数据黑名单，本文件的拒收判据必须分别失败。
 // =========================================================================
 const test = require('node:test')
 const { read } = require('#testjs/paths')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 
 const { normalizeAiBaseUrl } = require('../../../student-backend/services/aiEndpoint')
@@ -42,4 +44,27 @@ test('接线：模型发现 / 对话 / 记忆四条出站路径都经过同一�
     assert.match(src, /resolveEndpoint\(/, `${rel} 必须复用 resolveEndpoint（不要自己拼 base_url）`)
     assert.doesNotMatch(src, /\$\{base\}\/chat\/completions/, `${rel} 不能绕过校验直拼地址`)
   }
+})
+
+// ---- 变异反证：真编译变异模块，跑同一批判据 ----
+// 旧版只在头注里写「改回直拼必须红」，没有可执行的反证；这里把 aiEndpoint 变异后
+// 加载成真模块，同一批断言跑一遍，看它是否真的放行了本该拒的地址。
+const ENDPOINT = 'student-backend/services/aiEndpoint.js'
+
+test('变异反证：去掉协议白名单后，file:/ftp: 必须被放行（说明拒收判据抓得住）', () => {
+  const mut = loadMutated(ENDPOINT, (s) => s.replace('if (!ALLOWED_PROTOCOLS.has(u.protocol)) {', 'if (false) {'))
+  // 用带主机名的 file URL：无主机的 file:///etc/passwd 会被下一道「必须有主机名」挡住，
+  // 那样测到的就不是协议白名单本身了。
+  assert.equal(mut.normalizeAiBaseUrl('file://fileserver/share/x'), 'file://fileserver/share/x',
+    '协议检查被拿掉后 file: 就进来了 —— 这正是 N3-08 要堵的口子')
+  assert.equal(mut.normalizeAiBaseUrl('ftp://example.com/v1'), 'ftp://example.com/v1')
+  // 真实模块仍拒
+  assert.throws(() => normalizeAiBaseUrl('file:///etc/passwd'), /只支持 http/)
+})
+
+test('变异反证：去掉云元数据黑名单后，169.254.169.254 必须被放行', () => {
+  const mut = loadMutated(ENDPOINT, (s) => s.replace('if (BLOCKED_HOSTS.has(u.hostname.toLowerCase())) {', 'if (false) {'))
+  assert.equal(mut.normalizeAiBaseUrl('http://169.254.169.254/latest/meta-data'),
+    'http://169.254.169.254/latest/meta-data', '黑名单被拿掉后元数据地址就通了')
+  assert.throws(() => normalizeAiBaseUrl('http://169.254.169.254/latest/meta-data'), /元数据服务/)
 })

@@ -8,6 +8,7 @@
 // =========================================================================
 const os = require('node:os')
 const { abs } = require('#testjs/paths')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 const path = require('node:path')
 const fs = require('node:fs')
 const test = require('node:test')
@@ -66,7 +67,7 @@ const {
 
 // ---- businessRules / utils/sql ----
 const { assertLeaveWindow } = require('../../../student-backend/services/businessRules')
-const { now, isDateStr } = require('../../../student-backend/utils/sql')
+const { now, isDateStr, cleanUp } = require('../../../student-backend/utils/sql')
 
 // =========================================================================
 // schema
@@ -591,6 +592,30 @@ test('pickPhrase 生成 12 个汉字', () => {
 // =========================================================================
 // businessRules / utils/sql
 // =========================================================================
+// V10-SE 家族根因：sanitize 抛普通 Error、validateRow 抛 ValidationError，
+// 路由无法靠 status 分层。cleanUp 统一归一为 ValidationError(400)，
+// sendError 才能「4xx 留业务文案 / 5xx 脱敏」。
+const { ValidationError } = require('../../../student-backend/services/businessRules')
+function cleanUpGuard(fn) {
+  assert.throws(
+    () => fn({ 时间: '2026-02-30' }, ['时间'], 'activities'),
+    (e) => e instanceof ValidationError && e.status === 400,
+    '清洗校验失败必须归一为带 status=400 的 ValidationError'
+  )
+}
+
+test('cleanUp 把清洗校验错误归一为 ValidationError(400)', () => {
+  cleanUpGuard(cleanUp)
+})
+
+test('cleanUp 变异反证：摘掉归一改抛普通 Error → 判据红', () => {
+  // @pin student-backend/utils/sql.js#cleanUp
+  const broken = loadMutated('student-backend/utils/sql.js',
+    (s) => s.replace('throw new ValidationError(err.message);', 'throw err;'))
+  assert.throws(() => cleanUpGuard(broken.cleanUp), /清洗校验失败必须归一/,
+    '归一被摘掉还判绿 = 校验错误分层判据是假绿')
+})
+
 test('assertLeaveWindow：结束时间必须晚于开始时间', () => {
   assert.doesNotThrow(() => assertLeaveWindow('2026-10-17 08:00', '2026-10-17 12:00'))
   assert.doesNotThrow(() => assertLeaveWindow('2026-10-17', '2026-10-18')) // 仅日期按 00:00:00 比较

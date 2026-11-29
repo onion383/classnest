@@ -5,110 +5,118 @@
 //   ① ai.helpers.js toolResultContent：privacy.substitute 抛错时 catch 返回原文 → 真名真号发给模型
 //   ② mcpTools.js maskResult：同样 catch 返回原文 → 外部 AI 拿到真实数据
 //   ③ ai.llm.js buildSystemPrompt：附件文件名 a.name 原样拼入 prompt，没过 out()
-// 修法：①② catch 后返回不含真实数据的占位；③ 文件名过 out()。
+//
+// 判据形态（V9-I-35 / V9-I-50 改）：不再切源码字符串比对写法 —— 那样只固定「代码长什么样」，
+// 换个表达就假红、删了逻辑却可能照过。现在注入真 privacy 单例后**真跑函数**，看返回值里
+// 有没有真名真号。②（MCP 侧 maskResult 的 catch）在 mcp-privacy.test.js 用真实 MCP 客户端覆盖。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { ROOT } = require('#testjs/paths')
 const assert = require('node:assert/strict')
+const path = require('node:path')
+
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+const backendRequire = (rel) => require(path.join(ROOT, rel))
+
+// dbManager 在 require 期就校主密钥（dbManager.base.js:40），单测里给个固定假值，
+// 与 _db-express-fixture 的做法一致；本文件不落盘、不建库。
+process.env.DB_MASTER_KEY = process.env.DB_MASTER_KEY || 'ai-privacy-outbound-test-key'
 
 const HELPERS = 'student-backend/routes/ai/ai.helpers.js'
-const MCP = 'student-backend/services/mcpTools.js'
 const LLM = 'student-backend/routes/ai/ai.llm.js'
 
-// 去掉注释后的源码，避免注释里提到「原文」造成假匹配
-const clean = (rel) => read(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
+const aiPrivacy = backendRequire('student-backend/services/aiPrivacy.js')
+const { privacy } = aiPrivacy
+const dbManager = backendRequire('student-backend/dbManager/dbManager.js')
 
-// ————————————————————————— ① 接线层：catch 不返回原文 —————————————————————————
-
-// 判据抽成可复用函数（T04-01）：主用例与变异反证共用同一份，变异后重跑才能证明判据有区分力
-function helpersCatchGuard(src) {
-  const i = src.indexOf('function toolResultContent')
-  const fn = src.slice(i, i + 900)
-  // 函数体里有多个 catch（序列化失败 / 脱敏失败），必须逐个检查，
-  // 只取第一个会把「脱敏失败仍发原文」的漏洞漏掉（T04-01 反证暴露的判据过窄）。
-  const catches = [...fn.matchAll(/catch \(_\) \{([^}]*)\}/g)].map((m) => m[1])
-  if (!catches.length) return { ok: false, why: '未找到 substitute 的 catch 块' }
-  for (const body of catches) {
-    if (/return (text|result)\b/.test(body)) {
-      return { ok: false, why: 'catch 里 return text = 脱敏失败仍发原文' }
-    }
+// 真名单例被多个模块以同一对象引用，改属性即可让 helpers/llm 里的 privacy 同步生效。
+function withPrivacy(stub, fn) {
+  const origSubstitute = privacy.substitute
+  const origEnabled = privacy.enabled
+  const origReadMemory = dbManager.readMemory
+  Object.assign(privacy, stub)
+  // buildSystemPrompt 会读长期记忆（落盘 md），与本次判据无关，桩成空串。
+  dbManager.readMemory = () => ''
+  try { return fn() } finally {
+    privacy.substitute = origSubstitute
+    privacy.enabled = origEnabled
+    dbManager.readMemory = origReadMemory
   }
-  if (!catches.some((b) => /暂不可用|无法/.test(b))) {
-    return { ok: false, why: 'catch 应返回不含真实数据的占位' }
-  }
-  return { ok: true }
 }
 
-function mcpCatchGuard(src) {
-  const i = src.indexOf('function maskResult')
-  const fn = src.slice(i, i + 400)
-  const catches = [...fn.matchAll(/catch \(_\) \{([^}]*)\}/g)].map((m) => m[1])
-  if (!catches.length) return { ok: false, why: '未找到 maskResult 的 catch 块' }
-  for (const body of catches) {
-    if (/return (text|result)\b/.test(body)) {
-      return { ok: false, why: 'catch 里 return result = 脱敏失败仍把真实数据交外部 AI' }
-    }
-  }
-  if (!catches.some((b) => /暂不可用|失败/.test(b))) {
-    return { ok: false, why: 'catch 应返回不含真实数据的占位' }
-  }
-  return { ok: true }
+const REAL = { rows: [{ 姓名: '张三', 家长联系电话: '13812345678' }] }
+const alias = (v) => String(v).replace(/张三/g, 'S-aaaaaa').replace(/13812345678/g, 'P-bbbbbb')
+
+// 判据抽成函数：正式用例与变异反证共用同一份断言，否则「变异后必须红」只是空跑一遍。
+function expectToolResultMasked(out) {
+  assert.ok(!out.includes('张三'), '真名出现在了发往模型的工具结果里')
+  assert.ok(!out.includes('13812345678'), '真号出现在了发往模型的工具结果里')
+  return out
 }
 
-function llmNamesGuard(src) {
-  const i = src.indexOf('function buildSystemPrompt')
-  const fn = src.slice(i, i + 2500)
-  const namesBlock = fn.slice(fn.indexOf('const names'), fn.indexOf('【可用文件】'))
-  if (!/\.map\(\s*\(name\)\s*=>\s*out\(name\)\s*\)/.test(namesBlock)) {
-    return { ok: false, why: '附件名未过 out(name) —— 含学生姓名的文件名会随每轮提示发给外部模型' }
-  }
-  return { ok: true }
+function expectPromptNameMasked(prompt) {
+  assert.ok(prompt.includes('请假证明-S-aaaaaa.pdf'), '文件名没过 out() = 每轮提示都在泄漏真名')
+  assert.ok(!prompt.includes('张三'), 'prompt 里出现了真名')
 }
 
-test('工具结果出站：substitute 失败的 catch 不返回 text 原文', () => {
-  const r = helpersCatchGuard(clean(HELPERS))
-  assert.ok(r.ok, r.why)
+// ———————————————————— ① 工具结果出站：失败不回原文 ————————————————————
+
+test('工具结果出站：substitute 生效时真名真号换成代号', () => {
+  const out = withPrivacy({ substitute: alias, enabled: () => true },
+    () => backendRequire(HELPERS).toolResultContent(REAL, 'testslug'))
+  assert.ok(out.includes('S-aaaaaa'), '姓名必须被换成代号')
+  assert.ok(out.includes('P-bbbbbb'), '电话必须被换成代号')
+  expectToolResultMasked(out)
 })
 
-test('MCP 出站：maskResult 失败的 catch 不返回 result 原文', () => {
-  const r = mcpCatchGuard(clean(MCP))
-  assert.ok(r.ok, r.why)
+test('工具结果出站：substitute 抛错时返回占位，绝不回退原文', () => {
+  const out = withPrivacy({ substitute() { throw new Error('seed 读不出来') }, enabled: () => true },
+    () => backendRequire(HELPERS).toolResultContent(REAL, 'testslug'))
+  expectToolResultMasked(out)
+  assert.match(JSON.parse(out).error, /脱敏失败|暂不可用/, '要给一条不含真实数据的占位')
 })
 
-// ————————————————————————— ② 接线层：文件名过 out() —————————————————————————
+test('工具结果出站：没传 slug（MCP 方向 B）不做替换，保持既有行为', () => {
+  const out = withPrivacy({ substitute: alias, enabled: () => true },
+    () => backendRequire(HELPERS).toolResultContent(REAL))
+  assert.ok(out.includes('张三'), '无 slug 时走原样输出，这是设计口径不是缺陷')
+})
+
+// ———————————————————— ③ system prompt：附件名过 out() ———————————————————
 
 test('system prompt：附件文件名在拼入 prompt 前过 out()', () => {
-  const r = llmNamesGuard(clean(LLM))
-  assert.ok(r.ok, r.why)
+  const prompt = withPrivacy({ substitute: alias, enabled: () => true },
+    () => backendRequire(LLM).buildSystemPrompt('testslug', [{ name: '请假证明-张三.pdf' }], '', []))
+  expectPromptNameMasked(prompt)
 })
 
-test('prompt 里用的 names 是替换后的变量（不是原始 a.name）', () => {
-  const src = clean(LLM)
-  const fn = src.slice(src.indexOf('function buildSystemPrompt'), src.indexOf('function buildSystemPrompt') + 2500)
-  assert.match(fn, /out\(String\(summary\)/, 'summary 仍应过 out（原有行为不被破坏）')
-  assert.match(fn, /\$\{names\.join\('、'\)\}/, 'prompt 用的是 names 变量')
+test('system prompt：对话摘要同样过 out()', () => {
+  const prompt = withPrivacy({ substitute: alias, enabled: () => true },
+    () => backendRequire(LLM).buildSystemPrompt('testslug', [], '家长张三来电说孩子发烧', []))
+  assert.ok(prompt.includes('S-aaaaaa'), '摘要必须过 out()')
+  assert.ok(!prompt.includes('张三'), '摘要里的真名泄漏了')
 })
 
-// ————————————————————————— ③ 变异反证 —————————————————————————
+// ———————————————————— 变异反证：改回原文写法，判据必须红 ————————————————
 
-test('变异反证：把 catch 改回 return text/result、文件名去掉 out，原始判据必须失败', () => {
-  const h0 = clean(HELPERS)
-  assert.equal(helpersCatchGuard(h0).ok, true, '基线 helpers 判据应先通过')
-  const h = h0.replace(/catch \(_\) \{ text = JSON\.stringify\(\{ error: '数据保护脱敏失败[^}]*\}\); \}/,
-    'catch (_) { return text; }')
-  assert.ok(h !== h0, 'helpers 变异正则没匹配到目标块')
-  assert.equal(helpersCatchGuard(h).ok, false, '抹掉占位返回后判据仍 PASS —— 判据假绿')
+test('变异反证：helpers 的 catch 改回「原文照发」→ 判据必须红', () => {
+  const broken = loadMutated(HELPERS, (s) => s.replace(
+    "catch (_) { text = JSON.stringify({ error: '数据保护脱敏失败，工具结果暂不可用，请勿猜测内容' }); }",
+    'catch (_) { /* 变异：吞掉错误，text 保持原文 */ }'))
+  assert.throws(
+    () => withPrivacy({ substitute() { throw new Error('boom') }, enabled: () => true },
+      () => expectToolResultMasked(broken.toolResultContent(REAL, 'testslug'))),
+    /真名出现在了发往模型的工具结果里|真号出现在了发往模型的工具结果里/,
+    'catch 吞掉错误、原文照发还判绿 = 判据假绿')
+})
 
-  const m0 = clean(MCP)
-  assert.equal(mcpCatchGuard(m0).ok, true, '基线 mcp 判据应先通过')
-  const m = m0.replace(/catch \(_\) \{ return \{ ok: false, error: '数据保护脱敏失败[^}]*\}; \}/,
-    'catch (_) { return result; }')
-  assert.ok(m !== m0, 'mcp 变异正则没匹配到目标块')
-  assert.equal(mcpCatchGuard(m).ok, false, 'mcp 抹掉占位返回后判据仍 PASS —— 判据假绿')
-
-  const l0 = clean(LLM)
-  assert.equal(llmNamesGuard(l0).ok, true, '基线 llm 判据应先通过')
-  const l = l0.replace(/\n\s*\.map\(\(name\) => out\(name\)\)/, '')
-  assert.ok(l !== l0, 'llm 变异正则没匹配到目标块')
-  assert.equal(llmNamesGuard(l).ok, false, 'llm 去掉 out(name) 后判据仍 PASS —— 判据假绿')
+test('变异反证：附件名去掉 out() → 判据必须红', () => {
+  const broken = loadMutated(LLM,
+    (s) => s.replace('.map((name) => out(name));', '.map((name) => name);'))
+  assert.throws(
+    () => withPrivacy({ substitute: alias, enabled: () => true },
+      () => expectPromptNameMasked(
+        broken.buildSystemPrompt('testslug', [{ name: '请假证明-张三.pdf' }], '', []))),
+    /没过 out\(\)|prompt 里出现了真名/,
+    '去掉 out() 还判绿 = 判据假绿')
 })

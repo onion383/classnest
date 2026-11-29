@@ -22,8 +22,10 @@ test('方向B U7：按表读闸门作用于 MCP 的 read_table / read_doc / sear
   const fx = createBackendDb({ label: 'mcp-read-scope' })
   fx.reset({ seed: (c) => {
     c.exec(`INSERT INTO students (学号, 姓名) VALUES ('2026001', '张三')`)
-    // schedule 物理表：kind='current' 的行供 read_doc('schedule') 读（见 slotStore.SPEC）
-    try { c.exec(`INSERT INTO schedule (kind, cells, settings) VALUES ('current', '{}', '{}')`) } catch (_) {}
+    // schedule 是视图，schema 初始化时已 INSERT OR IGNORE 预置 kind='current' 行
+    // （见 schema.schedule.js），read_doc('schedule') 直接读它。早先那句
+    // `try { INSERT INTO schedule ... } catch (_) {}` 永远失败（视图不可写），
+    // 是空 catch 掩盖的死代码，已删除（V9-U02-02）。
     c.prepare('UPDATE ai_settings SET mcp_enabled = 1 WHERE id = 1').run()
     // 关掉隐私混淆，专测按表闸门；closed_tables 先空（后面用 setPrivacy 变异）
     c.prepare("UPDATE ai_settings SET mcp_privacy_json = ? WHERE id = 1").run(JSON.stringify({
@@ -88,6 +90,15 @@ test('方向B U7：按表读闸门作用于 MCP 的 read_table / read_doc / sear
     closed([])
     const allowed = await call('read_doc', { table: 'schedule' })
     assert.equal(allowed.ok, true, '变异反证：开回后能读到 doc')
+    // 只断言 ok 的话，底表 current 行缺失（readDoc 会返回 ok:false('该表暂无数据')）也能
+    // 被误当成「读过」。这里必须看到真实 doc 形状：schedule 是 schedule_slots 上的
+    // 只读视图，current 行由 schema 播种（V9-U02-02 删掉的那句 INSERT 本来就写视图，
+    // 永远失败 — 播种改由 schema.schedule.js 的 INSERT OR IGNORE 负责）。
+    assert.ok(allowed.doc && typeof allowed.doc === 'object', '必须真读到 schedule 视图内容，不能是空')
+    assert.equal(allowed.doc.id, 1, '视图返回的是 schedule_slots 里 kind=current 那一行')
+    assert.ok('cells' in allowed.doc && 'settings' in allowed.doc, '视图行必须带 cells / settings 两列')
+    const cells = typeof allowed.doc.cells === 'string' ? JSON.parse(allowed.doc.cells) : allowed.doc.cells
+    assert.ok(Array.isArray(cells), 'cells 必须能解析成数组（底表行确实存在且格式正常）')
   })
 
   await t.test('search：关 students 后结果无 students 组，开→有', async () => {

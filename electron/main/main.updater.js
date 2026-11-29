@@ -166,6 +166,11 @@ function friendlyUpdateError(err) {
   if (/404|not found|no published|cannot find/i.test(msg)) {
     return '未找到可用更新（仓库中暂无发布版本）'
   }
+  // 兜底：本地绝对路径 / errno / 更新缓存路径只进上面的日志，不外抛渲染层（V10-E02-02）。
+  // 上游抛的友好文案（「更新包文件名非法」「下载失败（HTTP 500）」「…已取消更新」）不含这些特征，照常显示。
+  if (/[A-Za-z]:[\\/]|\\\\|[/\\]Users[/\\]|[/\\]home[/\\]|update-cache|ENOENT|EACCES|EPERM|ENOSPC|EISDIR/i.test(msg)) {
+    return '更新失败，请稍后重试'
+  }
   return msg || '未知错误'
 }
 
@@ -455,5 +460,5 @@ function registerUpdateIpc(send) {
 
 module.exports = {
   registerUpdateIpc, runUpdateFlow, normalizeAssetFileName,
-  resolveUpdateEndpoints, resolveInstallAction,
+  resolveUpdateEndpoints, resolveInstallAction, friendlyUpdateError,
 }

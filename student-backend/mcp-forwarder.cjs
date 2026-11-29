@@ -76,7 +76,9 @@ async function main() {
       connectedUrl = url;
       break;
     } catch (e) {
-      failures.push(`${url}（${e && e.message}）`);
+      // 这里也会被抛给 stdio 客户端（启动失败时 stderr 直接进对方日志），
+      // 底层异常的原文同样要脱敏——只保留「哪个地址连不上」这个有用信息（V9-K02-06）。
+      failures.push(`${url}（${publicToolError(e && e.message)}）`);
       try { await probe.close(); } catch (_) { /* best-effort: 未连接成功时 close 也可能抛 */ }
     }
   }

@@ -73,6 +73,27 @@ test('方向B U6：混淆作用于 MCP 读写入站出站', async (t) => {
     assert.match(String(row['家长联系电话']), /^P-[0-9a-f]{6,}/, '电话换成 P- 代号')
   })
 
+  await t.test('出站失败兜底：substitute 抛错时不回退原文（maskResult 的 catch）', async () => {
+    // maskResult 是 mcpTools 内部函数，不导出；这里用真实客户端打一次读接口，
+    // 让 privacy.substitute 抛错，看 catch 给外部 AI 的是占位还是真实数据。
+    // 判据在运行时——只切源码字符串看不出「catch 到底 return 了谁」。
+    const orig = aiPrivacy.privacy.substitute
+    aiPrivacy.privacy.substitute = () => { throw new Error('seed 读不出来') }
+    try {
+      const r = await client.callTool({ name: 'read_table', arguments: { table: 'students' } })
+      const text = r.content[0].text
+      // @pin student-backend/services/mcpTools.js#maskResult
+      assert.ok(!text.includes('张三'), 'catch 回退原文 = 真名直接给了外部 AI')
+      // @pin student-backend/services/mcpTools.js#maskResult
+      assert.ok(!text.includes('13812345678'), 'catch 回退原文 = 真号直接给了外部 AI')
+      const p = JSON.parse(text)
+      assert.equal(p.ok, false, '脱敏失败要把这次读取判失败，而不是装作成功')
+      assert.match(p.error, /脱敏失败|暂不可用/)
+    } finally {
+      aiPrivacy.privacy.substitute = orig
+    }
+  })
+
   await t.test('入站：用代号写回，提案里还原成真值', async () => {
     // 先拿到这一行当前的代号（姓名列的别名）
     const before = await client.callTool({ name: 'read_table', arguments: { table: 'students' } })
@@ -119,6 +140,7 @@ test('方向B U6：混淆作用于 MCP 读写入站出站', async (t) => {
     const got = await client.callTool({ name: 'get_proposal_result', arguments: { proposal_id: p.proposal_id } })
     const text = got.content[0].text
     // 变异反证：getProposalResult 去掉 maskResult 后，这句会看到「张三」
+    // @pin student-backend/services/mcpTools.js#maskResult
     assert.ok(!text.includes('张三'), '提案结果里不许出现真名')
     const rr = JSON.parse(text)
     assert.equal(rr.status, 'confirmed')

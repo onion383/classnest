@@ -5,7 +5,8 @@
 //   统计结论：库里存在「家长联系电话='1'」历史脏数据，严格手机号 ^1[3-9]\d{9}$
 //   会拒掉它 → 所以用【宽松校验】：放行一切纯数字（含短串/座机/11 位），
 //   只拦绝不可能的电话（字母/汉字/emoji/其它符号/超长）。
-// 判据：纯函数 + 两张表的 COLUMN_RULES 接线 + 变异反证（去掉 phone 规则应变红）。
+// 判据：纯函数 + 两张表的 COLUMN_RULES 接线 + 变异反证（loadMutated 摘掉 phone 分支后，
+//       「拒垃圾」那批判据必须真的失败 —— 不是只断言 switch 里有这个 case）。
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
@@ -55,15 +56,22 @@ test('§5 规则接线：students / leave_records 两表两列都走 phone 规�
   }
 })
 
-test('§5 变异反证：去掉 phone 规则后，历史脏数据之外的垃圾值不再被拒 → 判据必须变红', () => {
-  // 这条用源码判据钉住「规则确实生效」：把 COLUMN_RULES 里的 phone 改成不在 switch 分支的
-  // 未知 kind，会走 default 分支（cleanByType 文字，只 trim 不拒字母）→ 垃圾值放行。
-  // 这里验证 switch 分支存在，确保上面的拒垃圾判据不是假绿。
-  const src = fs.readFileSync(sanitizePath, 'utf8')
-  // @pin student-backend/services/sanitize.js#cleanPhone
-  assert.match(src, /case 'phone':\s*\n\s*return cleanPhone\(value, name\)/, 'applyRule 必须有 phone 分支')
-  // @pin student-backend/services/sanitize.js#cleanPhone
-  assert.match(src, /function cleanPhone/, 'cleanPhone 必须存在')
-  // @pin student-backend/services/sanitize.js#cleanPhone
-  assert.match(src, /PHONE_ALLOWED_RE\.test\(s\)/, 'cleanPhone 必须做字符白名单校验')
+test('§5 变异反证：把 phone 规则摘掉后，同一批「必须拒」的断言会失败', () => {
+  // 旧版是源码正则（只证明「switch 里有 phone 分支」），与「拒垃圾值」不是同一条判据。
+  // 这里用 loadMutated 真编译一份把 phone 分支摘掉的 sanitize，再跑**同一批**断言：
+  // 规则一旦失效，'1381234abcd' 会走 default 分支（cleanByType 文字）被原样放行。
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const mut = loadMutated('student-backend/services/sanitize.js', (s) =>
+    s.replace("    case 'phone':\n      return cleanPhone(value, name);", '    case \'phone_disabled\':'))
+
+  for (const bad of ['1381234abcd', '张三电话', '138/1234']) {
+    assert.doesNotThrow(() => mut.sanitizeField(bad, 'students', '家长联系电话', '文字'),
+      `变异后 ${bad} 应被放行 —— 否则说明「拒垃圾」不是靠 phone 规则生效的（判据假绿）`)
+  }
+  // 真实模块仍然拒（对照，避免上面变成「两边都不拒」的假反证）
+  for (const bad of ['1381234abcd', '张三电话', '138/1234']) {
+    assert.throws(() => sanitize.sanitizeField(bad, 'students', '家长联系电话', '文字'), /合法电话号码/)
+  }
+  // 宽松口径不受影响：纯数字脏数据在变异模块上照样放行（说明变异只摘了校验、没毁掉规则表）
+  assert.equal(mut.sanitizeField('1', 'students', '家长联系电话', '文字'), '1')
 })

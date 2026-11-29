@@ -21,6 +21,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
+const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 
@@ -101,6 +102,57 @@ test('变异：把 __noToken 赋值挪到 `!token` 早退之后，判据必须�
   assert.ok(mutated !== block, '变异没匹配到 __noToken 赋值')
   const markAt = mutated.search(/config\.__noToken\s*=\s*!token/)
   assert.equal(markAt, -1, '变异后不该再匹配到赋值 —— 判据应判失败')
+})
+
+// ————————————————————————— ③ 真行为（esbuild 打包后跑真实拦截器） —————————————————————————
+// 上面的源码正则只证明「写了这段代码」；这里真跑请求拦截器，证明无 token 的写请求
+// 请求体在运行时确实保持明文、没被封成 { session, d }（V9-U01-04）。
+const SECURE_ESM = 'student-frontend/src/composables/secureAxios.js'
+function fakeAxios() {
+  const f = function (cfg) { f.calls.push(cfg); return Promise.resolve({ data: {}, config: cfg, headers: {} }) }
+  f.calls = []
+  f.interceptors = {
+    request: { use: (fn) => { f.reqFn = fn } },
+    response: { use: (ok, err) => { f.okFn = ok; f.errFn = err } },
+  }
+  return f
+}
+async function interceptorGuard(mod) {
+  const prev = global.window
+  global.window = { __SECURE_CHANNEL__: true }
+  try {
+    const axios = fakeAxios()
+    mod.setupSecureAxios(axios)
+    assert.equal(typeof axios.reqFn, 'function', '安全通道开启时必须装上请求拦截器')
+
+    const plain = { user: '登录页明文请求', password: 'p' }
+    const noToken = await axios.reqFn({
+      url: '/api/login', method: 'post', data: plain, headers: {}, __noToken: true,
+    })
+    assert.equal(noToken.data, plain, '无 token 请求体必须原样明文，不能被封成 { session, d }')
+    assert.equal(noToken.__origData, undefined, '无 token 请求不能进入加密路径')
+
+    // 对照：摘掉 __noToken 标记就必须进入加密路径（__origData 被置），
+    // 否则「早退」判据无从区分，等于空守卫。
+    const withToken = { url: '/api/score', method: 'post', data: { a: 1 }, headers: {}, __noToken: false }
+    await axios.reqFn(withToken).catch(() => { /* 无主密钥时加密失败被吞，不影响本判据 */ })
+    assert.ok(withToken.__origData, '带 token 请求必须进入加密路径，否则早退判据无意义')
+  } finally {
+    global.window = prev
+  }
+}
+
+test('V9-U01-04 真跑：无 token 写请求运行时保持明文，带 token 才加密', async () => {
+  // @pin student-frontend/src/composables/secureAxios.js#setupSecureAxios
+  await interceptorGuard(await loadBundledEsm(SECURE_ESM))
+})
+
+test('V9-U01-04 变异反证：删掉 __noToken 早退 → 明文请求进入加密路径，判据红', async () => {
+  // @pin student-frontend/src/composables/secureAxios.js#setupSecureAxios
+  const broken = await loadBundledEsm(SECURE_ESM,
+    (s) => s.replace('if (config.__noToken === true) return config', '// 变异：删掉明文早退'))
+  await assert.rejects(() => interceptorGuard(broken), /不能进入加密路径|原样明文/,
+    '早退删掉还判绿 = 明文判据是假绿')
 })
 
 test('变异：把 __noToken 改成恒 false（等于只打标不生效）必须被判据抓到', () => {

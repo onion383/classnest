@@ -183,3 +183,47 @@ test('/zip-to-file：空条目 400，且不产生临时文件', async () => {
     ? fs.readdirSync(path.join(os.tmpdir(), 'classnest-export')).length : 0
   assert.equal(after, before, '入参不合法时不能落任何临时文件')
 })
+
+// ---------------------------------------------------------------------------
+// D-058：/zip（流式响应）与 /zip-to-file（落盘中转）是同一件事的两个出口。
+// 前者已无生产调用方（前端统一走 saveFile.js → /zip-to-file），但它留在路由里，
+// 一旦两边的条目收集/写入器各改一半就会出现「同样的入参、两种包」。
+// 判据不比对源码写法，而是**用同一份入参各打一次包，逐条比条目名与内容**：
+// 只要哪天有人给其中一个出口单独加了条目/改了清洗规则，这里立刻红。
+// ---------------------------------------------------------------------------
+test('D-058：/zip 与 /zip-to-file 同入参必须打出同一份包（双源不漂移）', async () => {
+  const name = '双源校验.pdf'
+  const data = Buffer.from('receipt-bytes-双源')
+  fs.writeFileSync(path.join(uploads, name), data)
+  const body = {
+    filename: '双源.zip',
+    entries: [
+      { name: '学生名单.csv', data: Buffer.from('姓名\n张三').toString('base64') },
+      { name: '班费.csv', data: Buffer.from('类型,金额\n收,10').toString('base64') },
+    ],
+    receiptGroups: [{ code: 'F009', items: [{ path: `/uploads/${name}`, name }] }],
+    // 不设密码：加密条目 yauzl 读不回来，比的是「条目与内容」而不是加密位
+    // （加密位本身由上面那条用例单独锁）
+  }
+
+  const streamRes = await postZip(body)
+  assert.equal(streamRes.status, 200)
+  const streamPath = path.join(tmp, 'd058-stream.zip')
+  fs.writeFileSync(streamPath, Buffer.from(await streamRes.arrayBuffer()))
+
+  const fileRes = await fetch(`${base}/api/data/zip-to-file`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  assert.equal(fileRes.status, 200)
+  const fileBody = await fileRes.json()
+
+  const a = await readZipEntries(streamPath)
+  const b = await readZipEntries(fileBody.path)
+  assert.deepEqual(a.map((e) => e.name).sort(), b.map((e) => e.name).sort(),
+    '两个出口打出的条目集合不一致 —— 说明某一边被单独改过')
+  const mapB = new Map(b.map((e) => [e.name, e.data]))
+  for (const e of a) {
+    assert.equal(e.data.equals(mapB.get(e.name)), true, `条目「${e.name}」内容在两个出口不一致`)
+  }
+  fs.unlinkSync(fileBody.path)
+})

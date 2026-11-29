@@ -61,8 +61,15 @@ function rollbackDbAfterFailedRestore(slug, result) {
     if (result && result.bakPath && fs.existsSync(result.bakPath)) {
       fs.copyFileSync(result.bakPath, file)
     }
-    for (const suffix of ['-wal', '-shm']) {
-      try { fs.rmSync(file + suffix, { force: true }) } catch (_) { /* best-effort: 恢复后残留的 WAL/SHM 删不掉时下步会处理 */ }
+    // 旧库尾页留底：evictConn 不保证 checkpoint，只回主 .db 会丢最近提交（D-027）。
+    // 侧车按同 basename 落位，SQLite 下次打开自动重放；没有留底时沿用原逻辑清残留。
+    for (const [side, dst] of [['bakWalPath', file + '-wal'], ['bakShmPath', file + '-shm']]) {
+      const src = result && result[side]
+      if (src && fs.existsSync(src)) {
+        fs.copyFileSync(src, dst)
+      } else {
+        try { fs.rmSync(dst, { force: true }) } catch (_) { /* best-effort: 恢复后残留的 WAL/SHM 删不掉时下步会处理 */ }
+      }
     }
     if (result && result.prevRec) {
       dbManager.registryUpsert(slug, result.prevRec.username, result.prevRec.wrapped_key, result.prevRec.encrypted)
@@ -167,4 +174,4 @@ async function applyVerifiedBundle({ tmpDir, meta, manifest, slug, username, bod
   }
 }
 
-module.exports = { receiveAndVerify, applyVerifiedBundle, dropTmp, dirPlanOf }
+module.exports = { receiveAndVerify, applyVerifiedBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore }

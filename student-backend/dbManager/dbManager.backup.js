@@ -53,6 +53,8 @@ function pruneDbBackups(filePath, keepPath) {
     const keep = keepPath ? path.basename(keepPath) : olds.sort().pop();
     for (const n of olds) {
       if (n === keep) continue;
+      // 保留本次回滚壳的 WAL/SHM 侧车：它们与 keep 同 stamp，回滚要用（D-027）
+      if (keep && (n === keep + '-wal' || n === keep + '-shm')) continue;
       try { fs.rmSync(path.join(dir, n), { force: true }); } catch (_) { /* best-effort: 过期的旧库副本删不掉就留着，不影响本次恢复 */ }
     }
   } catch (_) { /* best-effort: 清理失败不影响恢复结果 */ }
@@ -88,6 +90,17 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
   if (lockResult && lockResult.ok === false) {
     throw new Error(`扫描子进程未确认停止，恢复已中止（${lockResult.reason || '无回执'}）`);
   }
+  // 必须在 evictConn 之前留底 WAL 侧车：close() 可能顺带 checkpoint 把 -wal 清空，
+  // 之后再拷就只剩空文件，回滚壳会缺最近提交（D-027）。
+  const bakStamp = Date.now();
+  for (const suffix of ['-wal', '-shm']) {
+    try {
+      const side = filePath + suffix;
+      if (fs.existsSync(side) && fs.statSync(side).size > 0) {
+        fs.copyFileSync(side, filePath + `.bak-pending-${bakStamp}${suffix}`);
+      }
+    } catch (_) { /* best-effort: 侧车留底失败不阻断恢复 */ }
+  }
   evictConn(slug, { force: true });
 
   // 先写临时文件并校验完整性，**通过后才覆盖现有库**：
@@ -100,6 +113,13 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
       try { fs.rmSync(tmpPath + suffix, { force: true }); } catch (_) { /* best-effort: 临时库 sidecar 清理失败可忽略 */ }
     }
   };
+  // 校验失败（或成功但未走到 bak 生成）时，清掉 evictConn 前留下的 pending 侧车，
+  // 避免残留在 core/ 被当成库文件。成功路径里 pending 已被 rename 成 .bak-<stamp>-wal/shm，这里删不到。
+  const cleanPending = () => {
+    for (const suffix of ['-wal', '-shm']) {
+      try { fs.rmSync(filePath + `.bak-pending-${bakStamp}${suffix}`, { force: true }); } catch (_) { /* best-effort: pending 侧车清理失败可忽略 */ }
+    }
+  };
   cleanTmp();
   if (typeof srcPath === 'string') {
     fs.copyFileSync(srcPath, tmpPath);
@@ -110,6 +130,9 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
     fs.writeFileSync(tmpPath, Buffer.from(data, 'base64'));
   }
   let bakPath = null;
+  // 旧库 WAL/SHM 侧车留底路径（D-027）：函数末尾要回给回滚方，声明必须在 try 外
+  let bakWalPath = null;
+  let bakShmPath = null;
   try {
     const Database = getDatabase();
     let conn = null;
@@ -138,15 +161,31 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
     }
     // 覆盖前留一份旧库：rename 是原子的，但「包能打开、内容却不是想要的」时用户仍需回退；
     // 与目录替换的 .bak-<stamp> 口径一致。
+    // WAL 侧车一并留底：evictConn(force) 只 conn.close()，不保证把尾页 checkpoint 回主库
+    // （见 dbManager.conn.js 的 checkpointForBackup）——若旧库仍有 -wal，只拷主 .db 的
+    // 回滚壳会缺最近提交。侧车按同 stamp 落位，回滚时由 SQLite 重放（D-027 / V9-K01-03）。
     if (fs.existsSync(filePath)) {
-      bakPath = `${filePath}.bak-${Date.now()}`;
+      bakPath = `${filePath}.bak-${bakStamp}`;
       fs.copyFileSync(filePath, bakPath);
+      // evictConn 前留下的侧车改名为同 stamp 的回滚壳侧车
+      for (const [suffix, assign] of [['-wal', 'bakWalPath'], ['-shm', 'bakShmPath']]) {
+        const pending = filePath + `.bak-pending-${bakStamp}${suffix}`;
+        try {
+          if (fs.existsSync(pending)) {
+            const dst = bakPath + suffix;
+            fs.renameSync(pending, dst);
+            if (assign === 'bakWalPath') bakWalPath = dst; else bakShmPath = dst;
+          }
+        } catch (_) { /* best-effort: 侧车留底失败不阻断恢复 */ }
+      }
     }
     // 同目录 rename 是原子替换；copyFileSync 会先截断目标，中途崩溃会留下半写库。
     fs.renameSync(tmpPath, filePath);
+    cleanPending();
     pruneDbBackups(filePath, bakPath);
   } finally {
     cleanTmp();
+    cleanPending();
   }
   // 覆盖 .db 后必须清掉同名的 -wal/-shm 残留，否则旧库的日志会被新库重放导致损坏
   for (const suffix of ['-wal', '-shm']) {
@@ -157,8 +196,9 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
   // 用本机主密钥重新包裹库钥匙后登记，后续登录走常规主密钥路径即可打开；
   // 明文库无需钥匙，wrapped_key 留空占位（NOT NULL 约束）
   registryUpsert(slug, username, encrypted ? wrapKey(dbKey) : '', encrypted ? 1 : 0);
-  // bakPath / prevRec 供「库已换、目录阶段失败」时整体回滚（见 services/bundleRestore.js）
-  return { slug, bakPath, prevRec };
+  // bakPath / prevRec 供「库已换、目录阶段失败」时整体回滚（见 services/bundleRestore.js）；
+  // bakWalPath / bakShmPath 是旧库尾页的留底，回滚时按同 basename 落位重放（D-027）。
+  return { slug, bakPath, bakWalPath, bakShmPath, prevRec };
 }
 
 // ---------- 就地切换单个库的落盘加密方式（加密 <-> 明文） ----------

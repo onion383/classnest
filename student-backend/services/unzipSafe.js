@@ -61,6 +61,10 @@ function unzipSafe(zipPath, destDir) {
       let settled = false
       let entryCount = 0
       let totalBytes = 0
+      // 实际流出的总字节（跨条目累计，不随条目重置）：ZIP 头里的 uncompressedSize 可以
+      // 伪造小值让上面的声明闸永不触发，N 个条目各解出 <512MB 但合计 >>2GB 时，
+      // 只有按实际流出字节累计才能拦住写爆磁盘（V9-K05-02 / N3-10 剩余缺口）。
+      let actualTotalBytes = 0
       const fail = (e) => {
         if (settled) return
         settled = true
@@ -118,14 +122,20 @@ function unzipSafe(zipPath, destDir) {
           zipfile.openReadStream(entry, (e2, stream) => {
             if (e2) return fail(e2)
             const ws = fs.createWriteStream(target)
-            // 声明体积可能被伪造：按实际流出的字节再兜一层
+            // 声明体积可能被伪造：按实际流出的字节再兜两层 —— 单条目闸 + 跨条目总量闸
             let actual = 0
             stream.on('data', (chunk) => {
+              if (settled) { stream.destroy(); ws.destroy(); return }
               actual += chunk.length
+              actualTotalBytes += chunk.length
               if (actual > MAX_ENTRY_BYTES) {
                 stream.destroy()
                 ws.destroy()
                 fail(new Error(`压缩包单条目实际解压超过 ${MAX_ENTRY_BYTES} 字节，已中止：${entry.fileName}`))
+              } else if (actualTotalBytes > MAX_TOTAL_BYTES) {
+                stream.destroy()
+                ws.destroy()
+                fail(new Error(`压缩包实际解压总量超过 ${MAX_TOTAL_BYTES} 字节，已中止`))
               }
             })
             stream.on('error', fail)

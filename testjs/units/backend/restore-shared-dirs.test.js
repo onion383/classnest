@@ -13,7 +13,7 @@ const os = require('node:os')
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createRequire } = require('node:module')
-const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+const { loadMutated, analyze, walk } = require('#testjs/units/_mechanism.cjs')
 
 const backendRequire = createRequire(abs('student-backend/package.json'))
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'banji-restore-shared-'))
@@ -92,25 +92,43 @@ test('dirPlanOf：三个全局共享目录标 merge，per-slug 目录不标', ()
   }
 })
 
-// 注释剥离必须是词法级的（T07-09）：裸 `/\/\/[^\n]*/g` 会把 'http://...' 这类
-// 字符串里的 `//` 也当注释删掉，后续正则窗口被错误裁剪 → 漏检。
-// 保守做法：先摘块注释，再只摘**行首**的 `//` 注释（字符串里的 `//` 不会在行首）。
-function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/[^\n]*/gm, '')
-}
-
-// 接线判据抽成纯函数，便于把变异后的源码回喂同一判据（T07-02），
-// 而不是「变异完只断言副作用、不复跑判据」。
+// ---- 接线判据：用 AST 定位「循环 → it.merge 分支 → 各自调哪个函数」----
+// 旧版靠 stripComments + 字符窗口正则（`[\s\S]{0,120}`）：注释剥离会把 'http://…' 这类
+// 字符串里的 `//` 当注释删掉（C-036），窗口长度也会被格式化/多写一行注释挤爆（C-045）。
+// 现在直接看结构：谁的 if 分支里调了 mergeDir、谁的 else 里调了 replaceDir。
 function wiringGuard(source) {
-  const src = stripComments(source)
-  const sharedMerged = /it\.merge[\s\S]{0,120}mergeDir\(src, it\.dest\)/.test(src)
-  const perSlugReplaced = /replaceDir\(src, it\.dest, stamp\)/.test(src)
-  return {
-    ok: sharedMerged && perSlugReplaced,
-    why: sharedMerged ? (perSlugReplaced ? '' : 'per-slug 目录未走 replaceDir') : '共享目录未走 mergeDir',
+  let ast
+  try {
+    ast = analyze(source).ast
+  } catch (e) {
+    return { ok: false, why: '解析失败：' + e.message }
   }
+  let loop = null
+  walk(ast.program, (n) => {
+    if (loop || n.type !== 'ForOfStatement') return
+    const r = n.right
+    if (r && r.type === 'CallExpression' && r.callee.type === 'Identifier' && r.callee.name === 'dirPlanOf') loop = n
+  })
+  if (!loop) return { ok: false, why: '找不到 for (… of dirPlanOf(slug)) 循环' }
+
+  let branch = null
+  walk(loop.body, (n) => {
+    if (branch || n.type !== 'IfStatement') return
+    const t = n.test
+    if (t && t.type === 'MemberExpression' && t.property && t.property.name === 'merge') branch = n
+  })
+  if (!branch) return { ok: false, why: '循环里没有按 it.merge 分流的分支' }
+
+  const callsIn = (node, name) => {
+    let hit = false
+    walk(node, (n) => {
+      if (!hit && n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === name) hit = true
+    })
+    return hit
+  }
+  if (!callsIn(branch.consequent, 'mergeDir')) return { ok: false, why: '合并分支里没有 mergeDir（共享目录会被整体替换）' }
+  if (!callsIn(branch.alternate, 'replaceDir')) return { ok: false, why: '非共享分支里没有 replaceDir' }
+  return { ok: true, why: '' }
 }
 
 test('applyVerifiedBundle 对共享目录走 merge、对 per-slug 走 replace（接线）', () => {
@@ -119,27 +137,33 @@ test('applyVerifiedBundle 对共享目录走 merge、对 per-slug 走 replace（
   assert.ok(r.ok, r.why)
 })
 
-test('变异反证：真模块里把 uploads 改成覆盖语义，dirPlanOf 行为必须变', () => {
-  const slug = '@aaaaaaaaaaaa'
-  const realPlan = Object.fromEntries(dirPlanOf(slug).map((p) => [p.prefix, p]))
-  assert.equal(realPlan.uploads.merge, true, '基线必须通过，否则反证无意义')
-  // N1-28：不再只改本地字符串副本，而是变异真实模块后调真函数。
-  const mutated = loadMutated('student-backend/services/bundleRestore.js', (s) => {
-    const out = s.replace("{ prefix: 'uploads', dest: dbManager.uploadsDir, merge: true }",
-      "{ prefix: 'uploads', dest: dbManager.uploadsDir, merge: false }")
-    if (out === s) throw new Error('变异没匹配到 uploads 的 merge 标记')
-    return out
-  })
-  const mutatedPlan = Object.fromEntries(mutated.dirPlanOf(slug).map((p) => [p.prefix, p]))
-  assert.equal(mutatedPlan.uploads.merge, false, '判据假绿：共享目录改覆盖后行为仍不变')
+test('接线判据对格式化免疫：插注释、换行、加空行都不误红', () => {
+  const src = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  // 注释里写一个 URL 和一对花括号 —— 旧版 stripComments 会把 // 之后全删、把 /* */ 整段删，
+  // 若它正好落在判据窗口里就会假红；AST 版不受影响。
+  const reformatted = src
+    .replace('for (const it of dirPlanOf(slug)) {', 'for (const it of dirPlanOf(slug)) {\n      // 见 https://example.com/docs#restore 说明 {\n')
+    .replace('if (it.merge) {', 'if (\n        it.merge\n      ) {')
+  assert.notEqual(reformatted, src, '构造的格式化变异没匹配到目标')
+  assert.deepEqual(wiringGuard(reformatted), { ok: true, why: '' }, '格式化不该改变结论')
 })
 
 // ————————————————————————— ③ 变异反证 —————————————————————————
 
-test('变异反证：dirPlanOf 去掉 merge 标记后，接线判据必须失败', () => {
-  const plan = dirPlanOf('@x')
-  const mutated = plan.map((p) => p.merge ? { prefix: p.prefix, dest: p.dest } : p)
-  assert.ok(mutated.every((p) => !p.merge), '变异后不应再有 merge 标记')
-  const byPrefix = Object.fromEntries(mutated.map((p) => [p.prefix, p]))
-  assert.ok(!byPrefix.uploads.merge, '变异后共享目录失去 merge —— 判据应判失败')
+test('变异反证：把共享目录分支改成 replaceDir 后，同一接线判据必须失败', () => {
+  const src = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  const mutated = src.replace('mergedFiles: mergeDir(src, it.dest)', 'backup: replaceDir(src, it.dest, stamp)')
+  assert.notEqual(mutated, src, '变异没匹配到共享目录分支')
+  const r = wiringGuard(mutated)
+  assert.equal(r.ok, false, '共享目录改成整体替换后判据仍 PASS —— 判据假绿')
+  assert.match(r.why, /mergeDir/)
+})
+
+test('变异反证：把 it.merge 分流拿掉后，同一接线判据必须失败', () => {
+  const src = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  const mutated = src.replace('if (it.merge) {', 'if (true) {')
+  assert.notEqual(mutated, src, '变异没匹配到 it.merge 分流')
+  const r = wiringGuard(mutated)
+  assert.equal(r.ok, false, '没有 it.merge 分流时判据仍 PASS —— 判据假绿')
+  assert.match(r.why, /it\.merge/)
 })

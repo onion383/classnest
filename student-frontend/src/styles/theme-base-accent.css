@@ -21,6 +21,8 @@
   --color-primary: var(--page-accent);
   --color-primary-hover: var(--page-accent-dark);
   --color-primary-active: var(--page-accent-ink);
+  /* 作文字用（D-001 / C-012）：浅底上 --color-primary 仅 3.68:1，这里补 ink 档 */
+  --color-primary-ink: var(--page-accent-ink);
   --color-primary-light: var(--page-accent-light);
 
   --color-success: #16a34a;
@@ -30,6 +32,10 @@
   --color-warning-light: #fef3c7;
   --color-danger: #dc2626;
   --color-danger-hover: #b91c1c;
+  /* 语义色作文字的文字档（D-001）：暗档按 ≥5.5:1 取 */
+  --color-success-ink: #107937;
+  --color-warning-ink: #a94e08;
+  --color-danger-ink: #ca2323;
   --color-info: var(--page-accent);
   --color-info-hover: var(--page-accent-dark);
 

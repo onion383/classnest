@@ -35,8 +35,8 @@ classnest/
 
 ## 综合概述
 
-- **定位**：`components/` 根目录的跨页组件：`Sidebar`（侧边栏）、`AnimatedClock`（动画时钟）、`CadreManage`（班干部管理）、`CadreTreeList`（职务树列表）、`ClippedText`（截断文本）与 `AiChart`（AI 图表）。
-- **公共逻辑**：多数组件由页面直接引入、无全局状态；`Sidebar` 读路由与主题 store（主题状态仓库），`CadreManage` 内嵌在 `ClassroomView`（学生页）的班干部 Tab 内。
+- **定位**：`components/` 根目录 5 个跨页组件：`AiChart`（AI 图表）、`AnimatedClock`（动画时钟）、`CadreManage`（班干部管理）、`CadreTreeList`（职务树列表）与 `ClippedText`（截断文本）；`Sidebar`（侧边栏）在 `layout/` 下，因同属布局层一并记在本篇。
+- **公共逻辑**：多数组件由页面直接引入、无全局状态；`layout/Sidebar` 读路由与主题 store（主题状态仓库）、`CadreManage` 内嵌在 `ClassroomView`（学生页）的班干部 Tab 内。
 - **局限**：不展开班干部接口（见 [backend/routes.md](../../backend/routes.md)）与图表命中算法（见 [misc.md](../misc.md) 的 `utils/chartHit.js`）。
 
 ---

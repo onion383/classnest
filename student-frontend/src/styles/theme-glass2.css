@@ -66,6 +66,7 @@
   --color-primary: #4a65e8;
   --color-primary-hover: #4058d8;
   --color-primary-active: #364cc2;
+  --color-primary-ink: #364cc2;
   --color-primary-light: rgba(91, 124, 250, 0.14);
 
   --color-success: #14874a;
@@ -75,6 +76,10 @@
   --color-warning-light: rgba(194, 116, 10, 0.13);
   --color-danger: #d63a3a;
   --color-danger-hover: #b92f2f;
+  /* 语义色作文字的文字档（D-001）：暗档按 ≥5.5:1 取 */
+  --color-success-ink: #127842;
+  --color-warning-ink: #975a08;
+  --color-danger-ink: #c13434;
   --color-info: #4a65e8;
   --color-info-hover: #4058d8;
 

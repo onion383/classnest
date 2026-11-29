@@ -14,6 +14,13 @@
   --color-primary-hover: #16a34a;
   --color-primary-active: #15803d;
   --color-primary-light: #dcfce7;
+  /* 作文字用（D-001）：--color-primary(#22c55e) 在白底只有 2.6:1，文字必须走暗档 */
+  /* 作文字用（D-001）：--color-primary(#22c55e) 在白底只有 2.6:1，文字必须走暗档 */
+  --color-primary-ink: #15803d;
+  /* 四路语义色的文字档：基色作文字在白底 2.2–3.8:1，不达 AA；暗档按 ≥5.5:1 取 */
+  --color-success-ink: #157839;
+  --color-warning-ink: #915d06;
+  --color-danger-ink: #bf3636;
 
   /* 功能色 */
   --color-success: #22c55e;

@@ -241,11 +241,12 @@
   --color-info: #7c93ff;
   --color-info-hover: #6a82f5;
 
-  /* 语义色作为文字时与主题色保持一致（不做额外加深/提亮） */
-  --color-primary-ink: #7c93ff;
-  --color-success-ink: #3ecb84;
-  --color-warning-ink: #e0a13a;
-  --color-danger-ink: #f07171;
+  /* 语义色作文字要比主题色更亮（V10-CLR-01 / D-001）：夜间玻璃面板本身偏亮，
+     直接用基色只有 3.5:1 左右；这里按 200 档取，≥ 6:1。 */
+  --color-primary-ink: #c7d2fe;
+  --color-success-ink: #bbf7d0;
+  --color-warning-ink: #fde68a;
+  --color-danger-ink: #fecaca;
   --color-info-ink: #7c93ff;
 
   /* 豁免档（通知条等装饰色块）：沿用夜间原有的高饱和色 */

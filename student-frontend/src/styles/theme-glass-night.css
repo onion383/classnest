@@ -43,11 +43,12 @@
   --color-primary-active: #3b82f6;
   --color-primary-light: rgba(96, 165, 250, 0.18);
 
-  /* 语义色作为文字时与主题色保持一致（不做额外加深/提亮） */
-  --color-primary-ink: #60a5fa;
-  --color-success-ink: #22c55e;
-  --color-warning-ink: #f59e0b;
-  --color-danger-ink: #ef4444;
+  /* 语义色作文字要比主题色更亮（V10-CLR-01 / D-001）：夜间玻璃面板本身偏亮，
+     直接用基色只有 3.5:1 左右；这里按 200 档取，≥ 6:1。 */
+  --color-primary-ink: #bfdbfe;
+  --color-success-ink: #bbf7d0;
+  --color-warning-ink: #fde68a;
+  --color-danger-ink: #fecaca;
   --color-info-ink: #3b82f6;
 
   /* 豁免档（通知条等装饰色块）：旧夜间主色（其余继承 theme.css 默认 vivid） */

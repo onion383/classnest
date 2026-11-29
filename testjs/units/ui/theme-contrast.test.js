@@ -225,3 +225,54 @@ for (const sc of SCENES) {
 
 // 说明：语义色 / 主色属于「主题色」，按产品要求保持原值、不纳入 AAA 闸门；
 // 本测试只守三档文字（正文 / 次要 / 弱化）的对比度与梯度。
+
+// ---- 主色作文字时的 ink 档闭环（V10-CLR-01 / D-001 / C-012）----
+// 主色本身保持原值（#3b82f6 作实心填充、装饰都行），但 `.text-primary` 的写法是
+// `color: var(--color-primary-ink, var(--color-primary))` —— 只要主题没定义 ink，
+// 它就会回退到 3.68:1 的 --color-primary，浅底上小字读不清（审查就是这么发现的：
+// ink 档此前只有夜间三个主题定义）。这里守住「定义了就达标」这条线：
+// 每个用到主色的主题都必须给 ink，且 ink 在所有面色上 ≥ AA 4.5:1。
+const AA = 4.5
+// 四路语义色作文字（.text-primary / .text-success / .text-warning / .text-danger）
+const INKS = [
+  ['--color-primary', '--color-primary-ink'],
+  ['--color-success', '--color-success-ink'],
+  ['--color-warning', '--color-warning-ink'],
+  ['--color-danger', '--color-danger-ink'],
+]
+
+for (const sc of SCENES) {
+  const vars = collect(sc.files, sc.match)
+  // 默认层（只有 theme.css）不定义主色，跳过；其余主题都要闭环。
+  if (!vars['--color-primary']) continue
+
+  test(`${sc.label}：四路语义色作文字必须有 ink 档且过 AA`, () => {
+    const missing = []
+    const worstOf = {}
+    for (const [base, inkToken] of INKS) {
+      const baseVal = vars[base]
+      const ink = vars[inkToken]
+      if (!ink) { missing.push(`${inkToken}（基色 ${baseVal}）`); continue }
+      const fgCheck = parseColor(ink, vars, 0.4)
+      assert.ok(fgCheck, `${sc.label} 解析不了 ${inkToken}：${ink}`)
+      for (const slider of SLIDERS) {
+        const bg = parseColor(vars['--color-bg'], vars, slider)
+        assert.ok(bg, `${sc.label} 取不到 --color-bg`)
+        const fg = parseColor(ink, vars, slider)
+        for (const s of SURFACES) {
+          const c = parseColor(vars[s], vars, slider)
+          if (!c) continue
+          const bgc = c.a != null && c.a < 1 ? blend(c, bg) : c
+          const r = ratio(fg, bgc)
+          if (!worstOf[inkToken] || r < worstOf[inkToken].r) worstOf[inkToken] = { r, s, slider, ink }
+        }
+      }
+    }
+    assert.deepEqual(missing, [],
+      `${sc.label} 缺 ink 档：${missing.join('、')} —— 这些颜色一旦作文字会回退到基色，浅底/亮面上读不清（V10-CLR-01）`)
+    for (const [inkToken, w] of Object.entries(worstOf)) {
+      assert.ok(w.r >= AA,
+        `${sc.label} ${inkToken}=${w.ink} 在 ${w.s}（slider=${w.slider}）上只有 ${w.r.toFixed(2)}:1（应 ≥ ${AA}）`)
+    }
+  })
+}

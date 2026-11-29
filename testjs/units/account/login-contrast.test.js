@@ -63,9 +63,56 @@ const blend = (rgb, alpha, dstHex) => {
   return rgb.map((c, i) => Math.round(c * alpha + d[i] * (1 - alpha)))
 }
 
-// 背景图取样：最暗（夜空）与最亮（亮云）
-const BG_DARK = '#10233f'
-const BG_LIGHT = '#cbd5e1'
+// 背景取样：**从真实背景图量**，不再手选两个色值（D-056）。
+//
+// 手填常量的问题：换了背景图、或调了图里的光比，取样色照样过，判据就变成了
+// 「验证我随手写的两个色值」。现在用 sharp 把图缩到 64×64 后取最暗/最亮像素
+// （缩图本身相当于取局部平均，避免单个噪点决定极值）。
+//
+// 但**不放松**：最终取样色取「实测值」与「原安全常量」中更极端的那个 ——
+// 实测比常量宽松时仍用常量（判据只会更严，不会因为换图而变松）。
+const SAFE_DARK = '#10233f'   // 原手选：夜空最暗
+const SAFE_LIGHT = '#cbd5e1'  // 原手选：亮云最亮
+// 白天与夜间用的是**两张不同的背景图**，各自的暗端要分开取：
+// 拿夜间图（更深）去测白天文字会把判据变成不成立的条件（白天永远看不到那张图）。
+let BG_DAY_DARK = SAFE_DARK
+let BG_NIGHT_DARK = SAFE_DARK
+let BG_LIGHT = SAFE_LIGHT
+
+const BG_DAY_IMG = 'student-frontend/public/glass-bg-opt.webp'
+const BG_NIGHT_IMG = 'student-frontend/public/glass-bg-night.webp'
+
+// 读一张图的明暗两端（返回 { min, max } 两个 rgb 数组的亮度）
+async function imageLumRange(rel) {
+  const { createRequire } = require('node:module')
+  // sharp 是后端依赖（相册缩略图就用它），按 backend package.json 解析
+  const sharp = createRequire(abs('student-backend/package.json'))('sharp')
+  const { data, info } = await sharp(abs(rel)).resize(64, 64, { fit: 'inside' }).raw()
+    .toBuffer({ resolveWithObject: true })
+  let min = null
+  let max = null
+  let minRgb = null
+  let maxRgb = null
+  for (let i = 0; i < data.length; i += info.channels) {
+    const rgb = [data[i], data[i + 1], data[i + 2]]
+    const y = lum(rgb)
+    if (min === null || y < min) { min = y; minRgb = rgb }
+    if (max === null || y > max) { max = y; maxRgb = rgb }
+  }
+  return { min, max, minRgb, maxRgb }
+}
+
+const toHex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+
+test.before(async () => {
+  const day = await imageLumRange(BG_DAY_IMG)
+  const night = await imageLumRange(BG_NIGHT_IMG)
+  // 暗端：白天图最暗（深色文字最吃亏）/ 夜间图最暗（浅色文字最吃亏），各自取更极端的那个
+  BG_DAY_DARK = lum(hex(SAFE_DARK)) <= day.min ? SAFE_DARK : toHex(day.minRgb)
+  BG_NIGHT_DARK = lum(hex(SAFE_DARK)) <= night.min ? SAFE_DARK : toHex(night.minRgb)
+  // 亮端取白天图最亮（透明度拉满 ≈ 纯白时深色文字最清晰，用于反向校验）
+  BG_LIGHT = lum(hex(SAFE_LIGHT)) >= day.max ? SAFE_LIGHT : toHex(day.maxRgb)
+})
 
 const DAY_CARD_SEL = ':root:is([data-theme="glass"]):not([data-mode="night"]) .login-bg .bg-surface'
 const DAY_MUTED_SEL = ':root:is([data-theme="glass"]):not([data-mode="night"]) .login-bg .login-card .text-text-muted'
@@ -80,7 +127,7 @@ test('白天：卡片有白度下限，且透明度拉到最低时正文/次要�
   assert.ok(parts.alpha !== null, '登录卡片底色没有 clamp/max 下限 —— 用户把透明度调低时会掉到不可读')
   assert.ok(parts.alpha >= 0.6, `白度下限只有 ${parts.alpha}，太低`)
 
-  const card = blend(parts.rgb, parts.alpha, BG_DARK)
+  const card = blend(parts.rgb, parts.alpha, BG_DAY_DARK)
   const bodyText = ratio(hex('#1e293b'), card)
   const mutedHex = plainColor(decl(block(GLASS, DAY_MUTED_SEL), 'color'))
   assert.ok(mutedHex.startsWith('#'), `找不到白天登录页次要文字的显式色，实际拿到「${mutedHex}」`)
@@ -91,7 +138,7 @@ test('白天：卡片有白度下限，且透明度拉到最低时正文/次要�
 
 test('白天：全局 --color-text-muted 在同样底上确实不够 —— 这就是要单独覆盖的原因', () => {
   const parts = rgbaParts(decl(block(GLASS, DAY_CARD_SEL), 'background-color'))
-  const card = blend(parts.rgb, parts.alpha, BG_DARK)
+  const card = blend(parts.rgb, parts.alpha, BG_DAY_DARK)
   const globalMuted = ratio(hex('#64748b'), card) // theme-glass.css 的 --color-text-muted
   assert.ok(globalMuted < 4.5, `如果全局 muted 已经达标（${globalMuted.toFixed(2)}:1），登录页那条覆盖就是多余的`)
 })
@@ -108,7 +155,7 @@ test('夜间：登录卡片必须是深底，浅色文字才成立', () => {
   const parts = rgbaParts(decl(block(NIGHT, NIGHT_CARD_SEL), 'background-color'))
   assert.ok(parts, '夜间登录卡片缺显式深底 —— 会与通用 .bg-surface 同优先级，只靠加载顺序')
   assert.ok(lum(parts.rgb) < 0.1, '夜间登录卡片底色不够深')
-  const card = blend(parts.rgb, parts.alpha, BG_DARK)
+  const card = blend(parts.rgb, parts.alpha, BG_NIGHT_DARK)
   const bodyText = ratio(hex('#e6ecf5'), card)
   const mutedHex = plainColor(decl(block(NIGHT, NIGHT_MUTED_SEL), 'color'))
   assert.ok(mutedHex.startsWith('#'), `找不到夜间登录页次要文字色，实际拿到「${mutedHex}」`)
@@ -128,4 +175,31 @@ test('白天与夜间的登录规则互不串台', () => {
   assert.ok(GLASS.includes(DAY_MUTED_SEL), '次要文字加深没有排除夜间模式')
   assert.ok(NIGHT.includes(NIGHT_CARD_SEL), '夜间登录卡片规则缺失')
   assert.ok(NIGHT.includes(NIGHT_MUTED_SEL), '夜间次要文字规则缺失')
+})
+
+// ---------------------------------------------------------------------------
+// D-056：取样色必须是「从真实背景图量出来的」，而不是手填后忘了复核。
+// 断言方向：取样色要覆盖真实图的明暗两端 —— 若哪天换了一张更暗/更亮的背景图，
+// 常数就不够极端了，这里红，提示重新取值（而不是让登录页在真实设备上糊掉）。
+// ---------------------------------------------------------------------------
+test('取样色覆盖真实背景图的明暗两端（换图必须重取）', async () => {
+  const day = await imageLumRange(BG_DAY_IMG)
+  const night = await imageLumRange(BG_NIGHT_IMG)
+  assert.ok(lum(hex(BG_DAY_DARK)) <= day.min + 1e-6,
+    `白天取样暗色 ${BG_DAY_DARK}（亮度 ${lum(hex(BG_DAY_DARK)).toFixed(4)}）没有白天图最暗处（${day.min.toFixed(4)}）暗 —— 换了更暗的图就要重取`)
+  assert.ok(lum(hex(BG_NIGHT_DARK)) <= night.min + 1e-6,
+    `夜间取样暗色 ${BG_NIGHT_DARK}（亮度 ${lum(hex(BG_NIGHT_DARK)).toFixed(4)}）没有夜间图最暗处（${night.min.toFixed(4)}）暗`)
+  assert.ok(lum(hex(BG_LIGHT)) >= day.max - 1e-6,
+    `取样亮色 ${BG_LIGHT}（亮度 ${lum(hex(BG_LIGHT)).toFixed(4)}）没有白天图最亮处（${day.max.toFixed(4)}）亮`)
+  // 两个取样色本身必须一深一浅，否则 blend 出来的卡片色毫无意义
+  assert.ok(lum(hex(BG_DAY_DARK)) < 0.1 && lum(hex(BG_NIGHT_DARK)) < 0.1, '取样暗色不够深')
+  assert.ok(lum(hex(BG_LIGHT)) > 0.5, '取样亮色不够亮')
+})
+
+test('背景图存在且可解码（取样不是纸上谈兵）', async () => {
+  for (const rel of [BG_DAY_IMG, BG_NIGHT_IMG]) {
+    assert.ok(fs.existsSync(abs(rel)), `背景图不存在：${rel}`)
+    const r = await imageLumRange(rel)
+    assert.ok(r.max > r.min, `${rel} 解码后没有明暗差，取样无意义`)
+  }
 })

@@ -5,6 +5,7 @@
   --color-primary: #3b82f6;
   --color-primary-hover: #2563eb;
   --color-primary-active: #1d4ed8;
+  --color-primary-ink: #1d4ed8;
   --color-primary-light: rgba(59, 130, 246, 0.12);
 
   /* 豁免档：通知条等装饰色块沿用旧的高饱和蓝（其余语义色继承 theme.css 默认 vivid） */

@@ -1050,6 +1050,14 @@ watch(
 }
 
 /* ---- 3. 菜单项：玻璃块 + 亮一档的选中态 ---- */
+/* 悬停时整块铺主色，图标却保留各自的语义色（IconGlyph 内联 style 写死），
+   橙色注释图标压在蓝色底上几乎看不见。覆盖成继承文字色，
+   让图标和文字一起变白；玻璃主题则跟随它的主色文字。
+   放在非 scoped 块：图标是子组件根元素，避免 scoped 属性选择器漏命中。 */
+.menu-item:hover .menu-icon {
+  color: inherit !important;
+}
+
 /* 基础态：由不透明色块改为半透明玻璃，让面板底色/背景图透出来 */
 :root:is([data-theme="glass"], [data-theme="glass2"]) .menu-item {
   background: color-mix(in srgb, var(--color-surface, #ffffff) 70%, transparent);

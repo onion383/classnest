@@ -14,7 +14,7 @@
           <div>
             <div class="flex items-center gap-2">
               <span class="text-xl font-bold text-text">班集</span>
-              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold text-white bg-blue-500 leading-none">预览版</span>
+              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold text-white bg-blue-600 leading-none">预览版</span>
             </div>
             <div class="text-sm text-text-muted">班级管理一站式桌面应用</div>
           </div>
@@ -181,7 +181,7 @@
             <img src="/logo.webp" alt="logo" class="w-16 h-16 mx-auto object-contain" />
             <div class="mt-4 flex items-center justify-center gap-2">
               <span class="text-base font-semibold text-text">v{{ currentVersion || '0.1.0' }}</span>
-              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold text-white bg-blue-500 leading-none">预览版</span>
+              <span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold text-white bg-blue-600 leading-none">预览版</span>
               <button @click="checkUpdate" :disabled="updateBusy" class="px-3 py-1 rounded-full bg-primary/10 text-primary text-xs hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">检查更新</button>
             </div>
             <div class="mt-3 text-xs text-text-muted">开源许可：MIT</div>

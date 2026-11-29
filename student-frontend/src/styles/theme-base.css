@@ -65,6 +65,10 @@
   --color-primary: var(--page-accent);
   --color-primary-hover: var(--page-accent-dark);
   --color-primary-active: var(--page-accent-ink);
+  /* 作文字用的主色档：--color-primary 本身在浅底上只有 3.68:1（D-001 / C-012），
+     日间主题此前缺这一档，.text-primary 直接回退到 --color-primary 而不达 AA。
+     取各 accent 已算好的 ink 档（最深的一档，白底 ≥ 7:1）。 */
+  --color-primary-ink: var(--page-accent-ink);
   --color-primary-light: var(--page-accent-light);
 
   --color-success: #16a34a;
@@ -74,6 +78,10 @@
   --color-warning-light: #fef3c7;
   --color-danger: #dc2626;
   --color-danger-hover: #b91c1c;
+  /* 语义色作文字的文字档（D-001）：基色在白底 3.2–4.8:1，暗档按 ≥5.5:1 取 */
+  --color-success-ink: #107937;
+  --color-warning-ink: #9c5604;
+  --color-danger-ink: #ca2323;
   --color-info: #2563eb;
   --color-info-hover: #1d4ed8;
 

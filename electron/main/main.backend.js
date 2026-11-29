@@ -27,6 +27,8 @@ const { atomicWriteFileSync } = require('./main.atomic-write')
 const startupTimer = require('./main.startup-timer')
 const perf = require('./main.perf')
 const { getMasterKey, resolveDataDir, resolveLogsDir, getDbMasterKey, resolveCompileCacheDir, resolveRuntimePortPath } = require('./main.config')
+const { sweepStaleWriteProbes } = require('./main.write-probe')
+const { sweepExportTmp } = require('../student-backend/services/exportCleanup')
 const ports = require('../../config/ports.cjs')
 const contract = require('./main.ipc-contract')
 
@@ -63,6 +65,15 @@ let backendLogOpening = null
 const backendLogQueue = []
 // 运行期巡检定时器（体积兜底），unref 不拖住进程退出
 let backendLogRotateTimer = null
+
+/**
+ * 清掉历史遗留的写探针空文件（`.write-probe-<pid>`）。
+ *
+ * 写探针只用来验证「数据目录可写」，正常路径随即 rmSync 删掉；但强杀、断电、蓝屏时进程
+ * 走不到删除那一步，就会在数据目录留下 0 字节文件，之后没有任何入口会清它（V9-E01-02）。
+ * 实现抽在 main.write-probe.js：那段逻辑只依赖 fs/path，抽出来才能被单测真跑
+ * （本文件顶层 require('electron')，测试加载不了）。
+ */
 
 function getBackendLogPath() {
   // v2 布局：日志统一进 <数据根>/logs/，随数据目录一起搬迁
@@ -226,6 +237,10 @@ async function compileBackendProcess() {
   // 让启动失败页直接告诉用户「数据目录不可写」，而不是笼统的「后端启动失败」（N4-04）。
   try {
     fs.mkdirSync(dataDir, { recursive: true })
+    sweepStaleWriteProbes(dataDir)
+    // 导出 ZIP 的临时目录不在 dataDir 下，强杀遗留的孤儿只能启动时清（V9-E01-01）。
+    // 失败不影响启动：清扫函数自身 best-effort，绝不抛。
+    sweepExportTmp()
     const probe = path.join(dataDir, `.write-probe-${process.pid}`)
     fs.writeFileSync(probe, '')
     fs.rmSync(probe, { force: true })

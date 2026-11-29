@@ -688,16 +688,8 @@ function zipDisplayName(body) {
 // 业务 ZIP 的临时落盘中转目录（N2-07）：后端把包写到这里，主进程选定保存路径后
 // 直接移动/流式复制，不再经过 SAVE_FILE 的 50MB IPC 通道。
 // 主进程用同一个目录名做白名单校验（只允许从该目录搬文件），两边必须一致。
-const EXPORT_TMP_DIR = path.join(require('os').tmpdir(), 'classnest-export');
-function sweepExportTmp() {
-  try {
-    const cutoff = Date.now() - 2 * 60 * 60 * 1000;
-    for (const f of fs.readdirSync(EXPORT_TMP_DIR)) {
-      const p = path.join(EXPORT_TMP_DIR, f);
-      try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch (_) { /* best-effort: 占用中留到下次 */ }
-    }
-  } catch (_) { /* best-effort: 目录不存在 / 无权限：不影响本次导出 */ }
-}
+// 目录常量与孤儿清扫已抽到共享模块：主进程启动时也调一次，清掉强杀遗留（V9-E01-01）。
+const { EXPORT_TMP_DIR, sweepExportTmp } = require('../services/exportCleanup');
 
 router.post('/zip-to-file', async (req, res) => {
   const body = req.body || {};
@@ -740,6 +732,16 @@ router.post('/zip-to-file', async (req, res) => {
   }
 });
 
+// POST /api/data/zip —— 直接回 ZIP 字节流的旧出口。
+//
+// 生产前端已经不用它了：saveFile.js 统一走 /zip-to-file（后端落盘 + 主进程搬文件），
+// 不再把整包塞进 SAVE_FILE 的 50MB IPC 通道。留着它的理由只有一条：
+// 浏览器/脚本里想直接下载时这个出口更省事。
+//
+// ⚠️ 它必须和 /zip-to-file 用同一套条目收集（collectZipItems）与写入器（writeZip）：
+// 两个出口各改一半就会出现「同样入参、两种包」。这条由
+// testjs/units/storage/data-export-zip.test.js 的 D-058 用例逐条比对锁住 ——
+// 要单独给某一边加条目，先想清楚为什么另一个出口不该有。
 router.post('/zip', async (req, res) => {
   const body = req.body || {};
   const built = collectZipItems(body);

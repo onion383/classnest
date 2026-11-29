@@ -333,6 +333,7 @@ classnest/
 | [`utils/json.js`](../../../student-backend/utils/json.js) | JSON 安全读写 | `safeJson`、`readDocJson` |
 | [`utils/sql.js`](../../../student-backend/utils/sql.js) | SQL 辅助 | `now`、`isDateStr`、`cleanUp`、`maxPosition`、`buildInsert`、`buildUpdate` |
 | [`utils/sendError.js`](../../../student-backend/utils/sendError.js) | 路由 catch 的统一错误响应（V9-K01-07）：500 通用文案 + 原文只进日志，与全局 errorResponse 同口径 | `sendError` |
+| [`services/exportCleanup.js`](../../../student-backend/services/exportCleanup.js) | 导出 ZIP 临时目录的孤儿清扫（V9-E01-01）：只删符合 `export_<时间戳>_<pid>.zip` 且超过 2 小时的残留；后端导出前与主进程启动共用，强杀后也能清 | `EXPORT_TMP_DIR`、`EXPORT_FILE_RE`、`DEFAULT_MAX_AGE_MS`、`sweepExportTmp` |
 | [`utils/publicToolError.js`](../../../student-backend/utils/publicToolError.js) | MCP 外部错误文案脱敏（V9-K02-01）：server 与 stdio 转发器共用，避免两处正则漂移 | `publicToolError` |
 | [`utils/textHead.js`](../../../student-backend/utils/textHead.js) | 只读文件头部 N 个字符：按字节读够用就停，避免「为截断而整份读入」（20MB 的 txt 会先变成约 40MB 的 UTF-16 字符串）；读满时裁掉落在多字节序列中间的不完整尾字节，不产生 U+FFFD | `readTextHead`、`decodeHead`、`trimIncomplete` |
 | [`utils/slugScopes.js`](../../../student-backend/utils/slugScopes.js) | 按库（slug）隔离的进程内状态：各库 `album_photos.id` 独立自增，裸 id 键 / 全局攒批会串库。状态自己登记，登出统一失效 | `safeSlug`、`createSlugBuckets`、`createSlugBatch`、`clearAllForSlug` |

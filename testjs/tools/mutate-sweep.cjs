@@ -7,6 +7,7 @@
 //
 // ⚠️ 还原必须挂在 process.on('exit') 上：只靠循环末尾还原，
 //   一旦中途异常退出就把坏代码留在工作区（2026-11-04 批 17 踩过）。
+// ⚠️ SIGKILL 连 exit 钩子都不跑：另有磁盘快照，下次启动先恢复（mutate-restore.cjs）。
 //
 // ⚠️ 锚点匹配要适配行尾：源码可能是 CRLF，用 LF 写的锚点会永远匹配不上
 //   → 报「锚点未找到」看着像「源码已变」，其实是行尾不一致（批 17 踩过）。
@@ -17,6 +18,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const { createBackup, recoverIfNeeded, clearBackup } = require('./mutate-restore.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 // 测试已随 units 按业务域分目录迁到 runtime/；路径不跟随会让 node --test 找不到文件，
@@ -53,11 +55,17 @@ const FILES = {
   dutyview: 'student-frontend/src/views/DutyView.vue',
 }
 
+// 上次若被 SIGKILL / 硬崩溃打断，先按磁盘快照还原，再读 orig；
+// 否则会把残留的坏代码当成"原样"备份下来，越修越坏。
+if (recoverIfNeeded(ROOT, 'mutate-sweep', FILES)) {
+  console.log('[mutate-sweep] 已从上次中断的磁盘快照还原工作树')
+}
 const orig = {}
 for (const [k, rel] of Object.entries(FILES)) {
   const p = path.join(ROOT, rel)
   orig[k] = fs.readFileSync(p, 'utf8')
 }
+createBackup(ROOT, 'mutate-sweep', FILES)
 
 const MUTANTS = [
   {
@@ -207,10 +215,11 @@ function restoreAll() {
   for (const [k, rel] of Object.entries(FILES)) {
     fs.writeFileSync(path.join(ROOT, rel), orig[k])
   }
+  clearBackup(ROOT, 'mutate-sweep')
 }
 process.on('exit', restoreAll)
 // exit 钩子不响应强杀：补 SIGINT/SIGTERM，正常 Ctrl+C / 进程被要求退出时先还原（T03-08）。
-// SIGKILL 无法拦截，这类极端情况仍需从 git 恢复。
+// SIGKILL 无法拦截，这类极端情况由 mutate-restore.cjs 的磁盘快照在下次启动兜底。
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     try { restoreAll() } catch (_) { /* 尽力还原 */ }

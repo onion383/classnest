@@ -40,8 +40,44 @@ test('摘要来源告警：asset-only / size-only 有短文案，模板会渲染
 })
 
 test('文案：告知未签名；opened 状态有文案；旧静默安装文案清零', () => {
+  // @pin student-frontend/src/views/AboutView.vue#*
   assert.match(code, /安装包未签名/)
   assert.match(script, /case 'opened':/)
+  // @pin student-frontend/src/views/AboutView.vue#*
   assert.ok(!code.includes('重启并安装'))
+  // @pin student-frontend/src/views/AboutView.vue#*
   assert.ok(!code.includes('重启即可安装'))
+})
+
+// ---- 徽章对比度（V10-CLR-01 / D-004）----
+// 「预览版」徽章是白字底色块，原先是 bg-blue-500 + text-white = 3.68:1，小字读不清。
+// 判据不钉具体类名：把模板里出现的每个 text-white + bg-<色>-<档> 换算成对比度，
+// 只要有一处低于 AA 4.5:1 就红；换成 blue-700 之类更深的档照样过。
+const PALETTE = {
+  blue: { 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 800: '#1e40af', 900: '#1e3a8a' },
+  gray: { 500: '#6b7280', 600: '#4b5563', 700: '#374151', 800: '#1f2937', 900: '#111827' },
+  green: { 600: '#16a34a', 700: '#15803d', 800: '#166534' },
+  red: { 600: '#dc2626', 700: '#b91c1c', 800: '#991b1b' },
+}
+const lin = (c) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+const lumHex = (h) => {
+  const n = parseInt(h.slice(1), 16)
+  return 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255)
+}
+const ratioWhite = (h) => 1.05 / (lumHex(h) + 0.05)
+
+test('白字色块徽章：文字与底色对比度 ≥ AA 4.5:1', () => {
+  const blocks = [...code.matchAll(/class="([^"]*\btext-white\b[^"]*)"/g)].map((m) => m[1])
+  // @pin student-frontend/src/views/AboutView.vue#*
+  assert.ok(blocks.length > 0, '没找到 text-white 色块，判据会变成空转')
+  for (const cls of blocks) {
+    const bg = /\bbg-([a-z]+)-(\d{2,3})\b/.exec(cls)
+    if (!bg) continue // 背景由 CSS token（bg-info 等）提供的，不在本判据范围
+    const [, hue, step] = bg
+    const hex = PALETTE[hue] && PALETTE[hue][step]
+    assert.ok(hex, `调色板未登记 ${bg[0]}，无法判定对比度——请把该档加进 PALETTE`)
+    const r = ratioWhite(hex)
+    // @pin student-frontend/src/views/AboutView.vue#*
+    assert.ok(r >= 4.5, `${bg[0]} + text-white 只有 ${r.toFixed(2)}:1（应 ≥ 4.5，小字读不清）`)
+  }
 })

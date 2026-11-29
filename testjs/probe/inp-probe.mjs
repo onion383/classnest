@@ -18,9 +18,9 @@
  *
  * 用法：
  *   1) 关掉正在运行的 dev app（有单实例锁）；
- *   2) node testjs/inp-probe.mjs
+ *   2) node testjs/probe/inp-probe.mjs
  *      脚本会自动探测/启动 Vite，再启动带调试口的 Electron（FORCE_SETUP=0 跳过首次引导）。
- *   2b) node testjs/inp-probe.mjs --prod
+ *   2b) node testjs/probe/inp-probe.mjs --prod
  *      生产口径：先构建完整 5 个入口到 testjs/tmp/bench/app<通道>/，起 5180 静态服务，
  *      再把渲染进程导航到产物上。外壳仍由 5173 拉起（主进程 dev 模式的 loadURL 写死它），
  *      但导航后即被替换、不参与测量。全程不打包 exe（本机 SmartScreen 会拦未签名产物）。
@@ -35,6 +35,7 @@ import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
@@ -70,11 +71,14 @@ const VUE = Object.hasOwn(LABELS, process.env.INP_VUE) ? process.env.INP_VUE : '
 // 由静态服务直接扮演「该端口上的那个服务器」，主进程的 dev-loader 照样能 loadURL 成功。
 const argv = process.argv.slice(2)
 const PROD = argv.includes('--prod')
-const PROD_DIR = path.join(ROOT, 'testjs', 'tmp', 'bench', `app${VUE}`)
+// 产物与报告一律落系统临时目录（V9-T03-08）：写进仓库 testjs/tmp 会留下几百 MB 的
+// 构建产物与 JSON，还会被并行跑的同名探针互相覆盖。INP_OUT 可指定别处。
+const OUT_ROOT = process.env.INP_OUT || path.join(os.tmpdir(), 'classnest-probe')
+const PROD_DIR = path.join(OUT_ROOT, 'bench', `app${VUE}`)
 // prod 与 dev 的页面地址完全相同（同端口），保留这个变量只为把「导航到哪」集中一处
 const PAGE_BASE = BASE
 const VUE_LABEL = LABELS[VUE]
-const OUT_DIR = path.join(ROOT, 'testjs', 'tmp')
+const OUT_DIR = OUT_ROOT
 let ROUTE_LOG = []
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -688,7 +692,7 @@ function stopProd() {
 
 function buildProd() {
   const vueArgs = VUE === '36' ? ['--vue36'] : VUE === '36v' ? ['--vue36', '--vdom'] : []
-  console.log(`[inp] 生产构建（${VUE_LABEL}，5 个入口）→ ${path.relative(ROOT, PROD_DIR)} …`)
+  console.log(`[inp] 生产构建（${VUE_LABEL}，5 个入口）→ ${PROD_DIR} …`)
   return new Promise((resolve, reject) => {
     // 必须显式 --emptyOutDir false：宿主环境的安全删除 shim 会把「一次删 >50 个文件」拦下来
     // （[SAFE_DELETE_BULK_CONFIRM_REQUIRED]，assets 里有 140+ 个），构建直接失败；
@@ -849,7 +853,7 @@ async function main() {
     }
     await buildProd()
     await serveProd()
-    console.log(`[inp] 静态服务已就绪：${PAGE_BASE}（产物 ${path.relative(ROOT, PROD_DIR)}）`)
+    console.log(`[inp] 静态服务已就绪：${PAGE_BASE}（产物 ${PROD_DIR}）`)
   }
 
   const { child } = await ensureRunner()
@@ -1067,6 +1071,13 @@ function report(out, raw, measures, probe, envInfo) {
     console.log(`\n[inp] 结果已落盘：${path.relative(ROOT, file)}`)
   } catch (err) {
     console.log('\n[inp] 落盘失败（不影响本次结论）：' + err.message)
+  }
+
+  // 一条交互都没采到 = 这次测量无效（窗口没输入权限 / 没登录 / 页面没起来）。
+  // 以前只打一行提示就正常退出，脚本与 CI 都会当成「跑通了」（V9-T03-08）。
+  if (!rows.length) {
+    console.error('[inp] 未采集到任何交互：本次结果无意义，按失败退出')
+    process.exitCode = 1
   }
 }
 

@@ -11,7 +11,11 @@ fs.rmSync(TMP, { recursive: true, force: true })
 process.env.DATA_DIR = TMP
 process.env.DB_MASTER_KEY = 'probe-only-key'
 
-const express = require('../../student-backend/node_modules/express')
+const { createRequire } = require('node:module')
+// 走包的 manifest 解析依赖（与产品代码同一套 node_modules 规则），不拼死路径（V9-T02b-04）
+const backendRequire = createRequire(require.resolve('../../student-backend/package.json'))
+
+const express = backendRequire('express')
 const dbManager = require('../../student-backend/dbManager/dbManager')
 const { db } = require('../../student-backend/db')
 

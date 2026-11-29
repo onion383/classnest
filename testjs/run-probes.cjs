@@ -15,6 +15,7 @@
 // =========================================================================
 const { spawnSync } = require('node:child_process')
 const path = require('node:path')
+const fs = require('node:fs')
 
 const ROOT = path.join(__dirname, '..')
 
@@ -28,6 +29,12 @@ const PROBES = [
   'testjs/probe/main-ipc-contract-probe.cjs',
   // 写入路径审计：未建档 / 改名未重认 / 成员未回填 id 都必须让自动化变红（T02-07）
   'testjs/probe/student-write-paths-probe.cjs',
+  // 异步竞态守卫的静态回归：自带 AST 断言 + 自检、失败 exit 1、无 GUI 依赖（C-031）
+  'testjs/probe/race-guard-probe.cjs',
+  // 失败后 UI 回滚（V9-T02a-01）：自带断言 + 失败 exit 1、无 GUI 依赖
+  'testjs/probe/rollback-probe.cjs',
+  // 跨库裸 id 状态回归（V9-T02a-01）：自带断言 + 自检、失败 exit 1、无 GUI 依赖
+  'testjs/probe/slug-scope-probe.cjs',
 ]
 
 const results = []
@@ -35,15 +42,28 @@ const t0 = Date.now()
 for (const rel of PROBES) {
   const t = Date.now()
   console.log(`\n----- probe: ${rel} -----`)
+  // 白名单登记了但文件不存在，必须与「探针跑起来断言失败」分开报：
+  // 两者原因完全不同（一个是登记写错/文件被删，一个是真回归），
+  // 以前都打 FAIL，看日志的人会朝错误方向查（V9-T03-04）。退出码也分开。
+  if (!fs.existsSync(path.join(ROOT, rel))) {
+    console.log('!! 白名单登记了但文件不存在（不是断言失败）')
+    results.push({ rel, status: 'MISSING', ok: false, ms: Date.now() - t })
+    continue
+  }
   const r = spawnSync(process.execPath, [path.join(ROOT, rel)], { cwd: ROOT, stdio: 'inherit' })
   const ok = r.status === 0
-  results.push({ rel, ok, ms: Date.now() - t })
+  results.push({ rel, status: ok ? 'PASS' : 'FAIL', ok, ms: Date.now() - t })
 }
 
 console.log('\n========================================================')
 console.log('探针汇总：')
 for (const x of results) {
-  console.log(`  ${x.ok ? '✓' : '✗'} ${x.rel.padEnd(42)} ${x.ok ? 'PASS' : 'FAIL'}  (${x.ms}ms)`)
+  const mark = x.status === 'PASS' ? '✓' : (x.status === 'MISSING' ? '?' : '✗')
+  console.log(`  ${mark} ${x.rel.padEnd(42)} ${x.status}  (${x.ms}ms)`)
 }
 console.log(`合计 ${Date.now() - t0}ms`)
-process.exit(results.every((x) => x.ok) ? 0 : 1)
+const missing = results.filter((x) => x.status === 'MISSING')
+const failed = results.filter((x) => x.status === 'FAIL')
+if (missing.length) console.log(`\n⚠ 白名单有 ${missing.length} 个文件不存在：${missing.map((x) => x.rel).join('、')}`)
+// 退出码分开：2 = 白名单登记错误（脚本/配置问题），1 = 探针真失败（代码回归）
+process.exit(missing.length ? 2 : (failed.length ? 1 : 0))

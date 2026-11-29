@@ -6,8 +6,8 @@
  *   2. 产出的子集喂给 jsPDF 后，PDF 体积/耗时符合探针预期；
  *      —— 这里不只是打印指标：子集必须明显小于全量字体、子集 PDF 必须小于全量 PDF，否则以失败退出；
  *   3. `utils/pdfFont.js` 的 collectPdfText 是否把「实际绘制字符」收集齐 —— 漏一个字就是 PDF 里一块空白。
- *      子集会另存到 testjs/tmp/subset-out.ttf，由 font-subset-verify.mjs 逐字核对 cmap（本脚本必须跑在前）；
- *   4. 两次调用的文本与子集文件都真实落盘，供 Python 端核对。
+ *      子集会另存到系统临时目录 `classnest-smoke/subset-out.ttf`，由 font-subset-verify.mjs 逐字核对 cmap（本脚本必须跑在前）；
+ *   4. 两次调用的文本与子集文件都真实落盘，供 font-subset-verify.mjs 核对。
  *
  * 跑法：node testjs/smoke/pdf-subset-verify.mjs
  */
@@ -23,8 +23,10 @@ import { collectPdfText } from '../../student-frontend/src/utils/pdfFont.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..', '..')
 const require = createRequire(import.meta.url)
-const jsPDF = require(path.join(ROOT, 'student-frontend/node_modules/jspdf/dist/jspdf.node.min.js')).jsPDF
-const autoTableMod = require(path.join(ROOT, 'student-frontend/node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.js'))
+// 前端依赖走 manifest 解析（exports/nested 与产品代码一致），不拼 node_modules 死路径（V9-T02a-10）
+const frontendRequire = createRequire(path.join(ROOT, 'student-frontend', 'package.json'))
+const jsPDF = frontendRequire('jspdf/dist/jspdf.node.min.js').jsPDF
+const autoTableMod = frontendRequire('jspdf-autotable')
 const autoTable = autoTableMod.default || autoTableMod.autoTable
 
 const WASM = path.join(ROOT, 'student-frontend/src/wasm/hb-subset.wasm')

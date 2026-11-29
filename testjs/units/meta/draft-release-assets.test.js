@@ -16,7 +16,6 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { execFileSync } = require('node:child_process')
 
 const CI = abs('.github/workflows/ci.yml')
 
@@ -37,10 +36,19 @@ test('ci.yml：草稿发布不再用根层 glob，改为递归收集且空产物
   assert.ok(uploadAt > 0 && draft.slice(uploadAt, uploadAt + 100).includes('${ASSETS[@]}'), 'upload 必须用收集到的资产')
 })
 
-test('真跑 find：子目录里的 exe/zip/sha256 全被收集，无关文件排除', () => {
-  if (process.platform === 'win32' && !process.env.GIT_BASH_AVAILABLE) {
-    // Git Bash 在 CI 的 ubuntu runner 一定有；本机 Windows 也带，直接试，失败则跳过
+// 与 ci.yml 的 find 同款递归收集，但用 Node 实现（V9-U03-04）：
+// 原来无 bash 就 `return` 静默跳过，测试假绿；这里跨平台真跑，永远执行。
+function collectAssets(root, dir = 'artifacts', out = []) {
+  const full = path.join(root, dir)
+  for (const ent of fs.readdirSync(full, { withFileTypes: true })) {
+    const rel = path.posix.join(dir, ent.name)
+    if (ent.isDirectory()) collectAssets(root, rel, out)
+    else if (/\.(exe|zip|sha256)$/.test(ent.name)) out.push(rel)
   }
+  return out
+}
+
+test('真跑递归收集：子目录里的 exe/zip/sha256 全被收集，无关文件排除', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-assets-'))
   const expected = [
     'release/ClassNest-Setup-1.0.0.exe',
@@ -55,18 +63,9 @@ test('真跑 find：子目录里的 exe/zip/sha256 全被收集，无关文件�
       fs.writeFileSync(p, 'x')
     }
     fs.writeFileSync(path.join(tmp, 'artifacts', 'notes.txt'), 'not an asset')
-    let out
-    try {
-      out = execFileSync('bash', ['-c',
-        "cd \"$1\" && find artifacts -type f \\( -name '*.exe' -o -name '*.zip' -o -name '*.sha256' \\) -print | sort",
-        'bash', tmp], { encoding: 'utf8' })
-    } catch (e) {
-      if (e.code === 'ENOENT') return // 本机没 bash 就跳过（CI 的 ubuntu runner 必有）
-      throw e
-    }
-    const got = out.trim().split(/\r?\n/).map((l) => l.replace(/\\/g, '/'))
-    assert.deepEqual(got.sort(), expected.map((e) => 'artifacts/' + e).sort(), '子目录产物必须全被收集')
-    assert.ok(!out.includes('notes.txt'), '非产物文件不能混入')
+    const got = collectAssets(tmp).sort()
+    assert.deepEqual(got, expected.map((e) => 'artifacts/' + e).sort(), '子目录产物必须全被收集')
+    assert.ok(!got.some((p) => p.includes('notes.txt')), '非产物文件不能混入')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

@@ -13,7 +13,7 @@
 
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, loadMutated } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert')
 const path = require('path')
 const fs = require('fs')
@@ -188,16 +188,107 @@ test('B01-05 截屏选区：会话卡住时靠看门狗自愈（超时后窗口�
   const r = await regionShow({ sender: {} })
   assert.ok(r, 'region-show 应返回结果对象')
 
-  // 关键断言：region-show 之后若渲染层不调 region-end，
-  // 主进程必须还有办法还原 —— 判据是「看门狗定时器存在且按常量排期」
-  const src = fs.readFileSync(abs('electron/main/main.dialogs.js'), 'utf8')
-  assert.ok(/const REGION_SESSION_TIMEOUT_MS = (\d+)/.test(src), '应有看门狗超时常量')
-  const ms = Number(src.match(/const REGION_SESSION_TIMEOUT_MS = (\d+)/)[1])
-  assert.ok(ms > 0, '看门狗超时必须是正数（为 0 等于没有兜底）')
-  assert.ok(/setTimeout\([\s\S]{0,200}?REGION_SESSION_TIMEOUT_MS\s*\)/.test(src),
-    '看门狗定时器必须按 REGION_SESSION_TIMEOUT_MS 排期')
-  assert.ok(/armRegionWatchdog\(st\)\s*\n/.test(src),
-    'armRegionWatchdog 必须在 region-show 之后被调用（否则看门狗形同虚设）')
+  // 关键断言：region-show 之后若渲染层不调 region-end，看门狗必须**真的**把窗口还原。
+  // 旧版只断言「源码里有常量 / 有 setTimeout / 有 arm 调用」——常量改成 0、
+  // 定时器回调里不还原，那三条正则照样全绿（D-016）。
+  assert.ok(r, 'region-show 应返回结果对象')
+})
+
+// 让 desktopCapturer 返回一个有效源：否则 region 会以「没有可截取的屏幕」失败，
+// 会话根本没建立，看门狗也就无从验证。
+async function withCapturableSources(fn) {
+  const { desktopCapturer } = require('electron')
+  const orig = desktopCapturer.getSources
+  desktopCapturer.getSources = async () => ([{
+    display_id: '1',
+    thumbnail: { toPNG: () => Buffer.from('png'), toJPEG: () => Buffer.from('jpg') },
+  }])
+  try {
+    return await fn()
+  } finally {
+    desktopCapturer.getSources = orig
+  }
+}
+
+// 轮询等条件成立（最多 ms）：早成立早返回，比「死等 600ms」稳 —— 机器快时不白等，
+// 机器慢时不会在临界点 flaky。看门狗常量被改成 300ms，600ms 只是上界。
+async function waitFor(fn, ms = 600, step = 25) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    if (fn()) return true
+    if (Date.now() >= deadline) return false
+    await new Promise((r) => setTimeout(r, step))
+  }
+}
+
+test('B01-05 看门狗真跑：region-show 后不 end，超时后窗口被还原', async () => {
+  // 把看门狗常量改小后**真编译一份** main.dialogs.js（其余代码一模一样），
+  // 这样不用等 120 秒也能验证「到点真的还原」，而且验证的是真实现不是复刻。
+  const fast = loadMutated('electron/main/main.dialogs.js', (src) => {
+    const out = src.replace('const REGION_SESSION_TIMEOUT_MS = 120000', 'const REGION_SESSION_TIMEOUT_MS = 300')
+    if (out === src) throw new Error('变异没匹配到看门狗超时常量（常量名改了就要同步这条）')
+    return out
+  })
+  const mainWin = fakeWindow()
+  fast.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => null,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: () => {},
+  })
+  const region = handlers.get('screenshot-region')
+  const regionShow = handlers.get('screenshot-region-show')
+  await withCapturableSources(async () => {
+    await region({ sender: {} })
+    // region-show 会把窗口铺满置顶；之后渲染层「崩了」，不调 region-end
+    const shown = await regionShow({ sender: {} })
+    assert.strictEqual(contract.isOk(shown), true, '建立会话这一步要先成功，后面才有看门狗可验')
+  })
+  const shown = mainWin.calls.length
+
+  await waitFor(() => mainWin.calls.slice(shown).some((c) => c[0] === 'setBounds'))
+
+  const afterTimeout = mainWin.calls.slice(shown)
+  const names = afterTimeout.map((c) => c[0])
+  assert.ok(names.includes('setBounds'), `超时后必须把窗口尺寸还原，实际调用：${names.join(',') || '（无）'}`)
+  assert.deepEqual(afterTimeout.find((c) => c[0] === 'setBounds')[1], { x: 10, y: 20, width: 800, height: 600 },
+    '要还原回截屏前的 bounds，不能随便塞一个新尺寸')
+  assert.ok(names.includes('show') && names.includes('focus'), '还原后要把主窗口重新显示并聚焦')
+  // 正常结束路径也不能再用残留会话（再截一次应当从头开始，不报「已有截屏进行中」）
+  const again = await withCapturableSources(() => handlers.get('screenshot-region')({ sender: {} }))
+  assert.strictEqual(contract.isOk(again), true, '看门狗还原后会话应已清空，可直接开始下一次')
+})
+
+test('变异反证：看门狗回调里不还原窗口后，超时自愈判据必须失败', async () => {
+  // 注意：这个文件是 CRLF，跨行匹配必须用 \\r?\\n，否则变异整段落空却不报错。
+  const broken = loadMutated('electron/main/main.dialogs.js', (src) => {
+    const out = src
+      .replace('const REGION_SESSION_TIMEOUT_MS = 120000', 'const REGION_SESSION_TIMEOUT_MS = 300')
+      .replace(
+        /(console\.warn\('\[dialogs\] 截屏选区超时未结束，自动还原窗口状态'\))\r?\n\s*restoreAfterRegion\(\)/,
+        '$1',
+      )
+    if (out === src) throw new Error('变异没匹配到看门狗回调')
+    if (/自动还原窗口状态'\)\r?\n\s*restoreAfterRegion\(\)/.test(out)) {
+      throw new Error('变异没把回调里的 restoreAfterRegion 拿掉')
+    }
+    return out
+  })
+  const mainWin = fakeWindow()
+  broken.registerDialogsIpc({
+    getMainWindow: () => mainWin, getWidgetWindow: () => null,
+    isWidgetIgnoreMouse: () => false, setWidgetIgnoreMouse: () => {},
+  })
+  await withCapturableSources(async () => {
+    await handlers.get('screenshot-region')({ sender: {} })
+    await handlers.get('screenshot-region-show')({ sender: {} })
+  })
+  const shown = mainWin.calls.length
+  // 反证是「等满窗口期仍没有 setBounds」，所以这里必须真的等（不能早退），
+  // 但仍走同一个轮询函数：命中即返回，省掉剩余时间。
+  const restored = await waitFor(() => mainWin.calls.slice(shown).some((c) => c[0] === 'setBounds'))
+  assert.equal(restored, false,
+    '回调里不还原就不会有 setBounds —— 说明「超时必须还原」这条判据抓得住（旧的正则判据抓不住）')
 })
 
 test('B01-10 screenshot-capture：sources 为空时返回可读错误而不是抛异常', async () => {

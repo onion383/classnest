@@ -1,8 +1,8 @@
 // 注释保真审计：把「重构前的文件」与「重构后的文件目录」做注释级对比，
 // 区分「文字被改写/换行」与「注释真的丢了」，避免拆分大文件时静默丢掉设计说明。
 // 用法（任意 cwd 均可，脚本会自行切到仓库根目录）：
-//   node testjs/comment-audit.js
-//   AUDIT_BASE=<git ref> node testjs/comment-audit.js   # 默认 HEAD
+//   node testjs/tools/comment-audit.js
+//   AUDIT_BASE=<git ref> node testjs/tools/comment-audit.js   # 默认 HEAD
 // 说明：下面的 units 是历次大拆分（SettingsView / ai.tools / electron/main / schema …）
 //       的快照清单；新的拆分完成后在数组里追加一条 { name, head, now } 即可复用。
 //       全程只读：git show + 读文件，不改动任何代码。

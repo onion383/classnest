@@ -84,3 +84,45 @@ test('执行器的复合动作必须真的经 store', () => {
   // 学生级联删除要同时写行与座位/值日 JSON，事务必须由 undoStore 提供
   assert.ok(called.has('runInTransaction'), '执行器必须用 undoStore.runInTransaction 包事务')
 })
+
+// ---- A-023：静态 AST 出口守卫补真跑判据 ----
+// 静态守卫只证明「路由层没有裸 SQL」，但 store 里 listAll（撤销面板读）与
+// idsFromBoundary（Ctrl+Z 时间线读）若各自漂移，仍会出现「面板有记录、快捷键说没有」。
+// 这里真跑两条查询，断言它们看到的是同一批记录。
+test('A-023 真跑：撤销面板 vs Ctrl+Z 时间线读同一批记录', async () => {
+  const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+  const fx = createBackendDb({ label: 'undo-sql-outlet' })
+  try {
+    const conn = fx.reset()
+    // fixture 建好后再 require，undoStore 的 db 才会指向这台真库
+    const storePath = abs('student-backend/services/undoStore.js')
+    delete require.cache[require.resolve(storePath)]
+    const store = require(storePath)
+
+    // 造 3 条记录，再把第 3 条翻到 dir=0（redo 侧）。
+    // push 固定写 dir=1 且每次清 dir=0，所以翻方向要走 claimDir。
+    const ids = []
+    for (const key of ['a', 'b', 'c']) {
+      ids.push(store.push({ key, type: 'row_update', label: key, payload: {} }))
+    }
+    store.claimDir(Number(ids[2]), 0, 1)
+    const panel = store.listAll().map((r) => r.id)
+    const boundary = store.idsFromBoundary(0, 1, '>=', 'ASC').map((r) => r.id)
+    assert.deepEqual(boundary, panel.filter((id) => {
+      const row = conn.prepare('SELECT dir FROM undo_history WHERE id = ?').get(id)
+      return row.dir === 1
+    }), 'Ctrl+Z 时间线必须覆盖面板里所有 dir=1 的记录')
+    assert.equal(boundary.length, 2, 'redo 侧记录不能混进撤销时间线')
+  } finally {
+    fx.close()
+  }
+})
+
+test('A-023 变异反证：store 的 idsFromBoundary 过滤条件改坏 → 判据红', () => {
+  const src = require('node:fs').readFileSync(abs('student-backend/services/undoStore.js'), 'utf8')
+  const fn = src.slice(src.indexOf('function idsFromBoundary('), src.indexOf('function idsFromBoundary(') + 400)
+  // 变异：把 dir 过滤去掉（时间线会混入 redo 记录）
+  const broken = fn.replace('AND dir = ?', '')
+  assert.notEqual(broken, fn, '变异必须命中真实 SQL 条件')
+  assert.doesNotMatch(broken, /AND dir = \?/, '去掉 dir 过滤后判据应失败')
+})

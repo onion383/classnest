@@ -4,7 +4,7 @@
 //     @vue:xxx 元素生命周期 / v-memo / 模板 ref 的 $el/$props/$attrs/$slots/$refs
 //   - 第三方 VDOM 组件（@lucide/vue）在 Vapor 组件里必须走 interop
 //   - render 函数 / JSX 组件天然是 VDOM，不能加 vapor
-// 用法：node component-vapor-audit.mjs
+// 用法：node testjs/tools/component-vapor-audit.mjs
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

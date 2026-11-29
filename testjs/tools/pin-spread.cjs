@@ -8,7 +8,6 @@
 // 假锚点的代价是「永远活着」，等于没有退场机制，比不写更糟。
 //
 // 用法：
-//   node testjs/tmp/pin-spread.cjs              # 统计 + 抽样
 //   node testjs/tools/pin-spread.cjs --json     # 输出完整映射到 testjs/tmp/pin-spread.json
 // =========================================================================
 const fs = require('node:fs')

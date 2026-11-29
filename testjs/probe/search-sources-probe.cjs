@@ -23,8 +23,12 @@ const http = require('http')
 const assert = require('assert/strict')
 
 const BACKEND = path.join(__dirname, '../../student-backend')
-const Database = require(path.join(BACKEND, 'node_modules/better-sqlite3-multiple-ciphers'))
-const express = require(path.join(BACKEND, 'node_modules/express'))
+const { createRequire } = require('node:module')
+// 走包的 manifest 解析依赖（与产品代码同一套 node_modules 规则），
+// 不拼死路径 'node_modules/<pkg>'：依赖提升方式一变就断（V9-T02b-04 / V9-T02a-10）。
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
+const Database = backendRequire('better-sqlite3-multiple-ciphers')
+const express = backendRequire('express')
 
 const conn = new Database(':memory:')
 require(path.join(BACKEND, 'schema/schema.js')).initSchema(conn)

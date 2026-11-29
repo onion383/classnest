@@ -111,3 +111,52 @@ test('根组件的 onRemoveMember 确实用第二个参数（否则修转发也�
   // @pin student-frontend/src/components/CadreManage.vue#onRemoveMember
   assert.match(body, /\bm\.id\b/, '第二参数必须真的被用（构造删除 URL / 查行）')
 })
+
+// ---- B-004：onRemoveMember 从静态正则升级为真跑行为回放 ----
+test('B-004 行为回放：删除用第二参数 m.id，成功登记撤销，失败只提示', async () => {
+  const fs = require('node:fs')
+  const src = fs.readFileSync(MANAGE, 'utf8').replace(/\r\n/g, '\n')
+  const decl = extractFunctionDecl(src, 'onRemoveMember')
+  const run = ({ fail = false, declOverride = null } = {}) => {
+    const calls = [], undos = [], notices = [], errs = []
+    let loads = 0
+    const factory = new Function('api', 'memberRow', 'UNDO_KEY', 'recordUndo', 'success', 'error', 'loadTree',
+      `${declOverride || decl}\nreturn onRemoveMember;`)
+    const fn = factory(
+      ({ url, method, data }) => { calls.push([url, method, data]); return fail ? Promise.reject({ response: { data: { error: '后端拒绝' } } }) : Promise.resolve({ data: { undoId: 'u1' } }) },
+      (m) => ({ student_name: m.name, id: m.id }),
+      'undo-key',
+      (...a) => undos.push(a),
+      (m) => notices.push(m),
+      (m) => errs.push(m),
+      async () => { loads++ },
+    )
+    return fn({ id: 42, name: '张三' }, { id: 7, name: '李四' }).then(() => ({ calls, undos, notices, errs, loads }))
+  }
+  const r = await run()
+  assert.equal(r.calls[0][0], '/cadres/members/7', '删除 URL 必须用第二参数 m.id，不是第一参数 node.id')
+  assert.equal(r.calls[0][2]._undoSpec.payload.row.student_name, '李四')
+  assert.equal(r.undos.length, 1, '成功要登记撤销')
+  assert.deepEqual(r.notices, ['已移除担任学生'])
+  assert.equal(r.loads, 1, '成功后刷新树')
+
+  const f = await run({ fail: true })
+  assert.equal(f.undos.length, 0, '失败不能登记撤销')
+  assert.deepEqual(f.errs, ['后端拒绝'], '失败提示后端原因')
+  assert.equal(f.loads, 0)
+})
+
+test('B-004 变异反证：把 m.id 换成 node.id → 删除打到错误 id', async () => {
+  const fs = require('node:fs')
+  const src = fs.readFileSync(MANAGE, 'utf8').replace(/\r\n/g, '\n')
+  const broken = extractFunctionDecl(src, 'onRemoveMember').replace('/cadres/members/${m.id}', '/cadres/members/${node.id}')
+  let deletedUrl = ''
+  const factory = new Function('api', 'memberRow', 'UNDO_KEY', 'recordUndo', 'success', 'error', 'loadTree',
+    `${broken}\nreturn onRemoveMember;`)
+  const fn = factory(
+    ({ url }) => { deletedUrl = url; return Promise.resolve({ data: {} }) },
+    (m) => ({ student_name: m.name }), 'k', () => {}, () => {}, () => {}, async () => {},
+  )
+  await fn({ id: 42 }, { id: 7 })
+  assert.equal(deletedUrl, '/cadres/members/42', '变异后删除打到 node.id（证明判据真跑）')
+})

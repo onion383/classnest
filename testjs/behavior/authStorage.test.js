@@ -88,3 +88,45 @@ test('authStorage：clearToken 只清 token，不动用户（改密码换 token 
   assert.equal(getToken(), '')
   assert.equal(getCurrentUser().username, '赵六')
 })
+
+// ---- C-030 补的两处缺口 ----
+
+test('authStorage：setToken 收空值时不覆盖已有 token（空值=拒绝写入，不是"清空"）', async () => {
+  const ls = installFakeStorage()
+  const { setAuth, setToken, getToken } = await loadAuth()
+  setAuth('tok-keep', { username: '钱七' })
+  // 滑动续期偶尔会拿到空串：语义是「不写」，不能把已登录的 token 抹掉
+  setToken('')
+  setToken(null)
+  assert.equal(getToken(), 'tok-keep', '空值写进来必须被忽略，已有 token 原样保留')
+  assert.equal(ls._store.get('token'), 'tok-keep')
+})
+
+test('authStorage：登出静默窗口只在「已登出、未重新登录」区间生效', async () => {
+  installFakeStorage()
+  const { markLoggingOut, isLoggingOut, clearLoggingOut, setAuth } = await loadAuth()
+  clearLoggingOut()
+  assert.equal(isLoggingOut(), false, '没登出时不在窗口内')
+
+  markLoggingOut()
+  assert.equal(isLoggingOut(), true, '刚登出要在窗口内（盖住在途请求的 401）')
+  assert.equal(isLoggingOut(0), false, '窗口期传 0 = 已过期，说明判据看的是时长而不是布尔标记')
+
+  // 重新登录必须立刻关窗，否则新会话初期的真实 401 会被一起吞掉
+  setAuth('tok-new', { username: '孙八' })
+  assert.equal(isLoggingOut(), false, 'setAuth 之后窗口必须关闭')
+
+  markLoggingOut()
+  clearLoggingOut()
+  assert.equal(isLoggingOut(), false, 'clearLoggingOut 可显式关闭')
+})
+
+test('authStorage：静默窗口不影响 token 本身（只影响提示与跳转）', async () => {
+  installFakeStorage()
+  const { setAuth, markLoggingOut, clearToken, getToken, isLoggingOut } = await loadAuth()
+  setAuth('tok-x', { username: '周五' })
+  markLoggingOut()
+  clearToken()
+  assert.equal(getToken(), '', 'token 该失效还是失效')
+  assert.equal(isLoggingOut(), true, '窗口仍在（它管的是提示口径，不是鉴权）')
+})

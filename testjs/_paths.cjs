@@ -28,13 +28,29 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 function findRoot(start) {
+  // 先把起点解析成真实路径：本文件可能被符号链接引入（或仓库本身在 symlink 下），
+  // 不归一化的话同一份代码会算出两种 ROOT，`abs()` 拼出来的路径与磁盘上的不是同一个串，
+  // 大小写也会跟着链接名走（Windows 上的 realpath 返回磁盘真实大小写）。
   let d = start
+  try { d = fs.realpathSync(start) } catch (_) { /* 连自己所在目录都解析不了，就按传入值原样向上找 */ }
+  const tried = []
   for (;;) {
+    tried.push(d)
     if (fs.existsSync(path.join(d, 'student-frontend')) && fs.existsSync(path.join(d, 'student-backend'))) {
       return d
     }
     const up = path.dirname(d)
-    if (up === d) throw new Error('_paths.cjs：向上找不到项目根（需要同时含 student-frontend 与 student-backend 的目录）')
+    if (up === d) {
+      // 诊断信息是这条路径唯一的自救手段：把爬过的每一层都列出来，
+      // 才能一眼看出是「在错误的盘/目录下跑」还是「目录名大小写不一致」（Linux/macOS 区分大小写，
+      // `Student-Frontend` 不等于 `student-frontend`，两者在 Windows 上却可能是同一个目录）。
+      throw new Error(
+        '_paths.cjs：向上找不到项目根（需要同时含 student-frontend 与 student-backend 的目录）。\n'
+        + '已检查（自下而上）：\n'
+        + tried.map((p) => `  ${p}`).join('\n')
+        + '\n提示：目录名区分大小写（Windows 除外），从符号链接进入时已按真实路径判定。',
+      )
+    }
     d = up
   }
 }

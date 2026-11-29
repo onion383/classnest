@@ -16,8 +16,11 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { execFileSync } = require('child_process')
+const { createRequire } = require('node:module')
 
 const ROOT = path.join(__dirname, '..', '..')
+// 前端依赖走包的 manifest 解析（exports/nested 与产品代码一致），不拼 node_modules 死路径
+const frontendRequire = createRequire(path.join(ROOT, 'student-frontend', 'package.json'))
 // 产物落平台临时目录，不再写仓库（T01-10）
 const OUT = path.join(os.tmpdir(), 'classnest-probe', 'card-anim')
 const DURATION = 260
@@ -75,7 +78,7 @@ app.whenReady().then(async () => {
   fs.writeFileSync(path.join(OUT, 'entry.js'), ENTRY)
   fs.writeFileSync(path.join(OUT, 'index.html'), HTML)
   fs.copyFileSync(
-    path.join(ROOT, 'student-frontend/node_modules/vue/dist/vue.esm-browser.js'),
+    frontendRequire.resolve('vue/dist/vue.esm-browser.js'),
     path.join(OUT, 'vue.esm-browser.js')
   )
   try {
@@ -97,7 +100,10 @@ app.whenReady().then(async () => {
   })
   await win.loadFile(path.join(OUT, 'index.html'))
   // 等入口脚本把 __heights 挂上，而不是死等 600ms（慢机器上可能还没执行到）
-  await waitFor(() => win.webContents.executeJavaScript('typeof window.__heights === "function"'), { label: '入口脚本挂载' })
+  // waitFor / waitForStable 超时返回 false（不抛）——以前返回值没人接，
+  // 超时后照样往下量动画，把「页面根本没起来」误报成「动画正常」（V9-T02a-06）。
+  check(await waitFor(() => win.webContents.executeJavaScript('typeof window.__heights === "function"'),
+    { label: '入口脚本挂载' }), '入口脚本挂载成功（等待没超时）')
 
   const h0 = await win.webContents.executeJavaScript('window.__heights(1)')
   const before = Math.round(h0[0])
@@ -106,10 +112,10 @@ app.whenReady().then(async () => {
   const grow = (await win.webContents.executeJavaScript('window.__heights(20)')).map(Math.round)
   // 等变高动画真正停住再反向：固定 400ms 在慢机器上会砍在动画中间，
   // 量到的「变矮起点」就不是终态。连续三次读数不变即视为稳定。
-  await waitForStable(
+  check(await waitForStable(
     async () => JSON.stringify(await win.webContents.executeJavaScript('window.__heights(1)')),
     { intervalMs: 100, stableTimes: 3, label: '变高动画收尾' },
-  )
+  ), '变高动画确实停住了（等待没超时）')
   await win.webContents.executeJavaScript('window.__toggle(false)')
   const shrink = (await win.webContents.executeJavaScript('window.__heights(20)')).map(Math.round)
 

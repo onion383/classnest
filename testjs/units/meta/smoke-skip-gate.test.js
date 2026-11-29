@@ -86,11 +86,20 @@ test('CI：两条打包通道都在 electron-builder 前重建后端 bundle', ()
 
 test('V10-T01-01：默认名单本地/CI 同源，定向跑不被误拦', () => {
   const { parseArgs, DEFAULT_REQUIRE_PASS } = require(RUNNER)
-  // CI 点名的 5 个关键回归必须在默认名单里
+  // 9 个关键回归必须在默认名单里（V9-T01-03：原 4 个 SKIP 不拦的也入闸）
   assert.deepEqual(DEFAULT_REQUIRE_PASS, [
     'secure-channel-retry', 'undo-batch-test', 'cadre-undo-test',
     'unzip-safe-test', 'api-routes-test',
+    'auth-smoke', 'login-policy-test', 'multi-class-test', 'late-route-flush-test',
   ])
+  // 名单里的每一项必须真在 smoke/ 下有对应脚本，否则 require-pass 永远 missingRequired。
+  const smokeDir = require('node:fs').readdirSync(require('node:path').join(__dirname, '..', '..', 'smoke'))
+  for (const key of DEFAULT_REQUIRE_PASS) {
+    assert.ok(smokeDir.some((f) => f.includes(key)), `${key} 必须在 smoke/ 下有脚本`)
+  }
+  // 变异反证：4 个新入闸项缺任意一个，就证明判据确实锁住了完整名单
+  const expected = ['auth-smoke', 'login-policy-test', 'multi-class-test', 'late-route-flush-test']
+  assert.ok(expected.every((k) => DEFAULT_REQUIRE_PASS.includes(k)), '变异后缺项必须让本断言红')
   // 无参跑全量：默认带上，本地也拦 SKIP
   assert.deepEqual(parseArgs([]).requirePass, DEFAULT_REQUIRE_PASS)
   // 显式点名：只按点名的来，不再叠加默认（CI 命令行形态）

@@ -243,3 +243,62 @@ test('V10-F02-02：删除在途闸门 + 文件类按「个文件」报数', () =
   assert.match(fn, /albumTrash' \|\| confirm\.kind === 'receiptTrash' \? '个文件' : '条'/,
     '回收站两类按「个文件」报数，其余按「条」')
 })
+
+// ---- B-004：把 doDelete 从静态正则升级为真跑行为回放 ----
+// 抽真实函数体，注入假的 axios/notify/deleting/confirm/stats/emit，不在测试里重写逻辑。
+const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+
+function runDoDelete({ kind = 'messages', ok = true, deleted = 3, replyError = false } = {}, declOverride = null) {
+  const src = fs.readFileSync(path.join(SRC, 'components/dialogs/AccountDataDialog.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const decl = declOverride || extractFunctionDecl(src, 'doDelete')
+  const calls = []
+  const notices = []
+  const emits = []
+  const deleting = { value: false }
+  const confirm = { kind }
+  const stats = {}
+  const resolvers = []
+  const post = (url, body) => {
+    calls.push([url, body])
+    return new Promise((resolve) => {
+      resolvers.push(() => resolve(replyError ? Promise.reject(new Error('boom')) : { data: ok ? { ok: true, deleted, stats: { messages: deleted } } : { ok: false, error: '后端拒绝' } }))
+    })
+  }
+  const factory = new Function('axios', 'deleting', 'confirm', 'stats', 'notify', 'emit',
+    `${decl}\nreturn doDelete;`)
+  const doDelete = factory(
+    { post }, deleting, confirm, stats,
+    { success: (m) => notices.push(['ok', m]), error: (m) => notices.push(['err', m]) },
+    (ev) => emits.push(ev),
+  )
+  const p1 = doDelete()
+  const p2 = doDelete() // 在途重复点：闸门挡住时应立刻返回、不发第二次请求
+  for (const r of resolvers) r()
+  return Promise.all([p1, p2]).then(() => ({ calls, notices, emits, deleting, stats }))
+}
+
+test('B-004 行为回放：在途重复点只发一次请求、闸门释放、按 kind 分单位', async () => {
+  const r = await runDoDelete({ kind: 'albumTrash', deleted: 4 })
+  assert.equal(r.calls.length, 1, '在途重复点必须只发一次请求')
+  assert.deepEqual(r.notices, [['ok', '已删除 4 个文件']], '回收站按「个文件」报数')
+  assert.equal(r.deleting.value, false, '结束后闸门必须释放')
+  assert.deepEqual(r.emits, ['changed'])
+
+  const r2 = await runDoDelete({ kind: 'messages', deleted: 7 })
+  assert.deepEqual(r2.notices, [['ok', '已删除 7 条']], '记录类按「条」报数')
+
+  const r3 = await runDoDelete({ ok: false })
+  assert.equal(r3.notices[0][0], 'err', '后端拒绝时提示错误')
+  assert.equal(r3.deleting.value, false, '失败后闸门也要释放，否则永远不能重试')
+
+  const r4 = await runDoDelete({ replyError: true })
+  assert.equal(r4.notices[0][0], 'err', '抛异常时提示错误')
+  assert.equal(r4.deleting.value, false)
+})
+
+test('B-004 变异反证：删掉在途守卫 → 重复点会发第二次请求', async () => {
+  const src = fs.readFileSync(path.join(SRC, 'components/dialogs/AccountDataDialog.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const mutated = extractFunctionDecl(src, 'doDelete').replace('  if (deleting.value) return\n', '')
+  const r = await runDoDelete({}, mutated)
+  assert.equal(r.calls.length, 2, '删掉守卫后重复点必须发出第二次请求（证明判据真跑而非读源码）')
+})

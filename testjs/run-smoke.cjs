@@ -37,6 +37,12 @@ const DEFAULT_REQUIRE_PASS = [
   'cadre-undo-test',
   'unzip-safe-test',
   'api-routes-test',
+  // V9-T01-03：其余 4 个关键回归也要入闸——它们早已改成自起隔离后端、不再 SKIP，
+  // 留在外面等于「跑没跑都算过」。实测四个全 PASS 后才加（2026-11-29）。
+  'auth-smoke',
+  'login-policy-test',
+  'multi-class-test',
+  'late-route-flush-test',
 ]
 
 // 本次运行专属的临时根目录：所有冒烟脚本的数据目录都建在它下面，

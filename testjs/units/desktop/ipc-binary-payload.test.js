@@ -53,7 +53,9 @@ test('背景图：大于 2MB 走 ArrayBuffer，主进程拒收非二进制', () 
 test('业务 ZIP：磁盘中转 + 只允许搬导出临时目录内的 .zip', () => {
   const backend = fs.readFileSync(abs('student-backend/routes/dataExport.js'), 'utf8')
   assert.ok(backend.includes("'/zip-to-file'"), '后端必须提供磁盘中转端点')
-  assert.ok(backend.includes("require('os').tmpdir(), 'classnest-export'"), '临时目录必须与主进程同名')
+  // 目录常量已抽到共享模块（V9-E01-01 启动清扫复用），两边 require 同一常量比字面量同名更强
+  assert.match(backend, /require\(['"]\.\.\/services\/exportCleanup['"]\)/, '后端要用共享导出目录常量')
+  assert.match(backend, /EXPORT_TMP_DIR/, '后端要用共享常量命名临时目录')
 
   const saveFile = fs.readFileSync(abs('student-frontend/src/utils/saveFile.js'), 'utf8')
   assert.ok(saveFile.includes('/api/data/zip-to-file'), '前端必须调用中转端点')
@@ -63,9 +65,42 @@ test('业务 ZIP：磁盘中转 + 只允许搬导出临时目录内的 .zip', ()
   const range = handlerRange(analyze(main).ast, main, 'SAVE_FILE_FROM_PATH')
   assert.ok(range, '找不到 SAVE_FILE_FROM_PATH 处理器')
   const body = main.slice(range.start, range.end)
-  assert.ok(main.includes("require('os').tmpdir(), 'classnest-export'"), '必须与后端的临时目录同名')
+  assert.match(main, /classnest-export/, '主进程临时目录名仍须是 classnest-export')
   assert.match(body, /path\.resolve\(EXPORT_TMP_DIR\)/, '必须用同一临时目录做白名单')
   assert.match(body, /startsWith\(tmpRoot \+ path\.sep\)/, '必须限制源路径在临时目录内')
   assert.match(body, /!== '\.zip'/, '只允许搬 zip')
   assert.ok(!body.includes('MAX_WRITE_BYTES'), '磁盘中转不应再受 50MB IPC 上限')
+})
+
+test('V9-E01-03：跨盘复制失败不留半截 zip——排他创建 + 失败删目标', () => {
+  const main = fs.readFileSync(abs('electron/main/main.dialogs.js'), 'utf8')
+  const range = handlerRange(analyze(main).ast, main, 'SAVE_FILE_FROM_PATH')
+  const body = main.slice(range.start, range.end)
+  // 流式复制必须排他创建（不覆盖用户既有文件），且失败分支要删掉本次新建的目标
+  // @pin electron/main/main.dialogs.js#SAVE_FILE_FROM_PATH
+  assert.match(body, /createWriteStream\(target, \{ flags: 'wx' \}\)/, '目标必须排他创建')
+  const catchAt = body.indexOf('} catch (copyErr) {')
+  assert.ok(catchAt > 0, '流式复制必须有独立失败分支')
+  const failBranch = body.slice(catchAt, body.indexOf('throw copyErr', catchAt))
+  // @pin electron/main/main.dialogs.js#SAVE_FILE_FROM_PATH
+  assert.match(failBranch, /fsp\.unlink\(target\)/, '失败要删掉半截目标')
+
+  // 变异反证：去掉删除半截目标的分支后，判据必须红
+  const broken = body.replace(/try \{ await fsp\.unlink\(target\) \}[^\n]*\n\s*throw copyErr/, 'throw copyErr')
+  assert.notEqual(broken, body, '变异锚点必须命中失败清理')
+  const brokenFail = broken.slice(broken.indexOf('} catch (copyErr) {'), broken.indexOf('throw copyErr', broken.indexOf('} catch (copyErr) {')))
+  assert.doesNotMatch(brokenFail, /fsp\.unlink\(target\)/, '变异后不再清理，判据要能抓到')
+})
+
+test('V9-E01-01：导出孤儿清扫已接入后端导出前与主进程启动', () => {
+  const fs = require('node:fs')
+  const { read } = require('#testjs/paths')
+  const exp = read('student-backend/routes/dataExport.js')
+  const backend = read('electron/main/main.backend.js')
+  // @pin student-backend/services/exportCleanup.js#sweepExportTmp
+  assert.match(exp, /require\(['"]\.\.\/services\/exportCleanup['"]\)/, '后端要引用共享清扫')
+  assert.match(exp, /sweepExportTmp\(\)/, '导出前仍要调用')
+  // @pin electron/main/main.backend.js#sweepExportTmp
+  assert.match(backend, /require\(['"]\.\.\/student-backend\/services\/exportCleanup['"]\)/, '主进程要引用')
+  assert.match(backend, /sweepExportTmp\(\)/, '启动时也要调用')
 })

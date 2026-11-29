@@ -18,7 +18,10 @@ const urlOf = (rel) => pathToFileURL(abs(rel)).href
 
 test('计数项全部能从源码现算，且每份文档都有可替换的计数位置', async () => {
   const { countExpectations, replaceCount } = await import(urlOf('testjs/tools/docs-counts.mjs'))
-  const list = countExpectations(228)
+  // 故意用桩值而非真实路由数（V9-U03-04）：真实条数由 docs:verify 现算并校验，
+  // 这里只验证「调用方传入的值被原样采用」，路由增减不该要求改测试。
+  const routeCount = 12345
+  const list = countExpectations(routeCount)
   // 13 项 = 原有 9 项 + 概览层 4 组测试资产计数（V9-I-02 / V10 2-5）
   assert.equal(list.length, 13, '计数项数量变了就同步更新测试与文档')
   for (const e of list) {
@@ -28,7 +31,9 @@ test('计数项全部能从源码现算，且每份文档都有可替换的计�
     // 结构检查：文档里能定位到数字，sync 才能改写（数值是否一致交给 docs:verify）
     assert.notEqual(replaceCount(text, e.re, e.actual), null, `${e.name} 找不到计数位置（文档结构变了吗）`)
   }
-  assert.equal(list.find((e) => e.name === '后端路由数').actual, 228, '路由数必须用调用方现算的值')
+  assert.equal(list.find((e) => e.name === '后端路由数').actual, routeCount, '路由数必须用调用方传入的值')
+  assert.notEqual(countExpectations(routeCount + 1).find((e) => e.name === '后端路由数').actual,
+    routeCount, '换一个传入值就必须跟着变，不能再钉死某个具体数字')
 })
 
 test('replaceCount 只替换捕获到的数字，前后缀原样保留且幂等', async () => {

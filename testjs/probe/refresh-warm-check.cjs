@@ -3,7 +3,7 @@
 //   ② 悬浮时底色不变（day 只允许文字深一档 + 内遮罩 50%→56%；night 连文字也不变）。
 // 跑法（先 npx vite build）：
 //   env -u ELECTRON_RUN_AS_NODE npx electron testjs/probe/refresh-warm-check.cjs
-// 同时输出截图到 testjs/tmp/refresh-warm/。
+// 同时把截图输出到系统临时目录（classnest-probe/refresh-warm），不写仓库。
 
 const { app, BrowserWindow } = require('electron')
 const path = require('path')

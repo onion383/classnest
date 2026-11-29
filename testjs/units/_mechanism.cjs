@@ -10,8 +10,11 @@
 // 自己的 node_modules（backendRequire），避免测试装一份版本漂移的 cors。
 // =========================================================================
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 const { createRequire, Module } = require('node:module')
+const esbuild = require('esbuild')
 const { analyze, walk, findFunction, scriptBlocks } = require('../_source-scan.cjs')
 
 /**
@@ -236,4 +239,53 @@ async function startCorsProbe(options) {
   }
 }
 
-module.exports = { read, analyze, walk, findFunction, extractFunctionBody, extractFunctionInner, extractFunctionDecl, extractBlockByAnchor, analyzeSfc, loadMutated, extractAppCors, startCorsProbe, backendRequire, ROOT }
+/**
+ * 假 Express res：给只依赖 status/json/set/type/send 的中间件与错误出口做真跑。
+ * 统一收口，避免各测试文件各写一份（secure-write-proof / secure-response-serialize /
+ * shape-errors 曾各有一版，且 shape-errors 那版连 set/type/send 都没有）。
+ */
+/**
+ * 把浏览器 ESM（前端源码里相对 import 不带扩展名，Node 原生解析不了）用 esbuild
+ * 打成临时单文件后真 import，跑真实拦截器/composable 行为。
+ * transform 用于变异反证：改坏源码再打包真跑；没匹配到直接抛，杜绝静默假绿。
+ * 临时目录在 import 完成后清理，调用方无需管。
+ */
+async function loadBundledEsm(rel, transform = null) {
+  const full = path.join(ROOT, rel)
+  let src = fs.readFileSync(full, 'utf8')
+  if (transform) {
+    const out = transform(src)
+    if (out === src) throw new Error(`变异未匹配到目标代码：${rel}`)
+    src = out
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'esm-bundle-'))
+  const outfile = path.join(dir, 'bundle.mjs')
+  try {
+    esbuild.buildSync({
+      stdin: { contents: src, resolveDir: path.dirname(full), sourcefile: path.basename(full), loader: 'js' },
+      bundle: true,
+      format: 'esm',
+      platform: 'browser',
+      outfile,
+      logLevel: 'silent',
+    })
+    return await import(pathToFileURL(outfile).href)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+function fakeRes({ headersSent = false } = {}) {
+  const calls = { status: [], set: [], type: [], send: [], json: [] }
+  const res = {
+    headersSent,
+    status(s) { calls.status.push(s); return res },
+    set(k, v) { calls.set.push([k, v]); return res },
+    type(t) { calls.type.push(t); return res },
+    send(b) { calls.send.push(b); return res },
+    json(d) { calls.json.push(d); return res },
+  }
+  return { res, calls }
+}
+
+module.exports = { read, analyze, walk, findFunction, extractFunctionBody, extractFunctionInner, extractFunctionDecl, extractBlockByAnchor, analyzeSfc, loadMutated, extractAppCors, startCorsProbe, fakeRes, loadBundledEsm, backendRequire, ROOT }

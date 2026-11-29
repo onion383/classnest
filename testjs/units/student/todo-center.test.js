@@ -105,3 +105,61 @@ test('通知中心与两个组件都能被加载（模块接线没断）', async
   assert.equal(typeof m.startTodoCenter, 'function')
   assert.equal(typeof m.refreshProvisionalStudents, 'function')
 })
+
+// ---- B-004：待办聚合从静态正则升级为真跑行为回放 ----
+test('B-004 行为回放：两类待办聚合成胶囊，total 按去重人数相加', () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const src = fs.readFileSync(path.join(SRC, 'composables/useTodoCenter.js'), 'utf8').replace(/\r\n/g, '\n')
+  // 抽真实 namesOf + items/total 的两个 computed 回调，注入假 computed/ref
+  const namesOfDecl = src.slice(src.indexOf('function namesOf('), src.indexOf('export function useTodoCenter()'))
+  const itemsDecl = src.slice(src.indexOf('const items = computed(() => {'), src.indexOf('const total = computed'))
+  const totalDecl = src.slice(src.indexOf('const total = computed'), src.indexOf('return { items, total }'))
+  const make = (overdueRows, provisional) => {
+    const factory = new Function('computed', 'overdueRows', 'provisional',
+      `${namesOfDecl}\n${itemsDecl}\n${totalDecl}\nreturn { items, total };`)
+    // computed 桩：返回带 .value 的惰性对象，保留源码里的 items.value / .value 访问
+    const cell = (fn) => ({ get value() { return fn() } })
+    const f = factory(cell, { value: overdueRows }, { value: provisional })
+    return { items: f.items.value, total: f.total.value }
+  }
+
+  // 销假两条同名 + 临时一条：namesOf 去重，人数 2 + 1 = 3
+  const r = make([{ 姓名: '张三' }, { 姓名: '张三' }], [{ 姓名: '李四' }])
+  assert.deepEqual(r.items.map((i) => i.key), ['overdue', 'provisional'])
+  assert.deepEqual(r.items[0].names, ['张三'], '同名只算一个')
+  assert.equal(r.items[0].count, 1)
+  assert.equal(r.total, 2, 'total = 销假 1 人 + 临时 1 人')
+
+  // 只有一类：只出一个胶囊
+  const r2 = make([], [{ 姓名: '王五' }])
+  assert.deepEqual(r2.items.map((i) => i.key), ['provisional'])
+  assert.equal(r2.total, 1)
+
+  // 都没有：空数组，total 0（胶囊整个不渲染）
+  const r3 = make([], [])
+  assert.deepEqual(r3.items, [])
+  assert.equal(r3.total, 0)
+})
+
+test('B-004 变异反证：把 namesOf 去重去掉 → 同名算两次，total 变红', () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const src = fs.readFileSync(path.join(SRC, 'composables/useTodoCenter.js'), 'utf8').replace(/\r\n/g, '\n')
+  const itemsDecl = src.slice(src.indexOf('const items = computed(() => {'), src.indexOf('const total = computed'))
+  const totalDecl = src.slice(src.indexOf('const total = computed'), src.indexOf('return { items, total }'))
+  // 用不去重的实现替换整个 namesOf（模拟「修法被改坏」）
+  const brokenDecl = `function namesOf(rows, field) {
+    return (Array.isArray(rows) ? rows : [])
+      .map((r) => String(r && r[field] != null ? r[field] : '').trim())
+      .filter(Boolean)
+  }
+`
+  const factory = new Function('computed', 'overdueRows', 'provisional',
+    `${brokenDecl}\n${itemsDecl}\n${totalDecl}\nreturn { items, total };`)
+  const cell = (fn) => ({ get value() { return fn() } })
+  const f = factory(cell, { value: [{ 姓名: '张三' }, { 姓名: '张三' }] }, { value: [] })
+  const items = f.items.value
+  assert.equal(items[0].count, 2, '去掉去重后同名算两次')
+  assert.equal(f.total.value, 2, '变异后 total 变化（证明判据真跑）')
+})

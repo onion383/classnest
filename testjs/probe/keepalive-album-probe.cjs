@@ -25,7 +25,9 @@ const os = require('os')
 const { pathToFileURL } = require('url')
 
 const BACKEND = path.join(__dirname, '..', '..', 'student-backend')
-const sharp = require(path.join(BACKEND, 'node_modules', 'sharp'))
+// 走包的 manifest 解析（exports/nested 与产品代码一致），不拼 node_modules 死路径（T02a-10）
+const { createRequire } = require('node:module')
+const sharp = createRequire(path.join(BACKEND, 'package.json'))('sharp')
 
 // 三个 keepalive 探针曾共用仓库内 testjs/tmp/keepalive-probe，并行运行会互相覆盖（T01-10）
 const TMP = path.join(os.tmpdir(), 'classnest-probe', 'keepalive-album')

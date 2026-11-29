@@ -9,7 +9,7 @@
  * 关注点：每次导出都会新建一个 65MB 线性内存的 wasm 实例，以及一个 jsPDF 文档对象。
  * 若实例没被回收，20 次就是 +1.3GB，一眼能看出来。
  *
- * 跑法：node --expose-gc testjs/pdf-leak-probe.mjs
+ * 跑法：node --expose-gc testjs/probe/pdf-leak-probe.mjs
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -20,8 +20,10 @@ import { subsetWithExports } from '../../student-frontend/src/utils/hbSubset.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..', '..')
 const require = createRequire(import.meta.url)
-const { jsPDF } = require(path.join(ROOT, 'student-frontend/node_modules/jspdf/dist/jspdf.node.min.js'))
-const autoTableMod = require(path.join(ROOT, 'student-frontend/node_modules/jspdf-autotable/dist/jspdf.plugin.autotable.js'))
+// 前端依赖走 manifest 解析（exports/nested 与产品代码一致），不拼 node_modules 死路径（V9-T02a-10）
+const frontendRequire = createRequire(path.join(ROOT, 'student-frontend', 'package.json'))
+const { jsPDF } = frontendRequire('jspdf/dist/jspdf.node.min.js')
+const autoTableMod = frontendRequire('jspdf-autotable')
 const autoTable = autoTableMod.default || autoTableMod.autoTable
 
 const WASM = path.join(ROOT, 'student-frontend/src/wasm/hb-subset.wasm')

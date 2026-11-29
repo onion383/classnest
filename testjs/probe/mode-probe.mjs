@@ -19,10 +19,10 @@
  *      若 noblur 后耗时大降 → 主因是毛玻璃图层本身的重采样。
  *
  * 用法：
- *   node testjs/mode-probe.mjs                 # 表格页逐页测量
- *   MODE_PROBE_USER=xx MODE_PROBE_PASS=yy node testjs/mode-probe.mjs
- *   MODE_PROBE_ROUTES=/students,/seats node testjs/mode-probe.mjs
- *   MODE_PROBE_ONESHOT=1 node testjs/mode-probe.mjs
+ *   node testjs/probe/mode-probe.mjs                 # 表格页逐页测量
+ *   MODE_PROBE_USER=xx MODE_PROBE_PASS=yy node testjs/probe/mode-probe.mjs
+ *   MODE_PROBE_ROUTES=/students,/seats node testjs/probe/mode-probe.mjs
+ *   MODE_PROBE_ONESHOT=1 node testjs/probe/mode-probe.mjs
  */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'

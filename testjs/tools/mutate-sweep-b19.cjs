@@ -11,6 +11,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const { createBackup, recoverIfNeeded, clearBackup } = require('./mutate-restore.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 // 同 mutate-sweep：测试已迁到 units/runtime/，路径不跟随会静默误报（V9-T02b-03）。
@@ -35,10 +36,15 @@ const FILES = {
   album: 'student-backend/schema/schema.album.js',
 }
 
+// 与 mutate-sweep 共用磁盘快照兜底：SIGKILL 后下次启动先恢复，不把坏代码备成"原样"。
+if (recoverIfNeeded(ROOT, 'mutate-sweep-b19', FILES)) {
+  console.log('[mutate-sweep-b19] 已从上次中断的磁盘快照还原工作树')
+}
 const orig = {}
 for (const [k, rel] of Object.entries(FILES)) {
   orig[k] = fs.readFileSync(path.join(ROOT, rel), 'utf8')
 }
+createBackup(ROOT, 'mutate-sweep-b19', FILES)
 
 const MUTANTS = [
   {
@@ -152,9 +158,10 @@ function restoreAll() {
   for (const [k, rel] of Object.entries(FILES)) {
     fs.writeFileSync(path.join(ROOT, rel), orig[k])
   }
+  clearBackup(ROOT, 'mutate-sweep-b19')
 }
 process.on('exit', restoreAll)
-// exit 钩子不响应强杀：补 SIGINT/SIGTERM 先还原（T03-08）；SIGKILL 仍需从 git 恢复。
+// exit / 信号钩子拦不住 SIGKILL；磁盘快照在下次启动时兜底恢复。
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     try { restoreAll() } catch (_) { /* 尽力还原 */ }

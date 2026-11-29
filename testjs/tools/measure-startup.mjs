@@ -59,7 +59,12 @@ const ISO_ROOT = process.env.CLASSNEST_ISO || path.join(process.env.LOCALAPPDATA
 const ISO_USER_DATA = path.join(ISO_ROOT, 'user-data')
 const ISO_DATA = path.join(ISO_ROOT, 'data')
 const LOG_DIR = path.join(ISO_ROOT, 'logs')
-const ELECTRON_EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')
+// Electron 二进制名按平台取：Windows 是 electron.exe，macOS / Linux 是 electron。
+// 原来写死 'electron.exe'，非 Windows 机器上 --dev 直接报「未找到 electron」。
+const electronBinaryName = (platform) => (platform === 'win32' ? 'electron.exe' : 'electron')
+const npmCmdFor = (platform) => (platform === 'win32' ? 'npm.cmd' : 'npm')
+const NPM_CMD = npmCmdFor(process.platform)
+const ELECTRON_EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', electronBinaryName(process.platform))
 const DEV_PORT = require('../../config/ports.cjs').frontendPort
 // 应用自身落盘的时间线（saveLog 写 userData/data/startup.log）。
 // 隔离模式读隔离目录；--real（真实数据）读 %APPDATA% 下的真实 userData。
@@ -91,6 +96,7 @@ const opt = {
   real: false,
   exeArgs: '',
   cwd: null,
+  printConfig: false,
 }
 for (const a of process.argv.slice(2)) {
   const num = (s, d) => { const v = Number(s); return Number.isFinite(v) && v > 0 ? v : d }
@@ -106,6 +112,7 @@ for (const a of process.argv.slice(2)) {
   else if (a.startsWith('--exe=')) opt.exe = a.slice(6)
   else if (a.startsWith('--cwd=')) opt.cwd = a.slice(6)
   else if (a.startsWith('--exe-args=')) opt.exeArgs = a.slice(11)
+  else if (a === '--print-config') opt.printConfig = true
   else if (a === '-h' || a === '--help') { printHelp(); process.exit(0) }
   else { console.error(`未知参数：${a}`); printHelp(); process.exit(1) }
 }
@@ -271,23 +278,35 @@ function stats(list) {
 const fmt = (v) => (v === null ? '—' : `${v}ms`)
 const fmtSigned = (v) => (v === null ? '—' : (v >= 0 ? `+${v}ms` : `${v}ms`))
 
+// 平台相关取值集中在这里输出，单测/CI 才能断言「没写死 Windows」而不必真启 Electron。
+function printConfig() {
+  console.log(JSON.stringify({
+    platform: process.platform,
+    electronExe: ELECTRON_EXE,
+    electronExeExists: existsSync(ELECTRON_EXE),
+    binaryNames: { win32: electronBinaryName('win32'), posix: electronBinaryName('linux') },
+    npmNames: { win32: npmCmdFor('win32'), posix: npmCmdFor('linux') },
+  }, null, 2))
+}
+
 function printHelp() {
   console.log(`
 启动耗时测量脚本
 
-  node testjs/measure-startup.mjs                  正式版整体启动（默认 3 次）
-  node testjs/measure-startup.mjs --runs=5         指定运行次数
-  node testjs/measure-startup.mjs --exe=<path>     指定打包后的 exe
-  node testjs/measure-startup.mjs --cwd=<dir>      指定工作目录（默认 exe 所在目录；勿指向项目仓库）
-  node testjs/measure-startup.mjs --dev            未打包 electron（需 Vite，开发口径）
-  node testjs/measure-startup.mjs --real           用真实用户数据（不隔离；先关闭正在运行的应用）
-  node testjs/measure-startup.mjs --backend-only   只测后端冷启动（快，无 GUI）
-  node testjs/measure-startup.mjs --backend-only --cold   先清编译缓存（模拟首次启动）
-  node testjs/measure-startup.mjs --duration=20000 单次最长运行时长（默认 15000ms）
-  node testjs/measure-startup.mjs --grace=8000     出现「启动完成」后再等多久（默认 6000ms）
-  node testjs/measure-startup.mjs --json           输出 JSON
-  node testjs/measure-startup.mjs --timeout=60000  单次超时（默认 30000ms）
-  node testjs/measure-startup.mjs --exe-args="--no-sandbox"   给被启动的 exe/electron 追加参数
+  node testjs/tools/measure-startup.mjs                  正式版整体启动（默认 3 次）
+  node testjs/tools/measure-startup.mjs --runs=5         指定运行次数
+  node testjs/tools/measure-startup.mjs --exe=<path>     指定打包后的 exe
+  node testjs/tools/measure-startup.mjs --cwd=<dir>      指定工作目录（默认 exe 所在目录；勿指向项目仓库）
+  node testjs/tools/measure-startup.mjs --dev            未打包 electron（需 Vite，开发口径）
+  node testjs/tools/measure-startup.mjs --real           用真实用户数据（不隔离；先关闭正在运行的应用）
+  node testjs/tools/measure-startup.mjs --backend-only   只测后端冷启动（快，无 GUI）
+  node testjs/tools/measure-startup.mjs --backend-only --cold   先清编译缓存（模拟首次启动）
+  node testjs/tools/measure-startup.mjs --duration=20000 单次最长运行时长（默认 15000ms）
+  node testjs/tools/measure-startup.mjs --grace=8000     出现「启动完成」后再等多久（默认 6000ms）
+  node testjs/tools/measure-startup.mjs --json           输出 JSON
+  node testjs/tools/measure-startup.mjs --timeout=60000  单次超时（默认 30000ms）
+  node testjs/tools/measure-startup.mjs --exe-args="--no-sandbox"   给被启动的 exe/electron 追加参数
+  node testjs/tools/measure-startup.mjs --print-config  打印平台相关取值（electron 二进制名、npm 命令）
 
 日志：%LOCALAPPDATA%\\ClassNestStartupMeasure\\logs\\runN.log              原始输出
       %LOCALAPPDATA%\\ClassNestStartupMeasure\\user-data\\data\\startup.log 应用时间线（权威）
@@ -387,9 +406,9 @@ async function runApp() {
   let vite = null
 
   if (opt.dev) {
-    if (!existsSync(ELECTRON_EXE)) { console.error('未找到 electron（node_modules/electron/dist/electron.exe），请先 npm install'); process.exit(1) }
+    if (!existsSync(ELECTRON_EXE)) { console.error(`未找到 electron（${path.relative(ROOT, ELECTRON_EXE)}），请先 npm install`); process.exit(1) }
     process.stdout.write('启动 Vite 开发服务器 ... ')
-    vite = spawn('npm.cmd', ['run', 'dev'], { cwd: path.join(ROOT, 'student-frontend'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true })
+    vite = spawn(NPM_CMD, ['run', 'dev'], { cwd: path.join(ROOT, 'student-frontend'), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], shell: true })
     const ok = await waitForPort(DEV_PORT, 60000)
     console.log(ok ? '就绪' : '超时（继续尝试）')
     exe = ELECTRON_EXE
@@ -488,6 +507,7 @@ async function runApp() {
 
 // ---------- 入口 ----------
 ;(async () => {
+  if (opt.printConfig) { printConfig(); return }
   if (opt.backendOnly) await runBackendOnly()
   else await runApp()
 })().catch((e) => { console.error(e); process.exit(1) })

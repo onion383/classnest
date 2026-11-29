@@ -11,10 +11,9 @@
 // 定位方式：require @vue/compiler-sfc 的方式（见 tools/template-binding-audit.mjs）——
 // 从 student-frontend/node_modules 解析，保证与源码同一份解析器。
 // =========================================================================
-const path = require('node:path')
+const { FE } = require('./_paths.cjs')
 
-const FRONTEND = path.resolve(__dirname, '..', 'student-frontend')
-const parser = require(require.resolve('@babel/parser', { paths: [FRONTEND] }))
+const parser = require(require.resolve('@babel/parser', { paths: [FE] }))
 
 const PARSE_OPTS = {
   // unambiguous：前端是 ESM、electron/backend 是 CJS，同一套选项都能解析
@@ -148,13 +147,72 @@ function findFunction(ast, name) {
   return functionEntries(ast).find((f) => f.name === name) || null
 }
 
-/** 从源码里取 <script> 块（一个文件可能同时有普通 script 与 script setup）。 */
+/** 从源码里取 <script> 块（一个文件可能同时有普通 script 与 script setup）。
+ *
+ * 为什么不用 `/<script[^>]*>([\s\S]*?)<\/script>/`：非贪婪正则遇到脚本里的字符串字面量
+ * `'</script>'`（拼 HTML 片段、给用户看模板文本时很常见）会**提前截断**，后半段代码整段
+ * 丢掉 → 判据在那段上永远「找不到」，静默假绿。（@vue/compiler-sfc 的 parse 也是正则切块，
+ * 同样会截断，所以这里自己做引号/注释感知的扫描。）
+ * 扫描失败（引号不闭合等）时退回正则，保证测试环境不至于整文件挂掉。
+ */
 function scriptBlocks(sfcSource) {
+  if (!/<script\b/i.test(sfcSource)) return ''
+  const blocks = scanScriptBlocks(sfcSource)
+  if (blocks && blocks.length) return blocks.join('\n')
   const out = []
   const re = /<script\b[^>]*>([\s\S]*?)<\/script>/g
   let m
   while ((m = re.exec(sfcSource))) out.push(m[1])
   return out.join('\n')
+}
+
+// 只在「代码态」认闭合标签：字符串/模板串/行注释/块注释里的 '</script>' 跳过。
+function scanScriptBlocks(src) {
+  const out = []
+  let i = 0
+  for (;;) {
+    const open = src.indexOf('<script', i)
+    if (open < 0) return out
+    const next = src[open + '<script'.length]
+    if (next && !/[\s>]/.test(next)) { i = open + 7; continue } // <scripts> 之类不是标签
+    const gt = src.indexOf('>', open)
+    if (gt < 0) return null
+    if (src[gt - 1] === '/') { i = gt + 1; continue } // <script src="..." />
+    const end = findScriptClose(src, gt + 1)
+    if (end < 0) return null
+    out.push(src.slice(gt + 1, end))
+    i = end + '</script>'.length
+  }
+}
+
+function findScriptClose(src, from) {
+  let i = from
+  const n = src.length
+  while (i < n) {
+    const ch = src[i]
+    if (ch === '<' && src.startsWith('</script', i)) return i
+    if (ch === '/' && src[i + 1] === '/') {
+      const nl = src.indexOf('\n', i)
+      i = nl < 0 ? n : nl
+      continue
+    }
+    if (ch === '/' && src[i + 1] === '*') {
+      const close = src.indexOf('*/', i + 2)
+      i = close < 0 ? n : close + 2
+      continue
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      i++
+      while (i < n) {
+        if (src[i] === '\\') { i += 2; continue }
+        if (src[i] === ch) { i++; break }
+        i++
+      }
+      continue
+    }
+    i++
+  }
+  return -1
 }
 
 /**

@@ -36,6 +36,17 @@ function stripComments(src) {
 
 const read = (rel) => stripComments(fs.readFileSync(abs(rel), 'utf8'))
 
+// 调用方发现（V9-I-85）：走 AST，注释里写着的旧调用不会被误算成调用方。
+// 抽成函数是为了能拿真源码/变异源码回放，而不是只钉一段内联逻辑。
+function hasCaptureCall(src) {
+  const { ast } = analyze(scriptBlocks(src))
+  let found = false
+  walk(ast.program, (node) => {
+    if (memberPath(node) === 'INVOKE.SCREENSHOT_CAPTURE') found = true
+  })
+  return found
+}
+
 // 调用名：hideForCapture() 或 captureHide.hideForCapture()
 function calleeName(callee) {
   if (!callee) return null
@@ -113,14 +124,9 @@ test('浮窗里所有截屏调用方都自己藏、并传 hideWidget:false', () 
   const parsed = new Map()
   for (const f of files) {
     const src = fs.readFileSync(path.join(WIDGET_DIR, f), 'utf8')
-    const { ast } = analyze(scriptBlocks(src))
-    let isCaller = false
-    walk(ast.program, (node) => {
-      if (memberPath(node) === 'INVOKE.SCREENSHOT_CAPTURE') isCaller = true
-    })
-    if (isCaller) {
+    if (hasCaptureCall(src)) {
       callers.push(f)
-      parsed.set(f, ast)
+      parsed.set(f, analyze(scriptBlocks(src)).ast)
     }
   }
   assert.ok(callers.length >= 2, `应至少有便签与一键截屏两个调用方，实际：${callers.join(',')}`)
@@ -131,6 +137,7 @@ test('浮窗里所有截屏调用方都自己藏、并传 hideWidget:false', () 
     walk(ast.program, (node) => {
       if (node.type === 'ImportDeclaration' && node.source.value === './captureHide.js') importDecl = node
     })
+    // @pin student-frontend/src/subwindows/widget/captureHide.js#hideForCapture
     assert.ok(importDecl, `${f} 必须从 captureHide.js 引入隐藏逻辑`)
     const imported = new Set(importDecl.specifiers
       .filter((s) => s.type === 'ImportSpecifier')
@@ -173,9 +180,29 @@ test('浮窗里所有截屏调用方都自己藏、并传 hideWidget:false', () 
   }
 })
 
+test('V9-I-85 调用方发现真跑：注释里的旧调用不算，真调用才算', () => {
+  const commented = `<script setup>
+// 旧写法：await window.electron.invoke(INVOKE.SCREENSHOT_CAPTURE, { hideWidget: true })
+/* await window.electron.invoke(INVOKE.SCREENSHOT_CAPTURE) */
+</script>`
+  assert.equal(hasCaptureCall(commented), false, '注释掉的调用不能把文件误判成调用方')
+  const real = `<script setup>
+await window.electron.invoke(INVOKE.SCREENSHOT_CAPTURE, { hideWidget: false })
+</script>`
+  assert.equal(hasCaptureCall(real), true, '真调用必须被发现')
+})
+
+test('V9-I-85 变异反证：raw 文本匹配会把注释算成调用方（旧判据确实会误报）', () => {
+  // @pin testjs/units/desktop/widget-capture.test.js#hasCaptureCall
+  const commented = `// INVOKE.SCREENSHOT_CAPTURE\n/* INVOKE.SCREENSHOT_CAPTURE */`
+  assert.ok(/INVOKE\.SCREENSHOT_CAPTURE/.test(commented), 'raw 正则确实会命中注释')
+  assert.equal(hasCaptureCall(commented), false, 'AST 判据必须不被注释骗到')
+})
+
 test('主进程注释里说明了「setOpacity 对 transparent 窗口无效」这条坑', () => {
   // 判据看着"只是注释"，但它守的是一件事：以后有人想删掉 hideWidget 或反过来
   // 让渲染层别再自己藏，必须先看到这段原因。没有这段说明，注释一删，坑就重现。
+  // @pin electron/main/main.dialogs.js#*
   const raw = fs.readFileSync(abs('electron/main/main.dialogs.js'), 'utf8')
   assert.match(raw, /transparent[^\n]*setOpacity[^\n]*不生效|setOpacity[^\n]*对透明窗口不生效/,
     'main.dialogs.js 缺少「setOpacity 对透明窗口不生效」的说明')

@@ -13,6 +13,7 @@
 const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createMockUpdateServer } = require('./mock-update-server.cjs')
+const { killTree } = require('./killTree.cjs')
 
 const ROOT = path.resolve(__dirname, '../..')
 
@@ -27,18 +28,24 @@ async function main() {
   console.log(`[dev-update-mock] mock Release：${origin}/releases/latest`)
   console.log('[dev-update-mock] 进「关于软件 → 版本更新」触发；「打开安装包」只定位假包，不执行。')
 
+  // Windows 上 npm 是 .cmd，必须经 shell 才找得到；POSIX 上不需要 shell ——
+  // 去掉后 npm 就是直接子进程，配合 detached（自成进程组）让 killTree 能整组收掉。
+  const useShell = process.platform === 'win32'
   const child = spawn('npm', ['run', electronOnly ? 'electron' : 'electron:dev'], {
     cwd: ROOT,
     env: { ...process.env, CLASSNEST_UPDATE_MOCK_BASE: origin },
     stdio: 'inherit',
-    shell: true,
+    shell: useShell,
+    detached: !useShell,
   })
 
   let closing = false
   const shutdown = async (code) => {
     if (closing) return
     closing = true
-    try { child.kill('SIGTERM') } catch (_) { /* 已退出 */ }
+    // 不能只对最外层单独发终止信号：npm → sh → electron 是一条链，
+    // 单杀只结束最外层，孙进程继续占着端口（下次跑 EADDRINUSE）。连树收。
+    killTree(child)
     try { await mock.close() } catch (_) { /* 已关闭 */ }
     process.exit(code)
   }

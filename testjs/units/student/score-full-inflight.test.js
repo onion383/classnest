@@ -51,3 +51,65 @@ test('变异反证：抹掉在途表判断 → 单飞判据必须失败', () => 
   assert.notEqual(broken, body, '变异没生效')
   assert.throws(() => assert.match(broken, /if\s*\(\s*fullInFlight\[mode\]\s*\)\s*return\s+fullInFlight\[mode\]/))
 })
+
+// ---- B-004：把 loadFullOf 从静态正则升级为真跑行为回放 ----
+function runLoadFullOf({ mode = 'personal', failFirst = false, declOverride = null } = {}) {
+  const source = fs.readFileSync(abs(SRC), 'utf8').replace(/\r\n/g, '\n')
+  const decl = declOverride || bodyOf(source, 'function loadFullOf(mode)')
+  const calls = []
+  const notices = []
+  const fullLoaded = { personal: false, group: false }
+  const fullInFlight = { personal: null, group: null }
+  const scores = { value: [] }
+  const groupScores = { value: [] }
+  const pageState = { personal: {}, group: {} }
+  let rowsServed = 0
+  const axios = { get: (url, cfg) => {
+    calls.push([url, cfg])
+    rowsServed++
+    // 第一次失败：验证失败后单飞槽清空、可重试
+    if (failFirst && rowsServed === 1) return Promise.reject(new Error('boom'))
+    return Promise.resolve({ data: { data: [{ id: rowsServed }] } })
+  } }
+  const factory = new Function('axios', 'API', 'fullLoaded', 'fullInFlight', 'scores', 'groupScores',
+    'pageState', 'buildScoreRows', 'useNotification', 'console',
+    `${decl}\nreturn loadFullOf;`)
+  const load = factory(axios, '/api', fullLoaded, fullInFlight, scores, groupScores,
+    pageState, () => {}, () => ({ error: (m) => notices.push(m) }), { error: () => {} })
+  return { load, calls, notices, fullLoaded, fullInFlight, scores, groupScores, pageState }
+}
+
+test('B-004 行为回放：同一 mode 并发三次只发一次请求，结果共享', async () => {
+  const r = runLoadFullOf()
+  const [a, b, c] = [r.load('personal'), r.load('personal'), r.load('personal')]
+  assert.equal(r.calls.length, 1, '三次并发只能发一次请求')
+  assert.equal(a, b, '并发调用必须共享同一个 Promise')
+  assert.equal(b, c)
+  const results = await Promise.all([a, b, c])
+  assert.deepEqual(results, [true, true, true])
+  assert.equal(r.fullLoaded.personal, true)
+  assert.equal(r.fullInFlight.personal, null, '结束后单飞槽清空')
+})
+
+test('B-004 行为回放：不同 mode 各发一次；失败后清槽可重试', async () => {
+  const r = runLoadFullOf()
+  await Promise.all([r.load('personal'), r.load('group')])
+  assert.equal(r.calls.length, 2, '不同 mode 不互相阻塞')
+  assert.deepEqual(r.pageState.group, { offset: 1, hasMore: false })
+
+  const f = runLoadFullOf({ failFirst: true })
+  assert.equal(await f.load('personal'), false, '失败返回 false')
+  assert.equal(f.fullInFlight.personal, null, '失败也要清单飞槽')
+  assert.deepEqual(f.notices, ['加载失败'])
+  assert.equal(await f.load('personal'), true, '失败后能重试成功')
+  assert.equal(f.calls.length, 2)
+})
+
+test('B-004 变异反证：抹掉在途判断 → 三次并发发出三次请求', async () => {
+  const src = fs.readFileSync(abs(SRC), 'utf8').replace(/\r\n/g, '\n')
+  const broken = bodyOf(src, 'function loadFullOf(mode)')
+    .replace(/if\s*\(\s*fullInFlight\[mode\]\s*\)\s*return\s+fullInFlight\[mode\]/, '')
+  const r = runLoadFullOf({ declOverride: broken })
+  await Promise.all([r.load('personal'), r.load('personal'), r.load('personal')])
+  assert.equal(r.calls.length, 3, '删掉单飞判断后必须真发出三次请求（证明判据真跑）')
+})

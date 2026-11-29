@@ -32,6 +32,7 @@ classnest/
     │   ├── killTree.cjs  # 结束子进程及其后代（跨平台）：child.kill() 只杀直接子进程，而 Electron…
     │   ├── measure-startup.mjs  # 启动耗时；--backend-only / --dev / --json / --runs …
     │   ├── mock-update-server.cjs  # 本地 mock GitHub Releases：返回假 release JSON（正式包 +…
+    │   ├── mutate-restore.cjs  # 变异脚本共享的磁盘快照兜底：SIGKILL 后下次启动先恢复再备份，避免坏代码留在工作树
     │   ├── mutations-gate.cjs  # 变异反证可选闸门：串行跑两个 mutate-sweep（漏网即非零）+ pin-spread 报告模式
     │   ├── mutate-sweep-b19.cjs  # 批 19 的反向验证（变异测试）：17 处变异逐个改坏被守行为，验证 的判据真能抓到回归。⚠…
     │   ├── mutate-sweep.cjs  # 反向验证（变异测试）：逐个把源码里的「被守行为」改坏，跑单测，确认单测变红。用来证明判据真的…
@@ -74,9 +75,10 @@ classnest/
 | 脚本 | 用途 | 用法 / 前置 |
 | --- | --- | --- |
 | [`verify-batch.mjs`](../../../testjs/tools/verify-batch.mjs) | **一把跑批验证**：把 6 项验证（单元测试 / 模式扫描探针 / ESLint / 文档一致性 / 冒烟 / 前端构建）串成一次调用，另有 1 项可选的变异闸门（默认跳过）。任一环节失败**继续跑完其余环节**（一次看全问题），末尾出汇总表。⚠️ 冒烟里 `secure-channel-retry` 需要 Vite 在 `38140` 端口（没起会自动跳过那一项，不算失败） | `node testjs/tools/verify-batch.mjs`；`--fast` 跳过冒烟与构建；`--only=units,lint` 只跑指定项；`--skip=docs` 跳过指定项；`--with-mutations` 加跑变异闸门 |
+| [`mutate-restore.cjs`](../../../testjs/tools/mutate-restore.cjs) | **变异脚本共享的磁盘快照兜底**：两个 `mutate-sweep` 在改写工作树前原子落盘原文件快照；下次启动先 `recoverIfNeeded` 写回上次 SIGKILL / 硬崩溃残留，再读 `orig` 建新快照。进程内 `exit` / 信号钩子照旧，这里是它们拦不住时的最后一道。坏标记/异工具标记只清标记、不碰工作树 | `createBackup(root,label,files)` / `recoverIfNeeded(root,label,files)` / `clearBackup(root,label)`；由两个 `mutate-sweep` 自动调用 |
 | [`mutations-gate.cjs`](../../../testjs/tools/mutations-gate.cjs) | **变异反证可选闸门**：串行跑两个 `mutate-sweep`（任一漏网/锚点失效即非零退出），`pin-spread` 以报告模式输出可补锚点统计但不拦闸。会改写工作树源文件再还原，默认不跑 | `node testjs/tools/verify-batch.mjs --with-mutations`（或 `--only=mutations`）单独跑 |
 | [`mutate-sweep-b19.cjs`](../../../testjs/tools/mutate-sweep-b19.cjs) | **批 19 的反向验证（变异测试）**：17 处变异逐个改坏被守行为，验证 [`sweep-fixes-b19.test.js`](./units.md) 的判据真能抓到回归。⚠️ 锚点自动适配 CRLF 行尾；`M7` 的锚点必须把 `waitQuiet` **之后**那句 `dirty = false` 一起纳入替换范围 —— 只往前加一行会让两个 `dirty = false` 互相抵消，成为**等价变异**（行为没变 → 误报「判据太松」） | `node testjs/tools/mutate-sweep-b19.cjs`；退出码 0 = 17 处全抓到 |
-| [`mutate-sweep.cjs`](../../../testjs/tools/mutate-sweep.cjs) | **反向验证（变异测试）**：逐个把源码里的「被守行为」改坏，跑单测，确认单测变红。用来证明判据**真的能抓到回归**，而不是假绿。⚠️ 还原挂在 `process.on('exit')` 上（只靠循环末尾还原，中途异常退出就把坏代码留在工作区）；锚点自动适配 CRLF 行尾 | `node testjs/tools/mutate-sweep.cjs`；退出码 0 = 全部变异都被抓到 |
+| [`mutate-sweep.cjs`](../../../testjs/tools/mutate-sweep.cjs) | **反向验证（变异测试）**：逐个把源码里的「被守行为」改坏，跑单测，确认单测变红。用来证明判据**真的能抓到回归**，而不是假绿。⚠️ 还原挂在 `process.on('exit')` 上（只靠循环末尾还原，中途异常退出就把坏代码留在工作区；SIGKILL 由 mutate-restore.cjs 的磁盘快照在下次启动兜底）；锚点自动适配 CRLF 行尾 | `node testjs/tools/mutate-sweep.cjs`；退出码 0 = 全部变异都被抓到 |
 | [`seed-test-data.js`](../../../testjs/tools/seed-test-data.js) | 灌测试数据（幂等，按业务键去重；产出账号「测试班主任 / test1234」） | `npm run seed`；`SEED_BASE` / `SEED_USER` / `SEED_PASSWORD` 可覆盖；**需后端在跑** |
 | [`killTree.cjs`](../../../testjs/tools/killTree.cjs) | **结束子进程及其后代**（跨平台）：`child.kill()` 只杀直接子进程，而 Electron / dev-vite 都会再起孙进程（渲染进程 / vite 子进程）→ 只 kill 直接子进程会**残留**它们 → 端口被占（下次跑报 EADDRINUSE）+ 进程泄漏。Windows 走 `taskkill /T /F`，POSIX 走进程组 kill | `const { killTree } = require('./killTree.cjs'); killTree(child)`；**永不抛异常**（清理路径上抛异常会掩盖真正的错误） |
 | [`closeServer.cjs`](../../../testjs/tools/closeServer.cjs) | **关闭 HTTP server 并等它真正收尾**：`server.close()` 只是「不再接受新连接」，已有的 keep-alive 连接还挂着 → Node 事件循环仍有活 handle → 脚本**永不退出**（在那里空等，不产出任何输出）。做法=先 `closeAllConnections()`（Node 18.2+）再 `close(cb)`，带超时兜底 | `await closeServer(server)`；与 `testjs/smoke/api-routes-test.cjs` 里已验证的实现一致，抽成共用工具 |

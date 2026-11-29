@@ -12,7 +12,8 @@
 //
 // 用法（必须在 Electron 里跑，不是 node）：
 //   env -u ELECTRON_RUN_AS_NODE npx electron testjs/tools/gdi-shot-bench.cjs
-// 结果写到 testjs/tmp/gdi-shot-bench.log
+// 结果写到系统临时目录 classnest-bench/（不写仓库内 testjs/tmp：崩溃残留会堆进工作树，
+// 并行跑两个探针还会互相覆盖 —— D-005）
 //
 // 注意：GDI 对象必须成对释放（SelectObject 还原 / DeleteObject / DeleteDC /
 // ReleaseDC）。泄漏累积到进程句柄上限会让整个 Electron 花屏且极难定位，
@@ -22,10 +23,12 @@
 const { app, BrowserWindow, desktopCapturer, screen } = require('electron')
 const fsp = require('fs/promises')
 const path = require('path')
+const os = require('os')
 const koffi = require('koffi')
 
-const LOG = path.join(__dirname, '..', 'tmp', 'gdi-shot-bench.log')
-const OUT_DIR = path.join(__dirname, '..', 'tmp', 'gdi-bench')
+const BENCH_TMP = path.join(os.tmpdir(), 'classnest-bench')
+const LOG = path.join(BENCH_TMP, 'gdi-shot-bench.log')
+const OUT_DIR = path.join(BENCH_TMP, 'gdi-bench')
 
 const lines = []
 function log(msg) {

@@ -49,3 +49,61 @@ test('变异反证：去掉维度校验后判据失败', () => {
   assert.ok(mutated !== src, '变异没匹配到守卫')
   assert.doesNotMatch(mutated, /String\(current\.id\) !== String\(dimId\)/, '变异后判据应失败')
 })
+
+// ---- B-004：selectDim / applyAddDimNames 从静态正则升级为真跑行为回放 ----
+test('B-004 行为回放：selectDim 过期响应丢弃、成功更新、失败返回 false', async () => {
+  const decl = bodyOf('selectDim')
+  const run = (delay = 0, fail = false) => {
+    const state = { activeDimId: { value: '' }, dimensions: { value: [] }, active: { value: null } }
+    const seq = { value: 0 }
+    const errs = []
+    const factory = new Function('dimDetailSeq', 'activeDimId', 'api', 'dimensions', 'active', 'error',
+      `${decl}\nreturn selectDim;`)
+    // dimDetailSeq 用闭包变量模拟：用对象包一层不便（源码是 ++），改用 getter/setter 不行；
+    // 直接传一个可变数字，借函数外层再包一层完成 ++ 语义。
+    let detailSeq = seq.value
+    const wrapped = new Function('api', 'activeDimId', 'dimensions', 'active', 'error',
+      `let dimDetailSeq = 0;\n${decl}\nreturn { selectDim, bump: () => ++dimDetailSeq };`)
+    const inst = wrapped(
+      () => new Promise((res, rej) => setTimeout(() => fail ? rej(new Error('boom')) : res({
+        dimensions: [{ id: 1 }], dimension: { id: 7 }, groups: [{ id: 'g1' }],
+      }), delay)),
+      state.activeDimId, state.dimensions, state.active, (m) => errs.push(m),
+    )
+    return { inst, state, errs }
+  }
+  // 成功：状态更新，返回 true
+  const s = run(0)
+  assert.equal(await s.inst.selectDim(7), true)
+  assert.deepEqual(s.state.active.value.dimension, { id: 7 })
+  // 过期：发起后立刻 bump 代次，响应回来应丢弃
+  const o = run(20)
+  const p = o.inst.selectDim(7)
+  o.inst.bump()
+  assert.equal(await p, false, '过期响应必须丢弃')
+  assert.equal(o.state.active.value, null, '过期响应不能写状态')
+  // 失败：返回 false 并提示
+  const f = run(0, true)
+  assert.equal(await f.inst.selectDim(7), false)
+  assert.equal(f.errs.length, 1)
+})
+
+test('B-004 行为回放：当前维度不是目标维度时不改名（防写错维度）', async () => {
+  const decl = bodyOf('applyAddDimNames')
+  const run = (currentId) => {
+    const applied = []
+    const selected = []
+    const factory = new Function('addDimForm', 'active', 'buildGroupNames', 'applyGroupNames', 'selectDim',
+      `${decl}\nreturn applyAddDimNames;`)
+    const fn = factory(
+      { name_rule: 'prefix', name: '组', group_count: 3 },
+      { value: { dimension: { id: currentId }, groups: [{ id: 'g1' }, { id: 'g2' }] } },
+      () => ['一组', '二组'],
+      async (groups, names) => applied.push([groups, names]),
+      async (id) => selected.push(id),
+    )
+    return fn(7).then(() => applied)
+  }
+  assert.deepEqual(await run(99), [], '当前是旧维度 99 时不能给新维度 7 改名')
+  assert.deepEqual(await run(7), [[[{ id: 'g1' }, { id: 'g2' }], ['一组', '二组']]], '当前就是目标维度才改名')
+})

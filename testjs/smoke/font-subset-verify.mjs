@@ -9,11 +9,11 @@
  *   · name 表须保留 0/1/2/13/14（版权/家族/样式/许可/许可链接）；
  *   · 每条调用路径的文本各自对应一份子集来核（不能拿 A 的子集去校验 B 的文本）。
  *
- * 输入（由 testjs/smoke/pdf-subset-verify.mjs 产出）：
- *   testjs/tmp/subset-out.ttf        子集字体
- *   testjs/tmp/subset-out-excel.ttf  子集字体（ExportExcel 路径）
- *   testjs/tmp/subset-text.txt       必须被覆盖的字符
- *   testjs/tmp/subset-text-excel.txt 同上（ExportExcel 路径）
+ * 输入（由 testjs/smoke/pdf-subset-verify.mjs 产出，落在系统临时目录 `classnest-smoke/`）：
+ *   subset-out.ttf        子集字体
+ *   subset-out-excel.ttf  子集字体（ExportExcel 路径）
+ *   subset-text.txt       必须被覆盖的字符
+ *   subset-text-excel.txt 同上（ExportExcel 路径）
  *
  * 跑法：node testjs/smoke/font-subset-verify.mjs
  * 退出码：0 全部覆盖；2 有缺字；3 产物缺失（先跑 pdf-subset-verify.mjs，视为环境不具备跳过）

@@ -1,14 +1,18 @@
 /**
- * 相册重命名冒烟：PATCH /api/album/:id
+ * 相册重命名边界冒烟：直接调 albumStore.updateAlbumFieldsChecked（真库）。
  *
- * 为什么单独测：v5 给 PATCH 加了 cleanText 清洗，顺手把「路径非空」写成了无条件校验，
+ * ⚠️ 头注曾写「PATCH /api/album/:id → 200/400/404」，但那条路由在 X2-02 已下线：
+ * 现在生产代码里没有改名路由可打，HTTP 形状层（200/400/404）自然无从覆盖。
+ * 判据落在唯一还存在的入口（服务函数）上，且仍走真库，不是把函数换成桩。
+ * 若以后重新开放改名路由，这里的头部说明与用例要一起补回 HTTP 形状断言。
+ *
+ * 为什么单独测：v5 给改名加了 cleanText 清洗，顺手把「路径非空」写成无条件校验，
  * 但虚拟相册的 folder_path 按设计就是空串（创建/合并时写 ''）——
  * 结果虚拟相册只要重命名就 100% 返 400（审查 v5 · V5-008）。
  *
  * 正反都要覆盖：
- *   正常：虚拟相册只改名 → 200；虚拟相册显式传空路径 → 200
- *   正常：文件夹相册只改名 → 200 且路径不被清空；显式给合法路径 → 200
- *   异常：文件夹相册路径清洗后为空 → 400；名称为空 → 400；不存在的 id → 404
+ *   正常：虚拟相册只改名 / 显式空路径 → 成功；文件夹相册只改名时路径不被清空
+ *   异常：文件夹相册路径清洗后为空 / 名称为空 / 不存在的 id → 明确拒绝
  *
  * 跑法：node testjs/smoke/album-rename-test.cjs
  */
@@ -17,7 +21,6 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 const path = require('node:path')
 
 const BACKEND = path.join(__dirname, '..', '..', 'student-backend')
-const BACKEND_MODULES = path.join(BACKEND, 'node_modules')
 
 // 隔离环境：必须早于 require dbManager（它在加载时校验主密钥）
 const DATA_DIR = makeTempDir('banji-album-rename-')
@@ -25,7 +28,9 @@ process.env.DB_MASTER_KEY = 'album-rename-smoke-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BACKEND_MODULES, 'express'))
+// 走包的 manifest 解析（exports/nested 与产品代码一致），不拼 node_modules 死路径
+const { createRequire } = require('node:module')
+const express = createRequire(path.join(BACKEND, 'package.json'))('express')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumRouter = require(path.join(BACKEND, 'routes', 'album'))
 // X2-02：PATCH /api/album/:id 已下线，改名边界测试直接调服务函数（仍走真库）

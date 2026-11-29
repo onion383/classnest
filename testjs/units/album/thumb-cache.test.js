@@ -20,7 +20,19 @@ const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
 
 const FRONT = abs('student-frontend')
-const VITE_ENTRY = path.join(FRONT, 'node_modules', 'vite', 'dist', 'node', 'index.js')
+// 用 require.resolve 定位 vite（顺带兼容 pnpm 的符号链接布局），不再手拼 node_modules 路径。
+// 前端没装依赖时（只跑后端/桌面测试的机器）B/C 层明确跳过、A 层纯函数照跑；
+// 旧写法在这里是「before 里 import 抛错 → 连 8 条淘汰策略用例一起连带失败」（V9-I-21）。
+const VITE_ENTRY = (() => {
+  try {
+    return require.resolve('vite', { paths: [FRONT] })
+  } catch (_) {
+    return null
+  }
+})()
+const NO_VITE = VITE_ENTRY == null
+  ? 'student-frontend 未安装依赖（找不到 vite），跳过需要 Vite SSR 的用例'
+  : false
 const { loadVue } = require('#testjs/units/_vue-loader.cjs')
 const {
   MAX_KEEP, IDLE_KEEP, MISS_MAX, IDLE_AFTER_MS, planEviction,
@@ -80,6 +92,11 @@ test.before(async () => {
   // secureChannel 的 safe() 会读 window.__SECURE_CHANNEL__
   globalThis.window = globalThis.window || { __SECURE_CHANNEL__: false }
   realFetch = globalThis.fetch
+  if (NO_VITE) {
+    // 可见地跳过：打印原因，别让「0 条跳过」的汇总掩盖掉依赖缺失
+    console.log(`[thumb-cache.test.js] ${NO_VITE}`)
+    return
+  }
   const { createServer } = await import(pathToFileURL(VITE_ENTRY).href)
   viteServer = await createServer({
     root: FRONT,
@@ -199,7 +216,7 @@ test('接线：useThumbBatch 用纯函数算淘汰、删 miss 标记、并挂空
  * fetchThumbBatch 把「请求失败」和「服务端确实没有这张缩略图」塌成空 Map 的话，
  * useThumbBatch 会把所有失败 id 永久写进 miss + ''，一次网络抖动就让批量预取
  * 对它们彻底失效（实测 0.19ms/张 掉回 2.43ms/张）。 */
-test('缩略图批量：失败与「服务端没有」必须可区分，且失败可重试', async (t) => {
+test('缩略图批量：失败与「服务端没有」必须可区分，且失败可重试', { skip: NO_VITE }, async (t) => {
   await t.test('网络异常 → null（不是「成功但零张」）', async () => {
     globalThis.fetch = async () => { throw new Error('offline') }
     assert.equal((await collectBatch([1, 2])).r, null)
@@ -285,7 +302,7 @@ test('缩略图批量：失败与「服务端没有」必须可区分，且失�
 
 /* ========================= C. 空闲收缩集成 =========================
  * 纯策略单测证明「算得对」，这条证明「定时器真的会跑」。 */
-test('空闲 2 秒后主动收缩：非可见的最旧 blob 被撤销，可见区保持不动', async () => {
+test('空闲 2 秒后主动收缩：非可见的最旧 blob 被撤销，可见区保持不动', { skip: NO_VITE }, async () => {
   const { ref, effectScope } = await loadVue()
   const ALL = 350
   const allIds = Array.from({ length: ALL }, (_, i) => i + 1)
@@ -332,7 +349,7 @@ test('空闲 2 秒后主动收缩：非可见的最旧 blob 被撤销，可见�
 // 现在标记带有效期（MISS_TTL_MS=15s，测试可注入更短值），过期后允许重新进批量；
 // 但「单张已经显示成功」的要永久退出（markLoaded）——否则 blob 会换掉 src、重新解码闪一下。
 // ---------------------------------------------------------------------------
-test('缩略图批量：「这批没拿到」过期后会重新进批量，已成功的永不再问', async () => {
+test('缩略图批量：「这批没拿到」过期后会重新进批量，已成功的永不再问', { skip: NO_VITE }, async () => {
   // useThumbBatch / batchResponse 都是本文件模块级的（Vite SSR 加载，见文件头）
   const { effectScope } = await loadVue()
 

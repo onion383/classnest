@@ -192,57 +192,76 @@ console.log('== 2) createLatest 语义不被改歪 ==')
 // ---------------------------------------------------------------------------
 console.log('== 3) 守卫不是摆设（await 之后的写入必须有 isCurrent） ==')
 const WRITE_TARGETS = [
-  { file: 'components/dialogs/AddModelDialog.vue', id: 'V4-B07-07', write: /discovered\.value\s*=/ },
-  { file: 'components/dialogs/AddScoreDialog.vue', id: 'V4-B07-08', write: /activeDimGroups\.value\s*=/ },
-  { file: 'components/dialogs/DutyBackfillDialog.vue', id: 'V4-B07-11', write: /dailyRows\.value\s*=/ },
-  { file: 'components/dialogs/SeatBackfillDialog.vue', id: 'V4-B07-11', write: /dailyRows\.value\s*=/ },
-  { file: 'components/tables/AiRecordTable.vue', id: 'V4-B09-08', write: /rows\.value\s*=/ },
-  { file: 'composables/useTableCRUD.js', id: 'V4-B10-10', write: /rows\.value\s*=/ },
+  { file: 'components/dialogs/AddModelDialog.vue', id: 'V4-B07-07', name: 'discovered' },
+  { file: 'components/dialogs/AddScoreDialog.vue', id: 'V4-B07-08', name: 'activeDimGroups' },
+  { file: 'components/dialogs/DutyBackfillDialog.vue', id: 'V4-B07-11', name: 'dailyRows' },
+  { file: 'components/dialogs/SeatBackfillDialog.vue', id: 'V4-B07-11', name: 'dailyRows' },
+  { file: 'components/tables/AiRecordTable.vue', id: 'V4-B09-08', name: 'rows' },
+  { file: 'composables/useTableCRUD.js', id: 'V4-B10-10', name: 'rows' },
 ]
 
-// 找出每一行所属的函数：向上找最近一个「缩进更浅且形如函数定义」的���
-function functionScopeOf(lines, idx) {
-  let indent = lines[idx].match(/^\s*/)[0].length
-  for (let i = idx - 1; i >= 0; i--) {
-    const ln = lines[i]
-    if (!ln.trim()) continue
-    const ind = ln.match(/^\s*/)[0].length
-    if (ind >= indent) continue
-    if (/^(export\s+)?(async\s+)?function\s/.test(ln.trim()) || /^(export\s+)?const\s+\w+\s*=\s*(async\s*)?\(/.test(ln.trim())) {
-      return i
-    }
-    indent = ind // 再往上按更浅的缩进继续找
+// 用真 AST 判定「await 之后写状态前有没有 isCurrent」——旧版靠缩进猜函数作用域，
+// 遇到箭头函数套 async、多行赋值、代码块缩进不同就会误判（V9-I-33 / C-031）。
+const { analyze: analyzeSource, walk: walkAst, scriptBlocks } = require('../_source-scan.cjs')
+
+function unguardedWrites(src, targetName) {
+  const code = scriptBlocks(src) || src
+  const { ast } = analyzeSource(code)
+  const events = []
+  const isFn = (n) => n && ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(n.type)
+  const owner = (parents) => {
+    for (let i = parents.length - 1; i >= 0; i -= 1) if (isFn(parents[i])) return parents[i]
+    return null
   }
-  return 0
+  walkAst(ast.program, (n, parents) => {
+    const fn = owner(parents)
+    if (n.type === 'AwaitExpression') {
+      // ensureFullRows / nextTick 是本地补量、不是远端响应：不会带着旧数据回来，
+      // 不需要 isCurrent（给它加守卫反而会误挡正常操作）。
+      const expr = code.slice(n.start, n.end)
+      if (!/ensureFullRows|nextTick/.test(expr)) events.push({ kind: 'await', at: n.start, fn })
+    }
+    if (n.type === 'CallExpression' && n.callee) {
+      const callee = n.callee
+      const isGuard = (callee.type === 'MemberExpression' && callee.property && callee.property.name === 'isCurrent')
+        || (callee.type === 'Identifier' && callee.name === 'isCurrent')
+      if (isGuard) events.push({ kind: 'guard', at: n.start, fn })
+    }
+    if (n.type === 'AssignmentExpression' && n.left && n.left.type === 'MemberExpression'
+      && n.left.object && n.left.object.name === targetName
+      && n.left.property && n.left.property.name === 'value') {
+      events.push({ kind: 'write', at: n.start, fn })
+    }
+  })
+  const bad = []
+  for (const write of events.filter((e) => e.kind === 'write')) {
+    // 只认**同一个函数作用域内**的 await —— 旧版拿整个 setup() 的 await
+    // 去判内层同步写入，必然假红（cutRows 那几行就是这样）。
+    const awaits = events.filter((e) => e.kind === 'await' && e.fn === write.fn && e.at < write.at)
+    if (!awaits.length) continue
+    const lastAwait = Math.max(...awaits.map((e) => e.at))
+    const guarded = events.some((e) => e.kind === 'guard' && e.fn === write.fn && e.at > lastAwait && e.at < write.at)
+    if (!guarded) bad.push(code.slice(0, write.at).split('\n').length)
+  }
+  return [...new Set(bad)]
+}
+
+// 自检：判据本身也必须能红 —— 同一份检查器喂「无守卫」样本必须报、喂「有守卫」样本必须过。
+{
+  const sample = `
+    async function bad() { const x = await fetch(); rows.value = x }
+    async function good() { const t = begin(); const x = await fetch(); if (!isCurrent(t)) return; rows.value = x }
+  `
+  const bad = unguardedWrites(sample, 'rows')
+  assert(bad.length === 1, `AST 判据自检失败：无守卫样本应报 1 处，实际 ${JSON.stringify(bad)}`)
 }
 
 for (const w of WRITE_TARGETS) {
   const src = read(w.file)
   if (!src) continue
-  const lines = src.split('\n')
-  const problems = []
-  lines.forEach((ln, i) => {
-    if (!w.write.test(ln)) return
-    const scopeStart = functionScopeOf(lines, i)
-    // 本函数作用域内、该写入之前是否出现过 await
-    let sawAwait = false
-    for (let j = scopeStart; j < i; j++) {
-      if (/\bawait\b/.test(lines[j])) { sawAwait = true; break }
-    }
-    if (!sawAwait) return // 同步写入，不涉及竞态
-    // await 之后、写入之前，是否有 isCurrent 判定
-    let guarded = false
-    for (let j = scopeStart; j < i; j++) {
-      if (/\bawait\b/.test(lines[j])) {
-        // 重新从最后一个 await 起算
-        guarded = false
-      }
-      if (/isCurrent\s*\(/.test(lines[j])) guarded = true
-    }
-    if (!guarded) problems.push(i + 1)
-  })
+  const problems = unguardedWrites(src, w.name)
   assert(problems.length === 0,
-    `${w.id} ${w.file}：第 ${problems.map((n) => n).join(', ') || '（未定位）'} 行的状态写入在 await 之后却没有 isCurrent 判定（旧响应会直接覆盖新状态）`,
+    `${w.id} ${w.file}：第 ${problems.join(', ') || '（未定位）'} 行的状态写入在 await 之后却没有 isCurrent 判定（旧响应会覆盖新状态）`,
     `${w.id} ${w.file}：await 后的写入前均有 isCurrent 判定`)
 }
 

@@ -586,7 +586,25 @@ async function deletePhotosNotIn(conn, albumId, task, foundPaths, slug, trust = 
 function newTask(mode, token) {
   // phase：全量扫描分两阶段（'index' 建索引 / 'thumb' 补缩略图），
   // 进度条和续扫都靠它区分。增量/虚拟扫描不分阶段，一直是 'process'。
-  return { cancelled: false, paused: false, scanned: 0, total: 0, mode, phase: 'process', token: token || 0, startedAt: now() };
+  return {
+    cancelled: false, paused: false, scanned: 0, total: 0, mode, phase: 'process', token: token || 0, startedAt: now(),
+    // 单文件失败（stat / 读 EXIF / 写库任一步抛错）以前被一句 `catch (_) {}` 吞掉：
+    // 进度照涨、索引没写、日志没有、界面也看不出来（D-029）。
+    // 现在记数 + 留前几个文件名，由 /status 带出去，老师能知道「有 3 张读不出来」。
+    failed: 0, failedSamples: [],
+  };
+}
+
+// 单个文件处理失败：记数 + 留样本 + 打一条 warn。
+// 只对前 MAX_FAILED_LOGS 条打日志：一个整目录权限不对会让几千个文件全失败，
+// 每条都打会把 backend.log 刷爆，反而看不到别的。（计数不受这个上限影响。）
+const MAX_FAILED_LOGS = 5;
+function recordFileFailure(task, name, err) {
+  task.failed += 1;
+  if (task.failedSamples.length < MAX_FAILED_LOGS) {
+    task.failedSamples.push({ name, reason: (err && err.message) || String(err || '未知错误') });
+    console.warn(`[albumScan] 跳过无法读取的文件：${name}（${(err && err.message) || err}）`);
+  }
 }
 
 // ---- 全量扫描：清空旧索引后重新扫描（前端会逐步显示新索引的数据） ----
@@ -699,7 +717,12 @@ async function fullScan(conn, albumId, resumeFrom, slug, onProgress, token) {
         // 注意这里**没有** genThumb：缩略图统一放到阶段 2 生成。
         // 处理完这个文件才推进断点（中途崩溃时这个文件会重扫，代价很小）
         persistScanProgress(conn, albumId, task.token, 'full', 'index', full, task.scanned, task.total, false);
-      } catch (_) {} // best-effort: 单文件断点推进失败可忽略，崩溃时该文件重扫
+      } catch (err) {
+        // 这一条可能失败在 stat / 读 EXIF / 写库任一步 —— 以前统一写成
+        // 「断点推进失败可忽略」，把「这张图根本没进索引」也一起吞了（D-029）。
+        // 现在计入 failed 并经 /status 带出，不再静默。
+        recordFileFailure(task, name, err);
+      }
       // 每 SCAN_YIELD_EVERY 个文件主动让出一次事件循环：
       // 文件循环里有 await stat 与 await genThumb（sharp 单张约 20ms），
       // 攒 16 个就是 300ms+ 连续计算，不让出后端会明显发闷。
@@ -910,7 +933,10 @@ async function incrementalScan(conn, albumId, resumeFrom, slug, onProgress, toke
         }
         // 处理完这个文件才推进断点（中途崩溃时这个文件会重扫，代价很小）
         persistScanProgress(conn, albumId, task.token, 'incremental', 'process', full, task.scanned, task.total, false);
-      } catch (_) {} // best-effort: 增量阶段断点推进失败可忽略，崩溃时该文件重扫
+      } catch (err) {
+        // 同全量扫描：stat / 读 EXIF / 写库任一步失败都要计数，不能静默跳过（D-029）。
+        recordFileFailure(task, name, err);
+      }
       if (task.scanned % SCAN_YIELD_EVERY === 0) {
         await yieldLoop();
         if (onProgress) onProgress(task);

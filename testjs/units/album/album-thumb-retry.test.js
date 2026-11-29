@@ -21,10 +21,12 @@ const fs = require('node:fs')
 
 const VIEW = abs('student-frontend/src/views/AlbumView.vue')
 
-const src = () => fs.readFileSync(VIEW, 'utf8')
+// 统一换行：仓库存 LF，但老 checkout 的 .vue 可能是 CRLF ——
+// 判据里有按 \n 写的锚点，不归一就会「代码明明没变却匹配不到」。
+const src = () => fs.readFileSync(VIEW, 'utf8').replace(/\r\n/g, '\n')
 
 /** 取某个顶层函数的函数体（AST，替代手动花括号配平） */
-const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionInner, extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
 function fnBody(code, name) {
   return extractFunctionInner(code, name)
 }
@@ -88,13 +90,147 @@ test('重试 URL 带 &r=N（同 URL 不会重新请求）', () => {
 test('网格缩略图回落到 withThumbRetry（不是直接 albumThumbUrl）', () => {
   const body = fnBody(src(), 'thumbSrc')
   assert.match(body, /withThumbRetry\(/, 'thumbSrc 批量回落时必须走 withThumbRetry')
+  // @pin student-frontend/src/views/AlbumView.vue#*
   assert.doesNotMatch(body, /albumThumbUrl\(/, 'thumbSrc 里不该再直接调 albumThumbUrl（会绕过重试）')
 })
 
 test('重试定时器走 useDisposables（卸载后不许再有回调写状态）', () => {
   const code = src()
   const body = fnBody(code, 'onThumbError')
+  // @pin student-frontend/src/views/AlbumView.vue#*
   assert.match(body, /thumbD\.timeout\(/, '重试定时器必须用 d.timeout 登记')
+  // @pin student-frontend/src/views/AlbumView.vue#*
   assert.doesNotMatch(body, /(^|[^.\w])setTimeout\(/, 'onThumbError 里不许裸 setTimeout（卸载后回调仍会跑）')
+  // @pin student-frontend/src/views/AlbumView.vue#*
   assert.match(code, /const thumbD = useDisposables\(\)/, '缺少 useDisposables() 登记表')
+})
+
+
+/* ================= D-015：真跑重试状态机，不只看源码里有没有那几个标识符 =================
+ * 上面那些断言能证明「代码里有 THUMB_RETRY_MAX」，但证明不了「三次之后真的停」。
+ * 这里把 onThumbError / withThumbRetry / thumbPhTitle / markThumbBroken / onThumbLoad
+ * 从 SFC 里抽出来，用**假定时器**（记录排期、手动推进）真跑：
+ *   · 每次失败排一次、延迟按 100/200/2400 梯度；
+ *   · 同一轮连发多个 error 只排一次（否则 3 次上限一秒就用完）；
+ *   · 推进后 URL 变成 &r=N（浏览器才会重发）；
+ *   · 用尽后不再排期，文案变「生成微缩图失败」；
+ *   · 成功回调把占位层撤掉。
+ */
+
+// 常量从源码读值（不写死 3 / [100,200,2400]：改梯度不该让测试误红）
+function constOf(code, name) {
+  const m = code.match(new RegExp(`const ${name} = (\\[[^\\]]*\\]|\\d+)`))
+  assert.ok(m, `源码里找不到常量 ${name}`)
+  return JSON.parse(m[1])
+}
+
+function buildRetryEnv() {
+  const code = src()
+  const scheduled = []
+  const state = {
+    thumbRetry: { value: new Map() },
+    thumbBroken: { value: new Set() },
+    thumbRetryScheduled: new Map(),
+  }
+  const loaded = []
+  const env = { scheduled, state, loaded }
+  const decls = ['markThumbBroken', 'thumbPhTitle', 'onThumbLoad', 'withThumbRetry', 'onThumbError']
+    .map((n) => extractFunctionDecl(code, n)).join('\n')
+  const factory = new Function(
+    'thumbRetry', 'thumbBroken', 'thumbRetryScheduled', 'thumbD',
+    'THUMB_RETRY_MAX', 'THUMB_RETRY_DELAYS', 'THUMB_PLACEHOLDER',
+    'albumThumbUrl', 'batchThumbUrl', 'markThumbLoaded',
+    `${decls}
+return { markThumbBroken, thumbPhTitle, onThumbLoad, withThumbRetry, onThumbError };`,
+  )
+  const api = factory(
+    state.thumbRetry, state.thumbBroken, state.thumbRetryScheduled,
+    // 假定时器：只记录，由用例决定何时「到点」
+    { timeout: (fn, ms) => { scheduled.push({ fn, ms }); return { cancel() { scheduled.length = 0 } } } },
+    constOf(code, 'THUMB_RETRY_MAX'), constOf(code, 'THUMB_RETRY_DELAYS'),
+    'data:image/gif;base64,PLACEHOLDER',
+    (id) => `/api/album/thumb/${id}`,
+    () => null,
+    (id) => loaded.push(id),
+  )
+  return Object.assign(env, api, {
+    fire() { const t = scheduled.shift(); assert.ok(t, '没有待触发的重试'); t.fn() },
+  })
+}
+
+test('[行为] 一次 404：立刻盖占位层、排一次 100ms 重试、URL 先不变', () => {
+  const env = buildRetryEnv()
+  env.onThumbError({ target: {} }, 42)
+  assert.ok(env.state.thumbBroken.value.has(42), '失败要立刻盖住破图（否则 alt 文件名会露出来）')
+  assert.equal(env.scheduled.length, 1, '失败要排一次重试')
+  assert.equal(env.scheduled[0].ms, constOf(src(), 'THUMB_RETRY_DELAYS')[0], '第一次退避延迟必须是梯度首项')
+  assert.equal(env.withThumbRetry(42), '/api/album/thumb/42', '重试计数还没加，URL 不该带 &r')
+})
+
+test('[行为] 三次失败按 100/200/2400 退避，用尽后停止排期并改文案', () => {
+  const env = buildRetryEnv()
+  const delays = constOf(src(), 'THUMB_RETRY_DELAYS')
+  const max = constOf(src(), 'THUMB_RETRY_MAX')
+
+  for (let i = 0; i < max; i += 1) {
+    env.onThumbError({ target: {} }, 7)
+    assert.equal(env.scheduled.length, 1, `第 ${i + 1} 次失败应排一次重试`)
+    assert.equal(env.scheduled[0].ms, delays[Math.min(i, delays.length - 1)], `第 ${i + 1} 次退避延迟不对`)
+    env.fire()
+    assert.equal(env.withThumbRetry(7), `/api/album/thumb/7&r=${i + 1}`, '推进后 URL 必须带 &r=N（浏览器才重发）')
+  }
+  assert.equal(env.thumbPhTitle(7), '生成微缩图失败', '用尽前文案不该是「失败」')
+  env.onThumbError({ target: {} }, 7)
+  assert.equal(env.scheduled.length, 0, '用尽后不许再排期（否则无限重试）')
+  assert.equal(env.thumbPhTitle(7), '生成微缩图失败')
+})
+
+test('[行为] 同一轮连发多个 error 只排一次（否则上限一秒就用完）', () => {
+  const env = buildRetryEnv()
+  env.onThumbError({ target: {} }, 8)
+  env.onThumbError({ target: {} }, 8)
+  env.onThumbError({ target: {} }, 8)
+  assert.equal(env.scheduled.length, 1, '同一个 <img> 连发 error 不能排三次')
+})
+
+test('[行为] 成功后撤掉占位层', () => {
+  const env = buildRetryEnv()
+  env.onThumbError({ target: {} }, 9)
+  assert.ok(env.state.thumbBroken.value.has(9))
+  env.onThumbLoad(9)
+  assert.equal(env.state.thumbBroken.value.has(9), false, '加载成功要把占位层撤掉')
+  assert.deepEqual(env.loaded, [9], '单张接口的图要记进 loaded')
+})
+
+test('[行为] 相册封面（id 为 null）贴 data URI 兜底，不排重试', () => {
+  const env = buildRetryEnv()
+  const target = { src: '/old.png' }
+  env.onThumbError({ target }, null)
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.match(target.src, /^data:/, '封面没有占位层，只能退回 data URI')
+  assert.equal(env.scheduled.length, 0, '封面不参与按图重试')
+})
+
+test('变异反证：删掉「重试用尽」守卫后，停止排期判据必须失败', () => {
+  const code = src()
+  const mutated = code.replace('  if (n >= THUMB_RETRY_MAX) return // 用尽：占位层显示「生成微缩图失败」\n', '')
+  assert.notEqual(mutated, code, '变异没匹配到用尽守卫')
+  const max = constOf(code, 'THUMB_RETRY_MAX')
+  const saved = src
+  // 用变异源码重建一次环境（把 src 临时指向变异文本的等价物：直接内联构造）
+  const scheduled = []
+  const state = { thumbRetry: { value: new Map([[5, max]]) }, thumbBroken: { value: new Set() }, thumbRetryScheduled: new Map([[5, max]]) }  // 与计数对齐：否则会被「本轮已排期」那道守卫挡掉
+  const decls = ['markThumbBroken', 'onThumbError'].map((n) => extractFunctionDecl(mutated, n)).join('\n')
+  const factory = new Function(
+    'thumbRetry', 'thumbBroken', 'thumbRetryScheduled', 'thumbD',
+    'THUMB_RETRY_MAX', 'THUMB_RETRY_DELAYS', 'THUMB_PLACEHOLDER', 'albumThumbUrl', 'batchThumbUrl', 'markThumbLoaded',
+    `${decls}
+return { onThumbError };`,
+  )
+  const api = factory(state.thumbRetry, state.thumbBroken, state.thumbRetryScheduled,
+    { timeout: (fn, ms) => scheduled.push({ fn, ms }) },
+    max, constOf(code, 'THUMB_RETRY_DELAYS'), 'data:,', (id) => `/t/${id}`, () => null, () => {})
+  void saved
+  api.onThumbError({ target: {} }, 5)
+  assert.equal(scheduled.length, 1, '去掉用尽守卫后，已达上限仍会继续排期 —— 这正是要拦的无限重试')
 })

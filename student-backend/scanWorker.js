@@ -152,6 +152,10 @@ function onWorkerMessage(msg) {
         t.total = msg.total || 0;
         // 全量扫描分两阶段，各自从 0 数；不带上阶段名，前端会看到进度条往回跳
         t.phase = msg.phase || t.phase;
+        // 单文件失败计数（D-029）：/status 要能报「有 N 张读不出来」，
+        // 只报总数、不带样本名 —— 样本只用于日志与排查，不必进接口。
+        t.failed = msg.failed || 0;
+        t.failedSamples = Array.isArray(msg.failedSamples) ? msg.failedSamples : [];
       }
       break;
     }

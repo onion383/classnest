@@ -230,6 +230,57 @@ test('incrementalScan：单个文件 stat 失败不能卡死「已删文件」�
   await fsp.rm(dir, { recursive: true, force: true })
 })
 
+test('单文件读不出来必须计数并留样本，不能静默跳过（D-029）', async () => {
+  // 回归 D-029：循环里是 `catch (_) {}`，注释还写着「断点推进失败可忽略」——
+  // 但那个 catch 会连 stat / 读 EXIF / 写库失败一起吞掉：文件没进索引、
+  // 进度照涨、日志没有、界面也看不出来，用户只会觉得「照片少了」。
+  // 现在失败的计入 task.failed 并留前几个文件名，随进度回报带出去。
+  const dir = await fsp.mkdtemp(path.join(tmpDir, 'fail-count-'))
+  const good = path.join(dir, 'good.jpg')
+  const bad = path.join(dir, 'bad.jpg')
+  await fsp.writeFile(good, 'x')
+  await fsp.writeFile(bad, 'y')
+  const rows = []
+  const conn = {
+    prepare(sql) {
+      const s = sql.trim()
+      if (/FROM album_scan_tasks/.test(s)) {
+        return { get: () => ({ state: 'running', token: 1, done_path: '', scanned: 0, total: 0 }) }
+      }
+      if (/FROM albums/.test(s)) return { get: () => ({ id: 1, kind: 'folder', folder_path: dir }) }
+      if (/FROM album_photos WHERE album_id = \?$/.test(s)) return { all: () => rows.map((r) => ({ ...r })) }
+      if (/INSERT OR IGNORE INTO album_photos/.test(s)) {
+        return { run: (...args) => { rows.push({ id: rows.length + 1, file_path: args[1] }); return { changes: 1, lastInsertRowid: rows.length } } }
+      }
+      if (/SELECT id FROM album_photos WHERE album_id = \?/.test(s)) {
+        return { get: (albumId, p) => rows.find((r) => r.file_path === p) }
+      }
+      return { all: () => [], get: () => undefined, run: () => ({ changes: 0 }) }
+    },
+    transaction(fn) { return fn },
+  }
+
+  const realStat = fs.promises.stat
+  fs.promises.stat = async (p, ...rest) => {
+    if (String(p) === bad) throw Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' })
+    return realStat.apply(fs.promises, [p, ...rest])
+  }
+  let last = null
+  try {
+    await incrementalScan(conn, 1, '', 'testslug', (t) => { last = t }, 1)
+  } finally {
+    fs.promises.stat = realStat
+  }
+
+  assert.ok(last, '扫描结束必须有终态进度回报，否则失败的计数传不出去')
+  assert.equal(last.failed, 1, '读不出来的文件必须计数（原来被 catch 吞成 0）')
+  assert.equal(last.failedSamples.length, 1)
+  assert.equal(last.failedSamples[0].name, 'bad.jpg', '样本要能定位到具体文件')
+  assert.match(last.failedSamples[0].reason, /EBUSY/, '样本要带原因，不然无从排查')
+  assert.equal(rows.length, 1, '读得出来的那张照常入库，一张坏文件不能拖垮整批')
+  await fsp.rm(dir, { recursive: true, force: true })
+})
+
 test('incrementalScan：扫描被取消时一行都不能删（完成标记的另一侧）', async () => {
   // 清理门的另一个前提：循环必须**完整跑完**。被取消/暂停时只处理了清单的一部分，
   // 拿部分清单判断「已删除」会把还没扫到的索引全删掉 —— 这就是「相册突然空了」。

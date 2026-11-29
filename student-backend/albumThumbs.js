@@ -54,11 +54,16 @@ function safeSlug(slug) {
 }
 
 // 取某库的缩略图目录（不存在则创建）。首次调用会 mkdirSync 一次。
+// 缓存条目数 = 见过的班级库数（key 是 slug，值只是一个目录字符串）。目录路径完全确定性推导，
+// 丢掉条目最多让下次重新拼一次 + 一次 mkdirSync(recursive)，所以超限淘汰最老一条即可，
+// 不必让长期运行的进程随切库次数无限增长。
+const DIR_CACHE_MAX = 64;
 const dirCache = new Map();
 function thumbsDirFor(slug) {
   const key = safeSlug(slug);
   let dir = dirCache.get(key);
   if (!dir) {
+    if (dirCache.size >= DIR_CACHE_MAX) dirCache.delete(dirCache.keys().next().value);
     dir = path.join(THUMB_DIR, key);
     try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {} // best-effort: 按库隔离的缩略图目录建不起来时可忽略
     dirCache.set(key, dir);
@@ -226,6 +231,8 @@ function cacheStats() {
     buf_count: bufCache.size,
     buf_bytes: bufBytes,
     buf_max_bytes: BUF_MAX_BYTES,
+    dir_count: dirCache.size,
+    dir_max: DIR_CACHE_MAX,
   };
 }
 

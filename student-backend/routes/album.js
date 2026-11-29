@@ -510,6 +510,9 @@ router.get('/:id/status', (req, res) => {
     // 否则两个阶段各自从 0 数，进度条会莫名其妙往回跳。
     phase: task.phase || 'process',
     canceled: task.cancelled,
+    // 读不出来的文件数（stat / 读 EXIF / 写库失败）。以前这些文件被静默跳过：
+    // 进度照涨、索引里没有、界面看不出来，用户只会觉得「照片少了」（D-029）。
+    failed: task.failed || 0,
   });
 });
 
@@ -536,6 +539,8 @@ router.get('/tasks', (req, res) => {
         // index = 建索引（照片一张张出现但还没图）/ thumb = 补缩略图（索引已完整）
         phase: task.phase || 'process',
         startedAt: task.startedAt || '',
+        // 读不出来的文件数（D-029）：任务列表里也要能看到，不然「跑完了」但其实少了几张
+        failed: task.failed || 0,
       });
     }
     res.json({ data: list });

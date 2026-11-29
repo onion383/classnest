@@ -189,7 +189,12 @@ async function runScan(slug, albumId, mode, resumeFrom, token) {
     flushThumbs(slug);
     // phase 必须一起报：全量扫描分「建索引 / 补缩略图」两阶段，
     // 两阶段的 scanned/total 各自从 0 开始数，不带上阶段名前端会看到进度条往回跳。
-    send({ type: 'progress', slug, albumId, scanned: t.scanned, total: t.total, phase: t.phase });
+    // failed / failedSamples：单文件读不出来（stat / EXIF / 写库失败）的计数与样本，
+    // 不带出去的话这些文件既不进索引也没有任何提示（D-029）。
+    send({
+      type: 'progress', slug, albumId, scanned: t.scanned, total: t.total, phase: t.phase,
+      failed: t.failed || 0, failedSamples: t.failedSamples || [],
+    });
   };
 
   try {

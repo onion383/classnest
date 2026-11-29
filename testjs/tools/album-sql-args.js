@@ -7,7 +7,7 @@
 // were provided」，而这些分支（尤其 undo 的 redo）平时根本不跑，漏了测不出来。
 // 所以在提交前静态对一遍：占位符个数必须等于顶层实参个数。
 //
-// 用法：node testjs/album-sql-args.js
+// 用法：node testjs/tools/album-sql-args.js
 // 只做静态配对检查，不连库、不改文件。退出码 0 = 全部配对正确。
 // =========================================================================
 const fs = require('fs');

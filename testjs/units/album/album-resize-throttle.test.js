@@ -21,7 +21,25 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 
 const FRONT = abs('student-frontend')
-const VITE_ENTRY = path.join(FRONT, 'node_modules', 'vite', 'dist', 'node', 'index.js')
+
+// 按前端 package.json 的 exports 解析 vite 的 ESM 入口，不手拼 node_modules 路径
+// （hoist / pnpm 符号链接 / 自定义 node_modules 目录都能找到）。解析不到时只跳过
+// 需要 Vite SSR 的三条用例 —— 另外三条是源码判据，缺依赖也该照跑（D-013）。
+function resolveViteEntry() {
+  try {
+    const pkgPath = require.resolve('vite/package.json', { paths: [FRONT] })
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+    const imp = pkg.exports && pkg.exports['.']
+    const rel = typeof imp === 'string' ? imp : (imp && (imp.import || imp.node || imp.default))
+    return rel ? path.join(path.dirname(pkgPath), rel) : null
+  } catch (_) {
+    return null
+  }
+}
+const VITE_ENTRY = resolveViteEntry()
+const NO_VITE = VITE_ENTRY
+  ? false
+  : 'student-frontend 未安装依赖（找不到 vite），跳过需要 Vite SSR 的用例'
 const TIMELINE = path.join(FRONT, 'src/composables/usePhotoTimeline.js')
 const VIEW = path.join(FRONT, 'src/views/AlbumView.vue')
 const BATCH = path.join(FRONT, 'src/composables/useThumbBatch.js')
@@ -35,6 +53,7 @@ let usePhotoTimeline = null
 let vue = null
 
 test.before(async () => {
+  if (NO_VITE) return
   globalThis.window = globalThis.window || { __SECURE_CHANNEL__: false }
   const { createServer } = await import(pathToFileURL(VITE_ENTRY).href)
   viteServer = await createServer({
@@ -63,7 +82,7 @@ function makeTimeline(resizeIdleMs = 60, width = 1000) {
   return { tl, scope, el: tl.containerRef.value }
 }
 
-test('onResize 打开安静窗口，静默期满后自动关闭', async () => {
+test('onResize 打开安静窗口，静默期满后自动关闭', { skip: NO_VITE }, async () => {
   const { tl, scope } = makeTimeline(60)
   try {
     assert.equal(tl.resizing.value, false, '初始不该在安静窗口里（否则首次进相册会白等）')
@@ -74,7 +93,7 @@ test('onResize 打开安静窗口，静默期满后自动关闭', async () => {
   } finally { scope.stop() }
 })
 
-test('连续 resize 是防抖语义：中途不许提前退出', async () => {
+test('连续 resize 是防抖语义：中途不许提前退出', { skip: NO_VITE }, async () => {
   const { tl, scope } = makeTimeline(70)
   try {
     tl.onResize()
@@ -90,7 +109,7 @@ test('连续 resize 是防抖语义：中途不许提前退出', async () => {
   } finally { scope.stop() }
 })
 
-test('安静窗口只冻结视口判断，布局照旧跟手（不许退化成「松手才落位」）', () => {
+test('安静窗口只冻结视口判断，布局照旧跟手（不许退化成「松手才落位」）', { skip: NO_VITE }, () => {
   const { tl, scope, el } = makeTimeline(60, 1000)
   try {
     tl.measure()

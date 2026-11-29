@@ -108,7 +108,8 @@ const CHECKS = [
     id: 'C8',
     name: '异常 / lock / shutdown 三处都要 flushAll（残留不许等下一次别的库 flush）',
     pass: (s) => count(s['worker.scan.js'], /thumbReport\.flushAll\(\)/g) >= 3
-      && /slugScopes\.clearAllForSlug\(msg\.slug\)/.test(s['worker.scan.js']),
+      // applyLock 抽成纯函数后走 deps 注入（worker.scan.js:applyLock），不再直接点名 msg.slug
+      && /(?:deps\.)?slugScopes\.clearAllForSlug\((?:msg\.)?slug\)/.test(s['worker.scan.js']),
   },
   {
     id: 'C9',
@@ -141,7 +142,9 @@ const CHECKS = [
         // openConns/keyCache 已按 slug 分桶；demandQueue 条目带 slug；
         // running/pendingStops 仍是裸 albumId → P1-4，需真机扫描验证，留到下一批。
         'worker.scan.js': ['openConns', 'keyCache', 'running', 'pendingStops', 'demandQueue'],
-        'scanWorker.js': ['dispatched', 'active'],                  // P1-4，待真机扫描验证
+        // lockWaits 是 V9-K01-01 的「同 slug 并发 lockDb 去重」临时 Map（键是 slug，用完即删），
+        // 不是跨库裸 id 状态；它由 lockDb 自己管理，不进 slugScopes 底座。
+        'scanWorker.js': ['dispatched', 'active', 'lockWaits'],      // P1-4，待真机扫描验证
         'albumThumbs.js': ['dirCache', 'indexBySlug', 'bufCache'],  // 已按 slug 分桶 / 路径键
       }
       for (const [file, names] of Object.entries(KNOWN)) {

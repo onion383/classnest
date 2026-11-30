@@ -23,22 +23,25 @@ function parseStoredApps(raw) {
   }
 }
 
-// 写入前的统一清洗：字段类型收敛 + 丢弃空路径 + 截断到上限
+// 写入前的统一清洗：字段类型收敛 + 丢弃空路径 + 截断到 8 个槽位。
+// 下标即桌面槽位：空槽写成 null 并保留，不能压缩数组 —— 前端「点哪个空槽放哪个、
+// 拖到空位交换」都靠下标定位，一压缩保存后位置就错位。
 function normalizeApps(list) {
   if (!Array.isArray(list)) return null;
   const out = [];
-  for (let index = 0; index < list.length; index++) {
+  for (let index = 0; index < Math.min(list.length, MAX_DESKTOP_APPS); index++) {
     const it = list[index];
     // path 最终会被主进程拿去启动程序：必须与其它路径字段同一套清洗
-    // （拒「..」上跳与非法字符），不能只 trim。单个条目非法时丢弃该条，
+    // （拒「..」上跳与非法字符），不能只 trim。单个条目非法时留成空槽，
     // 不因为一个坏条目把整张常用软件表都拒掉。
     let p;
     try {
       p = cleanPath(it?.path, '软件路径');
     } catch (_) {
+      out.push(null);
       continue;
     }
-    if (!p) continue;
+    if (!p) { out.push(null); continue; }
     // icon 超长时**整条丢弃图标**而不是截断：dataURL 截一半是非法 base64，
     // <img> 加载必然失败，界面会显示成灰框；清空则退回「名字首字」占位。
     const rawIcon = typeof it?.icon === 'string' ? it.icon : '';
@@ -48,7 +51,6 @@ function normalizeApps(list) {
       path: p,
       icon: rawIcon.length > MAX_ICON_LEN ? '' : rawIcon,
     });
-    if (out.length >= MAX_DESKTOP_APPS) break;
   }
   return out;
 }
@@ -193,6 +195,19 @@ router.put('/class-info', (req, res) => {
     console.warn('[widget-settings] 同步班名到登记表失败:', err.message);
   }
   res.json({ success: true, data: clean });
+});
+
+// 点名候选名单：后端一次算好「全班 - 今天不在校」，前端一次请求即可（省掉读设置 → 拉学生+请假的往返）。
+// 口径与前端 leaveState.js 严格一致；读不到设置/请假时明确报错，绝不静默全员点名。
+router.get('/rollcall-candidates', (req, res) => {
+  try {
+    const { pickCandidates } = require('../services/rollcallCandidates');
+    const date = typeof req.query.date === 'string' ? req.query.date : undefined;
+    const out = pickCandidates({ date });
+    res.json({ success: true, data: out });
+  } catch (err) {
+    return sendError(res, err, req);
+  }
 });
 
 module.exports = router;

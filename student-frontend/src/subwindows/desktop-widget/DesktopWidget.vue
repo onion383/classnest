@@ -6,9 +6,12 @@
     <div class="dw-veil" aria-hidden="true"></div>
 
     <!-- 时钟区域（拖动手柄：顶层窗口用原生 app-region；桌面层子窗口改由自实现拖动） -->
-    <div class="clock-area glass-panel drag-handle"
+    <div class="clock-area glass-panel drag-handle clickable-panel"
          :class="{ 'drag-handle-layer': isDesktopLayer }"
-         @pointerdown="onWindowDragStart">
+         title="在主窗口中打开首页"
+         @pointerdown="onWindowDragStart"
+         @pointermove="onClockPointerMove"
+         @click="onClockClick">
       <AnimatedClock date-format="{Y}-{M}-{D}  星期{W}" />
     </div>
 
@@ -104,7 +107,9 @@
         </button>
       </div>
       <div ref="gridRef" class="apps-grid">
-        <template v-for="(slot, idx) in slots" :key="slot ? slot.id : 'empty-' + idx">
+        <!-- key 用「槽位下标」兜底：整列写入过的条目可能没有 id（空串），
+             两条空 id 会撞成同一个 key，Vue 会复用错节点（表现为图标/名字串格）。 -->
+        <template v-for="(slot, idx) in slots" :key="slot ? (slot.id || 'item-' + idx) : 'empty-' + idx">
           <div
             v-if="slot"
             class="app-item"
@@ -122,8 +127,10 @@
           <button
             v-else
             class="app-item app-add"
+            :class="{ 'app-add-target': dragMoving && dragOverIndex === idx }"
+            :data-app-index="idx"
             title="添加常用软件（也可直接拖入快捷方式、文件夹或文件）"
-            @click="addApp"
+            @click="addApp(idx)"
           >
             <div class="app-icon app-icon-add">＋</div>
             <span class="app-name">添加</span>
@@ -133,6 +140,18 @@
       <div v-if="dragActive" class="apps-drop-tip">松开即可添加到常用软件</div>
       <div v-if="limitHint || !appsLoaded" class="apps-hint">{{ limitHint || appsHintText }}</div>
     </div>
+
+    <!-- 删除常用软件：沿用全站 ConfirmDialog（取消 / Esc / 点遮罩都不删） -->
+    <ConfirmDialog
+      :visible="pendingDeleteIdx !== null"
+      title="删除常用软件"
+      :message="`确定删除「${pendingDeleteName}」吗？`"
+      show-cancel
+      confirm-text="删除"
+      cancel-text="取消"
+      @confirm="confirmRemoveApp"
+      @cancel="cancelRemoveApp"
+    />
   </div>
 </template>
 
@@ -140,6 +159,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import AnimatedClock from '../../components/AnimatedClock.vue'
+import ConfirmDialog from '../../components/base/ConfirmDialog.vue'
 import { INVOKE, SEND, RECEIVE } from '../../electronChannels.js'
 import { useThemeStore } from '../../stores/theme'
 import { AUTH_CHANGED_EVENT } from '../../utils/authStorage.js'
@@ -153,8 +173,9 @@ const disposables = useDisposables()
 
 // ========== 主题 ==========
 // 组件需要知道当前主题/日夜间，才能套用对应配色（文字颜色、卡片底色等）。
-// 触达 store 以确保主题状态已初始化（配色由 CSS 变量驱动，本组件不直接读 store 字段）
-useThemeStore()
+// 弹窗 Teleport 到 body，只认 data-mode、不认 .dw-night；所以本窗口的 mode 要跟系统走，
+// 否则会出现「浅色桌面 + 深色 ConfirmDialog」。store 只作用于本窗口，不影响主窗口。
+const theme = useThemeStore()
 
 // ========== 系统深浅色（跟随 Windows 的日间/夜间切换）============
 // 组件是常驻桌面挂件，配色按**系统**明暗走（不是应用主题里手选的日/夜）：
@@ -165,6 +186,17 @@ let darkMedia = null
 
 function syncSystemDark() {
   systemDark.value = !!(darkMedia && darkMedia.matches)
+  // 弹窗走主题 CSS 的 data-mode，和组件自绘底色的 .dw-night 是两套口径；
+  // 把本窗口 mode 对齐系统，避免浅底深弹窗（glass 明暗都按主题自身配方走）。
+  // Pinia setup store 会把 ref 自动解包：mode / currentTheme 都是字符串，不是 { value }。
+  // 桌面组件底色是自绘的毛玻璃，弹窗却走主题 CSS；主程序用的是 base 时弹窗就会变成
+  // 白卡片 + 蓝按钮，和组件完全不搭。这里只在**本窗口**把主题钉成 glass，
+  // 明暗仍按系统走；不写 localStorage，不影响主窗口的主题选择。
+  const mode = systemDark.value ? 'night' : 'day'
+  const changed = theme.mode !== mode || theme.currentTheme !== 'glass'
+  theme.mode = mode
+  theme.currentTheme = 'glass'
+  if (changed) theme.applyTheme()
 }
 
 // ========== 自绘磨砂背景（柔光渐变 + 奶白遮罩）============
@@ -428,6 +460,8 @@ let appsLoadLogged = false
 // 首次成功读到数据的打点标记（只打一次）
 let appsTimingLogged = false
 const editing = ref(false)
+// 删除二次确认：点 ✕ 只打开通用 ConfirmDialog，真删统一走 confirmRemoveApp
+const pendingDeleteIdx = ref(null)
 // 从系统拖入文件时高亮整个面板
 const dragActive = ref(false)
 // 上限/去重提示：短暂浮在面板底部，不占布局
@@ -455,12 +489,42 @@ let dragDropBox = null
 // 拖动结束后浏览器还会补发一次 click，短时间内忽略，避免「拖动排序」变成「启动软件」
 let suppressAppClickUntil = 0
 
-// 8 个槽位：前 apps.length 个是实际条目，其余为 null（渲染成「添加」空槽）
-const slots = computed(() => {
-  const list = apps.value.slice(0, MAX_APPS)
-  const emptyCount = Math.max(0, MAX_APPS - list.length)
-  return list.concat(Array.from({ length: emptyCount }, () => null))
-})
+// 8 个固定槽位：apps.value 的下标就是槽位号，null / 未写入的位置是空槽（渲染成「添加」）。
+// 不再把 apps 当成「从 0 连续排满」的列表——点哪个空槽就放哪个，拖到空槽也能停住。
+//
+// 判据是「这条记录能不能启动」，不是「字段是不是非空」：
+// 库里出现过 path 被写成字符串 'undefined' 的条目（早期添加失败时 String(undefined) 落库），
+// 它既启动不了（statSync 失败 → 点了没反应），又会把「＋ 添加」入口顶掉，
+// 渲染成一个有名字有图标、却完全点不动的假条目。所以只认绝对路径。
+function isLaunchablePath(p) {
+  const s = typeof p === 'string' ? p.trim() : ''
+  // 盘符（C:\ C:/）、UNC（\\server\share）、以及类 Unix 绝对路径
+  return /^[A-Za-z]:[\\/]/.test(s) || /^\\\\/.test(s) || /^\//.test(s)
+}
+
+function isFilledSlot(it) {
+  return !!it && typeof it === 'object' && isLaunchablePath(it.path)
+}
+
+function asSlots(list = apps.value) {
+  return Array.from({ length: MAX_APPS }, (_, i) => {
+    const it = list[i]
+    if (!isFilledSlot(it)) return null
+    // 名字跟着路径走：空名字、或历史遗留的 'undefined'/'null' 都按文件名兜底，
+    // 否则桌面上会出现「u / unde…」这种既认不出也删不掉的假条目。
+    const raw = typeof it.name === 'string' ? it.name.trim() : ''
+    if (raw && raw !== 'undefined' && raw !== 'null') return it
+    return { ...it, name: fallbackEntry(it.path).name }
+  })
+}
+
+const slots = computed(() => asSlots())
+
+function emptySlotIndexes() {
+  const out = []
+  for (let i = 0; i < MAX_APPS; i++) if (!isFilledSlot(apps.value[i])) out.push(i)
+  return out
+}
 
 function newAppId() {
   return `app-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
@@ -480,7 +544,7 @@ async function loadApps() {
     if (!loadAppsGuard.isCurrent(token)) return false
     const list = res.data?.data
     if (!Array.isArray(list)) return false
-    apps.value = list.slice(0, MAX_APPS)
+    apps.value = asSlots(list)
     appsLoaded.value = true
     appsLoadLogged = false
     notLoggedIn.value = false
@@ -550,10 +614,20 @@ async function ensureAppsLoaded() {
   return false
 }
 
-function launchApp(app) {
-  if (!app || !app.path) return
-  if (window.electron && window.electron.invoke) {
-    window.electron.invoke(INVOKE.APPS_LAUNCH, app.path).catch(() => {}) // best-effort: 启动应用失败不抛错，用户可重试
+// 启动不好静默失败：路径脏（历史数据里 path 被写成 'undefined'）、文件已被卸载、
+// 或系统保护目录被拒时，原来只有一个 .catch(() => {})，用户看到的就是「点了没反应」。
+// 现在一律把原因浮到面板底部，用户至少知道该删掉重加。
+async function launchApp(app) {
+  if (!app) return
+  if (!isLaunchablePath(app.path)) {
+    showHint('这条常用软件的路径无效，删掉后重新添加即可')
+    return
+  }
+  try {
+    const res = await window.electron.invoke(INVOKE.APPS_LAUNCH, app.path)
+    if (res && res.error) showHint(`启动失败：${res.error}`)
+  } catch (err) {
+    showHint(`启动失败：${(err && err.message) || '未知原因'}`)
   }
 }
 
@@ -564,8 +638,27 @@ function openMainPage(page) {
   try { window.electron?.send?.(SEND.DESKTOP_WIDGET_OPEN_PAGE, page) } catch (_) {} // best-effort: 打开主页面广播失败可忽略
 }
 
+// 时钟面板既是窗口拖动手柄，也是首页入口：按下记起点，移动超过 3px 就算拖动。
+// 拖动出窗口收不到 click 也无妨——下一次按下会重置状态。
+let clockPress = null
+
+function onClockPointerMove(e) {
+  if (!clockPress || clockPress.moved) return
+  if (Math.abs(e.clientX - clockPress.x) > 3 || Math.abs(e.clientY - clockPress.y) > 3) {
+    clockPress.moved = true
+  }
+}
+
+function onClockClick() {
+  const moved = !!(clockPress && clockPress.moved)
+  clockPress = null
+  if (moved) return
+  openMainPage('/')
+}
+
 function toggleEdit() {
   editing.value = !editing.value
+  pendingDeleteIdx.value = null
   // 退出编辑态时主动清掉可能残留的拖拽状态与浮动元素
   if (!editing.value) {
     destroyDragArtifacts()
@@ -576,29 +669,33 @@ function toggleEdit() {
   }
 }
 
-async function addApp() {
-  if (!(await ensureAppsLoaded())) {
-    showHint('常用软件还在加载，请稍后再试')
+async function addApp(idx) {
+  // 点哪个空槽就放哪个；idx 缺省时退回第一个空槽（兼容旧调用）
+  const target = Number.isInteger(idx) && !isFilledSlot(apps.value[idx]) ? idx : emptySlotIndexes()[0]
+  if (target === undefined) {
+    showHint(`最多添加 ${MAX_APPS} 个常用软件`)
     return
   }
-  if (apps.value.length >= MAX_APPS) {
-    showHint(`最多添加 ${MAX_APPS} 个常用软件`)
+  if (!(await ensureAppsLoaded())) {
+    showHint('常用软件还在加载，请稍后再试')
     return
   }
   try {
     const result = await window.electron.invoke(INVOKE.APPS_SELECT_FILE)
     if (!result || result.canceled || !result.filePath) return
-    // 对话框打开期间可能已拖入新项占满槽位，提交前再判一次
-    if (apps.value.length >= MAX_APPS) {
+    // 对话框打开期间该槽位可能已被别的操作占掉，提交前再判一次；满了就退回任意空槽
+    const at = !isFilledSlot(apps.value[target]) ? target : emptySlotIndexes()[0]
+    if (at === undefined) {
       showHint(`最多添加 ${MAX_APPS} 个常用软件`)
       return
     }
-    apps.value.push({
+    apps.value = asSlots()
+    apps.value[at] = {
       id: newAppId(),
       name: String(result.name || '未命名').slice(0, 30),
       path: String(result.filePath),
       icon: typeof result.icon === 'string' ? result.icon : '',
-    })
+    }
     saveApps()
   } catch (err) {
     // 走到这里通常是 APPS_SELECT_FILE 的 IPC 通道失败 —— 用户点了「添加」却完全没反应。
@@ -609,8 +706,25 @@ async function addApp() {
   }
 }
 
+const pendingDeleteName = computed(() => (
+  pendingDeleteIdx.value === null ? '' : (apps.value[pendingDeleteIdx.value]?.name || '')
+))
+
 function removeApp(idx) {
-  apps.value.splice(idx, 1)
+  // 只打开通用确认框，真正删除统一由 confirmRemoveApp 做
+  pendingDeleteIdx.value = idx
+}
+
+function cancelRemoveApp() {
+  pendingDeleteIdx.value = null
+}
+
+function confirmRemoveApp() {
+  const idx = pendingDeleteIdx.value
+  pendingDeleteIdx.value = null
+  if (idx === null || !apps.value[idx]) return
+  // 留空槽而不是压缩数组：删除后其它软件保持在原来的位置，原槽位可再次点＋添加
+  apps.value[idx] = null
   saveApps()
 }
 
@@ -646,7 +760,8 @@ async function importDroppedFiles(fileList) {
     showHint('常用软件还在加载，请稍后再试')
     return
   }
-  if (apps.value.length >= MAX_APPS) {
+  const free = emptySlotIndexes()
+  if (free.length === 0) {
     showHint(`最多添加 ${MAX_APPS} 个常用软件`)
     return
   }
@@ -665,7 +780,7 @@ async function importDroppedFiles(fileList) {
   if (entries.length === 0) entries = paths.map(fallbackEntry)
 
   // 去重：同一路径不重复占槽位
-  const existing = new Set(apps.value.map((a) => String(a.path).toLowerCase()))
+  const existing = new Set(apps.value.filter(Boolean).map((a) => String(a.path).toLowerCase()))
   const fresh = entries.filter((it) => {
     if (!it || !it.path) return false
     const key = String(it.path).toLowerCase()
@@ -674,19 +789,19 @@ async function importDroppedFiles(fileList) {
     return true
   })
 
-  const room = MAX_APPS - apps.value.length
-  const added = fresh.slice(0, room)
-  for (const it of added) {
-    apps.value.push({
+  const added = fresh.slice(0, free.length)
+  apps.value = asSlots()
+  added.forEach((it, i) => {
+    apps.value[free[i]] = {
       id: newAppId(),
       name: String(it.name || '未命名').slice(0, 30),
       path: String(it.path),
       icon: typeof it.icon === 'string' ? it.icon : '',
-    })
-  }
+    }
+  })
   if (added.length > 0) saveApps()
 
-  if (fresh.length > room) showHint(`最多添加 ${MAX_APPS} 个常用软件`)
+  if (fresh.length > free.length) showHint(`最多添加 ${MAX_APPS} 个常用软件`)
   else if (added.length === 0) showHint('这些项目已在常用软件中')
 }
 
@@ -714,10 +829,15 @@ function onGridDrop(e) {
 
 function moveApp(from, to) {
   if (from === null || from < 0 || from === to) return
-  if (from >= apps.value.length || to < 0) return
-  const arr = apps.value.slice()
-  const [moved] = arr.splice(from, 1)
-  arr.splice(Math.min(to, arr.length), 0, moved)
+  if (!apps.value[from] || to < 0 || to >= MAX_APPS) return
+  // 排序会改索引，旧的待删标记不能跟着挪到别的软件上
+  pendingDeleteIdx.value = null
+  // 槽位互换：目标即使是空位也当成一项参与交换（空位回到 from）。
+  // 不再用 splice 重排——那样软件会被挤到相邻位置，永远到不了你松手的那个槽。
+  const arr = asSlots()
+  const moved = arr[from]
+  arr[from] = arr[to] || null
+  arr[to] = moved
   apps.value = arr
   saveApps()
 }
@@ -739,7 +859,8 @@ function appItemEls() {
   return gridRef.value ? gridRef.value.querySelectorAll('[data-app-index]') : []
 }
 
-// 拖拽开始时一次性缓存所有已填充槽位的视口几何，拖动过程中不再读取布局
+// 拖拽开始时一次性缓存全部 8 个槽位（含空位）的视口几何，拖动过程中不再读取布局。
+// 空位也当作一项参与：拖到空位时它就会像软件一样滑回源槽位。
 function cacheSlotRects() {
   const rects = []
   for (const el of appItemEls()) {
@@ -751,8 +872,7 @@ function cacheSlotRects() {
   dragSlotRects = rects
 }
 
-// 命中判定：指针在哪个槽位内就用哪个；都不在时取最近的已填充槽位
-// （拖到空槽区域会自然落到最后一个已填充槽位，即移动到末尾）
+// 命中判定：指针在哪个槽位内就用哪个（空位也算）；都不在时取最近的槽位
 function resolveDragTarget(x, y) {
   let best = null
   let min = Infinity
@@ -784,26 +904,17 @@ function setShift(el, dx, dy) {
 
 function applyAppShift(from, to) {
   const active = from !== null && to !== null && from !== to
+  const source = dragSlotRects[from]
+  const target = dragSlotRects[to]
   for (const el of appItemEls()) {
     const i = Number(el.dataset.appIndex)
-    if (!active || !Number.isInteger(i) || i === from) {
+    // 交换式让位：只有目标槽位那一项（软件或空位的「＋」）滑回源位置；
+    // 其它槽位不动，松手后谁在哪就一目了然。
+    if (!active || !Number.isInteger(i) || i !== to || !source || !target) {
       setShift(el, 0, 0)
       continue
     }
-    let dx = 0
-    let dy = 0
-    if (to > from && i > from && i <= to) {
-      // 向下/向后拖：这一段每项都挪到「前一个槽位」的位置，逐格补偿
-      const a = dragSlotRects[i - 1]
-      const b = dragSlotRects[i]
-      if (a && b) { dx = a.left - b.left; dy = a.top - b.top }
-    } else if (to < from && i >= to && i < from) {
-      // 向上/向前拖：这一段每项都挪到「后一个槽位」的位置
-      const a = dragSlotRects[i + 1]
-      const b = dragSlotRects[i]
-      if (a && b) { dx = a.left - b.left; dy = a.top - b.top }
-    }
-    setShift(el, dx, dy)
+    setShift(el, source.left - target.left, source.top - target.top)
   }
 }
 
@@ -829,13 +940,24 @@ function cloneAppItem(src) {
   return el
 }
 
+// 虚影挂在 document.body 上，不在 .desktop-widget 里，拿不到组件自己的日/夜类；
+// 而主题 CSS 变量跟着主窗口主题走（日间系统 + 暗色主题时会是深色），照抄会把日间虚影染黑。
+// 所以按组件自身的 systemDark 明确给色。
+function dragGhostAppearance() {
+  const night = systemDark.value
+  return {
+    backgroundColor: night ? 'rgba(30, 36, 58, 0.94)' : 'rgba(255, 255, 255, 0.92)',
+    boxShadow: night ? '0 6px 18px rgba(0, 0, 0, 0.55)' : '0 6px 18px rgba(0, 0, 0, 0.18)',
+  }
+}
+
 function createDragGhost() {
   if (dragGhost || !dragItemEl) return
   const rect = dragItemEl.getBoundingClientRect()
   dragGhost = cloneAppItem(dragItemEl)
   if (!dragGhost) return
   dragGhost.classList.add('app-drag-ghost')
-  Object.assign(dragGhost.style, {
+  Object.assign(dragGhost.style, dragGhostAppearance(), {
     position: 'fixed',
     left: '0',
     top: '0',
@@ -863,7 +985,7 @@ function createDragSlotVisuals() {
     dragSlotGhost = cloneAppItem(dragItemEl)
     if (!dragSlotGhost) return
     dragSlotGhost.classList.add('app-drag-ghost')
-    Object.assign(dragSlotGhost.style, {
+    Object.assign(dragSlotGhost.style, dragGhostAppearance(), {
       position: 'fixed',
       left: '0',
       top: '0',
@@ -929,6 +1051,8 @@ function onAppClick(slot) {
 
 function onAppDragStart(idx, e) {
   if (e.button !== 0) return
+  // 空槽只负责「点＋添加」和当落点，不能被拖走
+  if (!apps.value[idx]) return
   // 右上角删除按钮自己处理点击，不触发拖动
   if (e.target && e.target.closest && e.target.closest('button.app-op')) return
   const item = e.currentTarget && e.currentTarget.closest ? e.currentTarget.closest('.app-item') : null
@@ -1142,6 +1266,8 @@ function onWindowDragStart(e) {
   }
   dragMoveLogged = false
   if (e.button !== 0) return
+  // 时钟区按下即记起点：轻点由 onClockClick 跳首页，拖动超过阈值则只搬窗口
+  clockPress = { x: e.clientX, y: e.clientY, moved: false }
   windowDragging = true
   e.preventDefault()
   // 捕获指针：鼠标被甩出窗口时仍能收到 pointermove，否则快速拖动会中途断连
@@ -1179,6 +1305,12 @@ onMounted(() => {
   syncSystemDark()
   darkMedia.addEventListener('change', syncSystemDark)
   disposables.add(() => { if (darkMedia) darkMedia.removeEventListener('change', syncSystemDark) })
+  // 主窗口改主题/日夜间会写 localStorage；main.js 的 reloadFromStorage 会重读并覆盖 mode，
+  // 这里在系统主题相关的键变化后再对齐一次，保持弹窗始终跟系统明暗。
+  disposables.listen(window, 'storage', (e) => {
+    if (!e.key || !e.key.startsWith('app-')) return
+    syncSystemDark()
+  })
   // 兜底：请求长时间不返回（例如后端还没起来）时也要把窗口放出来，
   // 否则用户看到的是「什么都没有」——组件内已有骨架与时钟，先显示比一直空着好。
   disposables.timeout(() => notifyContentReady(), 4000)
@@ -1343,11 +1475,12 @@ onUnmounted(() => {
   transform: translateY(1px);
 }
 
-/* 时钟区域 */
+/* 时钟区域：整块可点跳首页，但仍是窗口拖动手柄，光标保持 move 提示可拖 */
 .clock-area {
   text-align: center;
   user-select: none;
   -webkit-user-select: none;
+  cursor: move;
 }
 
 /* 常用软件：编辑排序用 HTML5 拖拽，需覆盖全局 -webkit-user-drag:none。
@@ -1598,10 +1731,15 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.5);
   color: #4b5563;
   cursor: pointer;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.12s ease;
 }
 
 .panel-btn:hover {
   background: rgba(255, 255, 255, 0.8);
+}
+
+.panel-btn:active {
+  transform: scale(0.94);
 }
 
 .panel-btn-active {
@@ -1720,17 +1858,25 @@ button.app-add:hover .app-icon-add {
   color: #2563eb;
   border-color: #2563eb;
 }
+/* 拖动经过空槽：和落点框一起提示「松手就放这儿，原来的空位换回去」 */
+button.app-add.app-add-target .app-icon-add {
+  color: #2563eb;
+  border-color: #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+}
 
-/* 拖拽源半透明（与表格拖行时一致），跟手虚影负责表现“拿起来了” */
+/* 拖拽源直接清空：只有跟手虚影代表被拿起的软件，原位置不留半透明残影。
+   交换动画时目标项（软件或空位的＋）会滑进来补这个槽。 */
 .app-item.dragging {
-  opacity: 0.3;
+  opacity: 0;
   cursor: grabbing;
 }
 
 /* 拖拽时挂到 body 上的克隆虚影。克隆节点保留了 data-v，所以这条作用域样式仍能命中。
    落点虚影复用同一类，透明度由内联样式压到 0.22。 */
 .app-drag-ghost {
-  background: var(--color-surface, rgba(255, 255, 255, 0.9));
+  /* 不用主题变量：本窗口日/夜跟系统，主题变量跟主窗口，暗色主题 + 日间系统会是深色 */
+  background: rgba(255, 255, 255, 0.92);
   border-radius: var(--radius-control);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }

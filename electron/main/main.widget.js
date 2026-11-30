@@ -633,7 +633,7 @@ function registerWidgetIpc(opts = {}) {
     if (desktopLayerOn) desktopLayer.reassert(win)
   })
 
-  // 点击组件面板（课程 / 值日 / 人数 / 倒计时）：唤醒主窗口并切路由。
+  // 点击组件面板（时钟→首页 / 课程 / 值日 / 人数 / 倒计时）：唤醒主窗口并切路由。
   // 窗口就在本进程里，直接调用 openMainPage，不再需要父子进程消息中转。
   IPC.on(CH.DESKTOP_WIDGET_OPEN_PAGE, (event, page) => {
     const win = desktopWidgetWindow

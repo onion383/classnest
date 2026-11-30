@@ -100,13 +100,16 @@ function registerAppsIpc(opts = {}) {
   }))
 
   // 点击启动常用软件（.lnk/.exe/.bat/文件夹/普通文件均可走 shell.openPath）
-  IPC.handle(CH.APPS_LAUNCH, contract.safeReject((event, filePath) => {
+  IPC.handle(CH.APPS_LAUNCH, contract.safeReject(async (event, filePath) => {
     // 列表由后端持久化，渲染层仍可能被篡改后传入任意路径；
     // 这里只拒绝「不存在」与「系统保护目录」，保留用户自装软件（多在 Program Files）。
     const safe = resolveSafeLaunchPath(filePath)
     if (safe.error) return { error: safe.error }
-    shell.openPath(safe.path)
-    return {}
+    // shell.openPath 失败时**不抛错**，返回的是错误说明字符串（空串=成功）。
+    // 原来直接 return {} 把它丢了，渲染层又 .catch 掉异常，用户看到的就是「点了没反应」。
+    // 这里把原因回传，桌面上会浮一条「启动失败：…」。
+    const failure = await shell.openPath(safe.path)
+    return failure ? { error: failure } : {}
   }))
 }
 

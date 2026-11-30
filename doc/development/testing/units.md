@@ -162,6 +162,7 @@ classnest/
         │   ├── widget-capture.test.js  # 浮窗截屏必须「自己先藏好」。工具箱浮窗是 transparent: true，Windows…
         │   ├── widget-data-changed.test.js  # 挂件不再只靠 5 分钟轮询（A5-02）：写请求成功后按域广播，基础设施写（聊天/相册/账户…
         │   ├── widget-overview.test.js  # 挂件单请求概览（P3-14）：5 份文档合成 1 条，名册只回 id/姓名
+        │   ├── widget-clock-home.test.js  # 时钟面板轻点跳首页、拖动不误跳：真跑按下/移动/点击链路 + 抹守卫反证
         │   ├── deferred-ipc-startup.test.js  # 延迟 IPC 注册全局化、低配模式已删除
         │   ├── packaged-csp.test.js  # 打包版 CSP 与构建产物内联脚本的对账
         │   ├── ports-config.test.js  # 端口单一口径：ports.json / 环境变量覆盖 / 运行期顺延后，主进程、后端、Vite、CSP 一起变
@@ -176,6 +177,7 @@ classnest/
         │   ├── usb-auto-open-persist.test.js  # USB 开关写盘失败不能假装成功（#46）
         │   ├── widget-apps-save-queue.test.js  # 桌面挂件「常用软件」保存：连续编辑必须按顺序落库（审查 v7 · #75）
         │   └── write-probe-sweep.test.js  # 数据目录写探针残留清扫（V9-E01-02）：只删 `.write-probe-<纯数字pid>`，用户文件与近似名一律不动；目录不存在不抛、重复清扫幂等
+        │   ├── widget-apps-edit.test.js  # 常用软件编辑体验：虚影日/夜取色、编辑按钮过渡、删除二次确认（含三处变异反证）
         ├── duty/
         │   ├── duty-config.test.js  # 值日列名按模式分键（daily 星期 / big 分组名 + 全部）后的读写对称：读走 re…
         │   ├── duty-dedupe-whole-table.test.js  # 「整表去重」开关必须真的生效（A3-01）：ctx 里状态都是 ref/computed，r…
@@ -367,7 +369,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），389 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），391 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -521,6 +523,8 @@ classnest/
 | [`import-undo-same-tx.test.js`](../../../testjs/units/backend/import-undo-same-tx.test.js) | 批量导入撤销同事务（V10-K03-01）：五个导入端点都 `takeUndoSpec` + `writeWithUndo` 同事务登记、响应带 `undoId`，前端四调用点把 undoId 透传给 `recordRowsBatchInsert` 跳过第二次 POST；真跑导入断言 undo_history 有记录 + 变异反证 | 真 router + 内存库 + 源码判据；5 条用例 |
 | [`log-rotator.test.js`](../../../testjs/units/meta/log-rotator.test.js) | 日志体积收口（v6 · 1-1）：`rotateIfNeeded` 对不存在/未超限的文件不动，超限只留「提示行 + 最近尾部」且不整份读入内存；`appendWithRotation` 自动建目录、同一文件串行追加（20 行不乱序不丢行）、超限前先截断；接线判据锁 `backend.log` 建流与截断全程异步（不再有 `fs.appendFileSync`）、`inp.log` / `desktop-layer.log` 共用同一出口、运行期有 5 分钟低频巡检 | 临时目录；3 条用例 |
 | [`secure-bridge.test.js`](../../../testjs/units/security/secure-bridge.test.js) | 安全通道握手报文桥（v6 · 2-19）：请求体只有 `{ pub }`、URL 固定指向后端握手端点；公钥形状非法时不发出任何请求；后端非 2xx、响应缺 `sessionId`、响应非 JSON 都必须报错；接线判据锁 `ipc-channels.json` 已登记、授权与 `get-master-key` **完全一致**、渲染层走 IPC 且保留纯浏览器下的 `fetch` 兜底、私钥从不导出 | 注入 fake `fetchImpl`；4 条用例 |
+| [`widget-apps-edit.test.js`](../../../testjs/units/desktop/widget-apps-edit.test.js) | 常用软件编辑体验：虚影按组件日/夜取色（不受主窗口主题变量影响）、编辑按钮过渡、删除二次确认 | 抽 `.vue` 真函数体与真 CSS 规则；9 条用例 + 三处变异反证 |
+| [`widget-clock-home.test.js`](../../../testjs/units/desktop/widget-clock-home.test.js) | 桌面组件时钟面板：轻点唤醒主窗口并跳首页，按住拖动只搬窗口不误跳 | 抽 `.vue` 真函数体注入假事件/IPC；5 条用例 + 抹守卫反证 |
 | [`photo-info-cache.test.js`](../../../testjs/units/album/photo-info-cache.test.js) | 相册「信息」缓存封顶（v6 · 1-4）：超过 200 条淘汰最久未使用、命中会刷新顺序；模块加载时已登记用户级清理（登出/换号后为空）；接线判据锁 `AlbumView` 不再自带无上限 `Map`、读写与卸载都走该模块 | 前端 ESM 动态 `import()`；3 条用例 |
 | [`secure-channel-idle-sweep.test.js`](../../../testjs/units/desktop/secure-channel-idle-sweep.test.js) | 安全通道空闲清扫（v6 · 1-5）：`now` 可注入 → 推进到 TTL 之后会话必被清、未过期不动；清扫定时器幂等、`unref`（不拖住进程退出）、可停；接线判据锁「只有 `initMaster` 成功才启动」且握手/凭据路径上的兜底清扫仍在 | 真 `node:crypto` 生成公钥；3 条用例 |
 | [`secure-response-serialize.test.js`](../../../testjs/units/security/secure-response-serialize.test.js) | 响应只序列化一次（v6 · 1-2）：加密分支信封与 `JSON.stringify({ d })` **逐字节一致**且不再经过 `res.json`；密文能被同一会话密钥解回原对象；非加密 / 豁免路径 / 会话失效仍走 `res.json` 原路；`no-store` 头保留 | 假 `req`/`res` + 真 seal/open；3 条用例 |

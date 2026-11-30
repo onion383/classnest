@@ -15,6 +15,9 @@
 const MAX_TEXT_LEN = 10000;
 // 单个 JSON 列序列化后的长度上限（整块写入用）
 const MAX_JSON_LEN = 200000;
+// 常用软件图标（dataURL）长度上限：与 routes/widgetSettings.js 的 MAX_ICON_LEN 同口径。
+// 图标是 256px PNG 的 dataURL，正常 5～30KB，按文本长度上限截会直接截坏，所以单独给一档。
+const MAX_APP_ICON_LEN = 512 * 1024;
 // 零宽字符与行/段分隔符
 const ZERO_WIDTH_RE = /[\u200b-\u200f\u2028\u2029\ufeff]/g;
 // 控制字符（刻意保留 \t \n \r，见下方位移）
@@ -589,20 +592,35 @@ function parseJsonShape(value, shape, name) {
   return cleanDocValue(v, name);
 }
 
-// 软件列表（desktop_apps）：必须是数组，元素为 {id,name,path,icon}
+// 软件列表（desktop_apps）：必须是数组，元素为 {id,name,path,icon} 或 null（空槽）。
+// null 是桌面 8 槽布局的一部分，导入/导出时不能当成坏数据拒绝，也不能压掉位置。
 function cleanDesktopApps(value, name) {
   const arr = parseJsonShape(value, 'array', name);
   return arr.map((it) => {
+    if (it === null) return null;
     if (!it || typeof it !== 'object') throw new Error(`字段「${name}」的元素需要是对象`);
     const rawPath = cleanText(it.path ?? '').slice(0, 260);
+    // 软件路径同样禁止「..」上跳并校验字符，避免写入后被 IPC 直接启动异常路径
+    const appPath = rawPath ? cleanPath(rawPath, `${name}.path`) : '';
+    // 空路径、以及「不是绝对路径」的伪值（历史数据里出现过 path='undefined'，由 String(undefined) 落库）
+    // 都按空槽写回 null：它们启动不了（主进程 statSync 必失败），桌面上只会是一个点不动的假条目，
+    // 还会把「＋ 添加」入口顶掉。与前端 isLaunchablePath 是同一个判据。
+    if (!appPath || !/^([A-Za-z]:[\\/]|\\\\|\/)/.test(appPath)) return null;
+    // 名字缺失（整列写入时只给了 path）用文件名兜底：前端只认 name，
+    // 少了它就是一个既没名字也没图标的白方块，用户既认不出也删不掉。
+    const fileName = (String(appPath).split(/[\\/]/).pop() || '').replace(/\.(exe|lnk|bat|cmd)$/i, '');
+    // icon 是主进程 getFileIcon 生成的 256px PNG dataURL（正常 5～30KB），**不能过 cleanText**：
+    // 它按文本 10KB 截断，会把 base64 砍成非法串，<img> 必定加载失败，
+    // 结果每个软件都退化成「名字首字」占位（桌面出现白方块的直接原因之一）。
+    // 这里按图片 dataURL 的口径处理：只放行 data:image/ 前缀 + 与 routes/widgetSettings.js 同口径的长度上限；
+    // 非图片串（历史遗留的裸路径等）一律清空，退回名字首字占位。
+    const rawIcon = typeof it.icon === 'string' ? it.icon.replace(/[\u0000-\u001f\u007f]/g, '') : '';
+    const icon = rawIcon.startsWith('data:image/') && rawIcon.length <= MAX_APP_ICON_LEN ? rawIcon : '';
     return {
       id: cleanText(it.id ?? '').slice(0, 40),
-      name: cleanText(it.name ?? '').slice(0, 30),
-      // 软件路径同样禁止「..」上跳并校验字符，避免写入后被 IPC 直接启动异常路径
-      path: rawPath ? cleanPath(rawPath, `${name}.path`) : '',
-      // icon 可能来自前端/粘贴内容：与其他文本字段一样去控制字符、截断；
-      // 若以后允许 data URL，应在这里单独校验前缀与长度，而不是放开 string 就放行。
-      icon: cleanText(it.icon ?? '').slice(0, 200),
+      name: cleanText(it.name ?? '').slice(0, 30) || fileName.slice(0, 30) || '未命名',
+      path: appPath,
+      icon,
     };
   });
 }

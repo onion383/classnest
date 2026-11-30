@@ -81,7 +81,7 @@ classnest/
 - **定位**：后端 HTTP 路由层（`student-backend/routes/`），负责挂载点、接口清单与每个接口的处理链。
 - **公共逻辑**：所有业务接口经 `auth(['teacher'])`（鉴权中间件，只允许教师角色）→ `JWT`（登录令牌）校验 → `dbManager.withDb`（按当前库执行回调的包装函数）绑定当前库；路由内做参数校验、`sanitize`（数据清洗）清洗、事务写库、撤销登记与统一 JSON 响应。
 - **局限**：不展开数据层加密/多库细节、安全通道握手、AI 提案与撤销执行器内部实现；这些见 [data-layer.md](./data-layer.md)、[topics/security.md](../topics/security.md)、[topics/ai.md](../topics/ai.md)。
-- **规模**：共 257 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
+- **规模**：共 258 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
 
 
 ### 处理标准的写法
@@ -220,7 +220,8 @@ flowchart TD
 `GET /`：桌面挂件每轮只发这一个请求，回 `{ schedule, duty, countdowns, leaves, students }`；名册只含 `id`/`姓名`（`dashboardAgg.studentsLite`），单项读取失败只回该项兜底值，不影响其余卡片。
 
 #### [`routes/widgetSettings.js`](../../../student-backend/routes/widgetSettings.js)（`/api/widget-settings`） · 小组件设置路由
-`GET/PUT /`（整体覆盖写，前端必须整包 PUT）、`GET/PUT /apps`、`GET/PUT /class-info`。
+`GET/PUT /`（整体覆盖写，前端必须整包 PUT）、`GET/PUT /apps`、`GET/PUT /class-info`、`GET /rollcall-candidates`。
+- `GET /rollcall-candidates`：点名器候选名单。服务端按 `rollcall_exclude_absent` / `rollcall_include_provisional` 与请假表一次过滤后返回（口径与前端 `utils/leaveState.js` 一致），前端不再分别拉 `/api/students` 与 `/api/leaves`。
 
 #### [`routes/search.js`](../../../student-backend/routes/search.js)（`/api/search`） · 全局搜索路由
 跨表关键字检索，返回分组结果（学生、记录、活动等），仅供全局搜索弹窗。

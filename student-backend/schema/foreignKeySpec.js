@@ -31,7 +31,7 @@ const FK_DECLARATIONS = Object.freeze([
   Object.freeze({ table: 'ai_messages', column: 'conversation_id', parent: 'ai_conversations', onDelete: 'CASCADE' }),
 ]);
 
-// 刻意**不加**外键的三处。写在这里不是为了检查（检查在测试里对 PRAGMA 做），
+// 刻意**不加**外键的两处。写在这里不是为了检查（检查在测试里对 PRAGMA 做），
 // 是为了让后来者看到「这里没有外键」时先读到原因，而不是顺手补一条然后改坏数据。
 const INTENTIONALLY_UNLINKED = Object.freeze([
   Object.freeze({

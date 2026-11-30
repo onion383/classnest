@@ -22,6 +22,14 @@ const { unpackMode, packMode, normalizeMode } = require('../../services/dutyMode
 const store = require('../../services/slotStore')
 const dutyConfig = require('../../services/dutyConfig')
 
+// 文件补偿失败的统一信号：消息给用户看，leftover=true 让路由在 400 响应里带标记，
+// 前端据此提示「文件还在原位置」，不会让用户以为照片丢了。
+function fileLeftover(message) {
+  const err = new Error(message)
+  err.leftover = true
+  return err
+}
+
 // 允许记录的动态表名（防注入）。含 cadre_members：跨表批量写入（propose_batch）可能写入职务成员，需可撤销。
 // 名单在 schema/tableRegistry.js —— 白名单散在多处时，新增可撤销表必然漏一处。
 const ALLOWED_TABLES = UNDO_WRITE_TABLES
@@ -612,7 +620,10 @@ const executors = {
         // 索引没插进去 → 把已归位的文件搬回收站，退回「文件在回收站、索引没有」的原状态
         if (restored) {
           try { await moveToTrash(photo); } catch (rollbackErr) {
+            // 补偿也失败时文件已经归位、索引却没写回：不能只打日志让用户以为撤销失败且文件没了。
+            // leftover 标记随 400 回给前端，界面提示「文件仍在原位置，可稍后重试」（A-002）。
             console.error('[undo] 照片索引插入失败后回退文件失败:', rollbackErr.message);
+            throw fileLeftover('照片已恢复，但索引写入失败；文件仍在原位置，可稍后重试')
           }
         }
         throw err;
@@ -628,7 +639,10 @@ const executors = {
         try {
           undoStore.insertPhotoIndex(photo)
         } catch (rollbackErr) {
+          // 两次写都失败：文件没进回收站、索引也没了。标 leftover 让界面说清文件还在原位置，
+          // 否则用户以为照片丢了（A-002）。
           console.error('[undo] 照片移入回收站失败后回退索引失败:', rollbackErr.message);
+          throw fileLeftover('照片未移入回收站，索引也未更新；文件仍在原位置，可稍后重试')
         }
         throw err;
       }

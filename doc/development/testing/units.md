@@ -95,6 +95,7 @@ classnest/
         │   ├── api-paths.test.js  # 认证端点路径单一来源：前端 apiPaths.js 的每个常量都在后端真实路由里存在（防止又…
         │   ├── rollcall-candidates.test.js  # 点名候选后端单源：一次请求返回按请假/临时学生开关过滤后的名单，口径与前端 leaveState 一致 + 变异反证
         │   ├── uploads-slug-guard.test.js  # 按班上传目录守卫：URL 班级号 != 媒体凭据 dbSlug 必须 401，防改 URL 串班读收据
+        │   ├── undo-photo-leftover.test.js  # 照片撤销/重做的文件补偿失败必须透传 leftover，不再只打日志
         │   ├── backend-boundary.test.js  # 写入边界与实际结构脱节：①PATCH /cell 是唯一不经过 normalizeSeats…
         │   ├── backend-consistency.test.js  # 跨库写补偿与信号透传：①PUT /username 的用户名存在两处（index.db 的 …
         │   ├── backend-date.test.js  # 后端日期工具（student-backend/utils/date.js）的回归。这些函数此…
@@ -405,6 +406,7 @@ classnest/
 | [`api-paths.test.js`](../../../testjs/units/backend/api-paths.test.js) | 认证端点路径单一来源（前端 `apiPaths.js` 常量 ↔ 后端真实路由，防 `/api/auth/logout` 错串）+ 前端全部静态 API 路径 vs 后端真实挂载（v8 · 5-4 / G10）：从 `app.js` 现读挂载前缀 + 直挂路由 + auth router，断言 92 条前端静态路径都落在已知挂载下，抓幽灵端点。清单对账（真跑 404 需鉴权/数据/写库）；前缀匹配抓不到同 router 内拼写错 | 源码解析 + 集合对账；6 条用例 |
 | [`client-cache.test.js`](../../../testjs/units/runtime/client-cache.test.js) | 用户作用域缓存：旧令牌必须失效、某个清理函数抛错不能拖垮登出、两个缓存模块确实登记了清理函数 | 纯函数 |
 | [`note-curve.test.js`](../../../testjs/units/student/note-curve.test.js) | 荧光笔笔锋：按点分组描边后线宽确有变化（旧实现整条路径只描一次，宽度被末端值压平 → 此断言在旧实现上必挂） | 纯函数 |
+| [`undo-photo-leftover.test.js`](../../../testjs/units/backend/undo-photo-leftover.test.js) | 照片撤销/重做的文件补偿失败必须抛 `fileLeftover()`（带 `leftover:true`）并透传成 `400`，不再只 `console.error`；测跨 async 两写失败、补偿成功不标、批量入口拒绝异步执行器 | 真跑执行器 + 路由透传 |
 | [`slug-scopes.test.js`](../../../testjs/units/runtime/slug-scopes.test.js) | 按库隔离状态底座行为契约：两库同号 id 互不覆盖、`totalSize()` 为各桶之和、`peek` 不建空桶、交错 `push` 后 `flush(A)` 只发 A 的条目（旧全局数组实现必挂）、达到 limit 自动发自己库、发送失败不残留、`clearAllForSlug` 只清该库 | 纯函数 |
 | [`rollcall-candidates.test.js`](../../../testjs/units/backend/rollcall-candidates.test.js) | 点名候选名单的后端单源：一次返回按 `rollcall_exclude_absent` / `rollcall_include_provisional` 与请假表过滤后的候选，口径与前端 `utils/leaveState.js` 逐项对照；设置读不到必须抛错（不许 `|| {}` 兜成全员点到请假的人）；含前后端口径对照 / 日期边界 / 前端接线 / 变异反证 | 依赖注入真跑（service 用 `opts.db`/`opts.readSettings`），不连真库 |
 | [`thumb-cache.test.js`](../../../testjs/units/album/thumb-cache.test.js) | 缩略图缓存三层：淘汰策略按真 blob 数（含「几千个 miss 标记不许误撤 blob」回归）、批量接口失败与「服务端确实没这张」语义分离（失败不写状态）、空闲 2 秒主动收缩集成 | 纯函数 + Vite SSR（集成） |

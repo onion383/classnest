@@ -187,13 +187,24 @@ function parseUndoId(raw) {
   return id;
 }
 
+// 单条撤销/重做：执行器抛错时把 leftover 标记透传给前端（A-002）。
+// 批量入口不能这么做——它们要拿异常回滚 SAVEPOINT，标记只给单条接口的用户提示用。
+async function flipSingle(res, id, fromDir, toDir, mode) {
+  let r
+  try {
+    r = await flip(id, fromDir, toDir, mode)
+  } catch (err) {
+    return res.status(400).json({ error: err.message, leftover: !!err.leftover })
+  }
+  if (r.error) return res.status(400).json({ error: r.error })
+  return res.json({ ok: true, label: r.label, change: r.change })
+}
+
 // 撤销某条（dir 1 -> 0）
 router.post('/:id/undo', async (req, res) => {
   const id = parseUndoId(req.params.id)
   if (id == null) return res.status(400).json({ error: '记录 id 无效' })
-  const r = await flip(id, 1, 0, 'undo')
-  if (r.error) return res.status(400).json({ error: r.error })
-  res.json({ ok: true, label: r.label, change: r.change })
+  return flipSingle(res, id, 1, 0, 'undo')
 })
 
 // 只撤这一条（跳过它后面的记录）：仅限「格子级」记录，且这一格后来没被再改过。
@@ -211,9 +222,7 @@ router.post('/:id/only', async (req, res) => {
 router.post('/:id/redo', async (req, res) => {
   const id = parseUndoId(req.params.id)
   if (id == null) return res.status(400).json({ error: '记录 id 无效' })
-  const r = await flip(id, 0, 1, 'redo')
-  if (r.error) return res.status(400).json({ error: r.error })
-  res.json({ ok: true, label: r.label, change: r.change })
+  return flipSingle(res, id, 0, 1, 'redo')
 })
 
 // 回退到这条记录之前（全局时间线，跨表跨来源整批）：撤销 R 及之后所有可撤销记录。

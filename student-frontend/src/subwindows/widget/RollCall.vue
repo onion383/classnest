@@ -36,7 +36,6 @@
 
 <script setup vapor>
 import { getToken } from '../../utils/authStorage.js'
-import { filterPresentStudents } from '../../utils/leaveState.js'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
 import axios from 'axios'
@@ -69,46 +68,21 @@ async function fetchStudents() {
   const token = getToken()
   if (!token) throw new Error('未登录，请先登录主应用')
 
-  // 请假记录不依赖设置项，先发出去和设置请求并行，少一个往返（V9-I-81）。
-  // 预挂一个空 catch：设置读取失败时本函数提前抛错，不能让在途请求变成 unhandled rejection。
-  const leavesReq = axios.get('/api/leaves')
-  leavesReq.catch(() => {}) // best-effort: 下面读设置会给出明确错误，此处只吞掉在途请求
-
-  // 开关取设置页的持久值。读不到就明确报错，不能静默退回「全员点名」——
-  // 那样用户以为开关生效了，结果还是可能点到请假的同学。
-  let settings
+  // 后端一次算好候选名单（设置开关 + 请假过滤都在服务端），前端一次请求即可。
+  // 读不到时明确报错，绝不静默退回「全员点名」——那样用户以为开关生效了，
+  // 结果还是可能点到请假的同学。
+  let res
   try {
-    settings = await axios.get('/api/widget-settings')
-  } catch (_) {
-    throw new Error('无法读取工具箱设置，本次点名已取消')
+    res = await axios.get('/api/widget-settings/rollcall-candidates')
+  } catch (err) {
+    // 404 = 老版本后端没这个接口；其余按后端带回来的文案提示。
+    throw new Error(err.response?.data?.error || '无法获取点名名单，本次点名已取消')
   }
-  // 默认只点正式学生（formal=1）；只有设置里显式开了「点名包含临时学生」才取全量。
-  // 开关读不到时按默认（过滤）处理，不静默把临时学生放进来。
-  const includeProvisional = !!settings?.data?.data?.rollcallIncludeProvisional
-  // 学生名单与请假记录互不依赖：可并行拉，少一个往返（P3-16）。
-  const studentsReq = axios.get(includeProvisional ? '/api/students' : '/api/students?formal=1')
-  if (!settings?.data?.data?.rollcallExcludeAbsent) {
-    const res = await studentsReq
-    return { list: res.data.data || [], excludedCount: 0 }
+  const data = res.data?.data
+  if (!data || !Array.isArray(data.list)) {
+    throw new Error('点名名单格式异常，本次点名已取消')
   }
-
-  // 两路各自判断：共享 catch 会把「名单拉取失败」错报成「请假记录失败」（V9-F01-05）。
-  // 仍并行，只是用 allSettled 保留每路的结果/失败，分别给对应文案。
-  const [studentsResult, leavesResult] = await Promise.allSettled([
-    studentsReq,
-    leavesReq,
-  ])
-  if (studentsResult.status === 'rejected') {
-    throw new Error('无法获取学生名单，本次点名已取消')
-  }
-  if (leavesResult.status === 'rejected') {
-    // 拿不到请假记录时宁可不点，也不能拿全班名单冒充「已排除不在校」
-    throw new Error('无法获取请假记录，为避免点到不在校的同学，本次点名已取消')
-  }
-  const res = studentsResult.value
-  const leaves = leavesResult.value
-  const all = res.data.data || []
-  return filterPresentStudents(all, leaves.data.data || [])
+  return { list: data.list, excludedCount: data.excludedCount || 0 }
 }
 
 function pickRandomStudent() {

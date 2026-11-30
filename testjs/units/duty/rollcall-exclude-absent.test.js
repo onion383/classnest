@@ -114,27 +114,20 @@ function appearanceOk(src) {
     && /onRollcallExcludeAbsentChange\(value\)[\s\S]{0,320}ctx\.saveWidgetSettings\(\)/.test(src)
 }
 
-function rollCallOk(src) {
-  const filterAt = src.indexOf('filterPresentStudents(all')
-  if (filterAt < 0) return false
-  const before = src.slice(0, filterAt)
-  // V9-I-81：请假记录不依赖设置项，必须在 await settings 之前发出去并行。
-  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
-  const leavesAt = src.indexOf("axios.get('/api/leaves')")
-  const settingsAt = src.indexOf("axios.get('/api/widget-settings')")
-  // 开关门必须在过滤之前；请假数据取不到时不能静默退回全员名单
-  return leavesAt > 0 && settingsAt > 0 && leavesAt < settingsAt
-    && /axios\.get\('\/api\/widget-settings'\)/.test(before)
-    // 必须是完整的「开关关 → 直接返回全员」门，不能只在注释里出现开关名
-    && /if \(!settings\?\.data\?\.data\?\.rollcallExcludeAbsent\) \{[\s\S]{0,220}?return \{ list: [^}]*excludedCount: 0 \}/.test(before)
-    && /axios\.get\('\/api\/leaves'\)/.test(before)
-    // V9-F01-05：两路请求必须各自判失败、给对应文案。共享 catch 会把名单失败
-    // 错报成「请假记录」，用 allSettled 分路判断才能抓到哪一路真挂了。
-    && /Promise\.allSettled\(\[\s*studentsReq,/.test(before)
-    && /studentsResult\.status === 'rejected'[\s\S]{0,120}throw new Error\('无法获取学生名单/.test(before)
-    && /leavesResult\.status === 'rejected'[\s\S]{0,160}throw new Error\('无法获取请假记录/.test(before)
-    && /excludedCount\.value = result\.excludedCount/.test(src)
-    && /excludedCount/.test(src.slice(0, src.indexOf('<script setup')))
+function rollCallOk(frontSrc, backSrc) {
+  // 前端：一次请求拿候选，不再自己拉设置/学生/请假；格式异常要拒绝（不能静默全员）
+  const once = /axios\.get\('\/api\/widget-settings\/rollcall-candidates'\)/.test(frontSrc)
+  const noOld = !/axios\.get\('\/api\/leaves'\)/.test(frontSrc)
+    && !/axios\.get\('\/api\/students/.test(frontSrc)
+  const guard = /!Array\.isArray\(data\.list\)/.test(frontSrc)
+    && /名单格式异常/.test(frontSrc)
+    && /excludedCount\.value = result\.excludedCount/.test(frontSrc)
+  // 后端：读设置开关、开关关直接全员、开则按请假过滤、失败不静默降级（路由 sendError）
+  const readSwitch = /rollcall_exclude_absent/.test(backSrc || '')
+  const gate = /if \(!excludeAbsent\)/.test(backSrc || '')
+    && /excludedCount: 0/.test(backSrc || '')
+  const filter = /absentIds\.has\(id\)/.test(backSrc || '') && /absentNames\.has/.test(backSrc || '')
+  return once && noOld && guard && readSwitch && gate && filter
 }
 
 test('库列：新建库即带该列，默认 0', () => {
@@ -154,7 +147,8 @@ test('设置页逻辑：加载回显 / 保存携带 / 切换处理器三处齐�
 })
 
 test('点名器：按开关取请假记录并过滤，失败不静默降级，排除人数可见', () => {
-  assert.equal(rollCallOk(read(ROLLCALL)), true, 'RollCall.vue 没有真正按开关过滤')
+  assert.equal(rollCallOk(read(ROLLCALL), read('student-backend/services/rollcallCandidates.js')), true,
+    '前端一次请求 + 后端按开关过滤的链路没接好')
 })
 
 test('清单对账：sanitize / AI 表描述 / 数据导出都认得新列', () => {
@@ -191,25 +185,13 @@ test('反证：漏掉建库列 / 补丁式守卫 / ctx 解构 / 开关门，判�
     '保存时不带新字段还能判绿 = 回显会永远回滚')
 
   const rollcall = read(ROLLCALL)
-  assert.equal(rollCallOk(rollcall.replace(
-    'if (!settings?.data?.data?.rollcallExcludeAbsent) {',
-    'if (false) {'
-  )), false, '去掉开关门还能判绿 = 开关根本不生效')
-  assert.equal(rollCallOk(rollcall.replace("throw new Error('无法获取请假记录，为避免点到不在校的同学，本次点名已取消')", '')), false,
-    '请假接口失败静默降级还能判绿 = 会点到不在校的同学')
-  // V9-F01-05 变异：退回共享 catch（名单失败也报成请假失败）必须红
-  assert.equal(rollCallOk(rollcall.replace(
-    /const \[studentsResult, leavesResult\] = await Promise\.allSettled\(\[[\s\S]{0,500}const leaves = leavesResult\.value/,
-    "const [res, leaves] = await Promise.all([studentsReq, axios.get('/api/leaves')]); /*MUTATED*/"
-  )), false, '退回共享 catch 还能判绿 = 名单失败仍被错报成请假失败')
-  assert.equal(rollCallOk(rollcall.replace("throw new Error('无法获取学生名单，本次点名已取消')", '')), false,
-    '去掉名单失败文案还能判绿 = 分路判断是假的')
-  // V9-I-81 变异：把请假请求挪回 settings 之后（串行）必须红
-  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
-  const serial = rollcall.replace(
-    /const leavesReq = axios\.get\('\/api\/leaves'\)\r?\n\s*leavesReq\.catch\(\(\) => \{\}\)/,
-    '// 变异：不再提前发请假请求'
-  )
-  assert.notEqual(serial, rollcall, '变异没匹配到提前发请求的两行')
-  assert.equal(rollCallOk(serial), false, '请假请求退回串行还能判绿 = 并行化判据是假的')
+  const back = read('student-backend/services/rollcallCandidates.js')
+  assert.equal(rollCallOk(rollcall.replace("axios.get('/api/widget-settings/rollcall-candidates')", "axios.get('/api/students')"), back), false,
+    '前端退回老接口还能判绿 = 接线判据失效')
+  assert.equal(rollCallOk(rollcall, back.replace('if (!excludeAbsent) {', 'if (false) {')), false,
+    '后端去掉开关门还能判绿 = 开关根本不生效')
+  assert.equal(rollCallOk(rollcall, back.replace('absentIds.has(id)', 'false')), false,
+    '后端去掉按 id 排除还能判绿 = 同名在校生会被误排')
+  assert.equal(rollCallOk(rollcall.replace('名单格式异常', ''), back), false,
+    '前端拿掉格式校验还能判绿 = 坏响应被当成正常名单')
 })

@@ -59,6 +59,7 @@ classnest/
 │   │   ├── receiptTrash.js  # 收据文件移进 dataDir/receipt-trash/。收据扩到视频后，删除只改数据库数…
 │   │   ├── recoveryKey.js  # 恢复密钥
 │   │   ├── retentionStore.js  # ai_settings.retention_json：四类数据（AI 消息 / 历史快照 /…
+│   │   ├── rollcallCandidates.js  # 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，设置读不到抛错
 │   │   ├── sanitize.js  # 数据清洗
 │   │   ├── scoreStore.js  # score_records：全量/分页列表、学生定位、导入、首页摘要
 │   │   ├── searchLimits.js  # 全局搜索分页
@@ -407,6 +408,7 @@ classnest/
 | [`services/loginThrottle.js`](../../../student-backend/services/loginThrottle.js) | 登录失败节流与 `/accounts` 频控：同账号 + IP 失败 5 次锁 30 秒、10 次锁 15 分钟，成功清零；账号列表按 IP 限 60 次/分钟 |
 | [`services/tmpSweep.js`](../../../student-backend/services/tmpSweep.js) | 启动期回收崩溃遗留临时文件：AI 附件 / 还原上传 / 解包目录 / OCR 中转四处，只删超过 24 小时的条目，失败静默 |
 
+| [`services/rollcallCandidates.js`](../../../student-backend/services/rollcallCandidates.js) | 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，口径与前端 `utils/leaveState.js` 一致（请假中且今天在区间内），设置读不到直接抛错不兜成全员 |
 ---
 
 ## 注意事项

@@ -44,14 +44,62 @@ test('K05-03 / N3-10：两条解压路径都有条目数/体积闸', () => {
   assert.match(b, /entryBytes >|totalBytes >/)
 })
 
-test('F03-13：AI 历史消息有客户端条数/字符上限', () => {
-  const src = read('student-frontend/src/composables/ai/aiChat.js')
-  // @pin student-frontend/src/composables/ai/aiChat.js#*
-  assert.match(src, /kept\.length >= 60/)
-  // @pin student-frontend/src/composables/ai/aiChat.js#*
-  assert.match(src, /historyChars \+ len > 30000/)
-  // @pin student-frontend/src/composables/ai/aiChat.js#*
-  assert.match(src, /for \(const m of kept\)/, '附件聚合也必须用裁剪后的消息')
+// F03-13 真跑：切出上下文裁剪的产品代码原文，喂真消息看条数和字符两道闸。
+// 原来只数源码里有没有 60 / 30000，把任一上限调大 10 倍照样绿 —— 单侧上限
+// 「有字面量就算数」正是这张卡点名的问题。
+const CHAT = 'student-frontend/src/composables/ai/aiChat.js'
+function loadContextClip(src = read(CHAT), messages = []) {
+  const norm = src.replace(/\r\n/g, '\n') // CRLF checkout 下锚点要归一化
+  const START = 'const usable = ctx.messages.value'
+  const END = '          historyChars += len\n        }'
+  const start = norm.indexOf(START)
+  const end = norm.indexOf(END, start)
+  assert.ok(start >= 0 && end > start, '找不到上下文裁剪段锚点：源码写法变了，需同步更新')
+  const code = norm.slice(start, end + END.length)
+  const ctx = { messages: { value: messages } }
+  return new Function('ctx', `return function clipHistory() {\n${code}\nreturn kept;\n};`)(ctx)
+}
+const msg = (i, content = '短消息', extra = {}) => ({ role: 'user', content, ...extra })
+
+test('[行为·F03-13] 条数闸：只留最近 60 条，不是把整段历史塞进请求', () => {
+  const all = Array.from({ length: 100 }, (_, i) => msg(i))
+  const kept = loadContextClip(read(CHAT), all)()
+  assert.equal(kept.length, 60, '条数上限必须是 60，不能随会话无限增长')
+  assert.strictEqual(kept[0], all[40], '留下的应该是最近 60 条，不能从头截')
+  assert.strictEqual(kept[59], all[99])
+})
+
+test('[行为·F03-13] 字符闸：总量到顶就停，不带超长历史', () => {
+  const all = [msg(1, 'x'.repeat(15000)), msg(2, 'y'.repeat(15000)), msg(3, 'z'.repeat(15000))]
+  const kept = loadContextClip(read(CHAT), all)()
+  assert.equal(kept.length, 2, '最早那条会让总量超过 30000，必须丢掉')
+  assert.strictEqual(kept[0], all[1], '从最近往前留，保住的是后两条')
+  assert.strictEqual(kept[1], all[2])
+})
+
+test('[行为·F03-13] 占位/提案/空正文消息不进历史', () => {
+  const all = [
+    msg(1, '加载中', { loading: true }),
+    msg(2, '', { proposal: { kind: 'data' } }),
+    { role: 'assistant', content: '' },
+    msg(4, '真问题'),
+  ]
+  const kept = loadContextClip(read(CHAT), all)()
+  assert.deepEqual(kept, [all[3]], '三类占位消息都不能算进上下文')
+})
+
+test('[变异反证·F03-13] 把两道上限调大后，行为判据必须红', () => {
+  const norm = read(CHAT).replace(/\r\n/g, '\n')
+  const noCount = norm.replace('kept.length >= 60', 'kept.length >= 600')
+  const noChars = norm.replace('historyChars + len > 30000', 'historyChars + len > 300000')
+  assert.notEqual(noCount, norm, '变异未匹配：条数上限写法变了')
+  assert.notEqual(noChars, norm, '变异未匹配：字符上限写法变了')
+
+  const hundred = Array.from({ length: 100 }, (_, i) => msg(i))
+  assert.equal(loadContextClip(noCount, hundred)().length, 100, '条数闸被调大后必须抓到')
+
+  const three = [msg(1, 'x'.repeat(15000)), msg(2, 'y'.repeat(15000)), msg(3, 'z'.repeat(15000))]
+  assert.equal(loadContextClip(noChars, three)().length, 3, '字符闸被调大后必须抓到')
 })
 
 test('P3-02：排座初始化先建 id 索引，不再逐格 find', () => {
@@ -63,16 +111,16 @@ test('P3-02：排座初始化先建 id 索引，不再逐格 find', () => {
   assert.match(opts, /byId\.get\(v\) \|\| null/)
 })
 
-test('P3-16：点名器并行取学生与请假记录（分路判失败）', () => {
+test('P3-16：点名器一次请求拿候选名单（取数搬到后端，省往返）', () => {
   const src = read('student-frontend/src/subwindows/widget/RollCall.vue')
-  // V9-F01-05：从 all 改 allSettled，两路各自判失败、给对应文案，不再共享 catch。
-  // V9-I-81：请假请求提前发出，allSettled 复用同一个 Promise（leavesReq）。
-  // @pin student-frontend/src/subwindows/widget/RollCall.vue#allSettled
-  assert.match(src, /Promise\.allSettled\(\[\s*studentsReq,\s*leavesReq,\s*\]/)
+  // 取数+请假过滤已搬到后端 /api/widget-settings/rollcall-candidates：
+  // 前端不再并行拉学生+请假，也不再 allSettled 分路判失败（那些失败由后端统一返回）。
   // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
-  assert.match(src, /const leavesReq = axios\.get\('\/api\/leaves'\)/)
+  assert.match(src, /axios\.get\('\/api\/widget-settings\/rollcall-candidates'\)/)
   // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
-  assert.match(src, /studentsResult\.status === 'rejected'/)
+  assert.doesNotMatch(src, /axios\.get\('\/api\/leaves'\)/)
+  // @pin student-frontend/src/subwindows/widget/RollCall.vue#fetchStudents
+  assert.doesNotMatch(src, /Promise\.allSettled/)
 })
 
 test('V9-K01-05：首屏打点数的是已解析数组，不是函数引用', () => {

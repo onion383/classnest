@@ -162,9 +162,9 @@ classnest/
         │   ├── secure-channel-idle-sweep.test.js  # 安全通道空闲清扫（v6 · 1-5）：过期会话清掉、未过期不动；定时器幂等/unref/可停；只有 initMaster 成功才启动
         │   ├── updateIntegrity.test.js  # 更新下载校验：https 强制、大小与 sha256 核对、缺 digest 时降级为仅大小
         │   ├── widget-capture.test.js  # 浮窗截屏必须「自己先藏好」。工具箱浮窗是 transparent: true，Windows…
+        │   ├── widget-clock-home.test.js  # 时钟面板轻点跳首页、拖动不误跳：真跑按下/移动/点击链路 + 抹守卫反证
         │   ├── widget-data-changed.test.js  # 挂件不再只靠 5 分钟轮询（A5-02）：写请求成功后按域广播，基础设施写（聊天/相册/账户…
         │   ├── widget-overview.test.js  # 挂件单请求概览（P3-14）：5 份文档合成 1 条，名册只回 id/姓名
-        │   ├── widget-clock-home.test.js  # 时钟面板轻点跳首页、拖动不误跳：真跑按下/移动/点击链路 + 抹守卫反证
         │   ├── deferred-ipc-startup.test.js  # 延迟 IPC 注册全局化、低配模式已删除
         │   ├── packaged-csp.test.js  # 打包版 CSP 与构建产物内联脚本的对账
         │   ├── ports-config.test.js  # 端口单一口径：ports.json / 环境变量覆盖 / 运行期顺延后，主进程、后端、Vite、CSP 一起变
@@ -177,9 +177,9 @@ classnest/
         │   ├── updater-manual-install.test.js  # 更新链不静默执行未签名包：openPath / mock 定位两条路径
         │   ├── usb-auto-open-generation.test.js  # 关闭后迟到探测不开新盘（3-6 / #41）
         │   ├── usb-auto-open-persist.test.js  # USB 开关写盘失败不能假装成功（#46）
+        │   ├── widget-apps-edit.test.js  # 常用软件编辑体验：虚影日/夜取色、编辑按钮过渡、删除二次确认（含三处变异反证）
         │   ├── widget-apps-save-queue.test.js  # 桌面挂件「常用软件」保存：连续编辑必须按顺序落库（审查 v7 · #75）
         │   └── write-probe-sweep.test.js  # 数据目录写探针残留清扫（V9-E01-02）：只删 `.write-probe-<纯数字pid>`，用户文件与近似名一律不动；目录不存在不抛、重复清扫幂等
-        │   ├── widget-apps-edit.test.js  # 常用软件编辑体验：虚影日/夜取色、编辑按钮过渡、删除二次确认（含三处变异反证）
         ├── duty/
         │   ├── duty-config.test.js  # 值日列名按模式分键（daily 星期 / big 分组名 + 全部）后的读写对称：读走 re…
         │   ├── duty-dedupe-whole-table.test.js  # 「整表去重」开关必须真的生效（A3-01）：ctx 里状态都是 ref/computed，r…
@@ -353,8 +353,8 @@ classnest/
             ├── settings-view-ctx-binding.test.js  # 设置页模板绑定必须来自解构出的名字
             ├── viewer-pan.test.js  # 查看器放大后拖动平移
             ├── frontend-static-wiring.test.js  # 前端静态接线守卫聚合（导入提示/弹窗动画/splash 撞名/视频兜底）
-            ├── layout-shift-hint.test.js  # 表格冻结期间必须有「正在调整表格布局」状态提示
             ├── seat-switch-no-hscroll.test.js  # 临时/模板切换横滚闪一下：只收 base 主题网格表横滚皮肤（含变异反证）
+            ├── layout-shift-hint.test.js  # 表格冻结期间必须有「正在调整表格布局」状态提示
             ├── layout-shift-resize.test.js  # 拖窗口改大小必须复用同一套表格冻结窗口
             ├── lazy-dialog-first-open.test.js  # v-if 懒挂载弹窗的「首次打开」必须初始化（v7 §5-3）
             ├── record-dialog-load-error.test.js  # 值日/座位历史弹窗学期加载失败：真跑 SFC 的 loadSemesters，失败不清空/不误报「暂无」（V10-F02-04）
@@ -406,11 +406,12 @@ classnest/
 | [`changelog.test.js`](../../../testjs/units/meta/changelog.test.js) | 更新历史解析：版本标题写法（v 前缀 / `·` 分隔 / 括号日期）、条目清理、HTML 注释里的示例条目忽略、CRLF、日期倒序，并校验仓库真实 `CHANGELOG.md` | 前端是 ESM，用 `pathToFileURL` + 动态 `import()`；真实文件按相对路径读取 |
 | [`albumScan.test.js`](../../../testjs/units/album/albumScan.test.js) | 相册扫描的「索引被误删/清空」防护 | 纯函数 + 内存库 |
 | [`api-paths.test.js`](../../../testjs/units/backend/api-paths.test.js) | 认证端点路径单一来源（前端 `apiPaths.js` 常量 ↔ 后端真实路由，防 `/api/auth/logout` 错串）+ 前端全部静态 API 路径 vs 后端真实挂载（v8 · 5-4 / G10）：从 `app.js` 现读挂载前缀 + 直挂路由 + auth router，断言 92 条前端静态路径都落在已知挂载下，抓幽灵端点。清单对账（真跑 404 需鉴权/数据/写库）；前缀匹配抓不到同 router 内拼写错 | 源码解析 + 集合对账；6 条用例 |
+| [`rollcall-candidates.test.js`](../../../testjs/units/backend/rollcall-candidates.test.js) | 点名候选名单的后端单源：一次返回按 `rollcall_exclude_absent` / `rollcall_include_provisional` 与请假表过滤后的候选，口径与前端 `utils/leaveState.js` 逐项对照；设置读不到必须抛错（不许 `|| {}` 兜成全员点到请假的人）；含前后端口径对照 / 日期边界 / 前端接线 / 变异反证 | 依赖注入真跑（service 用 `opts.db`/`opts.readSettings`），不连真库 |
+| [`uploads-slug-guard.test.js`](../../../testjs/units/backend/uploads-slug-guard.test.js) | 按班上传目录守卫：`checkUploadSlug` 比对 URL 班级号与媒体凭据 dbSlug，不符 401；去掉班级号比对后串班路径被放行的变异反证 | 纯函数 + 变异反证 |
+| [`undo-photo-leftover.test.js`](../../../testjs/units/backend/undo-photo-leftover.test.js) | 照片撤销/重做的文件补偿失败必须抛 `fileLeftover()`（带 `leftover:true`）并透传成 `400`，不再只 `console.error`；测跨 async 两写失败、补偿成功不标、批量入口拒绝异步执行器 | 真跑执行器 + 路由透传 |
 | [`client-cache.test.js`](../../../testjs/units/runtime/client-cache.test.js) | 用户作用域缓存：旧令牌必须失效、某个清理函数抛错不能拖垮登出、两个缓存模块确实登记了清理函数 | 纯函数 |
 | [`note-curve.test.js`](../../../testjs/units/student/note-curve.test.js) | 荧光笔笔锋：按点分组描边后线宽确有变化（旧实现整条路径只描一次，宽度被末端值压平 → 此断言在旧实现上必挂） | 纯函数 |
-| [`undo-photo-leftover.test.js`](../../../testjs/units/backend/undo-photo-leftover.test.js) | 照片撤销/重做的文件补偿失败必须抛 `fileLeftover()`（带 `leftover:true`）并透传成 `400`，不再只 `console.error`；测跨 async 两写失败、补偿成功不标、批量入口拒绝异步执行器 | 真跑执行器 + 路由透传 |
 | [`slug-scopes.test.js`](../../../testjs/units/runtime/slug-scopes.test.js) | 按库隔离状态底座行为契约：两库同号 id 互不覆盖、`totalSize()` 为各桶之和、`peek` 不建空桶、交错 `push` 后 `flush(A)` 只发 A 的条目（旧全局数组实现必挂）、达到 limit 自动发自己库、发送失败不残留、`clearAllForSlug` 只清该库 | 纯函数 |
-| [`rollcall-candidates.test.js`](../../../testjs/units/backend/rollcall-candidates.test.js) | 点名候选名单的后端单源：一次返回按 `rollcall_exclude_absent` / `rollcall_include_provisional` 与请假表过滤后的候选，口径与前端 `utils/leaveState.js` 逐项对照；设置读不到必须抛错（不许 `|| {}` 兜成全员点到请假的人）；含前后端口径对照 / 日期边界 / 前端接线 / 变异反证 | 依赖注入真跑（service 用 `opts.db`/`opts.readSettings`），不连真库 |
 | [`thumb-cache.test.js`](../../../testjs/units/album/thumb-cache.test.js) | 缩略图缓存三层：淘汰策略按真 blob 数（含「几千个 miss 标记不许误撤 blob」回归）、批量接口失败与「服务端确实没这张」语义分离（失败不写状态）、空闲 2 秒主动收缩集成 | 纯函数 + Vite SSR（集成） |
 | [`refresh-virtual.test.js`](../../../testjs/units/storage/refresh-virtual.test.js) | 虚拟相册刷新：按索引更新、补 EXIF/缩略图、源文件缺失保留行、幂等（9 项） | 需先 `claimScanTask`（否则 `waitWhilePaused` 误判取消） |
 | [`dbConnCache.test.js`](../../../testjs/units/storage/dbConnCache.test.js) | 数据库连接 LRU：驱逐跳过在用连接、全部在用时的软超限/硬顶 | 内存连接桩 |
@@ -433,9 +434,9 @@ classnest/
 | [`event-loop-stats.test.js`](../../../testjs/units/meta/event-loop-stats.test.js) | 主进程事件循环延迟（v6 · 0-7）：`statsFromHistogram` 的 ns→ms 口径、空 histogram 返回 `null`、`start` 幂等、`stop` 后不再读数；接线判据锁 `perf-snapshot` 带 `eventLoop`、启动后 3s 有观测窗口、内存首采延后且计耗时 | 真 `perf_hooks` + 假 histogram；4 条用例 |
 | [`measure-startup-tool.test.js`](../../../testjs/units/meta/measure-startup-tool.test.js) | **启动测量脚本自洽性**（V9-I-62）：①`--help` 里出现的每个 `testjs/*.mjs` 路径都必须真实存在（脚本从 `testjs/` 挪到 `testjs/tools/` 后帮助未跟改 → 照抄即 MODULE_NOT_FOUND）；②`--print-config` 的 electron / npm 二进制名按平台分（`win32→electron.exe`、`posix→electron`），不许写死 Windows | 真跑脚本子进程（`execFileSync`）；2 条用例；两处变异反证（改回旧路径、写死 `electron.exe`） |
 | [`tool-usage-paths.test.js`](../../../testjs/units/meta/tool-usage-paths.test.js) | **工具头注用法路径守卫**（V9-T02b-04 同族）：脚本在 `testjs/` 下搬过家（扁平 → tools/probe/smoke），头注里的 `node testjs/xxx.js` 没人跟着改，照抄就是找不到文件。判据扫三个目录每个脚本的头注，把 `node [--flag] <path>` 抠出来逐个 `existsSync`（跳过不入库的 `testjs/tmp`） | 源码头注扫描 + 解析函数自证；2 条用例；变异反证（改回漂移路径即红） |
-| [`source-scan-sfc.test.js`](../../../testjs/units/meta/source-scan-sfc.test.js) | **SFC script 块切分必须用真扫描**（V9-I-49 残留）：脚本里出现字符串字面量 `'</script>'` 时，正则版会提前截断、后半段代码整段丢失（判据在那段上永远「找不到」而假绿）；`@vue/compiler-sfc` 的 parse 同样是正则切块，故改为引号/注释感知扫描器 | 合成 SFC + 旧正则实现当对照 oracle（旧实现必须失手，否则判据没有区分力）；3 条用例 |
 | [`no-node-modules-path.test.js`](../../../testjs/units/meta/no-node-modules-path.test.js) | **测试脚本不许拼 `node_modules` 死路径 require**（D-007）：三类写法全拦 —— 行内 `require(path.join(…,'node_modules',…))`、变量形式（`const BM = path.join(BACKEND,'node_modules')` 后 `require(BM…)`）、模板串 `require(\`${X}/pkg\`)`。正解是 `createRequire(<pkg>/package.json)`。不靠 grep 的原因：变量拼接时 `require(.*node_modules/` 是 0 命中，「已清零」曾被写成事实 | 扫描 `testjs/smoke|probe|tools` + 合成源码自检（三类写法必须报出、正解必须放过）；2 条用例；变异反证（往 smoke 里塞回直拼即红，并点名文件） |
 | [`startup-path-guard.test.js`](../../../testjs/units/meta/startup-path-guard.test.js) | **启动期两类断链**（2026-11-30 启动报错）：主进程 `electron/main/**` 的相对 `require` 用 Node 真解析（`../` 少写一级直接弹 JS error）；Vite `warmup.clientFiles` 里删掉的 `theme-night.css` 必须被抓出，且要覆盖 `themeLoader` 拆好的三份夜间 CSS | `createRequire().resolve()` 真解析 + 清单对账；2 条用例；两处变异反证（路径回退、清单回退） |
+| [`source-scan-sfc.test.js`](../../../testjs/units/meta/source-scan-sfc.test.js) | **SFC script 块切分必须用真扫描**（V9-I-49 残留）：脚本里出现字符串字面量 `'</script>'` 时，正则版会提前截断、后半段代码整段丢失（判据在那段上永远「找不到」而假绿）；`@vue/compiler-sfc` 的 parse 同样是正则切块，故改为引号/注释感知扫描器 | 合成 SFC + 旧正则实现当对照 oracle（旧实现必须失手，否则判据没有区分力）；3 条用例 |
 | [`architecture-guard.test.js`](../../../testjs/units/meta/architecture-guard.test.js) | **架构守卫**（v6 · 6-2 / 6-3）：①`schema/*.js` 的 `CREATE TABLE` 与 `schema/tableRegistry.js` 双向一致（多一张、少一张、分组写错都红）；②`slotStore` 的逻辑表名与 `registry.LOGICAL` 完全一致且都指向真实物理表；③业务层没有表名字面量数组；④`electron` 里的通道名全部在 `ipc-channels.json` 里、`preload` 直接引用该文件。检查函数都接收源码文本，测试同时喂真实文件与注入的违规片段 —— 只跑真实文件的话，正则写错（永远匹配不到）也会一直绿 | 源码文本扫描；8 条用例 |
 | [`seed-safety-guard.test.js`](../../../testjs/units/meta/seed-safety-guard.test.js) | **数据灌库脚本误写保护**（C-053）：`seed-test-data.js` 会覆盖运行后端的座位/课表/值日等数据且无回滚入口，必须对「远程后端 / 非默认账号 / 无 `--yes`」拒绝写入。子进程真跑四种组合（双拒绝 + `--yes` 与 `SEED_ASSUME_YES=1` 放行），拒绝文案带目标地址与指引；放行场景用回环死端口避免外网依赖 | 子进程真跑（行为判据）；4 条用例 |
 | [`ai-doc-transaction.test.js`](../../../testjs/units/ai/ai-doc-transaction.test.js) | AI 单块写入（`POST /api/ai/doc`）的「校验 + 快照 + 写入」同事务：校验阶段建的临时学生不许在写入失败后留在名册（v6 · Q4-01） | 内存库 + 真 router；3 条用例 |
@@ -458,6 +459,7 @@ classnest/
 | [`crypto-stat.test.js`](../../../testjs/units/security/crypto-stat.test.js) | 安全通道加解密分段计时（v6 · 0-3）：无收集器时完全空转、只结算一次、收集器抛错静默；三段打点必须挂在 `encryptAuthProof` / `encryptBody` / `decryptBody` 原语上，前后端接线齐全 | 前端 ESM 动态 `import()`；5 条用例 |
 | [`dialog-stack.test.js`](../../../testjs/units/ui/dialog-stack.test.js) | 弹窗层级栈（V5-003）：`openStack` 原先写在 `<script setup>` 里、每个实例一份，抽成模块级后一次 Esc 只关最上层 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`account-data-dialog.test.js`](../../../testjs/units/account/account-data-dialog.test.js) | 「查看 AI 记录」时账号数据管理弹窗必须保留：`view()` 只 emit view 不 close；聊天记录弹窗层级走 `zIndex` prop 且设置页传值高于管理弹窗；`v-if` 懒挂载需 immediate watcher 保证首开有数据；档位草稿/预览确认/关闭按钮主题适配；历史快照选择层与四层弹窗层级；回收站两行档位接线、dirty/预览覆盖四类、撤销影响文案 | 源码判据；11 条用例 |
+| [`account-prefs-parity.test.js`](../../../testjs/units/account/account-prefs-parity.test.js) | 账号偏好白名单前后端对账（v5 账号备份）：导出端收集与恢复端过滤必须是同一份键集，漂移会让「偏好跟账号走」变成假承诺；含白名单外键丢弃与删项变异反证 | 运行时真值（后端 require + 前端 ESM import）；3 条用例 |
 | [`receipt-download-all.test.js`](../../../testjs/units/backend/receipt-download-all.test.js) | 「管理收据 → 下载全部」必须一次打 ZIP：`downloadAll` 把当前列表交给 `saveZipWithDialog` 的 `receiptGroups`，不逐条弹保存框；取消不提示、失败才提示；变异成逐条保存必须红 | 源码判据；4 条用例 |
 | [`duplicate-name-pick.test.js`](../../../testjs/units/backend/duplicate-name-pick.test.js) | 手工填表同名选人：班干部 `pickCandidate` 必须记住选中对象（同名不按姓名取第一个）、手输同名提示；座位/值日格内候选显示「姓名 · 学号」，课表候选不受影响 | 源码判据 + 变异反证；2 条用例 |
 | [`import-duplicate-name-pick.test.js`](../../../testjs/units/backend/import-duplicate-name-pick.test.js) | 批量导入同名选人：后端按行 `studentIds` 落指定 id（不存在 400）、`new` 建临时学生、不传保持旧行为；前端只在传名册时检测、弹窗默认第一位、确认后才 emit | 内存库 + 源码判据 + 变异反证；5 条用例 |
@@ -469,7 +471,6 @@ classnest/
 | [`duty-enum-roundtrip.test.js`](../../../testjs/units/duty/duty-enum-roundtrip.test.js) | 值日周期/星期枚举前后端一致性（v8 · 5-4 / G11）的**行为测试**：把前端设置弹窗每个选项经后端 `writeConfig`→`readConfig` 真库往返，断言原样取回；两侧枚举漂移时后端会把界面能选的值静默退回默认 | 真库往返 + 前端 ESM 动态 `import()`；2 条用例 |
 | [`duty-dedupe-whole-table.test.js`](../../../testjs/units/duty/duty-dedupe-whole-table.test.js) | 「整表去重」开关必须真的生效（A3-01）：`ctx` 里状态都是 ref/computed，`ref(true) === true` 恒为 false，判据必须解包后再比较 | 纯函数；4 条用例 |
 | [`duty-dimension-fail-visible.test.js`](../../../testjs/units/duty/duty-dimension-fail-visible.test.js) | 切换分组维度失败必须「让用户看见」（V10-F02-06）：`loadDimensionGroups` 的 catch 只 `console.error` 时，界面会停在旧维度的分组名单上，用户以为切过去了、接着排表就排到错的人。真跑 `dimension.js`（esbuild 打单文件 ESM、只把 axios 换成桩），失败必调 `showReject()` 且写 `rejectText`，成功不弹提示 | 真跑（桩替 axios）；2 条用例 + 摘掉 `showReject` 的变异反证 |
-| [`account-prefs-parity.test.js`](../../../testjs/units/account/account-prefs-parity.test.js) | 账号偏好白名单前后端对账（v5 账号备份）：导出端收集与恢复端过滤必须是同一份键集，漂移会让「偏好跟账号走」变成假承诺；含白名单外键丢弃与删项变异反证 | 运行时真值（后端 require + 前端 ESM import）；3 条用例 |
 | [`duty-index.test.js`](../../../testjs/units/duty/duty-index.test.js) | 值日指数累加单源化：展示值与排表账本共用 `accumulateDutyIndex`，只有结算区间不同；刷新必须同时刷两处 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`duty-ordered-arrange.test.js`](../../../testjs/units/duty/duty-ordered-arrange.test.js) | 独立条件「顺序选项」：行优先 / 列优先与反向只作用于行内、列内，不改变跨行列的填充顺序 | 纯函数；4 条用例 |
 | [`duty-packed-arrange.test.js`](../../../testjs/units/duty/duty-packed-arrange.test.js) | 「随机分组」接入流水线：与 `duty-packing` 分工不同，这里锁「整条 pipeline 真的调用了装箱内核」，而不是内核本身 | 前端 ESM 动态 `import()`；4 条用例 |
@@ -522,18 +523,18 @@ classnest/
 | [`undo-recorder.test.js`](../../../testjs/units/backend/undo-recorder.test.js) | 撤销登记只能有一个入口（Q2-10）：失败必须弱提示、不许 `.catch(() => {})`；成功后刷新 Ctrl+Z 可用态，批次不逐条刷 | 前端 ESM；4 条用例 |
 | [`user-scoped-race.test.js`](../../../testjs/units/account/user-scoped-race.test.js) | 换号后在途请求不得写回（V5-004）：请求发出时记登录代次，响应回来代次变了就丢弃并重拉 | 前端 ESM；4 条用例 |
 | [`week-dates.test.js`](../../../testjs/units/seat/week-dates.test.js) | 「星期列 → 具体日期」换算：按星期名取而不按列下标取（表头可拖拽），月和日不补零，非法日期返回空串 | 前端 ESM 动态 `import()`；4 条用例 |
+| [`seat-switch-no-hscroll.test.js`](../../../testjs/units/ui/seat-switch-no-hscroll.test.js) | 座位临时/模板表切换完成后横向滚动条闪一下：base 主题 10px 横滚皮肤在表格挂载那一帧显形，glass/glass2 低对比看不见；只收 base 网格表横滚皮肤，滚动能力保留 | 从 CSS 现取规则并真解析声明块；3 条用例 + 两处变异反证 |
+| [`widget-apps-edit.test.js`](../../../testjs/units/desktop/widget-apps-edit.test.js) | 常用软件编辑体验：虚影按组件日/夜取色（不受主窗口主题变量影响）、编辑按钮过渡、删除二次确认 | 抽 `.vue` 真函数体与真 CSS 规则；9 条用例 + 三处变异反证 |
+| [`widget-clock-home.test.js`](../../../testjs/units/desktop/widget-clock-home.test.js) | 桌面组件时钟面板：轻点唤醒主窗口并跳首页，按住拖动只搬窗口不误跳 | 抽 `.vue` 真函数体注入假事件/IPC；5 条用例 + 抹守卫反证 |
 | [`widget-data-changed.test.js`](../../../testjs/units/desktop/widget-data-changed.test.js) | 挂件不再只靠 5 分钟轮询（A5-02）：写请求成功后按域广播，基础设施写（聊天/相册/账户/导出/握手）排除，未知业务写保守全量失效 | 前端 ESM；4 条用例 |
 | [`widget-overview.test.js`](../../../testjs/units/desktop/widget-overview.test.js) | 挂件单请求概览（P3-14）：一次回 5 项、名册只含 id/姓名、单项失败不影响其余、前端每轮只发 1 个请求 | 内存库 + 真 router |
 | [`zip-bundle.test.js`](../../../testjs/units/storage/zip-bundle.test.js) | 备份包两块地基（A1-03 / N3-03）：`sanitizeEntryName` 拦 Zip Slip（`../` 与盘符），`writeZip` 流式打包后能被标准解压器逐项读回（名字、内容、CRC / 尺寸都对得上） | `yauzl` 读回；4 条用例 |
 | [`zip64.test.js`](../../../testjs/units/storage/zip64.test.js) | 备份包**统一 ZIP64** 的写出结构：条目本地头 extra（0x0001/16）/ 24 字节 64 位数据描述符 / 中央目录 extra（0x0001/24）/ EOCD64 + locator + 经典 EOCD 哨兵；小包也写 ZIP64 且能被 yauzl 原样读回（结构统一不牺牲可读性）；写侧与读侧闸值（解包 + 上传）统一从 `ZIP64_LIMITS` 派生 | 稀疏 >4GB 源 + 丢弃型 sink（不落盘、只留结构字节）+ 落盘小包 yauzl 往返；4 条用例 |
-| [`seat-switch-no-hscroll.test.js`](../../../testjs/units/ui/seat-switch-no-hscroll.test.js) | 座位临时/模板表切换完成后横向滚动条闪一下：base 主题 10px 横滚皮肤在表格挂载那一帧显形，glass/glass2 低对比看不见；只收 base 网格表横滚皮肤，滚动能力保留 | 从 CSS 现取规则并真解析声明块；3 条用例 + 两处变异反证 |
 | [`zip-peek.test.js`](../../../testjs/units/storage/zip-peek.test.js) | 「这个备份包要不要口令」的判断必须与真包一致：误判「不用口令」会让用户卡在解不出钥匙，误判「要口令」只多问一句 | 前端 ESM + 真 zip；4 条用例 |
 | [`undo-batch-coverage.test.js`](../../../testjs/units/backend/undo-batch-coverage.test.js) | 一次动作改多行必须整批可撤（Q2-04 / Q2-05 / Q2-06）：`row_reorder` / `rows_batch_insert` / `rows_batch_delete` 真能回滚；导入端点与 `tableService.importRows` 都回传完整 `created`（否则几百行会被「每 key 50 条」上限截断） | 内存库 + 真 router；3 条用例 |
 | [`import-undo-same-tx.test.js`](../../../testjs/units/backend/import-undo-same-tx.test.js) | 批量导入撤销同事务（V10-K03-01）：五个导入端点都 `takeUndoSpec` + `writeWithUndo` 同事务登记、响应带 `undoId`，前端四调用点把 undoId 透传给 `recordRowsBatchInsert` 跳过第二次 POST；真跑导入断言 undo_history 有记录 + 变异反证 | 真 router + 内存库 + 源码判据；5 条用例 |
 | [`log-rotator.test.js`](../../../testjs/units/meta/log-rotator.test.js) | 日志体积收口（v6 · 1-1）：`rotateIfNeeded` 对不存在/未超限的文件不动，超限只留「提示行 + 最近尾部」且不整份读入内存；`appendWithRotation` 自动建目录、同一文件串行追加（20 行不乱序不丢行）、超限前先截断；接线判据锁 `backend.log` 建流与截断全程异步（不再有 `fs.appendFileSync`）、`inp.log` / `desktop-layer.log` 共用同一出口、运行期有 5 分钟低频巡检 | 临时目录；3 条用例 |
 | [`secure-bridge.test.js`](../../../testjs/units/security/secure-bridge.test.js) | 安全通道握手报文桥（v6 · 2-19）：请求体只有 `{ pub }`、URL 固定指向后端握手端点；公钥形状非法时不发出任何请求；后端非 2xx、响应缺 `sessionId`、响应非 JSON 都必须报错；接线判据锁 `ipc-channels.json` 已登记、授权与 `get-master-key` **完全一致**、渲染层走 IPC 且保留纯浏览器下的 `fetch` 兜底、私钥从不导出 | 注入 fake `fetchImpl`；4 条用例 |
-| [`widget-apps-edit.test.js`](../../../testjs/units/desktop/widget-apps-edit.test.js) | 常用软件编辑体验：虚影按组件日/夜取色（不受主窗口主题变量影响）、编辑按钮过渡、删除二次确认 | 抽 `.vue` 真函数体与真 CSS 规则；9 条用例 + 三处变异反证 |
-| [`widget-clock-home.test.js`](../../../testjs/units/desktop/widget-clock-home.test.js) | 桌面组件时钟面板：轻点唤醒主窗口并跳首页，按住拖动只搬窗口不误跳 | 抽 `.vue` 真函数体注入假事件/IPC；5 条用例 + 抹守卫反证 |
 | [`photo-info-cache.test.js`](../../../testjs/units/album/photo-info-cache.test.js) | 相册「信息」缓存封顶（v6 · 1-4）：超过 200 条淘汰最久未使用、命中会刷新顺序；模块加载时已登记用户级清理（登出/换号后为空）；接线判据锁 `AlbumView` 不再自带无上限 `Map`、读写与卸载都走该模块 | 前端 ESM 动态 `import()`；3 条用例 |
 | [`secure-channel-idle-sweep.test.js`](../../../testjs/units/desktop/secure-channel-idle-sweep.test.js) | 安全通道空闲清扫（v6 · 1-5）：`now` 可注入 → 推进到 TTL 之后会话必被清、未过期不动；清扫定时器幂等、`unref`（不拖住进程退出）、可停；接线判据锁「只有 `initMaster` 成功才启动」且握手/凭据路径上的兜底清扫仍在 | 真 `node:crypto` 生成公钥；3 条用例 |
 | [`secure-response-serialize.test.js`](../../../testjs/units/security/secure-response-serialize.test.js) | 响应只序列化一次（v6 · 1-2）：加密分支信封与 `JSON.stringify({ d })` **逐字节一致**且不再经过 `res.json`；密文能被同一会话密钥解回原对象；非加密 / 豁免路径 / 会话失效仍走 `res.json` 原路；`no-store` 头保留 | 假 `req`/`res` + 真 seal/open；3 条用例 |

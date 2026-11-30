@@ -84,6 +84,7 @@ classnest/
 │   │   ├── writeWithUndo.js  # 写与撤销登记同事务（V9-I-13）：取/移 _undoSpec、校验 spec、在单事务里写+登记回 undoId(s)
 │   │   ├── unzipSafe.js  # 安全解压
 │   │   ├── uploadsSlugGuard.js  # 上传目录按班隔离的守卫：比对 URL 班级号与媒体凭据 dbSlug，不符 401
+│   │   ├── uploadSignatures.js  # 收据上传的类型判定：扩展名白名单（图片 20MB / PDF 30MB / ooxml 30…
 │   │   ├── usernameRules.js
 │   │   ├── userStore.js  # users：登录取凭据、改用户名、改密码、恢复哈希
 │   │   ├── widgetSettingsStore.js  # widget_settings：挂件设置、桌面应用列表、班级信息
@@ -256,14 +257,14 @@ classnest/
 - **调用方**：`middleware/auth.js`（签发 / 滑动续期 / 媒体凭据）、`services/sessions.js`（名单清理期）、`routes/auth.js` 与 `routes/account.js` 的各签发点、`routes/account.js` 的 `GET/POST /login-policy`。
 - **注意事项**：①续签窗口取天数的 1/4，**必须小于天数** —— 窗口一旦 ≥ 天数，token 从签发那一刻起就永远在「该续签」区间，每个请求都重签一次（慢而无报错）；②名单清理期取 `天数 + 5`，**必须大于 token 寿命**，否则活跃用户在名单被清掉那天被强制登出（V5-009 同类）；③不提供「永久」：省掉 `expiresIn` 能签出永不过期的 token，代价是名单清理、备份恢复、改密吊销全部失去兜底；④改小天数不会让已签出的旧 token 变短（它带着原 `exp`），只有当前窗口当场重签。
 
-#### [`services/credentialChange.js`](../../../student-backend/services/credentialChange.js) · 凭证变更动作层
-- **定位**：「凭证变更 → 会话失效」的唯一动作层（v6 · A1-16）。调用方只描述「哪个账号变了」，不自己决定吊销范围、也不自己拼 sid。
 #### [`services/accountPrefs.js`](../../../student-backend/services/accountPrefs.js) · 账号偏好白名单
 - **定位**：v5 账号备份里「随账号走」的显示/行为偏好白名单后端侧。只收字符串、长度封顶；主题、背景、快速启动、桌面组件、U 盘、窗口位置等**设备级**设置刻意不进包。
 - **导出**：`PREF_KEYS`、`pickPrefs(raw)`。
 - **调用方**：`routes/account.js`（导出时合并 `prefs.json`）、`services/bundleRestore.js`（恢复时过滤写回）。
 - **注意事项**：前端同名单在 `student-frontend/src/utils/accountPrefs.js`，两份清单由 `account-prefs-parity.test.js` 对账；漂移会让「偏好跟着账号走」变成假承诺。
 
+#### [`services/credentialChange.js`](../../../student-backend/services/credentialChange.js) · 凭证变更动作层
+- **定位**：「凭证变更 → 会话失效」的唯一动作层（v6 · A1-16）。调用方只描述「哪个账号变了」，不自己决定吊销范围、也不自己拼 sid。
 - **导出**：`revokeAccountSessions(userId, dbSlug)`（全部旧 token 作废）、`rotateAccountSessions(userId, dbSlug)`（全量吊销后换发新 sid，供设置页改密这类「改完仍要继续在线」的路径）。
 - **注意事项**：缺任一维度直接抛 `TypeError`，绝不静默返回 0（静默等于「改完密码旧 token 还能用」）；凭证变更路径必须全部接入，不许在路由里另拼吊销逻辑。
 
@@ -407,8 +408,9 @@ classnest/
 | [`services/dashboardAgg.js`](../../../student-backend/services/dashboardAgg.js) | 首屏聚合的 SQL 出口：首页只取需要的列/聚合（学生 `id + 姓名`、班费余额/本月收支/条数），避免整表读进内存 |
 | [`services/loginThrottle.js`](../../../student-backend/services/loginThrottle.js) | 登录失败节流与 `/accounts` 频控：同账号 + IP 失败 5 次锁 30 秒、10 次锁 15 分钟，成功清零；账号列表按 IP 限 60 次/分钟 |
 | [`services/tmpSweep.js`](../../../student-backend/services/tmpSweep.js) | 启动期回收崩溃遗留临时文件：AI 附件 / 还原上传 / 解包目录 / OCR 中转四处，只删超过 24 小时的条目，失败静默 |
-
 | [`services/rollcallCandidates.js`](../../../student-backend/services/rollcallCandidates.js) | 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，口径与前端 `utils/leaveState.js` 一致（请假中且今天在区间内），设置读不到直接抛错不兜成全员 |
+| [`services/uploadsSlugGuard.js`](../../../student-backend/services/uploadsSlugGuard.js) | 上传目录按班隔离的守卫：比对 URL 里的班级号与媒体凭据的 dbSlug，不符返回 401，防止改 URL 读别班收据 |
+
 ---
 
 ## 注意事项

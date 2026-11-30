@@ -75,11 +75,14 @@
 | 文档 | 主要内容 |
 | --- | --- |
 | [`topics/README.md`](./topics/README.md) | 专题索引：各专题的定位与类型、阅读路径、写作结构与边界 |
-| [`topics/ai.md`](./topics/ai.md) | AI 全链路：前端组件逐个、SSE 流式与工具调用、`query` 只读 + `propose_write` 提案确认、后端 `routes/ai/*` 与 `ai.tools/*`、记忆/技能/子代理、局限与验证 |
+| [`topics/ai.md`](./topics/ai.md) | AI 全链路：前端组件逐个、SSE 流式与工具调用、`query` 只读 + `propose_write` 提案确认、后端 `routes/ai/*` 与 `ai.tools/*`、记忆/技能/子代理；外部接入 MCP（令牌、限流、提案状态机、脱敏） |
 | [`topics/performance.md`](./topics/performance.md) | 性能：启动全链路与计时口径、内存口径（PDH 专用工作集）与采样、前端优化清单、后端优化清单、打包体积、测量方法与结论表 |
 | [`topics/build-and-branches.md`](./topics/build-and-branches.md) | 打包与分支：`electron:build` 全流程、`afterPack` 剔除/保留清单、Inno Setup 产物、Vue 3.6 与 3.5 双分支的目录与开关、验证方式 |
 | [`topics/design-and-interaction.md`](./topics/design-and-interaction.md) | 界面设计与交互：桌面感基线、主题令牌与按需加载、base / glass / glass2 三套主题、日夜模式与切换时序、动画时长/缓动/场景清单、图标体系、界面与弹窗排版、交互规范与红线 |
 | [`topics/security.md`](./topics/security.md) | 安全：架构分层与威胁局限、账号等级（plain/nopass/password/privacy）、回环 HTTP 加密握手、后端鉴权与清洗、网页隔离、AI 权限隔离、本地/账号/缓存文件结构、npm 风险与替换、更新完整性 |
+| [`topics/data-structures-and-algorithms.md`](./topics/data-structures-and-algorithms.md) | 数据结构与算法：多账号与多班级库的绑库、切班、会话时限与跨库补偿、表的语义分层、外键 10 条与 5 条父子链及两处刻意留空、写路径调用链、原子性三层边界、撤销记录与方向 CAS、智能排表的共性骨架与特殊条件、分组装箱 |
+| [`topics/file-structures.md`](./topics/file-structures.md) | 文件结构：源码按运行位置分层与命名规则、账号备份包 v5（`bundle.json` / `manifest.json` / `classes/<slug>/`）、批量导出包（一表一文件 + 收据目录）、本地数据目录四层与按 `slug` 分桶 |
+| [`topics/complex-flows.md`](./topics/complex-flows.md) | 复杂链路：全局搜索（十个源、分页取代阈值、同步驱动的排序取舍）、相册扫描（两阶段、断点续扫、缩略图缓存与清扫、预览配额）、窗口体系（五个角色、桌面层 z 序、跨窗口扇出）、批量导入（同名选人、单事务、指纹幂等） |
 
 ### 2.6 依赖
 

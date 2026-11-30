@@ -61,7 +61,7 @@ MIT开源授权，你几乎可以使用这个仓库里面的代码做任何事�
 
 - [小组件文档](doc/development/widgets.md)（工具箱浮窗 + 桌面小组件）
 
-- [专题文档](doc/development/topics/README.md)：AI / 性能 / 打包与分支 / 界面设计与交互 / 安全
+- [专题文档](doc/development/topics/README.md)：AI / 性能 / 打包与分支 / 界面设计与交互 / 安全 / 数据结构与算法 / 文件结构 / 复杂链路与体系
 
 - [依赖与许可证](doc/development/dependencies/README.md)
 

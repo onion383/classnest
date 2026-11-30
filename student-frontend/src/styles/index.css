@@ -373,6 +373,15 @@ html.window-resizing :is(.table-scroll-wrapper, .grid-view-container) table {
 html:is(.sidebar-collapsing, .window-resizing) :is(.table-scroll-wrapper, .grid-view-container > .overflow-auto) {
   overflow-x: hidden;
 }
+/* 座位临时表 / 模板表切换后闪一下的根因：base 主题单独给滚动条写了 10px 高、
+   实色 thumb，网格表挂载那一帧哪怕只有 1px 溢出也会画出一条明显的横条；
+   glass/glass2 是 8px 低对比皮肤，同样的帧肉眼看不见。
+   这里只收掉 base 下网格表的横向滚动条皮肤，内容照样能横向滚动（拖区域 / Shift+滚轮），
+   只是不再画出那条一闪而过的条。 */
+:root[data-theme="base"] .grid-view-container > .overflow-auto::-webkit-scrollbar:horizontal {
+  height: 0;
+}
+
 /* 表格淡出期间中央的状态提示：图标在上、文案在下，排版沿用空态（.dt-empty / .grid-empty）。
    挂在非滚动的 relative 父级上，不会随表格内容滚走；不接管指针事件。
    盖上瞬时（和表格淡出同步），复原走 120ms 淡出，与表格 160ms 淡入叠在一起更自然。 */

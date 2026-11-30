@@ -418,7 +418,7 @@ export function applyEditedRows(prevSeats, newRows, cols, types, resolveCell) {
 // 只动数字 id：姓名串（历史手输）不参与，免得两个同名字符串被误清。
 // 走廊/空位格本来就恒 null，不用特判。
 // 返回 moved：被清空的旧格坐标，供调用方提示 / 撤销批次共用。
-export function relocateDuplicateSeats(nextSeats, changed, types) {
+export function relocateDuplicateSeats(nextSeats, changed) {
   // 原地改传入的快照（调用方持有的是 const 引用），同时返回 moved 清单。
   const seats = nextSeats
   const moved = []

@@ -276,3 +276,46 @@ for (const sc of SCENES) {
     }
   })
 }
+
+// C-013：收据 / 回收站预览的 Markdown 链接落在固定白底文档纸上。
+// 夜间主题把 --color-primary / --color-primary-ink 翻成亮色，直接用会掉到 2.54:1；
+// 这里钉一个不随主题变化的深色链接 token，并实算它对白底的对比度。
+const PAPER_COMPONENTS = [
+  'student-frontend/src/components/dialogs/ReceiptDialog.vue',
+  'student-frontend/src/components/dialogs/TrashPreviewDialog.vue',
+]
+function paperContrastOnWhite(hex) {
+  const lum = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0)
+  return 1.05 / (lum + 0.05)
+}
+function paperLinkToken(src) {
+  const m = src.match(/--color-paper-link:\s*(#[0-9a-fA-F]{6})\s*;/)
+  assert.ok(m, 'theme.css 里没有固定的白底链接色 token')
+  return m[1]
+}
+
+test('白底文档纸链接色的对比度达到 WCAG AA（4.5:1）', () => {
+  const token = paperLinkToken(fs.readFileSync(abs('student-frontend/src/styles/theme.css'), 'utf8'))
+  const r = paperContrastOnWhite(token)
+  assert.ok(r >= 4.5, `${token} 对白底只有 ${r.toFixed(2)}:1，不达 AA`)
+})
+
+test('两处预览都使用固定 token，不再跟着主题主色翻亮', () => {
+  for (const rel of PAPER_COMPONENTS) {
+    const src = fs.readFileSync(abs(rel), 'utf8')
+    // @pin student-frontend/src/components/dialogs/ReceiptDialog.vue#*
+    assert.match(src, /\.rc-md-body :deep\(a\)\s*\{\s*color:\s*var\(--color-paper-link\)/,
+      `${rel} 的链接色没用固定 token`)
+  }
+})
+
+test('变异反证：把 token 换成夜间亮蓝色后对比度判据必须红', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/styles/theme.css'), 'utf8')
+  const broken = src.replace(/--color-paper-link:\s*#[0-9a-fA-F]{6}/, '--color-paper-link: #60a5fa')
+  // @pin student-frontend/src/styles/theme.css#*
+  assert.ok(broken !== src, '变异没匹配到 token')
+  // @pin student-frontend/src/styles/theme.css#*
+  assert.ok(paperContrastOnWhite(paperLinkToken(broken)) < 4.5, '亮蓝色仍判达标 = 对比度判据是假绿')
+})

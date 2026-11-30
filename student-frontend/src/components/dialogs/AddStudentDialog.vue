@@ -67,7 +67,7 @@
       <CustomScrollbar :target="bodyRef" />
 
       <div class="flex justify-end gap-2 mt-4">
-        <button type="button" @click="$emit('cancel')" class="px-4 py-2 rounded-lg bg-text-muted text-text-inverse hover:bg-text-secondary transition-theme">取消</button>
+        <button type="button" @click="$emit('cancel')" class="px-4 py-2 rounded-lg bg-surface-hover text-text-secondary border border-border hover:bg-border transition-theme">取消</button>
         <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">确认保存</button>
       </div>
     </div>

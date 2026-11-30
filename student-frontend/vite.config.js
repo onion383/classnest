@@ -368,7 +368,11 @@ export default defineConfig({
         // 故一并预热，避免首屏/切主题时现编译。仅 dev 生效，对正式版无影响。
         './src/styles/theme-glass.css',
         './src/styles/theme-glass2.css',
-        './src/styles/theme-night.css',
+        // 夜间层已按主题拆成三份（见 styles/themeLoader.js）：旧 theme-night.css 已删除，
+        // 预热清单必须跟着拆，否则 Vite 启动就报 Failed to load url。
+        './src/styles/theme-base-night.css',
+        './src/styles/theme-glass-night.css',
+        './src/styles/theme-glass2-night.css',
         // 首屏落地页（未登录→Login，已登录→Dashboard）：提前编译，避免跳转后才逐模块编译
         './src/views/Login.vue',
         './src/views/DashboardView.vue',

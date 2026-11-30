@@ -353,6 +353,7 @@ classnest/
             ├── viewer-pan.test.js  # 查看器放大后拖动平移
             ├── frontend-static-wiring.test.js  # 前端静态接线守卫聚合（导入提示/弹窗动画/splash 撞名/视频兜底）
             ├── layout-shift-hint.test.js  # 表格冻结期间必须有「正在调整表格布局」状态提示
+            ├── seat-switch-no-hscroll.test.js  # 临时/模板切换横滚闪一下：只收 base 主题网格表横滚皮肤（含变异反证）
             ├── layout-shift-resize.test.js  # 拖窗口改大小必须复用同一套表格冻结窗口
             ├── lazy-dialog-first-open.test.js  # v-if 懒挂载弹窗的「首次打开」必须初始化（v7 §5-3）
             ├── record-dialog-load-error.test.js  # 值日/座位历史弹窗学期加载失败：真跑 SFC 的 loadSemesters，失败不清空/不误报「暂无」（V10-F02-04）
@@ -522,6 +523,7 @@ classnest/
 | [`widget-overview.test.js`](../../../testjs/units/desktop/widget-overview.test.js) | 挂件单请求概览（P3-14）：一次回 5 项、名册只含 id/姓名、单项失败不影响其余、前端每轮只发 1 个请求 | 内存库 + 真 router |
 | [`zip-bundle.test.js`](../../../testjs/units/storage/zip-bundle.test.js) | 备份包两块地基（A1-03 / N3-03）：`sanitizeEntryName` 拦 Zip Slip（`../` 与盘符），`writeZip` 流式打包后能被标准解压器逐项读回（名字、内容、CRC / 尺寸都对得上） | `yauzl` 读回；4 条用例 |
 | [`zip64.test.js`](../../../testjs/units/storage/zip64.test.js) | 备份包**统一 ZIP64** 的写出结构：条目本地头 extra（0x0001/16）/ 24 字节 64 位数据描述符 / 中央目录 extra（0x0001/24）/ EOCD64 + locator + 经典 EOCD 哨兵；小包也写 ZIP64 且能被 yauzl 原样读回（结构统一不牺牲可读性）；写侧与读侧闸值（解包 + 上传）统一从 `ZIP64_LIMITS` 派生 | 稀疏 >4GB 源 + 丢弃型 sink（不落盘、只留结构字节）+ 落盘小包 yauzl 往返；4 条用例 |
+| [`seat-switch-no-hscroll.test.js`](../../../testjs/units/ui/seat-switch-no-hscroll.test.js) | 座位临时/模板表切换完成后横向滚动条闪一下：base 主题 10px 横滚皮肤在表格挂载那一帧显形，glass/glass2 低对比看不见；只收 base 网格表横滚皮肤，滚动能力保留 | 从 CSS 现取规则并真解析声明块；3 条用例 + 两处变异反证 |
 | [`zip-peek.test.js`](../../../testjs/units/storage/zip-peek.test.js) | 「这个备份包要不要口令」的判断必须与真包一致：误判「不用口令」会让用户卡在解不出钥匙，误判「要口令」只多问一句 | 前端 ESM + 真 zip；4 条用例 |
 | [`undo-batch-coverage.test.js`](../../../testjs/units/backend/undo-batch-coverage.test.js) | 一次动作改多行必须整批可撤（Q2-04 / Q2-05 / Q2-06）：`row_reorder` / `rows_batch_insert` / `rows_batch_delete` 真能回滚；导入端点与 `tableService.importRows` 都回传完整 `created`（否则几百行会被「每 key 50 条」上限截断） | 内存库 + 真 router；3 条用例 |
 | [`import-undo-same-tx.test.js`](../../../testjs/units/backend/import-undo-same-tx.test.js) | 批量导入撤销同事务（V10-K03-01）：五个导入端点都 `takeUndoSpec` + `writeWithUndo` 同事务登记、响应带 `undoId`，前端四调用点把 undoId 透传给 `recordRowsBatchInsert` 跳过第二次 POST；真跑导入断言 undo_history 有记录 + 变异反证 | 真 router + 内存库 + 源码判据；5 条用例 |

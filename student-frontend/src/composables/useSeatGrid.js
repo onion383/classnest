@@ -196,7 +196,7 @@ export function useSeatGrid(apiBase, options = {}) {
         if ((prev[r]?.[c] ?? null) !== (next[r]?.[c] ?? null)) prelim.push([r, c])
       }
     }
-    relocateDuplicateSeats(next, prelim, types.value)
+    relocateDuplicateSeats(next, prelim)
     const changed = []
     const maxR = Math.max(prev.length, next.length)
     for (let r = 0; r < maxR; r++) {

@@ -161,9 +161,12 @@ test('静态：静默安装线索清零（child_process / SILENT / app.quit / st
   // 只查代码行：注释里保留「历史漏洞为什么危险」的说明是必要的，不算回退。
   const codeLines = CODE.split('\n').filter((line) => !line.trimStart().startsWith('//'))
   for (const dead of ['child_process', '/SILENT', '/CLOSEAPPLICATIONS', 'app.quit(', 'stopBackend']) {
+    // @pin electron/main/main.updater.js#UPDATE_INSTALL
     assert.ok(!codeLines.some((line) => line.includes(dead)), `不应再出现静默安装线索：${dead}`)
   }
+  // @pin electron/main/main.updater.js#UPDATE_INSTALL
   assert.match(CODE, /shell\.openPath\(resolved\)/)
+  // @pin electron/main/main.updater.js#UPDATE_INSTALL
   assert.match(CODE, /shell\.showItemInFolder\(resolved\)/)
 })
 
@@ -221,4 +224,83 @@ test('V10-E02-02：校验失败 catch 文案固定，原始异常只进日志', 
   assert.ok(CODE.includes(fixed), '对外文案必须固定，不能拼 err.message')
   // @pin electron/main/main.updater.js#UPDATE_INSTALL
   assert.doesNotMatch(CODE, /'安装包校验失败：' \+ \(err/, '原生异常不能再拼进广播文案')
+})
+
+// ---------------- V9-E02-01：信任清单 URL 跟随默认分支（HEAD 优先，main 回退） ----------------
+
+test('信任清单 URL：HEAD 优先 + main 回退，mock 源不回退到 GitHub', () => {
+  const head = 'https://raw.githubusercontent.com/onion383/classnest/HEAD/release-trust.json'
+  const main = 'https://raw.githubusercontent.com/onion383/classnest/main/release-trust.json'
+  assert.deepEqual(updater.GITHUB_TRUST_URLS, [head, main], 'HEAD 必须在 main 前面')
+  const prod = updater.resolveUpdateEndpoints({}, false)
+  // @pin electron/main/main.updater.js#resolveUpdateEndpoints
+  assert.equal(prod.trustUrl, head, '默认 trustUrl 必须指向 HEAD（跟随默认分支）')
+  assert.deepEqual(prod.trustUrls, [head, main])
+  const mock = updater.resolveUpdateEndpoints({ CLASSNEST_UPDATE_MOCK_BASE: 'http://127.0.0.1:18499' }, true)
+  assert.deepEqual(mock.trustUrls, ['http://127.0.0.1:18499/release-trust.json'],
+    'mock 源只有一个候选，不能回退到 GitHub')
+})
+
+test('fetchTrustDigest 真跑：HEAD 命中即返回，不再请求 main', async () => {
+  const digest = 'sha256:' + 'a'.repeat(64)
+  const seen = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    seen.push(url)
+    return { ok: true, text: async () => JSON.stringify({ schema: 1, entries: { '1.2.3': digest } }) }
+  }
+  try {
+    const got = await updater.fetchTrustDigest({ trustUrl: 'head', trustUrls: ['head', 'main'] }, '1.2.3')
+    assert.equal(got, digest)
+    assert.deepEqual(seen, ['head'], 'HEAD 成功就不该再打 main —— 省一次请求，也避免多一个出错面')
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('fetchTrustDigest 真跑：HEAD 404 回退 main；全失败降级 null', async () => {
+  const digest = 'sha256:' + 'b'.repeat(64)
+  const seen = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    seen.push(url)
+    if (url === 'head') return { ok: false }
+    if (url === 'main') return { ok: true, text: async () => JSON.stringify({ schema: 1, entries: { 'v1.2.3': digest } }) }
+    throw new Error('network down')
+  }
+  try {
+    // 主分支改名后 HEAD 是唯一有效地址：404 回退必须真拿到清单，不能静默降级 asset-only
+    assert.equal(await updater.fetchTrustDigest({ trustUrls: ['head', 'main'] }, '1.2.3'), digest)
+    assert.deepEqual(seen, ['head', 'main'])
+    seen.length = 0
+    assert.equal(await updater.fetchTrustDigest({ trustUrls: ['head', 'main'] }, '1.2.3'), digest)
+    assert.deepEqual(seen, ['head', 'main'])
+    // 两个都失败 → null，上层降级 asset-only 并提示（不挡检查流程）
+    assert.equal(await updater.fetchTrustDigest({ trustUrls: ['dead1', 'dead2'] }, '1.2.3'), null)
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('[变异反证] 真编译写死 main 的 updater：默认 URL 回退，判据必须红', () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const REL = 'electron/main/main.updater.js'
+  // @pin electron/main/main.updater.js#resolveUpdateEndpoints
+  assert.ok(CODE.includes('HEAD/${TRUST_FILE}'), '变异锚点变了，同步改测试')
+  // 顶层会调 app.getVersion()，loadMutated 不走 loadUpdater 的 electron stub，这里手动补。
+  const Module = require('node:module')
+  const origLoad = Module._load
+  Module._load = function (req) {
+    if (req === 'electron') return { app: { getVersion: () => '0.1.0' }, shell: {} }
+    return origLoad.apply(this, arguments)
+  }
+  let mut
+  try {
+    mut = loadMutated(REL, (s) => s.replace('HEAD/${TRUST_FILE}', 'main/${TRUST_FILE}'))
+  } finally {
+    Module._load = origLoad
+  }
+  assert.equal(mut.GITHUB_TRUST_URLS[0], mut.GITHUB_TRUST_URLS[1],
+    '变异后两个候选都是 main —— 默认分支改名就又静默降级了，判据要抓到')
+  assert.notEqual(updater.GITHUB_TRUST_URLS[0], updater.GITHUB_TRUST_URLS[1])
 })

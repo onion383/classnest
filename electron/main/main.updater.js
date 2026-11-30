@@ -32,7 +32,15 @@ const { safeReject } = require('./main.ipc-contract')
 const UPDATE_REPO = { owner: 'onion383', repo: 'classnest' }
 const GITHUB_RELEASES_API = `https://api.github.com/repos/${UPDATE_REPO.owner}/${UPDATE_REPO.repo}/releases/latest`
 // 独立 digest 清单：走 raw 域名 + 仓库文件，与 Release 资产不是同一个权限边界。
-const GITHUB_TRUST_URL = `https://raw.githubusercontent.com/${UPDATE_REPO.owner}/${UPDATE_REPO.repo}/main/release-trust.json`
+// 优先 HEAD（跟随仓库默认分支）：默认分支哪天从 main 改叫 trunk/develop，写死 main 会 404，
+// 而 fetchTrustDigest 拿不到就静默降级成 asset-only —— 用户完全看不到信任根少了一层。
+// HEAD 实测在 raw.githubusercontent.com 上有效（返回默认分支的文件）；万一某些镜像/
+// 自建源不支持，再回退 main（V9-E02-01，2026-12-01 用户拍板 A 档）。
+const TRUST_FILE = 'release-trust.json'
+const GITHUB_TRUST_URLS = [
+  `https://raw.githubusercontent.com/${UPDATE_REPO.owner}/${UPDATE_REPO.repo}/HEAD/${TRUST_FILE}`,
+  `https://raw.githubusercontent.com/${UPDATE_REPO.owner}/${UPDATE_REPO.repo}/main/${TRUST_FILE}`,
+]
 
 // 纯函数：解析更新源。dev + 显式配置 + 回环 http → 用本地 mock，否则恒用 GitHub。
 // 打包环境无视 env —— 避免通过环境变量把正式用户的更新源换掉（那等于换信任根）。
@@ -41,28 +49,37 @@ function resolveUpdateEndpoints(env = process.env, dev = isDev) {
   const mockBase = raw && isLocalMockUrl(raw) ? new URL(raw).origin : ''
   return {
     apiUrl: mockBase ? `${mockBase}/releases/latest` : GITHUB_RELEASES_API,
-    trustUrl: mockBase ? `${mockBase}/release-trust.json` : GITHUB_TRUST_URL,
+    trustUrl: mockBase ? `${mockBase}/${TRUST_FILE}` : GITHUB_TRUST_URLS[0],
+    // 候选按优先级排；fetchTrustDigest 依次尝试，mock 源只有一个（不回退到 GitHub）。
+    trustUrls: mockBase ? [`${mockBase}/${TRUST_FILE}`] : GITHUB_TRUST_URLS.slice(),
     allowLocalMock: !!mockBase,
     mockBase,
   }
 }
 
 // 读独立摘要清单；拿不到就返回 null 让上层降级并提示，绝不挡住检查流程。
+// 多个候选 URL 依次尝试：第一个 404 / 网络错不算失败，试下一个；全失败才降级。
 async function fetchTrustDigest(endpoints, version) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT)
-  try {
-    const res = await fetch(endpoints.trustUrl, {
-      headers: { 'User-Agent': 'ClassNest', 'Cache-Control': 'no-cache' },
-      signal: controller.signal,
-    })
-    if (!res.ok) return null
-    return digestFromTrustManifest(await res.text(), version)
-  } catch (_) {
-    return null
-  } finally {
-    clearTimeout(timer)
+  const urls = Array.isArray(endpoints.trustUrls) && endpoints.trustUrls.length
+    ? endpoints.trustUrls
+    : [endpoints.trustUrl].filter(Boolean)
+  for (const url of urls) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), UPDATE_CHECK_TIMEOUT)
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'ClassNest', 'Cache-Control': 'no-cache' },
+        signal: controller.signal,
+      })
+      if (!res.ok) continue
+      return digestFromTrustManifest(await res.text(), version)
+    } catch (_) {
+      continue
+    } finally {
+      clearTimeout(timer)
+    }
   }
+  return null
 }
 // 检查超时沿用既有 10s 风格；下载体积较大，整体超时放宽到 5 分钟
 const UPDATE_CHECK_TIMEOUT = 10000
@@ -461,4 +478,5 @@ function registerUpdateIpc(send) {
 module.exports = {
   registerUpdateIpc, runUpdateFlow, normalizeAssetFileName,
   resolveUpdateEndpoints, resolveInstallAction, friendlyUpdateError,
+  fetchTrustDigest, GITHUB_TRUST_URLS,
 }

@@ -35,6 +35,9 @@ const PROBES = [
   'testjs/probe/rollback-probe.cjs',
   // 跨库裸 id 状态回归（V9-T02a-01）：自带断言 + 自检、失败 exit 1、无 GUI 依赖
   'testjs/probe/slug-scope-probe.cjs',
+  // 数据管理导出链路（V9-T02a-07）：表清单→取数→打 zip（含收据进包）全走真路由，
+  // 自带断言、失败 exit 1、无 GUI 依赖。此前一直没入口，收据目录按旧布局写死也没人发现。
+  'testjs/probe/data-export-probe.cjs',
 ]
 
 const results = []

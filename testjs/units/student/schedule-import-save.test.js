@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01 已结案：变异反证真打包 ESM 模块并调用返回对象回放；静态源码判据只作旁证。
 // =========================================================================
 // schedule-import-save.test.js —— 课表 Excel 导入必须调到真的保存方法（v7 §5-7 / #25）
 //
@@ -14,6 +14,7 @@
 const test = require('node:test')
 const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
+const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 
 const scan = require('#testjs/source-scan')
 const VUE = 'student-frontend/src/views/ScheduleView/ScheduleView.vue'
@@ -77,7 +78,7 @@ test('接线：导入保存按目标表走各自模块的保存方法', () => {
   assert.match(after.slice(0, 400), /if \(!ok\) return/, '保存失败必须中止后续的撤销登记与成功提示')
 })
 
-test('变异反证：改回 active.saveMaster() 后不变量必须报错', () => {
+test('变异反证：改回 active.saveMaster() 后不变量报错，且真跑模块里这个方法不存在', async () => {
   const real = read(VUE)
   const mutated = real.replace('active.saveActive()', 'active.saveMaster()')
   assert.ok(mutated !== real, '变异没匹配到调用点')
@@ -86,4 +87,10 @@ test('变异反证：改回 active.saveMaster() 后不变量必须报错', () =>
     { active: read(ACTIVE), master: read(MASTER) },
   )
   assert.deepEqual(missing, ['active.saveMaster'], '判据没有抓住写错的方法名，是假绿')
+
+  const { useScheduleActive } = await loadBundledEsm(ACTIVE)
+  const active = useScheduleActive({}, { API_BASE: '/api' })
+  assert.equal(typeof active.saveActive, 'function', '真跑模块应有 saveActive')
+  assert.equal(active.saveMaster, undefined, '变异后要调的方法在真跑模块里根本不存在')
+  assert.throws(() => active.saveMaster(), TypeError, '写错方法名时真的会崩')
 })

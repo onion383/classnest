@@ -20,7 +20,8 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const BACKEND_MODULES = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 // 隔离环境：必须在 require dbManager 之前设置（缩略图目录在模块加载时定型）
 const DATA_DIR = makeTempDir('album-thumbs-purge-')
@@ -28,8 +29,8 @@ process.env.DB_MASTER_KEY = 'album-thumbs-purge-smoke-master-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BACKEND_MODULES, 'express'))
-const sharp = require(path.join(BACKEND_MODULES, 'sharp'))
+const express = backendRequire('express')
+const sharp = backendRequire('sharp')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumThumbs = require(path.join(BACKEND, 'albumThumbs'))
 const { THUMB_VERSION } = require(path.join(BACKEND, 'albumScan'))

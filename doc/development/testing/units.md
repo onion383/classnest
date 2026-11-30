@@ -228,6 +228,7 @@ classnest/
         │   ├── draft-release-assets.test.js  # 草稿发布的产物 glob 必须匹配实际下载层级
         │   ├── fixture-data-dir-isolation.test.js  # 测试夹具不许继承外部 DATA_DIR
         │   ├── frontend-relative-imports.test.js  # 前端相对 import 必须指向真实存在的文件
+        │   ├── startup-path-guard.test.js  # 启动期断链：主进程相对 require 与 Vite 预热清单必须指向真实文件
         │   ├── json-version.test.js  # JSON 列的 __v 结构版本标记
         │   ├── smoke-skip-gate.test.js  # CI 不许让关键 smoke 用例静默跳过
         │   └── smoke-truthfulness.test.js  # 四处「测试工具假绿」修复的判据
@@ -433,6 +434,8 @@ classnest/
 | [`measure-startup-tool.test.js`](../../../testjs/units/meta/measure-startup-tool.test.js) | **启动测量脚本自洽性**（V9-I-62）：①`--help` 里出现的每个 `testjs/*.mjs` 路径都必须真实存在（脚本从 `testjs/` 挪到 `testjs/tools/` 后帮助未跟改 → 照抄即 MODULE_NOT_FOUND）；②`--print-config` 的 electron / npm 二进制名按平台分（`win32→electron.exe`、`posix→electron`），不许写死 Windows | 真跑脚本子进程（`execFileSync`）；2 条用例；两处变异反证（改回旧路径、写死 `electron.exe`） |
 | [`tool-usage-paths.test.js`](../../../testjs/units/meta/tool-usage-paths.test.js) | **工具头注用法路径守卫**（V9-T02b-04 同族）：脚本在 `testjs/` 下搬过家（扁平 → tools/probe/smoke），头注里的 `node testjs/xxx.js` 没人跟着改，照抄就是找不到文件。判据扫三个目录每个脚本的头注，把 `node [--flag] <path>` 抠出来逐个 `existsSync`（跳过不入库的 `testjs/tmp`） | 源码头注扫描 + 解析函数自证；2 条用例；变异反证（改回漂移路径即红） |
 | [`source-scan-sfc.test.js`](../../../testjs/units/meta/source-scan-sfc.test.js) | **SFC script 块切分必须用真扫描**（V9-I-49 残留）：脚本里出现字符串字面量 `'</script>'` 时，正则版会提前截断、后半段代码整段丢失（判据在那段上永远「找不到」而假绿）；`@vue/compiler-sfc` 的 parse 同样是正则切块，故改为引号/注释感知扫描器 | 合成 SFC + 旧正则实现当对照 oracle（旧实现必须失手，否则判据没有区分力）；3 条用例 |
+| [`no-node-modules-path.test.js`](../../../testjs/units/meta/no-node-modules-path.test.js) | **测试脚本不许拼 `node_modules` 死路径 require**（D-007）：三类写法全拦 —— 行内 `require(path.join(…,'node_modules',…))`、变量形式（`const BM = path.join(BACKEND,'node_modules')` 后 `require(BM…)`）、模板串 `require(\`${X}/pkg\`)`。正解是 `createRequire(<pkg>/package.json)`。不靠 grep 的原因：变量拼接时 `require(.*node_modules/` 是 0 命中，「已清零」曾被写成事实 | 扫描 `testjs/smoke|probe|tools` + 合成源码自检（三类写法必须报出、正解必须放过）；2 条用例；变异反证（往 smoke 里塞回直拼即红，并点名文件） |
+| [`startup-path-guard.test.js`](../../../testjs/units/meta/startup-path-guard.test.js) | **启动期两类断链**（2026-11-30 启动报错）：主进程 `electron/main/**` 的相对 `require` 用 Node 真解析（`../` 少写一级直接弹 JS error）；Vite `warmup.clientFiles` 里删掉的 `theme-night.css` 必须被抓出，且要覆盖 `themeLoader` 拆好的三份夜间 CSS | `createRequire().resolve()` 真解析 + 清单对账；2 条用例；两处变异反证（路径回退、清单回退） |
 | [`architecture-guard.test.js`](../../../testjs/units/meta/architecture-guard.test.js) | **架构守卫**（v6 · 6-2 / 6-3）：①`schema/*.js` 的 `CREATE TABLE` 与 `schema/tableRegistry.js` 双向一致（多一张、少一张、分组写错都红）；②`slotStore` 的逻辑表名与 `registry.LOGICAL` 完全一致且都指向真实物理表；③业务层没有表名字面量数组；④`electron` 里的通道名全部在 `ipc-channels.json` 里、`preload` 直接引用该文件。检查函数都接收源码文本，测试同时喂真实文件与注入的违规片段 —— 只跑真实文件的话，正则写错（永远匹配不到）也会一直绿 | 源码文本扫描；8 条用例 |
 | [`seed-safety-guard.test.js`](../../../testjs/units/meta/seed-safety-guard.test.js) | **数据灌库脚本误写保护**（C-053）：`seed-test-data.js` 会覆盖运行后端的座位/课表/值日等数据且无回滚入口，必须对「远程后端 / 非默认账号 / 无 `--yes`」拒绝写入。子进程真跑四种组合（双拒绝 + `--yes` 与 `SEED_ASSUME_YES=1` 放行），拒绝文案带目标地址与指引；放行场景用回环死端口避免外网依赖 | 子进程真跑（行为判据）；4 条用例 |
 | [`ai-doc-transaction.test.js`](../../../testjs/units/ai/ai-doc-transaction.test.js) | AI 单块写入（`POST /api/ai/doc`）的「校验 + 快照 + 写入」同事务：校验阶段建的临时学生不许在写入失败后留在名册（v6 · Q4-01） | 内存库 + 真 router；3 条用例 |

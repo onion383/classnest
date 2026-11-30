@@ -19,7 +19,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 
 const BACKEND = path.join(__dirname, '..', '..', 'student-backend')
-const BACKEND_MODULES = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 // 隔离环境：必须早于 require dbManager（它在加载时校验主密钥）
 const DATA_DIR = makeTempDir('banji-file-etag-')
@@ -27,7 +28,7 @@ process.env.DB_MASTER_KEY = 'file-etag-smoke-master-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BACKEND_MODULES, 'express'))
+const express = backendRequire('express')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumRouter = require(path.join(BACKEND, 'routes', 'album'))
 

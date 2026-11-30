@@ -443,3 +443,43 @@ test('save_result_discriminator：间接经统一 saveFile 封装消费三态也
     fs.rmSync(r2, { recursive: true, force: true })
   }
 })
+
+// C-004：审计闸门三类缺口——跑了不拦 / 根本没跑 / 只覆盖一半。
+// CI test job 与本地 npm test 都挂了文档核验、覆盖矩阵和 tools 审计，失败即中断。
+const REPO = path.resolve(__dirname, '..', '..', '..')
+const repoRead = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8')
+
+test('CI test job 挂了文档核验/覆盖矩阵，且没有 continue-on-error', () => {
+  const ci = repoRead('.github/workflows/ci.yml')
+  for (const cmd of ['npm run docs:verify', 'npm run check:coverage', 'npm run lint',
+    'npm run check:boundaries:strict', 'npm test']) {
+    // @pin .github/workflows/ci.yml#*
+    assert.match(ci, new RegExp(cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `CI 没跑 ${cmd}`)
+  }
+  // @pin .github/workflows/ci.yml#*
+  assert.doesNotMatch(ci, /continue-on-error:\s*true/, '审计闸门被设成「跑了不拦」')
+})
+
+test('本地快测总闸也挂文档/覆盖/tools 审计（不是只跑一半）', () => {
+  const src = repoRead('testjs/run-all.js')
+  // 真执行 run-all.js 里的 boards 数组字面量，而不是只数源码里有没有这几个字符串：
+  // 注释/死代码里写着脚本名也会让纯文本判据假绿。
+  const m = src.match(/const boards = (\[[\s\S]*?\n\])\nif \(!fast\)/)
+  assert.ok(m, 'run-all.js 的 boards 定义变了，需同步更新提取器')
+  const boards = new Function(`return ${m[1]}`)()
+  const scripts = boards.map((b) => b.script)
+  for (const script of ['tools/docs-verify.mjs', 'tools/audit-coverage.mjs',
+    'tools/comment-audit.js', 'tools/template-binding-audit.mjs', 'tools/component-vapor-audit.mjs']) {
+    // @pin testjs/run-all.js#*
+    assert.ok(scripts.includes(script), `run-all 没挂 ${script}（实际：${scripts.join(', ')}）`)
+  }
+})
+
+test('变异反证：从 CI 摘掉覆盖闸门后判据必须红', () => {
+  const ci = repoRead('.github/workflows/ci.yml')
+  const broken = ci.replace('run: npm run check:coverage', 'run: echo skip-coverage')
+  // @pin .github/workflows/ci.yml#*
+  assert.ok(broken !== ci, '变异没匹配到覆盖闸门')
+  // @pin .github/workflows/ci.yml#*
+  assert.doesNotMatch(broken, /run: npm run check:coverage/, '摘掉闸门后判据应报红')
+})

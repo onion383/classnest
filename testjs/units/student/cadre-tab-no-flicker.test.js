@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01 已结案：变异反证抽真函数体注入假 api 回放；静态源码判据只作旁证。
 // // 行为归属：tab 切换是否真不闪由 testjs/probe/ 的 Vapor 探针（GUI）覆盖；本文件钉 v-show 保活与 prefetch 的接线形态。
 // =========================================================================
 // cadre-tab-no-flicker.test.js —— 班干部 tab 反复切换不闪跳（保活）
@@ -58,19 +58,85 @@ test('CadreManage 有 name（保活/调试标识）', () => {
     || /defineOptions\(\{ name: 'CadreManage' \}\)/)
 })
 
-test('刷新职务树：内容未变时不替换 tree.value（避免列表整体重画闪跳）', () => {
-  const src = read(CHILD)
-  const fn = src.match(/async function loadTree\(\)[\s\S]*?\n\}/)
-  assert.ok(fn, '找不到 loadTree')
-  // 新树落到局部变量，再与旧树比较；内容一致就不赋值
-  assert.match(fn[0], /const\s+next\s*=\s*res\.data\.tree/, '新树应先落到局部变量 next')
-  assert.match(fn[0], /JSON\.stringify\([^)]*next[^)]*\)\s*[!=]==\s*JSON\.stringify\(tree\.value\)/,
-    '应比较 next 与现有 tree 内容')
-  assert.match(fn[0], /tree\.value\s*=\s*next/,
-    '内容有变才整体替换')
-  // loading 翻转仍在（反馈不能丢）
-  assert.match(fn[0], /loading\.value\s*=\s*true/)
-  assert.match(fn[0], /loading\.value\s*=\s*false/)
+// loadTree 真跑：抽出产品函数，注入假 api / ref / 序号守卫，直接看 tree.value 的引用。
+// 「内容没变就不换数组」正是防闪跳的行为本身；原来只数源码里的 JSON.stringify，
+// 把比较改成永远为真照样绿。模板层 v-show/v-if 仍需 GUI 探针，保留静态旁证。
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+function loadTreeOf(src = read(CHILD), treeResult = []) {
+  const calls = { errors: [], api: [] }
+  const tree = { value: [] }
+  const loading = { value: false }
+  const stale = { value: false }
+  let seq = 0
+  const deps = {
+    tree, loading,
+    treeSeq: {
+      begin: () => { seq += 1; return seq },
+      isCurrent: (s) => s === seq && !stale.value,
+    },
+    api: async (opt) => { calls.api.push(opt); return { data: { tree: treeResult } } },
+    error: (m) => calls.errors.push(m),
+  }
+  const run = new Function(...Object.keys(deps),
+    `return async function loadTree() {\n${extractFunctionInner(src, 'loadTree')}\n};`)(...Object.values(deps))
+  return { run, calls, tree, loading, stale }
+}
+
+test('[行为·保活] 职务树内容没变就不换引用，变了才换', async () => {
+  const oldTree = [{ id: 1, name: '班长' }]
+  const first = loadTreeOf(read(CHILD), oldTree)
+  assert.equal(await first.run(), true, '首次加载要成功')
+  assert.strictEqual(first.tree.value, oldTree, '首次加载落下新树')
+  assert.equal(first.loading.value, false, '加载完必须翻转 loading')
+
+  const sameCopy = JSON.parse(JSON.stringify(oldTree))
+  const second = loadTreeOf(read(CHILD), sameCopy)
+  second.tree.value = oldTree
+  assert.equal(await second.run(), true)
+  assert.strictEqual(second.tree.value, oldTree,
+    '内容一样却换了数组引用 → 整棵递归树重画，就是用户看到的闪跳')
+
+  const changed = [{ id: 1, name: '学习委员' }]
+  const third = loadTreeOf(read(CHILD), changed)
+  third.tree.value = oldTree
+  assert.equal(await third.run(), true)
+  assert.strictEqual(third.tree.value, changed, '内容真的变了必须替换')
+})
+
+test('[行为·保活] 过期响应不覆盖新树，也不碰 loading', async () => {
+  const h = loadTreeOf(read(CHILD), [{ id: 2, name: '旧响应' }])
+  const fresh = [{ id: 1, name: '新树' }]
+  h.tree.value = fresh
+  h.loading.value = true
+  h.stale.value = true
+  assert.equal(await h.run(), false, '过期响应必须自报未生效')
+  assert.strictEqual(h.tree.value, fresh, '过期响应不能覆盖新树')
+  assert.equal(h.loading.value, true, 'loading 由在途的新响应负责关，旧响应不许插手')
+  assert.deepEqual(h.calls.errors, [], '过期响应静默丢弃，不弹错误')
+})
+
+test('[变异反证] 无脑替换 / 摘掉代次守卫后，行为判据必须红', async () => {
+  const norm = read(CHILD).replace(/\r\n/g, '\n')
+  const alwaysReplace = norm.replace(
+    'if (JSON.stringify(next) !== JSON.stringify(tree.value)) tree.value = next', 'tree.value = next')
+  const noGuard = norm.replace(
+    '    if (!treeSeq.isCurrent(my)) return false\n    const next = res.data.tree || []',
+    '    const next = res.data.tree || []')
+  assert.notEqual(alwaysReplace, norm, '变异未匹配：内容比较写法变了')
+  assert.notEqual(noGuard, norm, '变异未匹配：代次守卫写法变了')
+
+  const oldTree = [{ id: 1, name: '班长' }]
+  const a = loadTreeOf(alwaysReplace, JSON.parse(JSON.stringify(oldTree)))
+  a.tree.value = oldTree
+  await a.run()
+  assert.notStrictEqual(a.tree.value, oldTree, '去掉比较后同内容也换引用 —— 判据必须抓到')
+
+  const b = loadTreeOf(noGuard, [{ id: 2, name: '旧响应' }])
+  const fresh = [{ id: 1, name: '新树' }]
+  b.tree.value = fresh
+  b.stale.value = true
+  await b.run()
+  assert.notStrictEqual(b.tree.value, fresh, '去掉代次守卫后旧响应覆盖新树 —— 判据必须抓到')
 })
 
 // ————————————————— 变异反证 —————————————————

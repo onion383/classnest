@@ -1,4 +1,3 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
 // =========================================================================
 // student-provisional-visibility.test.js —— 临时学生在「点名器 / AI 找人 / AI 聚合」里可见
 //
@@ -14,6 +13,7 @@ const test = require('node:test')
 const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { extractFunctionInner, loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 
 const fx = createBackendDb({ label: 'student-provisional-visibility' })
@@ -31,16 +31,27 @@ function seed() {
 
 // ---------------- ① 点名器默认过滤临时学生 ----------------
 
-function rollCallOk(src) {
-  const getAt = src.indexOf("axios.get(includeProvisional ? '/api/students'")
-  const formalAt = src.indexOf("'/api/students?formal=1'")
-  const flagAt = src.indexOf('rollcallIncludeProvisional')
-  return flagAt > 0 && getAt > 0 && formalAt > getAt
-    // 默认（开关读不到 / 关）走 formal=1
-    && /const includeProvisional = !!settings\?\.data\?\.data\?\.rollcallIncludeProvisional/.test(src)
-}
-
 const QUERY_SRC = 'student-backend/routes/ai/ai.tools/tools.executors/executors.query.js'
+
+// 抽出点名器的真取数函数，注入假 axios 看它实际请求哪个地址。
+function loadRollCall({ src = read('student-frontend/src/subwindows/widget/RollCall.vue'), settings = {}, badList = false } = {}) {
+  const inner = extractFunctionInner(src, 'fetchStudents')
+  const urls = []
+  const axios = {
+    get: (url) => {
+      urls.push(url)
+      if (url === '/api/widget-settings/rollcall-candidates') {
+        return Promise.resolve({ data: { success: true, data: badList ? { excludedCount: 0 } : { list: [], excludedCount: 0, ...settings } } })
+      }
+      return Promise.resolve({ data: { data: [] } })
+    },
+  }
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+  const run = new AsyncFunction('axios', 'getToken', 'filterPresentStudents',
+    `${inner}\nreturn fetchStudents()`)
+  return { urls, run: () => run(axios, () => 'token', (all) => ({ list: all, excludedCount: 0 })) }
+}
+const studentUrls = (u) => u.filter((x) => x.startsWith('/api/students'))
 // 找人标记判据：候选 / 检索命中 / 提示三处都要认得临时学生
 function findMarkOk(src) {
   return /is_provisional: isProvisional\(r\) \? 1 : 0/.test(src)
@@ -55,9 +66,16 @@ function aggNoteOk(src) {
   return at > 0 && /含 is_provisional=1 的临时学生/.test(block) && /is_provisional:0/.test(block)
 }
 
-test('点名器：默认取正式学生名单，只有开关打开才取全量', () => {
-  const src = read('student-frontend/src/subwindows/widget/RollCall.vue')
-  assert.equal(rollCallOk(src), true)
+test('点名器：一次请求拿后端算好的候选名单（开关过滤在后端，不再前端拼 URL）', async () => {
+  const off = loadRollCall()
+  await off.run()
+  assert.deepEqual(off.urls, ['/api/widget-settings/rollcall-candidates'],
+    '应只发一次候选请求，不再拉设置 + 学生 + 请假')
+  assert.deepEqual(studentUrls(off.urls), [], '不该再单独请求 /api/students')
+
+  const on = loadRollCall({ settings: { includeProvisional: true } })
+  await on.run()
+  assert.deepEqual(on.urls, ['/api/widget-settings/rollcall-candidates'])
 })
 
 test('设置链路：schema / 接口 / 设置页 / 清单对账四处都接了新开关', () => {
@@ -157,19 +175,22 @@ test('students 表描述告诉模型 is_provisional 的含义与过滤方法', (
 
 // ---------------- 变异反证：判据必须能抓到改坏的版本 ----------------
 
-test('反证：去掉默认 formal=1 / 找人标记 / 聚合提示，判据都要报红', () => {
+test('反证：真编译改坏的版本后，点名器/找人标记/聚合提示都要报红', async () => {
+  // 后端候选接口没返回 list 时，点名器必须报错取消，不能静默全员点名
   const rc = read('student-frontend/src/subwindows/widget/RollCall.vue')
-  assert.equal(rollCallOk(rc.replace("'/api/students?formal=1'", "'/api/students'")), false,
-    '去掉默认 formal=1 还能判绿 = 点名器仍会抽到临时学生')
+  const broken = loadRollCall({ badList: true })
+  await assert.rejects(() => broken.run(), /名单格式异常/,
+    '拿掉格式校验后坏响应被当成正常名单 —— 判据必须抓到')
 
-  const q = read(QUERY_SRC)
-  assert.equal(findMarkOk(q.replace(/标记: isProvisional\(r\) \? '临时学生' : '',/, '')), false,
-    '删掉找人候选的中文标记还能判绿 = 模型看不出谁是临时学生')
-  assert.equal(findMarkOk(q.replace(/其中 \$\{provisionalTotal\} 名是「临时学生」/, '')), false,
-    '删掉临时学生提示还能判绿 = 提示判据失效')
-  assert.equal(aggNoteOk(q.replace(/含 is_provisional=1 的临时学生/, '含其它数据')), false,
-    '改坏聚合提示文案还能判绿 = 聚合判据失效')
-  assert.equal(aggNoteOk(q.replace("if (table === 'students')", 'if (false)')), false,
-    '把条件改成永假还能判绿 = 提示对所有表都发，判据失效')
-  assert.equal(isProvisional({ is_provisional: 1 }), true) // 确认上面 replace 只作用于字符串，没改到运行函数
+  const noMark = loadMutated(QUERY_SRC, (s) => s.replace(/标记: isProvisional\(r\) \? '临时学生' : '',/, ''))
+  seed()
+  const found = noMark.runResolveStudent({ query: '临时乙' })
+  const hit = found.candidates.find((c) => c.姓名 === '临时乙')
+  assert.equal(hit.标记, undefined, '删掉中文标记后真的看不到标记 —— 判据必须抓到')
+  assert.equal(hit.is_provisional, 1, '其它字段不受影响')
+
+  const noNote = loadMutated(QUERY_SRC, (s) => s.replace('含 is_provisional=1 的临时学生', '含其它数据'))
+  const agg = noNote.runAggregate({ table: 'students', metrics: [{ fn: 'count' }] })
+  assert.doesNotMatch(agg.note, /含 is_provisional=1 的临时学生/, '改坏提示文案后真的不再提示')
+  assert.match(agg.note, /含其它数据/, '变异确实生效，不是假红')
 })

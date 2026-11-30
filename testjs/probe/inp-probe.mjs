@@ -21,7 +21,7 @@
  *   2) node testjs/probe/inp-probe.mjs
  *      脚本会自动探测/启动 Vite，再启动带调试口的 Electron（FORCE_SETUP=0 跳过首次引导）。
  *   2b) node testjs/probe/inp-probe.mjs --prod
- *      生产口径：先构建完整 5 个入口到 testjs/tmp/bench/app<通道>/，起 5180 静态服务，
+ *      生产口径：先构建完整 5 个入口到系统临时目录 classnest-probe/bench/app<通道>/，起 5180 静态服务，
  *      再把渲染进程导航到产物上。外壳仍由 5173 拉起（主进程 dev 模式的 loadURL 写死它），
  *      但导航后即被替换、不参与测量。全程不打包 exe（本机 SmartScreen 会拦未签名产物）。
  *      代价：inpProbe.js 被摇树删除，报告里的「开发版探针分类视图」会空。
@@ -1052,7 +1052,7 @@ function report(out, raw, measures, probe, envInfo) {
   console.log('\n说明：INP 关注的是「交互 → 下一帧画出来」的总耗时，故重点看「呈现」占比；')
   console.log('     「处理」含 await 网络往返（如保存类请求）；「打点」列是本仓库已有的整表渲染 measure。')
 
-  // 落盘：A/B 两轮各写一份，供 inp-compare.mjs 出对比表（testjs/tmp 不入库）
+  // 落盘：A/B 两轮各写一份，供 inp-compare.mjs 出对比表（系统临时目录，不进工作树）
   // prod / dev 的绝对耗时不可混比（dev 运行时带全套断言、模块未压缩），后缀分开存。
   try {
     mkdirSync(OUT_DIR, { recursive: true })

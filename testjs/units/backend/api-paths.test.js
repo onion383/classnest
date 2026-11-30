@@ -164,3 +164,103 @@ test('G10：挂载前缀从 app.js 现读（含直挂与 auth router），不写
   assert.ok(known.has('/api/logout'), '应解析到 auth router 的 /api/logout')
   assert.ok(!known.has('/api'), '裸 /api 不应算万能前缀（否则幽灵端点检测恒绿）')
 })
+
+// =========================================================================
+// A-021：上面的前缀对账只看挂载点，新增/拼错 router 内的具体路由照样绿。
+// 这里把「后端真实路由清单」从 app.js 的挂载语句 + 各 router 文件的
+// router.<verb>('...') 声明现算出来；动态表路由（createDynamicTableRouter）
+// 与静态文件挂载仍按前缀放行。sources 可传改写的源码做变异反证。
+// =========================================================================
+
+/** 从 start 处的 app.use( 起，按括号配平取完整语句（不能截到下一个 mount） */
+function statementAt(code, start) {
+  let depth = 0
+  let quote = null
+  for (let i = start; i < code.length; i += 1) {
+    const c = code[i]
+    if (quote) {
+      if (c === '\\') i += 1
+      else if (c === quote) quote = null
+      continue
+    }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue }
+    if (c === '(' || c === '{' || c === '[') depth += 1
+    else if (c === ')' || c === '}' || c === ']') {
+      depth -= 1
+      if (depth === 0) return code.slice(start, i + 1)
+    }
+  }
+  return ''
+}
+
+function derivedApiPaths(sources = {}) {
+  const app = sources['app.js'] || read(path.join(BACKEND, 'app.js'))
+  const srcOf = (rel) => sources[rel] || (fs.existsSync(path.join(BACKEND, rel))
+    ? read(path.join(BACKEND, rel)) : '')
+  const aliases = new Map([...app.matchAll(/const\s+(\w+)\s*=\s*require\('\.\/(routes\/[^']+)'\)/g)]
+    .map((m) => [m[1], m[2]]))
+  const mounts = new Map()
+  const add = (prefix, file, dynamic) => {
+    if (!prefix || !prefix.startsWith('/api')) return
+    mounts.set(prefix, { file: file || null, dynamic: !!dynamic })
+  }
+  for (const m of app.matchAll(/app\.use\(\s*'((\/api)[^']*)'/g)) {
+    const stmt = statementAt(app, m.index)
+    const req = stmt.match(/require\(\s*'\.\/(routes\/[^']+)'/)
+    const alias = [...aliases].find(([name]) => new RegExp(`\\b${name}\\b`).test(stmt))
+    add(m[1], req ? req[1] : alias ? alias[1] : null, /createDynamicTableRouter/.test(stmt))
+  }
+  for (const [name, file] of aliases) if (name === 'authRoutes') mounts.set('/api', { file, dynamic: false })
+  for (const m of app.matchAll(/app\.(?:get|post|put|patch|delete)\(\s*'((\/api)[^']*)'/g)) {
+    add(m[1], '@direct', true)
+  }
+
+  // exact = router 里真实声明的具体路径（含 '/' 根路由，只精确匹配，不放行子路径）；
+  // prefixes = 动态表路由 / 静态文件 / 无法解析的 mount，只能按前缀放行。
+  const exact = new Set()
+  const prefixes = new Set()
+  for (const [prefix, info] of mounts) {
+    if (!info.file || info.file === '@direct' || info.dynamic) { prefixes.add(prefix); continue }
+    const rel = /\.(js|cjs|mjs)$/.test(info.file) ? info.file : `${info.file}.js`
+    const code = srcOf(rel)
+    const paths = [...code.matchAll(/router\.(?:get|post|put|patch|delete)\(\s*['"`]([^'"`]+)['"`]/g)]
+      .map((m) => m[1])
+    if (!paths.length) prefixes.add(prefix)
+    for (const p of paths) exact.add(prefix + (p === '/' ? '' : p))
+  }
+  // 与 docs-verify 同口径：historyRoutes 工厂生成的路由不在 router.<verb> 字面量里。
+  for (const p of ['/history', '/history/:weekStart', '/snapshot']) exact.add(`/api/schedule${p}`)
+  return { exact, prefixes }
+}
+
+function strictOrphans(paths, { exact, prefixes }) {
+  return [...paths].filter((p) => !exact.has(p)
+    && ![...prefixes].some((k) => p === k || p.startsWith(`${k}/`)))
+}
+
+test('G10：前端静态 API 路径对真实派生的具体路由（不再只按前缀放行）', () => {
+  const derived = derivedApiPaths()
+  const total = derived.exact.size + derived.prefixes.size
+  assert.ok(total >= 100, `派生路由异常（只有 ${total} 条）`)
+  for (const p of ['/api/login', '/api/logout', '/api/account', '/api/dashboard', '/api/students']) {
+    assert.ok(derived.exact.has(p) || [...derived.prefixes].some((k) => p === k || p.startsWith(`${k}/`)),
+      `没派生到真实路由 ${p}`)
+  }
+  const orphans = strictOrphans(frontendStaticApiPaths(), derived)
+  assert.deepEqual(orphans, [], `前端调用了真实路由里没有的 /api 路径：\n${orphans.join('\n')}`)
+})
+
+test('变异反证：新增路由/前端幽灵路径必须被派生对账抓到', () => {
+  const account = 'routes/account.js'
+  const src = read(path.join(BACKEND, account))
+  const withRoute = src.replace("router.get('/classes'", "router.get('/probe-from-source'")
+  // @pin student-backend/routes/account.js#*
+  assert.ok(withRoute !== src, '变异没匹配到 router.get 声明')
+  const derived = derivedApiPaths({ [account]: withRoute })
+  // @pin student-backend/app.js#*
+  assert.ok(derived.exact.has('/api/account/probe-from-source'),
+    'router 里新增的路由没进派生清单 —— 判据仍绑死旧清单')
+
+  const ghost = strictOrphans(['/api/account/no-such-route'], derived)
+  assert.deepEqual(ghost, ['/api/account/no-such-route'], '拼错的具体路由仍能判绿 = 前缀对账是假绿')
+})

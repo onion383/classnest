@@ -27,15 +27,18 @@ function check(label, cond, extra) {
 
 dbManager.ensureIndex()
 const { slug } = dbManager.createTeacher('probe', 'x', 'teacher', false)
+// C-041 后收据路径按班分：/uploads/<slug>/<file>；老格式 /uploads/<file> 会被后端跳过。
+const up = `/uploads/${slug}/`
 
 dbManager.withDb(slug, () => {
   db.prepare("INSERT INTO students (position, 学号, 年级, 班级, 姓名, 年龄, 家长联系电话, 备注) VALUES (1,'001','初二','3班','张三',14,'13800000001','')").run()
   db.prepare("INSERT INTO students (position, 学号, 年级, 班级, 姓名, 年龄, 家长联系电话, 备注) VALUES (2,'002','初二','3班','李四',13,'13800000002','')").run()
   db.prepare("INSERT INTO score_records (student_id, 姓名, 学号, 类型, 项目, 分值, 原因, 加分时间, source) VALUES (1,'张三','001','加分','值日','2','主动','2026-11-01','personal')").run()
-  db.prepare("INSERT INTO fee_records (position, 收支编码, 收支类型, 收支金额, 收支时间, 备注, 收据) VALUES (1,'F1','收入',100,'2026-11-01','班费','[\"/uploads/a.jpg\",\"/uploads/b.jpg\"]')").run()
+  db.prepare("INSERT INTO fee_records (position, 收支编码, 收支类型, 收支金额, 收支时间, 备注, 收据) VALUES (1,'F1','收入',100,'2026-11-01','班费',?)")
+    .run(JSON.stringify([up + 'a.jpg', up + 'b.jpg']))
   // 第二行用新结构（对象数组）：收据升级后老代码 join 会得到 [object Object]，靠这条守着
   db.prepare("INSERT INTO fee_records (position, 收支编码, 收支类型, 收支金额, 收支时间, 备注, 收据) VALUES (2,'F2','支出',50,'2026-11-02','采购',?)")
-    .run(JSON.stringify([{ path: '/uploads/c.pdf', name: '采购单.pdf', size: 1200, kind: 'pdf' }]))
+    .run(JSON.stringify([{ path: up + 'c.pdf', name: '采购单.pdf', size: 1200, kind: 'pdf' }]))
   db.prepare("INSERT INTO leave_records (position, student_id, 姓名, 类型, 开始时间, 结束时间, 状态) VALUES (1,1,'张三','病假','2026-11-02 08:00','2026-11-03 18:00','已返校')").run()
   // 座位：二维数组，数字是 student_id，字符串是临时学生（种子已有 current 行，故用 REPLACE）
   // 座位：走廊是 seats 里的**真实列**（types 里标 1），不再是渲染期插的虚拟列。
@@ -214,7 +217,8 @@ const server = app.listen(0, '127.0.0.1', async () => {
     check('Content-Disposition 清洗了非法字符', !(res.headers.get('content-disposition') || '').includes('班级数据/导出'))
 
     // 收据文件：按「收据文件/收支编码/原文件名」进包
-    const upDir = path.join(TMP, 'uploads')
+    // C-041 后按班隔离：收据落在 uploads/<slug>/，请求路径必须 /uploads/<slug>/<file>。
+    const upDir = dbManager.uploadsDirFor(slug)
     fs.mkdirSync(upDir, { recursive: true })
     fs.writeFileSync(path.join(upDir, 'r1.pdf'), 'PDFDATA')
     const res2 = await fetch(`${base}/zip`, {
@@ -223,10 +227,10 @@ const server = app.listen(0, '127.0.0.1', async () => {
       body: JSON.stringify({
         entries: [{ name: '班费记录.xlsx', data: Buffer.from('X').toString('base64') }],
         receiptGroups: [
-          { code: 'F001', items: [{ path: '/uploads/r1.pdf', name: '运动会发票.pdf' }] },
-          { code: '', items: [{ path: '/uploads/r1.pdf', name: '无编码.jpg' }] },
+          { code: 'F001', items: [{ path: up + 'r1.pdf', name: '运动会发票.pdf' }] },
+          { code: '', items: [{ path: up + 'r1.pdf', name: '无编码.jpg' }] },
           // 磁盘上不存在的收据：用来真正触发「单条读失败只跳过」的容错分支（T01-05）
-          { code: 'F001', items: [{ path: '/uploads/missing-receipt.pdf', name: '已删除.jpg' }] },
+          { code: 'F001', items: [{ path: up + 'missing-receipt.pdf', name: '已删除.jpg' }] },
         ],
       }),
     })

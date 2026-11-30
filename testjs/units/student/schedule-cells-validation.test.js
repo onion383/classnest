@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01 已结案：变异反证用真编译路由 + 真发请求回放；静态源码判据只作旁证。
 // =========================================================================
 // schedule-cells-validation.test.js —— 课表接口拒绝畸形 cells（4-1 / #60）
 //
@@ -19,6 +19,7 @@ const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 const SRC = 'student-backend/routes/schedule.js'
 
@@ -109,10 +110,12 @@ test('两个课表写入口都直接调 sanitizeField 校验 cells 并把异常�
 
 // ————————————————————————— ④ 变异反证 —————————————————————————
 
-test('变异反证：抹掉 sanitizeField 调用后，接线判据必须失败', () => {
-  const src = read(SRC)
-  const mutated = src.replace(/sanitizeField\(rawCells \|\| \[\], '(?:schedule|master_schedule)', 'cells'\)/g, 'rawCells')
-  assert.ok(mutated !== src, '变异没匹配到校验调用，判据已失效')
-  assert.equal((mutated.match(/sanitizeField\(rawCells/g) || []).length, 0,
-    '变异后应无校验调用，接线判据须判失败（同时 [1,2,3] 会重新变成 200）')
+test('[变异反证] 真编译抹掉校验的路由后，畸形 cells 重新被接受', async () => {
+  const broken = loadMutated(SRC, (s) => s.replace(
+    /sanitizeField\(rawCells \|\| \[\], '(?:schedule|master_schedule)', 'cells'\)/g, 'rawCells'))
+  await fx.mount('/api/mutant-schedule', broken)
+  conn = fx.reset()
+  const r = await fx.call('PUT', '/api/mutant-schedule', { cells: [1, 2, 3] })
+  assert.equal(r.status, 200, '校验被摘后畸形载荷会落库 —— 判据必须抓到')
+  assert.deepEqual(slotCells('current'), [1, 2, 3], '旧校验被摘后确实写进了脏 cells')
 })

@@ -60,3 +60,74 @@ test('② 规则是活的：非法值调真实 sanitizeField 必抛错', () => {
   const phoneCol = Object.keys(phoneEntry[1]).find((c) => phoneEntry[1][c].kind === 'phone')
   assert.throws(() => sanitizeField('abc', phoneEntry[0], phoneCol, '文字'), /电话|手机|号码/)
 })
+
+// ---------------------------------------------------------------------------
+// ③ 反向对账（B-003 缺口）：规则不能指向「不存在的东西」。
+//
+// ① 只保证「规则 → DDL 列」这一侧。反向的空洞是：
+//   · 规则 kind 拼错（'data' 写成 'date' 之外的东西）→ applyRule 落 default，
+//     静默退化成文字清洗，非法值照样落库，没有任何测试红；
+//   · 某张表的规则被清空（DDL 还在）→ 所有校验消失，同样静默。
+// 刻意**不**做「DDL 每一列都必须有规则」：多数列只走类型归一（cleanByType），
+// 那是设计，不是缺口。反向只查「规则自身是否有活分支」。
+// ---------------------------------------------------------------------------
+const { analyze, walk } = require('#testjs/units/_mechanism.cjs')
+const { abs } = require('#testjs/paths')
+const fs = require('node:fs')
+
+/** 从 applyRule 的真实实现里取 case 标签（AST，不匹配源码文本） */
+function implementedKinds(src) {
+  const { ast } = analyze(src)
+  let fn = null
+  walk(ast.program, (n) => {
+    if (fn) return
+    const name = (n.id && n.id.name) || (n.key && n.key.name)
+    if (name === 'applyRule' && n.body) fn = n
+  })
+  assert.ok(fn, '在 sanitize.js 里找不到 applyRule')
+  const kinds = []
+  walk(fn.body, (n) => {
+    if (n.type !== 'SwitchStatement') return
+    for (const c of n.cases) if (c.test && c.test.type === 'StringLiteral') kinds.push(c.test.value)
+  })
+  assert.ok(kinds.length >= 8, `applyRule 的 case 只解析出 ${kinds.length} 个，AST 口径可能失效`)
+  return kinds
+}
+
+/** 规则集里所有（表,列,kind）；纯函数，便于喂变异副本 */
+function allRules(rules) {
+  const out = []
+  for (const [table, cols] of Object.entries(rules)) {
+    for (const [column, rule] of Object.entries(cols || {})) out.push({ table, column, kind: rule && rule.kind })
+  }
+  return out
+}
+
+test('③ 反向：每条规则的 kind 都有 applyRule 的真实分支（拼错会静默退化）', () => {
+  const impl = new Set(implementedKinds(fs.readFileSync(abs('student-backend/services/sanitize.js'), 'utf8')))
+  const dead = allRules(COLUMN_RULES).filter((r) => !impl.has(r.kind))
+  assert.deepEqual(dead.map((r) => `${r.table}.${r.column}:${r.kind}`), [],
+    '这些规则的 kind 没有实现分支，会落 default 退化成文字清洗（等于没校验）')
+})
+
+test('③ 反向：每张表的规则不能是空对象（DDL 在、规则被清空 = 校验静默消失）', () => {
+  const empty = Object.entries(COLUMN_RULES).filter(([, cols]) => !cols || Object.keys(cols).length === 0)
+  assert.deepEqual(empty.map(([t]) => t), [], '这些表的规则被清空了，所有列都会退回类型归一')
+})
+
+test('变异反证：把一条规则的 kind 拼错、并把一张表的规则清空后，③ 的两条判据都必须红', () => {
+  const impl = new Set(implementedKinds(fs.readFileSync(abs('student-backend/services/sanitize.js'), 'utf8')))
+  const mutated = JSON.parse(JSON.stringify(COLUMN_RULES))
+  const [firstTable, firstCols] = Object.entries(mutated)[0]
+  const firstCol = Object.keys(firstCols)[0]
+  firstCols[firstCol] = { ...firstCols[firstCol], kind: 'datee' } // 拼错：无对应 case
+  const dead = allRules(mutated).filter((r) => !impl.has(r.kind))
+  assert.deepEqual(dead.map((r) => `${r.table}.${r.column}:${r.kind}`), [`${firstTable}.${firstCol}:datee`],
+    '拼错的 kind 必须被点名，否则这条反向对账是假绿')
+
+  const cleared = JSON.parse(JSON.stringify(COLUMN_RULES))
+  cleared[firstTable] = {}
+  const empty = Object.entries(cleared).filter(([, cols]) => !cols || Object.keys(cols).length === 0)
+  assert.deepEqual(empty.map(([t]) => t), [firstTable],
+    '清空规则表必须被报出来')
+})

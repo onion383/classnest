@@ -1,7 +1,7 @@
 /**
  * inp-compare.mjs —— 两轮 INP 测量的对比报告（Vue 3.5/VDOM 基线 vs 3.6/Vapor 实验组）
  * ---------------------------------------------------------------------------
- * 输入：inp-probe.mjs 落盘的两份 JSON（testjs/tmp/inp-35.json、inp-36.json）
+ * 输入：inp-probe.mjs 落盘的两份 JSON（系统临时目录 classnest-probe/inp-35.json、inp-36.json）
  *
  * 口径提醒（读结论前必须知道）：
  *   · event-timing 的 duration 被 Chromium 量化到 **8ms 台阶**，单次读数只能分辨 ≥8ms 的差异；
@@ -10,10 +10,11 @@
  *
  * 用法：
  *   node testjs/tools/inp-compare.mjs
- *   node testjs/tools/inp-compare.mjs --a=testjs/tmp/inp-35.json --b=testjs/tmp/inp-36.json
+ *   node testjs/tools/inp-compare.mjs --a=<系统临时目录>/classnest-probe/inp-35.json --b=<系统临时目录>/classnest-probe/inp-36.json
  *   node testjs/tools/inp-compare.mjs --top=30
  */
 import { readFileSync, existsSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,8 +25,9 @@ const args = Object.fromEntries(
     return m ? [m[1], m[2] === '' ? true : m[2]] : [a, true]
   }),
 )
-const PA = path.resolve(ROOT, args.a || 'testjs/tmp/inp-35.json')
-const PB = path.resolve(ROOT, args.b || 'testjs/tmp/inp-36.json')
+const PROBE_ROOT = path.join(os.tmpdir(), 'classnest-probe')
+const PA = args.a ? path.resolve(ROOT, args.a) : path.join(PROBE_ROOT, 'inp-35.json')
+const PB = args.b ? path.resolve(ROOT, args.b) : path.join(PROBE_ROOT, 'inp-36.json')
 const TOP = Number(args.top || 20)
 
 for (const p of [PA, PB]) {

@@ -7,17 +7,19 @@
 //
 // 用法（Electron 里跑，不是 node）：
 //   npx electron testjs/tools/screenshot-bench.cjs
-// 结果写到 testjs/tmp/screenshot-bench.log
+// 结果写到系统临时目录 classnest-bench/（不写仓库内 testjs/tmp：崩溃残留会堆进工作树）
 // =========================================================================
 
 const { app, desktopCapturer, screen } = require('electron')
 const fsp = require('fs/promises')
+const os = require('os')
 const path = require('path')
 
 app.disableHardwareAcceleration()
 
-const LOG = path.join(__dirname, '..', 'tmp', 'screenshot-bench.log')
-const OUT_DIR = path.join(__dirname, '..', 'tmp', 'shot-bench')
+const BENCH_ROOT = path.join(os.tmpdir(), 'classnest-bench')
+const LOG = path.join(BENCH_ROOT, 'screenshot-bench.log')
+const OUT_DIR = path.join(BENCH_ROOT, 'shot-bench')
 
 const lines = []
 function log(msg) {

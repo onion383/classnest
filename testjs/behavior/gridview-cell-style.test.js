@@ -21,6 +21,7 @@ const path = require('node:path')
 const {
   analyze, walk: walkAst, keyName, memberPath,
 } = require('../_source-scan.cjs')
+const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 
 const SRC = path.join(__dirname, '../../student-frontend/src')
 
@@ -111,4 +112,23 @@ test('约定：直接写在 cell 顶层的 _bg 必须同时给 _fg（深底白�
     }
   }
   assert.deepEqual(bad, [], '以下格子给了 _bg 但没给 _fg（深底上是黑字，看不清）：\n' + bad.join('\n'))
+})
+
+// C-043：上面是 AST 结构约定，这里真跑一次摊平函数——GridView 只认 cell 顶层 _bg，
+// 摊平一旦被删，静态结构仍可能看着「合规」，但用户保存后格子不变色。
+test('真跑：buildSeatLikeRows 必须把 extra._bg/_fg 摊到 cell 顶层', async () => {
+  const GEOM = 'student-frontend/src/composables/useSeatGrid.geometry.js'
+  const valueAt = () => ({ course: '语文', extra: { _bg: '#ff0000', _fg: '#ffffff' } })
+  const firstCell = (mod) => mod.buildSeatLikeRows(1, 1, [[0]], valueAt)
+    .find((r) => !r._isPodium).cells[0]
+
+  const normal = firstCell(await loadBundledEsm(GEOM))
+  // @pin student-frontend/src/composables/useSeatGrid.geometry.js#*
+  assert.equal(normal._bg, '#ff0000', 'extra._bg 没摊到顶层，GridView 读不到配色')
+  assert.equal(normal._fg, '#ffffff')
+
+  const broken = await loadBundledEsm(GEOM, (s) => s.replace('...(v.extra || {})', ''))
+  const cell = firstCell(broken)
+  // @pin student-frontend/src/composables/useSeatGrid.geometry.js#*
+  assert.equal(cell._bg, undefined, '删掉摊平后仍读到配色 —— 判据是假绿')
 })

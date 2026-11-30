@@ -20,7 +20,8 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const BM = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 const DATA_DIR = makeTempDir('album-two-phase')
 process.env.DB_MASTER_KEY = 'album-two-phase-smoke-master-key'
@@ -28,8 +29,8 @@ process.env.DATA_DIR = DATA_DIR
 // 缩略图目录也放进临时目录：否则会写进真实的 userData，跑一次测试污染用户相册缓存
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BM, 'express'))   // eslint-disable-line no-unused-vars
-const sharp = require(path.join(BM, 'sharp'))
+const express = backendRequire('express')   // eslint-disable-line no-unused-vars
+const sharp = backendRequire('sharp')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumThumbs = require(path.join(BACKEND, 'albumThumbs'))
 const albumScan = require(path.join(BACKEND, 'albumScan'))

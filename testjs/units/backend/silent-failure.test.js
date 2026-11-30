@@ -9,8 +9,10 @@
 //   · F02-10  三个读取器失败必须 notifyError，且不能假装「暂无数据」；
 //   · F02-10  周列表两条路都失败且空列表时必须提示，有数据时不许打扰用户；
 //   · K03-14 forwardDemand 必须回传**实际转发条数**，不能拿请求长度冒充。
-// 剩下的 F02-02 / F02-06 是 SFC 里的局部片段（整组件挂载要 jsdom + test-utils），
-// 仍用源码接线判据，但反证改成「同一判据对变异源码重跑」而不是同义反复。
+// 剩下的 F02-02 是 SFC 里的局部片段（整组件挂载要 jsdom + test-utils），
+// 仍用源码接线判据，但反证改成「同一判据对变异源码重跑」而不是同义反复；
+// F02-06 已改成抽 `doExport` 真跑（2026-11-30 复核：原来那条只 assert.match 源码，
+// 删掉 notifyError 也不会红）。
 // =========================================================================
 const test = require('node:test')
 const path = require('node:path')
@@ -259,8 +261,86 @@ test('变异反证：customExport 改成无条件 close 后，同一接线判据
     '同一判据对变异源码必须报错，否则接线判据是假绿')
 })
 
-test('F02-06 聊天记录导出失败要带出后端可读原因', () => {
-  const src = srcOf('student-frontend/src/components/data-manage/ExportChatDialog.vue')
-  assert.match(src, /err\.response\.data\.error/, '要取后端 error 字段，不能只说「导出失败」')
-  assert.match(src, /notifyError\(msg \? '导出失败：' \+ msg/)
+// ---------------------------------------------------------------- F02-06
+// 聊天记录导出：失败必须带出后端可读原因。原先这条是 srcOf + assert.match
+// （只看源码里有没有写 `err.response.data.error`），把 notifyError 删了也照样绿。
+// 这里把 SFC 里的 doExport 抽出来真跑：桩 runTableExport 按需抛错，看真实提示文案。
+const CHAT = 'student-frontend/src/components/data-manage/ExportChatDialog.vue'
+
+function runChatExport({ src = srcOf(CHAT), failure = null, saved = '' } = {}) {
+  const msgs = { value: [{ id: 1, role: 'user', content: '你好' }] }
+  const state = {
+    msgs,
+    selectedIds: { value: [1] },
+    range: { value: 'content' },
+    filename: { value: '' },
+    exportFormat: { value: 'xlsx' },
+    exporting: { value: false },
+  }
+  const errors = []
+  const infos = []
+  const success = []
+  const emitted = []
+  const fn = runFn(src, 'doExport', [
+    'msgs', 'selectedIds', 'range', 'filename', 'exportFormat', 'exporting',
+    'buildTable', 'notifyInfo', 'notifySuccess', 'notifyError', 'runTableExport',
+    'emit', 'FORMAT_LABELS', 'console',
+  ], [
+    state.msgs, state.selectedIds, state.range, state.filename, state.exportFormat, state.exporting,
+    () => ({ columns: ['角色', '内容'], rows: [['用户', '你好']] }),
+    (m) => infos.push(m), (m) => success.push(m), (m) => errors.push(m),
+    async () => { if (failure) throw failure; return saved },
+    (ev, v) => emitted.push([ev, v]),
+    { xlsx: 'Excel' },
+    { error: () => {} },
+  ])
+  return { fn, state, errors, infos, success, emitted }
+}
+
+function assertCarriesBackendReason({ fn, errors, state }) {
+  return (async () => {
+    await fn()
+    return {
+      errors,
+      exportingReset: state.exporting.value === false,
+    }
+  })()
+}
+
+test('F02-06 行为：导出失败带出后端 error 字段，并把 exporting 收掉', async () => {
+  const err = Object.assign(new Error('Request failed'), { response: { data: { error: '磁盘已满' } } })
+  const got = await assertCarriesBackendReason(runChatExport({ failure: err }))
+  assert.deepEqual(got.errors, ['导出失败：磁盘已满'],
+    '必须把后端原因带出来；只弹「导出失败」等于让用户无从下手')
+  assert.equal(got.exportingReset, true, 'finally 必须收掉 exporting，否则按钮永远转圈')
+})
+
+test('F02-06 行为：没有后端原因时退回可读兜底，不许把 undefined 打进提示', async () => {
+  const got = await assertCarriesBackendReason(runChatExport({ failure: new Error('') }))
+  assert.equal(got.errors.length, 1, '失败必须提示一次')
+  assert.match(got.errors[0], /^导出失败/)
+  assert.doesNotMatch(got.errors[0], /undefined|null|\[object Object\]/,
+    '兜底文案不许把未定义值拼进去（用户看到「导出失败：undefined」只会更糊涂）')
+})
+
+test('F02-06 行为：保存对话框取消（返回空串）不提示成功、不关弹窗', async () => {
+  const { fn, state, success, emitted } = runChatExport({ saved: '' })
+  await fn()
+  assert.deepEqual(success, [], '取消不是成功，不能弹「已成功导出」')
+  assert.deepEqual(emitted, [], '取消后弹窗要留着，便于用户再导一次')
+  assert.equal(state.exporting.value, false)
+})
+
+test('变异反证：错误分支不再读 response.data.error 后，同一条判据必须不成立', async () => {
+  const src = srcOf(CHAT)
+  // 只改 doExport 里那一处：同文件读取分支也读 response.data.error，整体 replace 会命中错的那个。
+  const mutated = src.replace(
+    "const msg = (err && err.response && err.response.data && err.response.data.error) || (err && err.message)\n    notifyError(msg ? '导出失败：'",
+    "const msg = ''\n    notifyError(msg ? '导出失败：'",
+  )
+  assert.notEqual(mutated, src, '变异没匹配到失败原因的读取点')
+  const err = Object.assign(new Error('Request failed'), { response: { data: { error: '磁盘已满' } } })
+  const got = await assertCarriesBackendReason(runChatExport({ src: mutated, failure: err }))
+  assert.notDeepEqual(got.errors, ['导出失败：磁盘已满'],
+    '变异后仍带出后端原因，说明判据其实没在看运行时行为')
 })

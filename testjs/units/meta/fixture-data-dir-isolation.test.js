@@ -112,3 +112,35 @@ test('真实 mcp-token-store 测试不会删掉外部 DATA_DIR 里的令牌索�
   assert.ok(fs.existsSync(tokenFile), '外部 DATA_DIR 的令牌索引绝不能被测试删掉')
   assert.equal(fs.readFileSync(tokenFile, 'utf8'), 'SENTINEL-DO-NOT-DELETE', '外部目录内容必须原封不动')
 })
+
+// D-005 / D-042：探针与基准脚本的产物默认写系统临时目录，不落在仓库 testjs/tmp。
+// testjs/tmp 是 gitignored 的共享目录，几百 MB 的 bench 残留会堆进工作树、
+// 还会被别的会话的清理脚本误删；os.tmpdir() 由系统负责回收。
+const PROBE_FILES = [
+  'testjs/probe/inp-probe.mjs',
+  'testjs/tools/gdi-shot-bench.cjs',
+  'testjs/tools/screenshot-bench.cjs',
+  'testjs/tools/bundle-diff.mjs',
+  'testjs/tools/inp-compare.mjs',
+]
+
+test('六个探针/基准脚本的默认产物路径都来自 os.tmpdir()', () => {
+  for (const rel of PROBE_FILES) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+    // @pin testjs/probe/inp-probe.mjs#*
+    assert.match(src, /os\.tmpdir\(\)/, `${rel} 没用系统临时目录`)
+    // @pin testjs/tools/bundle-diff.mjs#*
+    assert.doesNotMatch(src, /(?:path\.resolve\([^)]*|path\.join\([^)]*)['"`]testjs\/tmp/,
+      `${rel} 默认路径仍指向仓库 testjs/tmp`)
+  }
+})
+
+test('变异反证：把默认路径改回 testjs/tmp 后判据必须红', () => {
+  const rel = 'testjs/tools/bundle-diff.mjs'
+  const src = fs.readFileSync(path.join(ROOT, rel), 'utf8')
+  const broken = src.replace("path.join(BENCH_ROOT, 'dist35')", "path.resolve(ROOT, 'testjs/tmp/bench/dist35')")
+  // @pin testjs/tools/bundle-diff.mjs#*
+  assert.ok(broken !== src, '变异没匹配到默认路径')
+  // @pin testjs/tools/bundle-diff.mjs#*
+  assert.match(broken, /path\.resolve\([^)]*['"`]testjs\/tmp/, '改回仓库路径后判据应报红')
+})

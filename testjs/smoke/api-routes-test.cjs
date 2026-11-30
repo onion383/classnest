@@ -24,7 +24,8 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const BACKEND_MODULES = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 // 隔离环境：必须在 require dbManager 之前设置（dbManager.base 在加载时校验主密钥）
 const DATA_DIR = makeTempDir('banji-api-routes-')
@@ -32,7 +33,7 @@ process.env.DB_MASTER_KEY = 'api-routes-smoke-master-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BACKEND_MODULES, 'express'))
+const express = backendRequire('express')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const helpers = require(path.join(BACKEND, 'routes', 'ai', 'ai.helpers'))
 const { executors } = require(path.join(BACKEND, 'routes', 'undo', 'undo.executors'))
@@ -49,7 +50,7 @@ const authRouter = require(path.join(BACKEND, 'routes', 'auth'))
 const { createDynamicTableRouter } = require(path.join(BACKEND, 'routes', 'dynamicTable'))
 const { auth, SECRET } = require(path.join(BACKEND, 'middleware', 'auth'))
 const sessions = require(path.join(BACKEND, 'services', 'sessions'))
-const jwt = require(path.join(BACKEND_MODULES, 'jsonwebtoken'))
+const jwt = backendRequire('jsonwebtoken')
 const aiConfigRouter = require(path.join(BACKEND, 'routes', 'ai', 'ai.config'))
 const aiDataRouter = require(path.join(BACKEND, 'routes', 'ai', 'ai.dataRoutes'))
 const { SEAT_MAX_ROWS, SEAT_MAX_COLS } = require(path.join(BACKEND, 'services', 'sanitize'))

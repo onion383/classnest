@@ -198,12 +198,94 @@ test('[变异反证·X1-03] handle 拒绝改成 return undefined 后，同一用
   assert.doesNotThrow(() => g.handlers['h:x']({}), '守卫被改成静默返回 —— 判据必须抓到')
 })
 
-test('X3-02 分组维度请求体不再上送后端没有的 name_rule', () => {
-  const src = read('student-frontend/src/views/GroupManageView.vue')
-  assert.doesNotMatch(src, /body: JSON\.stringify\(addDimForm\)/)
-  assert.doesNotMatch(src, /body: JSON\.stringify\(form\)/)
-  assert.match(src, /name: addDimForm\.name, leader_title: addDimForm\.leader_title/)
-  assert.match(src, /name: form\.name, leader_title: form\.leader_title/)
+// X3-02 真跑：把两处写函数从 SFC 抽出，注入假 api 捕获真正发出去的请求体。
+// 原四条源码正则只钉「没写 JSON.stringify(addDimForm/form)」，改成展开字段后再
+// spread 一个 name_rule 照样绿；真跑直接看 body 的键，派不上用场的规则上送即红。
+const GROUP_MANAGE = 'student-frontend/src/views/GroupManageView.vue'
+function loadDimWriters(appSrc = read(GROUP_MANAGE)) {
+  const calls = []
+  const api = async (url, opts) => {
+    calls.push({ url, method: opts.method, body: JSON.parse(opts.body) })
+    return { id: 'd1', undoId: 'u1', undoIds: [] }
+  }
+  const noop = () => {}
+  const addDimForm = {
+    name: '宿舍管理', leader_title: '舍长', members_per_group: 4,
+    group_count: 2, name_rule: 'num',
+  }
+  const form = {
+    name: '新维度名', leader_title: '新称呼', members_per_group: 4,
+    group_count: 2, male_group_count: 1, female_group_count: 1, name_rule: 'prefix_cn',
+  }
+  const shared = {
+    api, error: noop, success: noop,
+    showAddDim: { value: false }, showSettings: { value: false },
+    activeDimId: { value: 'd1' },
+    active: { value: { dimension: { id: 'd1', name: '旧名', leader_title: '旧称呼' }, groups: [] } },
+    buildGroupSnapshot: () => ({}),
+    recordGroupUndo: noop, recordUndoSpec: noop, recordGroupStructure: noop,
+    selectDim: async () => true, applyAddDimNames: async () => {},
+  }
+  const load = (name, args, extra) => {
+    const deps = { ...shared, ...extra }
+    const body = extractFunctionInner(appSrc, name)
+    const run = new Function(...Object.keys(deps),
+      `return async function ${name}(${args.join(',')}) {\n${body}\n};`)(...Object.values(deps))
+    return run
+  }
+  return {
+    calls, form,
+    submitAddDim: load('submitAddDim', [], { addDimForm }),
+    doSaveSettings: load('doSaveSettings', ['form', 'names'], { form }),
+  }
+}
+
+test('[行为·X3-02] 新增维度请求体不含后端没有的 name_rule', async () => {
+  const { calls, submitAddDim } = loadDimWriters()
+  await submitAddDim()
+  assert.equal(calls.length, 1, '必须真的发出一次请求')
+  assert.equal(calls[0].url, '/dimensions')
+  assert.equal(calls[0].method, 'POST')
+  assert.ok(!('name_rule' in calls[0].body), 'name_rule 是前端命名规则，后端没有这一列')
+  assert.equal(calls[0].body.name, '宿舍管理')
+  assert.equal(calls[0].body.leader_title, '舍长')
+  assert.equal(calls[0].body.members_per_group, 4)
+  assert.equal(calls[0].body.group_count, 2)
+})
+
+test('[行为·X3-02] 保存维度设置请求体不含后端没有的 name_rule', async () => {
+  const { calls, form, doSaveSettings } = loadDimWriters()
+  await doSaveSettings(form, [])
+  assert.equal(calls.length, 1, '必须真的发出一次请求')
+  assert.equal(calls[0].url, '/dimensions/d1')
+  assert.equal(calls[0].method, 'PUT')
+  assert.ok(!('name_rule' in calls[0].body), 'name_rule 只用于前端生成组名')
+  assert.equal(calls[0].body.name, '新维度名')
+  assert.equal(calls[0].body.leader_title, '新称呼')
+  assert.equal(calls[0].body.male_group_count, 1)
+  assert.ok(Array.isArray(calls[0].body._undoSpecs), '结构快照 spec 仍要随写请求发出')
+})
+
+test('[变异反证·X3-02] 请求体退回整对象上送后，两条判据必须红', async () => {
+  const norm = read(GROUP_MANAGE).replace(/\r\n/g, '\n')
+  const brokenAdd = norm.replace(
+    '{ name: addDimForm.name, leader_title: addDimForm.leader_title, members_per_group: addDimForm.members_per_group, group_count: addDimForm.group_count }',
+    'addDimForm',
+  )
+  const brokenSave = norm.replace(
+    '{ name: form.name, leader_title: form.leader_title, members_per_group: form.members_per_group, group_count: form.group_count, male_group_count: form.male_group_count, female_group_count: form.female_group_count, groupRenames, _undoSpecs: undoSpecs }',
+    '{ ...form, groupRenames, _undoSpecs: undoSpecs }',
+  )
+  assert.notEqual(brokenAdd, norm, '变异未匹配：X3-02 新增维度请求体写法变了')
+  assert.notEqual(brokenSave, norm, '变异未匹配：X3-02 保存设置请求体写法变了')
+
+  const a = loadDimWriters(brokenAdd)
+  await a.submitAddDim()
+  assert.ok('name_rule' in a.calls[0].body, '整对象上送会把 name_rule 带给后端 —— 判据必须抓到')
+
+  const b = loadDimWriters(brokenSave)
+  await b.doSaveSettings(b.form, [])
+  assert.ok('name_rule' in b.calls[0].body, '展开 form 时混入 name_rule —— 判据必须抓到')
 })
 
 // F07-05 改成真跑：上面那条源码正则只钉「写了 slice」，把 dayCount 改成别的数、

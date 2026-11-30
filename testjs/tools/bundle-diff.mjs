@@ -13,15 +13,16 @@
  * 体积同时给 raw 与 gzip（zlib 默认 level，两侧同参，可横向比）。
  *
  * 用法：
- *   node testjs/tools/bundle-diff.mjs                       # 默认读 testjs/tmp/bench/dist35|dist36
+ *   node testjs/tools/bundle-diff.mjs                       # 默认读系统临时目录 classnest-bench/dist35|dist36
  *   node testjs/tools/bundle-diff.mjs --a=dirA --b=dirB
  *   node testjs/tools/bundle-diff.mjs --top=40              # 单模块表只列变化最大的 N 行
  *
  * 产物目录怎么来（不动生产配置，各自输出到独立目录）：
- *   node student-frontend/dev-vite.js build --outDir ../testjs/tmp/bench/dist35 --emptyOutDir
- *   node student-frontend/dev-vite.js --vue36 build --outDir ../testjs/tmp/bench/dist36 --emptyOutDir
+ *   node student-frontend/dev-vite.js build --outDir <系统临时目录>/classnest-bench/dist35 --emptyOutDir
+ *   node student-frontend/dev-vite.js --vue36 build --outDir <系统临时目录>/classnest-bench/dist36 --emptyOutDir
  */
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
@@ -33,8 +34,9 @@ const args = Object.fromEntries(
     return m ? [m[1], m[2] === '' ? true : m[2]] : [a, true]
   }),
 )
-const DIR_A = path.resolve(ROOT, args.a || 'testjs/tmp/bench/dist35')
-const DIR_B = path.resolve(ROOT, args.b || 'testjs/tmp/bench/dist36')
+const BENCH_ROOT = path.join(os.tmpdir(), 'classnest-bench')
+const DIR_A = args.a ? path.resolve(ROOT, args.a) : path.join(BENCH_ROOT, 'dist35')
+const DIR_B = args.b ? path.resolve(ROOT, args.b) : path.join(BENCH_ROOT, 'dist36')
 const TOP = Number(args.top || 25)
 
 for (const d of [DIR_A, DIR_B]) {

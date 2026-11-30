@@ -27,7 +27,8 @@ const { parseFrames } = require('./_thumb-frames.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const BM = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 // 隔离环境：必须在 require dbManager 之前设置
 const DATA_DIR = makeTempDir('album-preview-quota-')
@@ -35,8 +36,8 @@ process.env.DB_MASTER_KEY = 'album-preview-quota-smoke-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BM, 'express'))
-const sharp = require(path.join(BM, 'sharp'))
+const express = backendRequire('express')
+const sharp = backendRequire('sharp')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumThumbs = require(path.join(BACKEND, 'albumThumbs'))
 const albumRouter = require(path.join(BACKEND, 'routes', 'album'))

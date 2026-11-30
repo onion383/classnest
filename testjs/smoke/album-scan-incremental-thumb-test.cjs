@@ -20,15 +20,16 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const BM = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 const DATA_DIR = makeTempDir('album-inc-thumb-')
 process.env.DB_MASTER_KEY = 'album-inc-thumb-smoke-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'album-thumbs')
 
-const express = require(path.join(BM, 'express'))
-const sharp = require(path.join(BM, 'sharp'))
+const express = backendRequire('express')
+const sharp = backendRequire('sharp')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const albumThumbs = require(path.join(BACKEND, 'albumThumbs'))
 const albumScan = require(path.join(BACKEND, 'albumScan'))

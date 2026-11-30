@@ -20,14 +20,15 @@ const { makeTempDir, removeDirWithRetry } = require('./_tmpdir.cjs')
 
 const ROOT = path.join(__dirname, '..', '..')
 const BACKEND = path.join(ROOT, 'student-backend')
-const NM = path.join(BACKEND, 'node_modules')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 
 const DATA_DIR = makeTempDir('cadre-undo-')
 process.env.DB_MASTER_KEY = 'cadre-undo-test-key'
 process.env.DATA_DIR = DATA_DIR
 process.env.ALBUM_THUMBS_DIR = path.join(DATA_DIR, 'thumbs')
 
-const express = require(path.join(NM, 'express'))
+const express = backendRequire('express')
 const dbManager = require(path.join(BACKEND, 'dbManager', 'dbManager'))
 const { executors } = require(path.join(BACKEND, 'routes', 'undo', 'undo.executors'))
 const cadresRouter = require(path.join(BACKEND, 'routes', 'cadres'))

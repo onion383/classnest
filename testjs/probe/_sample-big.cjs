@@ -19,6 +19,8 @@ const path = require('path')
 const os = require('os')
 
 const BACKEND = path.join(__dirname, '..', '..', 'student-backend')
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
 // 样本图放系统临时目录：多次运行不再往仓库里堆（T02-09）
 const TMP = path.join(os.tmpdir(), 'classnest-probe', 'viewer-open-probe')
 const BIG = path.join(TMP, 'big.jpg')
@@ -39,7 +41,7 @@ async function ensureSampleImages() {
   const needThumb = needBig || !sizeOk(THUMB, 10 * 1024)
   // 已存在时既不生成 raw（36MB buffer）也不 require sharp，省掉几秒启动时间
   if (needBig || needThumb) {
-    const sharp = require(path.join(BACKEND, 'node_modules', 'sharp'))
+    const sharp = backendRequire('sharp')
     if (needBig) {
       const raw = Buffer.allocUnsafe(W * H * 3)
       for (let i = 0, p = 0; i < raw.length; i += 3, p++) {

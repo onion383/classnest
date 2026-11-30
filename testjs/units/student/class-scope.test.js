@@ -16,7 +16,7 @@
 // =========================================================================
 const test = require('node:test')
 const { read } = require('#testjs/paths')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 
 
@@ -49,17 +49,49 @@ test('班级作用域：切班不得整页重载', () => {
   assert.ok(calls.length >= 3, `applyClassSwitch 调用点只有 ${calls.length} 个（含定义应 >=3）：切班/新建班都要走它`)
 })
 
-test('班级作用域：先清模块缓存，再作废组件实例', () => {
-  const dash = codeOnly(read('student-frontend/src/views/DashboardView.vue'))
-  const fn = dash.match(/function applyClassSwitch\([\s\S]{0,600}?\n\}/)
-  assert.ok(fn, '没找到 applyClassSwitch：切班的统一收尾被改名或删除')
-  const body = fn[0]
-  const iReset = body.indexOf('resetUserScopedCaches()')
-  const iBump = body.indexOf('bumpClassScope()')
-  assert.ok(iReset >= 0, 'applyClassSwitch 没清模块级缓存 → 重新挂载的页面会读回上一个班的数据')
-  assert.ok(iBump >= 0, 'applyClassSwitch 没作废 KeepAlive 缓存 → 页面不会重新拉新班数据')
-  assert.ok(iReset < iBump,
+// 切班收尾真跑：抽 applyClassSwitch 函数体，把「清缓存 / 作废实例」换成探针，
+// 直接看执行顺序。原来只数两个调用在源码里的位置，把顺序对调后文本长度不变、
+// 但行为全反 —— 这里让真跑来说话。
+const DASH = 'student-frontend/src/views/DashboardView.vue'
+function loadApplyClassSwitch(src = read(DASH)) {
+  const calls = { order: [], notes: [] }
+  const switchingClass = { value: true }
+  const deps = {
+    resetUserScopedCaches: () => calls.order.push('reset'),
+    bumpClassScope: () => calls.order.push('bump'),
+    switchingClass,
+    notifySuccess: (m) => calls.notes.push(m),
+  }
+  const run = new Function(...Object.keys(deps),
+    `return function applyClassSwitch(className) {\n${extractFunctionInner(src, 'applyClassSwitch')}\n};`)(...Object.values(deps))
+  return { run, calls, switchingClass }
+}
+
+test('[行为] 切班先清模块缓存再作废组件实例，提示在清理之后', () => {
+  const g = loadApplyClassSwitch()
+  g.run('三班')
+  assert.deepEqual(g.calls.order, ['reset', 'bump'],
     '顺序反了：先作废实例会在缓存还没清时重新挂载，页面先渲染一遍旧班数据')
+  assert.equal(g.switchingClass.value, false, '防御性复位的 disabled 不能漏')
+  assert.deepEqual(g.calls.notes, ['已切换到「三班」'], '清理完成后才提示')
+})
+
+test('[行为] 没传班名时不弹提示（静默收尾）', () => {
+  const g = loadApplyClassSwitch()
+  g.run('')
+  assert.deepEqual(g.calls.order, ['reset', 'bump'])
+  assert.deepEqual(g.calls.notes, [])
+})
+
+test('[变异反证] 把顺序对调后，行为判据必须红', () => {
+  const norm = read(DASH).replace(/\r\n/g, '\n')
+  const swapped = norm.replace(
+    '  resetUserScopedCaches()\n  bumpClassScope()',
+    '  bumpClassScope()\n  resetUserScopedCaches()')
+  assert.notEqual(swapped, norm, '变异未匹配：切班收尾的调用顺序写法变了')
+  const g = loadApplyClassSwitch(swapped)
+  g.run('三班')
+  assert.deepEqual(g.calls.order, ['bump', 'reset'], '顺序被对调后必须抓到')
 })
 
 test('班级作用域：代次必须真的递增', () => {

@@ -18,7 +18,9 @@ const http = require('node:http')
 const { execFileSync } = require('node:child_process')
 
 const BACKEND = path.join(__dirname, '..', '..', 'student-backend')
-const express = require(path.join(BACKEND, 'node_modules', 'express'))
+const { createRequire } = require('node:module')
+const backendRequire = createRequire(path.join(BACKEND, 'package.json'))
+const express = backendRequire('express')
 const router = require(path.join(BACKEND, 'routes', 'ai', 'ai.upload.js'))
 
 const TMP = path.join(os.tmpdir(), 'classnest-smoke', 'pptxguard')

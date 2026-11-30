@@ -14,6 +14,7 @@ const path = require('node:path')
 const {
   analyze, walk, keyName, memberPath, findFunction, scriptBlocks,
 } = require('../_source-scan.cjs')
+const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 
 const ROOT = path.resolve(__dirname, '../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -342,4 +343,25 @@ test('前端：下拉用内置 AppSelect（不用原生 select —— 毛玻璃�
   assert.ok(!/<select[\s>]/.test(dlg), '值日设置弹窗不应出现原生 <select>')
   assert.ok(/AppSelect/.test(dlg), '值日设置弹窗应使用 AppSelect')
   assert.ok(/import AppSelect from/.test(dlg), '应 import AppSelect')
+})
+
+// C-043：上面是「映射表/写法」的静态对照；这里真跑两端派生函数，防止
+// 字段名一样但输出不同（界面写「第1小组」、后端校验只认「第1大组」）。
+test('真跑：前后端 bigColumnNames 的输出逐组一致', async () => {
+  const prevKey = process.env.DB_MASTER_KEY
+  process.env.DB_MASTER_KEY = prevKey || 'duty-big-mode-test-key'
+  const be = require(path.join(ROOT, 'student-backend/services/dutyConfig.js'))
+  const fe = await loadBundledEsm('student-frontend/src/utils/dutyColumns.js')
+  for (const [type, count] of [['big', 3], ['small', 2], ['big', 0], ['small', 31]]) {
+    // @pin student-frontend/src/utils/dutyColumns.js#*
+    assert.deepEqual(fe.bigColumnNames(type, count), be.bigColumnNames(type, count),
+      `${type}/${count} 的两端列名不一致`)
+  }
+  const broken = await loadBundledEsm('student-frontend/src/utils/dutyColumns.js',
+    (s) => s.replace('第${i}${label}', '第${i}组'))
+  // @pin student-frontend/src/utils/dutyColumns.js#*
+  assert.notDeepEqual(broken.bigColumnNames('small', 2), be.bigColumnNames('small', 2),
+    '把标签写死后仍与后端一致 —— 派生判据是假绿')
+  if (prevKey === undefined) delete process.env.DB_MASTER_KEY
+  else process.env.DB_MASTER_KEY = prevKey
 })

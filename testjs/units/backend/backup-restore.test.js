@@ -28,7 +28,7 @@ async function makeBundle() {
   const zipPath = path.join(tmp, 'bundle.zip')
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
-    meta: { version: 4, slug: '@abc', encrypted: false, key: null },
+    meta: { version: 5, slug: '@abc', username: '张三', account: { username: '张三' }, classes: [{ slug: '@abc' }] },
     files: [{ name: 'db/@abc.db', path: dbFile }],
     dirs: [{ prefix: 'uploads', dir: uploads }],
   }, ws)
@@ -46,6 +46,17 @@ test('正常包：解包 + 校验通过，内容与包一致', async () => {
   assert.ok(entries >= 4, '解出的条目数应包含 bundle.json / manifest.json')
   assert.equal(fs.readFileSync(path.join(dest, 'uploads/收据A.pdf'), 'utf8'), '%PDF 假收据')
   assert.equal(fs.readFileSync(path.join(dest, 'db/@abc.db'), 'utf8'), '假库内容')
+})
+
+test('老单班包（v4）被拒绝，提示用新版导出（不做兼容债）', async () => {
+  const dbFile = path.join(mk('old-src'), 'x.db')
+  fs.writeFileSync(dbFile, '假库内容')
+  const zipPath = path.join(tmp, 'old-v4.zip')
+  const ws = fs.createWriteStream(zipPath)
+  await writeBundle({ meta: { version: 4, slug: '@abc', encrypted: false, key: null } }, ws)
+  ws.end()
+  await new Promise((r) => ws.on('close', r))
+  await assert.rejects(() => extractAndVerify(zipPath, mk('old-out')), /请用新版导出/)
 })
 
 const manifestOf = (dest) => JSON.parse(fs.readFileSync(path.join(dest, 'manifest.json'), 'utf8'))
@@ -116,7 +127,7 @@ test('接线：「先校验 → 再恢复库 → 最后换目录」的顺序不�
     const at = routeSrc.indexOf(name)
     assert.ok(at > -1, `缺少 ${name}`)
     const verifyAt = routeSrc.indexOf('receiveAndVerify(', at)
-    const applyAt = routeSrc.indexOf('applyVerifiedBundle(', at)
+    const applyAt = routeSrc.indexOf('applyVerifiedAccountBundle(', at)
     assert.ok(verifyAt > at && applyAt > verifyAt, `${name} 必须先解包校验、再落盘（反了会覆盖完才发现包是坏的）`)
   }
 

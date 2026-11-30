@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01：正例真跑（真建两班 + 真改名），反证 loadMutated 真编译旧 SQL 再真跑一遍。
 // =========================================================================
 // account-rename-visibility.test.js —— 多班改名后其它班仍列在登录列表（1-3 / H2）
 //
@@ -15,7 +15,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, loadMutated } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -80,9 +80,21 @@ test('registryListValid 不再按 registry.username 匹配库内用户行', () =
 
 // ————————————————————————— ③ 变异反证 —————————————————————————
 
-test('变异反证：判据改回按 username 匹配后，接线判据必须失败', () => {
-  const body = registryValidBody()
-  const mutated = body.replace(/SELECT 1 FROM users LIMIT 1/, 'SELECT 1 FROM users WHERE username = ?')
-  assert.ok(mutated !== body, '变异没匹配到判据 SQL')
-  assert.match(mutated, /WHERE\s+username\s*=\s*\?/, '变异后接线判据应能检出回退')
+test('[变异反证] 真编译回退到按库内用户名匹配后，改名班真从登录列表消失', () => {
+  // 不是拿字符串自己比：真编译一份把 SQL 改回去的 dbManager.account.js，
+  // 共享同一个 dbManager.base 单例（同一套真库数据）真跑，看两班是否真消失。
+  const broken = loadMutated('student-backend/dbManager/dbManager.account.js', (s) => {
+    const from = "resolved.conn.prepare('SELECT 1 FROM users LIMIT 1').get()"
+    const to = "resolved.conn.prepare('SELECT 1 FROM users WHERE username = ?').get(rec.username)"
+    return s.replace(from, to)
+  })
+  const OLD = 'vis-mut-old'; const NEW = 'vis-mut-new'
+  const a = dbManager.createTeacher(OLD, 'h', 'teacher', false, 'A班')
+  const b = dbManager.createTeacher(OLD, 'h', 'teacher', false, 'B班')
+  for (const rec of dbManager.registryFindAllByUsername(OLD)) base.registryRename(rec.slug, NEW)
+
+  const valid = broken.registryListValid()
+  const slugs = valid.map((r) => r.slug)
+  assert.ok(!slugs.includes(a.slug) && !slugs.includes(b.slug),
+    '回退到按库内用户名匹配后，改名班必然从登录列表消失 —— 判据必须抓到')
 })

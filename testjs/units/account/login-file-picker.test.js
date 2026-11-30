@@ -28,12 +28,105 @@ test('登录页只有一个文件选择器，且三种扩展名都接受', () =>
   assert.match(inputs[0], /@change="onPickFile"/, '必须挂到统一的分派函数')
 })
 
-test('分派函数覆盖三种文件，且 .zip 走 File 句柄而不是路径', () => {
-  const src = read('student-frontend/src/views/Login.vue')
-  assert.match(src, /\\.zip\$\/i\.test\(name\)/, '缺少 .zip 分支')
-  assert.match(src, /\.json\$\/i\.test\(name\)/, '缺少 .json 分支')
-  assert.match(src, /axios\.post\('\/api\/db-login', \{ file: name \}\)/, '.db 分支必须只交文件名（后端按名找登记）')
-  // 旧的「按路径分流」实现必须彻底删掉，否则两套逻辑并存
+// 分派函数真跑：抽出 onPickFile，注入假 File/axios/通知，直接看三条路径各自做了什么。
+// 原判据只数源码里有没有 .zip/.json 字样；把 .zip 改成传路径、把 .json 改成静默
+// return、把 .db 改成上送整个 File，原来全绿。这里让真行为说话。
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+const LOGIN = 'student-frontend/src/views/Login.vue'
+function loadOnPickFile(appSrc = read(LOGIN)) {
+  const body = extractFunctionInner(appSrc, 'onPickFile')
+  const calls = {
+    zip: [], posts: [], notes: [], errors: [],
+    username: { value: '' }, busy: { value: false },
+  }
+  const deps = {
+    pickZipFile: (f) => { calls.zip.push(f) },
+    useNotification: () => ({
+      error: (m) => calls.notes.push(['error', m]),
+      success: (m) => calls.notes.push(['success', m]),
+    }),
+    axios: {
+      post: async (url, payload) => {
+        calls.posts.push({ url, payload })
+        return { data: { username: '张三' } }
+      },
+    },
+    reportError: (e, ctx) => calls.errors.push(ctx),
+    busy: calls.busy, username: calls.username,
+  }
+  const run = new Function(...Object.keys(deps),
+    `return async function onPickFile(e) {\n${body}\n};`)(...Object.values(deps))
+  return { run, calls }
+}
+const pickEvent = (name) => ({ target: { files: name ? [{ name }] : [], value: `C:\\fake\\${name || ''}` } })
+
+test('[行为] .zip 把 File 句柄交给恢复流程，不当路径、不发 db-login', async () => {
+  const { run, calls } = loadOnPickFile()
+  const e = pickEvent('backup.zip')
+  await run(e)
+  assert.equal(calls.zip.length, 1, '必须走整包恢复')
+  assert.equal(calls.zip[0].name, 'backup.zip', '交给恢复流程的要是 File 对象，不是路径字符串')
+  assert.deepEqual(calls.posts, [], '整包恢复不能顺手发 db-login')
+  assert.equal(e.target.value, '', '选完要清空，否则同一个文件第二次选不触发 change')
+})
+
+test('[行为] .json 给出可读提示，不静默吞、不解析旧备份', async () => {
+  const { run, calls } = loadOnPickFile()
+  await run(pickEvent('old.json'))
+  assert.deepEqual(calls.zip, [])
+  assert.deepEqual(calls.posts, [])
+  assert.equal(calls.notes.length, 1)
+  assert.equal(calls.notes[0][0], 'error')
+  assert.match(calls.notes[0][1], /旧版 JSON 备份已不再支持/)
+})
+
+test('[行为] .db 只把文件名发给后端，成功后恢复 busy 并显示账号', async () => {
+  const { run, calls } = loadOnPickFile()
+  await run(pickEvent('mydb.db'))
+  // 产品代码是 post().then().catch().finally() 没有 await 整条链，等一个事件循环回合再看 finally
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls.posts.length, 1)
+  assert.deepEqual(calls.posts[0], { url: '/api/db-login', payload: { file: 'mydb.db' } },
+    '后端按登记里的文件名找库，不能上送整个 File 对象')
+  assert.equal(calls.username.value, '张三')
+  assert.equal(calls.busy.value, false, '请求结束后必须释放忙碌态')
+  assert.equal(calls.notes[0][0], 'success')
+  assert.deepEqual(calls.errors, [])
+})
+
+test('[行为] 空选择什么都不做', async () => {
+  const { run, calls } = loadOnPickFile()
+  await run(pickEvent(''))
+  assert.deepEqual(calls.zip, [])
+  assert.deepEqual(calls.posts, [])
+  assert.deepEqual(calls.notes, [])
+})
+
+test('[变异反证] .zip 改传路径 / .json 静默 / .db 上送 File，行为判据必须红', async () => {
+  const norm = read(LOGIN).replace(/\r\n/g, '\n')
+  const zipPath = norm.replace('return pickZipFile(file);', 'return pickZipFile(name);')
+  const jsonSilent = norm.replace(
+    "    return useNotification().error('旧版 JSON 备份已不再支持，请改用 .zip 备份包');", '    return;')
+  const dbFile = norm.replace("axios.post('/api/db-login', { file: name })", "axios.post('/api/db-login', { file })")
+  for (const [label, src] of [['.zip 传路径', zipPath], ['.json 静默', jsonSilent], ['.db 上送 File', dbFile]]) {
+    assert.notEqual(src, norm, `变异未匹配：${label} 的源码写法变了`)
+  }
+
+  const a = loadOnPickFile(zipPath)
+  await a.run(pickEvent('backup.zip'))
+  assert.equal(a.calls.zip[0], 'backup.zip', '传路径而非 File —— 判据必须抓到')
+
+  const b = loadOnPickFile(jsonSilent)
+  await b.run(pickEvent('old.json'))
+  assert.deepEqual(b.calls.notes, [], '静默吞掉 .json —— 判据必须抓到')
+
+  const c = loadOnPickFile(dbFile)
+  await c.run(pickEvent('mydb.db'))
+  assert.deepEqual(c.calls.posts[0].payload, { file: { name: 'mydb.db' } }, '上送整个 File —— 判据必须抓到')
+})
+
+test('旧入口不回潮：登录页不再引用 openDbPicker / SELECT_DB_FILE（模板层源码事实）', () => {
+  const src = read(LOGIN)
   assert.ok(!/openDbPicker/.test(src), '旧的 openDbPicker 必须删除，不能留着当第二条入口')
   assert.ok(!/SELECT_DB_FILE/.test(src), '登录页不该再引用 select-db-file 通道')
 })

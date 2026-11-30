@@ -28,7 +28,7 @@ const startupTimer = require('./main.startup-timer')
 const perf = require('./main.perf')
 const { getMasterKey, resolveDataDir, resolveLogsDir, getDbMasterKey, resolveCompileCacheDir, resolveRuntimePortPath } = require('./main.config')
 const { sweepStaleWriteProbes } = require('./main.write-probe')
-const { sweepExportTmp } = require('../student-backend/services/exportCleanup')
+const { sweepExportTmp } = require('../../student-backend/services/exportCleanup')
 const ports = require('../../config/ports.cjs')
 const contract = require('./main.ipc-contract')
 

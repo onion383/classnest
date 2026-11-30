@@ -77,8 +77,8 @@ test('真跑：旧库 WAL 尾页在回滚壳里留底，回滚后重放、最近
 
 test('变异反证：去掉回滚侧的 WAL 落位，侧车文件不会落到库旁（证明落位判据生效）', () => {
   const src = fs.readFileSync(path.join(BACKEND, 'services', 'bundleRestore.js'), 'utf8')
-  const anchor = "        fs.copyFileSync(src, dst)"
-  const mutated = src.replace(anchor, "        try { fs.rmSync(dst, { force: true }) } catch (_) {}")
+  const anchor = "if (src && fs.existsSync(src)) fs.copyFileSync(src, dst)\n      else { try { fs.rmSync(dst, { force: true }) } catch (_) { /* best-effort */ } }"
+  const mutated = src.replace(anchor, "try { fs.rmSync(dst, { force: true }) } catch (_) {}")
   assert.notEqual(mutated, src, '变异锚点没找到')
   const Module = require('node:module')
   const m = new Module(path.join(BACKEND, 'services', 'bundleRestore.js'), null)

@@ -164,7 +164,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，75 个）
+### 4. 工具（`src/utils/`，76 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -230,6 +230,7 @@ classnest/
 | [`licenseDocs.js`](../../../student-frontend/src/utils/licenseDocs.js) | 第三方许可证**英文原文**按需加载：`LICENSE_TEXTS`（7 份，`?raw` 构建期内联）。只含英文原文，**不许手写或翻译正文**（译文不具法律效力，中文说明在 `AboutView` 的 `LICENSE_ZH`） | `AboutView` 的协议弹窗（动态 import） |
 | [`albumGridRows.js`](../../../student-frontend/src/utils/albumGridRows.js) | 相册「组内按行虚拟裁剪」：`visibleGridRows(...)` 按视口算出该渲染哪几行（每行一个绝对定位容器），把「一天几千张」从整组 `v-for` 降到一屏。**只裁到日期组不够** —— 组内仍是全量渲染时，改窗口、每 80ms 量一次视口、FLIP 都要遍历全部格子，这正是「一天照片多就卡死」的根因 | `AlbumView` |
 | [`fastStartup.js`](../../../student-frontend/src/utils/fastStartup.js) | 「快速启动」偏好的唯一来源：`FAST_STARTUP_KEY`（`fastStartup`）、`readFastStartup`（默认开）、`writeFastStartup`。`main.js` 在启动关键路径上**同步**读 localStorage（走接口会变成「先等一个接口才知道要不要等接口」），设置页性能面板负责写；读写共用这里的 key | `main.js`、`SettingsView` 性能面板、`DashboardView` |
+| [`accountPrefs.js`](../../../student-frontend/src/utils/accountPrefs.js) | v5 账号备份里「随账号走的显示偏好」白名单：`collectAccountPrefs` 导出时收集、`applyAccountPrefs` 恢复时按白名单写回。主题、背景、快速启动、桌面组件、U 盘等**设备级**设置刻意不进包；后端白名单在 `services/accountPrefs.js`，两份清单由对账判据锁住 | `SettingsView.exportDb`、`Login.restoreFromZip` |
 | [`thumbCachePolicy.js`](../../../student-frontend/src/utils/thumbCachePolicy.js) | 缩略图缓存淘汰策略：`MAX_KEEP`（1500 个真 blob）、`IDLE_KEEP`、`MISS_MAX`（3000 个空标记）、`IDLE_AFTER_MS`、`planEviction({ urls, keepIds, liveCount, lastUsed, idle })`。**判据只看真 blob 数**，`''` 标记按条数单独封顶 —— 混在一起算时，攒够几千个空标记后每次滚动都会把几乎所有非可见 blob 撤光，滚回去重新 `createObjectURL` 就是一串闪动 | `useThumbBatch` |
 | [`viewerPan.js`](../../../student-frontend/src/utils/viewerPan.js) | 查看器拖动平移的纯计算：`PAN_MIN_ZOOM`、`panBounds({ mediaW, mediaH, stageW, stageH, zoom, rotation })`、`clampPanValue(x, y, bounds)`。图片在 flex 里居中，两侧可露出余量 = （缩放后尺寸 − 舞台尺寸）÷ 2；旋转 90/270 时视觉宽高互换，要换着算 | `useViewerPan` |
 | [`classScope.js`](../../../student-frontend/src/utils/classScope.js) | 切班的渲染代次：`classScopeKey` 与 `bumpClassScope()`，作废 KeepAlive 缓存实例 | 各业务视图的 KeepAlive key |

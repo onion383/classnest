@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   getDatabase, dbFilePath, wrapKey, unwrapKey, sqlKey,
-  registryFindBySlug, registryUpsert, registrySetEncrypted,
+  registryFindBySlug, registryUpsert, registryImportRow, registrySetEncrypted,
   getUnlockedKey,
 } = require('./dbManager.base');
 const { evictConn } = require('./dbManager.conn');
@@ -63,7 +63,7 @@ function pruneDbBackups(filePath, keepPath) {
 // srcWal：旧备份包可能带着导出时没能 checkpoint 的 -wal（见 checkpointForBackup）。
 // 恢复侧必须履约「同一组文件名放回去」的契约 —— 把 WAL 落位后由 SQLite 重放，
 // 而不是像以前那样只挑 .db、再把唯一能补回尾页的 WAL 直接删掉（v8 · N2-01）。
-async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, encrypted = true }) {
+async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, encrypted = true, registryRow = null }) {
   if (!slug || !username || (typeof srcPath !== 'string' && typeof data !== 'string')) {
     throw new Error('备份数据不完整');
   }
@@ -195,7 +195,12 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
   const prevRec = registryFindBySlug(slug);
   // 用本机主密钥重新包裹库钥匙后登记，后续登录走常规主密钥路径即可打开；
   // 明文库无需钥匙，wrapped_key 留空占位（NOT NULL 约束）
-  registryUpsert(slug, username, encrypted ? wrapKey(dbKey) : '', encrypted ? 1 : 0);
+  if (registryRow) {
+    // v5 账号包：整行落位，班名/隐私标记/口令包裹/账号归属都从包里原样带回来。
+    registryImportRow(registryRow);
+  } else {
+    registryUpsert(slug, username, encrypted ? wrapKey(dbKey) : '', encrypted ? 1 : 0);
+  }
   // bakPath / prevRec 供「库已换、目录阶段失败」时整体回滚（见 services/bundleRestore.js）；
   // bakWalPath / bakShmPath 是旧库尾页的留底，回滚时按同 basename 落位重放（D-027）。
   return { slug, bakPath, bakWalPath, bakShmPath, prevRec };

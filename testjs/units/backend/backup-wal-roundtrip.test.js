@@ -104,3 +104,55 @@ test('② checkpoint 失败退回三件套时，恢复侧落位并回放 WAL，�
   assert.ok(n, '带 -wal 的包恢复后必须读到 WAL 里的那行——否则最近提交静默丢失（N2-01）')
   assert.strictEqual(n.name, mark)
 })
+
+// ---------------- A-017：checkpoint 成功后窄窗口的新尾页也必须进包 ----------------
+
+test('③ checkpoint 成功但期间又有新写入：账号包按班无条件带 -wal/-shm（A-017）', () => {
+  const { read } = require('#testjs/paths')
+  const src = read('student-backend/routes/account.js')
+  const start = src.indexOf("for (const suffix of ['', '-wal', '-shm']) {")
+  const end = src.indexOf('const rec = dbManager.registryFindBySlug', start)
+  assert.ok(start > 0 && end > start, '按班三件套构建段变了，同步改测试')
+  const snippet = src.slice(start, end)
+
+  // 造真文件：主库 + 带新尾页的 -wal + -shm，模拟 checkpoint 后又写入的窄窗口。
+  const fakeDb = path.join(DATA_DIR, 'export-snapshot.db')
+  fs.writeFileSync(fakeDb, 'MAIN')
+  fs.writeFileSync(fakeDb + '-wal', 'NEW-TAIL-COMMIT')
+  fs.writeFileSync(fakeDb + '-shm', 'SHM')
+
+  // @pin student-backend/routes/account.js#checkpointForBackup
+  assert.match(src, /checkpointForBackup\(slug, bundle\.key, bundle\.encrypted\);/,
+    '必须先 checkpoint 再构建包内文件')
+  const run = new Function('bundle', 'files', 'base', 'require', `${snippet}\nreturn files;`)
+  const files = run({ filePath: fakeDb }, [], 'classes/@x', require)
+  assert.deepEqual(files.map((f) => f.name).sort(),
+    [
+      'classes/@x/db/export-snapshot.db',
+      'classes/@x/db/export-snapshot.db-shm',
+      'classes/@x/db/export-snapshot.db-wal',
+    ],
+    'checkpoint 成功也必须带 WAL —— 否则 checkpoint→zip 之间那笔提交会静默丢失')
+  const wal = files.find((f) => f.name.endsWith('-wal'))
+  assert.equal(fs.readFileSync(wal.path, 'utf8'), 'NEW-TAIL-COMMIT', '带进包的必须是窗口内的新尾页本身')
+})
+
+test('[变异反证] 真编译退回「checkpoint 成功只带主库」的导出段：窗口尾页必丢', () => {
+  const { read } = require('#testjs/paths')
+  const src = read('student-backend/routes/account.js')
+  // @pin student-backend/routes/account.js#checkpointForBackup
+  assert.ok(!src.includes('snapshotOk'), '产品代码不该还有 snapshotOk 分支')
+  const mutant = src.replace("for (const suffix of ['', '-wal', '-shm']) {", "for (const suffix of ['']) {")
+  assert.notEqual(mutant, src, '变异没匹配到三件套')
+
+  const start = mutant.indexOf("for (const suffix of ['']) {")
+  const end = mutant.indexOf('const rec = dbManager.registryFindBySlug', start)
+  const snippet = mutant.slice(start, end)
+  const fakeDb = path.join(DATA_DIR, 'mutant-snapshot.db')
+  fs.writeFileSync(fakeDb, 'MAIN')
+  fs.writeFileSync(fakeDb + '-wal', 'NEW-TAIL')
+  const run = new Function('bundle', 'files', 'base', 'require', `${snippet}\nreturn files;`)
+  const files = run({ filePath: fakeDb }, [], 'classes/@x', require)
+  assert.deepEqual(files.map((f) => f.name), ['classes/@x/db/mutant-snapshot.db'],
+    '变异后只剩主库 —— 窗口内新尾页丢失，判据必须抓到')
+})

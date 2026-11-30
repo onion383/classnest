@@ -1,22 +1,25 @@
 // =========================================================================
-// bundleRestore.js —— 把「已校验通过的 v3 备份包」落到磁盘
+// bundleRestore.js —— 把「已校验通过的 v5 账号备份包」落到磁盘
 //
-// 这一步动的是用户的**整库和全部文件**，所以它只有一份实现，两个入口共用：
-//   · 登录中恢复（POST /api/account/restore-zip，slug 取自 JWT）
-//   · 新机离线恢复（POST /api/account/restore-zip-offline，slug 取自包内 meta）
-// 两个入口的差别只有「slug 从哪来 / 要不要确认覆盖 / 要不要签发登录态」，
-// 落盘逻辑若各写一份，任何一份漏掉「空目录不替换」就是一次静默的数据清空。
+// v5 = 一个账号一个包：账号凭证 + 该账号名下每个班的库/文件 + 账号偏好。
+// 上一版是单班包，恢复两个班要分两次，留下 accounts 行缺失、班名为空、隐私降级、
+// 密码哈希分叉等半截状态。账号包一次性落位，恢复完就是完整账号。
 //
-// 调用约定：receiveAndVerify() 必须先跑完（包是好的），applyVerifiedBundle() 才开始动数据。
+// 这一步动的是用户的整库和全部文件，所以只有一份实现：
+//   · 登录页离线恢复（POST /api/account/restore-zip-offline）
+// 调用约定：receiveAndVerify() 必须先跑完（包是好的），applyVerifiedAccountBundle() 才开始动数据。
 // =========================================================================
 const fs = require('node:fs')
 const path = require('node:path')
 const dbManager = require('../dbManager/dbManager')
 // service 反向引用 route 层唯一的一处，是为了让「整库被换掉 → 列缓存必须失效」
 // 跟着落盘一起做：拆给调用方去调，就等于又留了一个「谁忘了调」的坑。
-// ai.helpers 只依赖 db + dbManager，不依赖本文件，不存在循环。
 const aiHelpers = require('../routes/ai/ai.helpers')
-const { extractAndVerify, replaceDir, mergeDir } = require('./backupArchive')
+const { extractAndVerify, replaceDir } = require('./backupArchive')
+const authPolicy = require('./authPolicy')
+const { pickPrefs } = require('./accountPrefs')
+
+const SLUG_RE = /^@[0-9a-f]{12}$/
 
 // 上传落地的临时文件 → 解到数据目录下的 .restore-<时间戳> → 逐项校验清单。
 // **这一步不碰任何现有数据**：包坏、缺项、名字不安全全在这里失败，用户的库和文件还是原样。
@@ -33,27 +36,24 @@ async function receiveAndVerify(file) {
 }
 
 function dropTmp(tmpDir, filePath) {
-  if (tmpDir) { try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch (_) { /* best-effort: 清不掉不影响结果 */ } }
-  if (filePath) { try { fs.rmSync(filePath, { force: true }) } catch (_) { /* 同上 */ } }
+  if (tmpDir) { try { fs.rmSync(tmpDir, { recursive: true, force: true }) } catch (_) { /* best-effort */ } }
+  if (filePath) { try { fs.rmSync(filePath, { force: true }) } catch (_) { /* best-effort */ } }
 }
 
-// 包里的目录 → 本机落点。顺序即替换顺序。
-// merge=true 的是**全局共享目录**（所有班级共用）：恢复时只合并、不整体替换，
-// 否则恢复 A 班的备份会把 B 班引用的 uploads/收据/相册回收文件一起抹掉（#11）。
-// per-slug 目录（ai-skills/snapshots）仍整体替换，它们本就属于单个班。
-function dirPlanOf(slug) {
+// 包里的目录 → 本机落点。base 是 `classes/<slug>`，单班目录整份替换 + .bak。
+// 所有内容目录都按 slug 分桶（C-041），恢复 A 班不可能覆盖 B 班文件。
+function dirPlanOf(slug, base = '') {
+  const name = (n) => (base ? `${base}/${n}` : n)
   return [
-    { prefix: 'uploads', dest: dbManager.uploadsDir, merge: true },
-    { prefix: 'ai-skills', dest: dbManager.skillsDir(slug) },
-    { prefix: 'album-trash', dest: dbManager.trashDir, merge: true },
-    { prefix: 'receipt-trash', dest: dbManager.receiptTrashDir, merge: true },
-    { prefix: 'snapshots', dest: dbManager.snapshotsDir(slug) },
+    { prefix: name('uploads'), dest: dbManager.uploadsDirFor(slug) },
+    { prefix: name('ai-skills'), dest: dbManager.skillsDir(slug) },
+    { prefix: name('album-trash'), dest: dbManager.trashDirFor(slug) },
+    { prefix: name('receipt-trash'), dest: dbManager.receiptTrashDirFor(slug) },
+    { prefix: name('snapshots'), dest: dbManager.snapshotsDir(slug) },
   ]
 }
 
-// 目录阶段失败的补偿：把库文件换回恢复前的 .bak，并把 index 登记恢复原样。
-// 共享目录是 merge 语义，无法逐字节回滚（.bak 只覆盖 per-slug 整体替换目录），
-// 所以这里只保证「库与登记一致」，目录侧的 .bak 留给人工核对。
+// 目录阶段失败的补偿：把库文件换回恢复前的 .bak，并把登记整行恢复原样。
 function rollbackDbAfterFailedRestore(slug, result) {
   try {
     const file = dbManager.dbFilePath(slug)
@@ -62,116 +62,149 @@ function rollbackDbAfterFailedRestore(slug, result) {
       fs.copyFileSync(result.bakPath, file)
     }
     // 旧库尾页留底：evictConn 不保证 checkpoint，只回主 .db 会丢最近提交（D-027）。
-    // 侧车按同 basename 落位，SQLite 下次打开自动重放；没有留底时沿用原逻辑清残留。
     for (const [side, dst] of [['bakWalPath', file + '-wal'], ['bakShmPath', file + '-shm']]) {
       const src = result && result[side]
-      if (src && fs.existsSync(src)) {
-        fs.copyFileSync(src, dst)
-      } else {
-        try { fs.rmSync(dst, { force: true }) } catch (_) { /* best-effort: 恢复后残留的 WAL/SHM 删不掉时下步会处理 */ }
-      }
+      if (src && fs.existsSync(src)) fs.copyFileSync(src, dst)
+      else { try { fs.rmSync(dst, { force: true }) } catch (_) { /* best-effort */ } }
     }
     if (result && result.prevRec) {
-      dbManager.registryUpsert(slug, result.prevRec.username, result.prevRec.wrapped_key, result.prevRec.encrypted)
+      // v5 必须整行回滚：班名 / protect / 隐私包裹也跟着库一起回到恢复前。
+      dbManager.registryImportRow(result.prevRec)
     } else {
-      // 恢复前没有这个库（离线恢复新账号）：把刚登记的条目删掉，避免留下空登记
       dbManager.registryDelete(slug)
     }
     aiHelpers.clearTableColumnsCache()
   } catch (e) {
-    // 回滚本身失败只能留日志：不要再掩盖原始的目录阶段错误
     console.error('[restore] 数据库回滚失败：', e.message)
   }
 }
 
-/**
- * 把已校验的备份包落盘。
- *
- * @param {object} p
- * @param {string} p.tmpDir    解包目录（receiveAndVerify 返回的那个）
- * @param {object} p.meta      bundle.json
- * @param {object} p.manifest  manifest.json（含 fileCount / totalBytes / omitted）
- * @param {string} p.slug      目标库标识
- * @param {string} p.username  目标账号名
- * @param {object} [p.body]    请求体：password / mnemonic（解库钥匙用）
- * @returns {{slug,username,restoredFiles,restoredBytes,dirs,omitted}}
- */
-async function applyVerifiedBundle({ tmpDir, meta, manifest, slug, username, body }) {
-  const stamp = Date.now()
+function isEncryptedClass(c) {
+  return !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')
+}
 
-  // 库文件：db/ 下那个非 -wal/-shm 的 .db
-  const dbDir = path.join(tmpDir, 'db')
-  let dbFile = null
-  try {
-    dbFile = (fs.readdirSync(dbDir) || []).find((n) => n.endsWith('.db') && !/-(wal|shm)$/.test(n)) || null
-  } catch (_) { /* best-effort: 目录不存在 → 下面统一报错 */ }
-  if (!dbFile) throw new Error('备份包里没有数据库文件')
-
-  const isEncrypted = !(meta.encrypted === false || meta.encrypted === 0 || meta.encrypted === '0')
-  const dbKey = isEncrypted
-    ? dbManager.decryptBundleKey({
-      key: meta.key,
-      wrappedByPassword: meta.wrappedByPassword,
-      wrappedByMnemonic: meta.wrappedByMnemonic,
-      passwordSalt: meta.passwordSalt,
-      mnemonicSalt: meta.mnemonicSalt,
-      kdfParamsPassword: meta.kdfParamsPassword,
-      kdfParamsMnemonic: meta.kdfParamsMnemonic,
-      password: body && body.password,
-      mnemonic: body && body.mnemonic,
-    })
-    : null
-
-  // restoreBundle 内部已经做了「先断连接 → 写临时文件 → integrity_check → 通过才覆盖」，
-  // 这里不再自己写一遍（两处写库逻辑迟早会分叉）。
-  // 传 srcPath 而不是 base64：解包出来的库文件已经在磁盘上，再读进内存转 base64 只会在
-  // 100MB 级库上白占约 230MB 堆（133MB 字符串 + 100MB Buffer）—— 2-11 要消的就是这段。
-  // 旧包可能带着导出时未合并的 WAL：一并交给 restoreBundle 落位并重放，
-  // 否则「包里最新提交」会在换库时被丢弃（v8 · N2-01）。
-  const result = await dbManager.restoreBundle({
-    slug, username,
-    srcPath: path.join(dbDir, dbFile),
-    srcWal: path.join(dbDir, `${dbFile}-wal`),
-    dbKey,
-    encrypted: isEncrypted,
-  })
-  aiHelpers.clearTableColumnsCache()
-
-  // 目录替换：只在包里**确实有内容**时替换。
-  // 否则一个「只含库文件」的小包会把现有收据目录整片清空 —— 那是最典型的静默数据丢失。
-  // 整个「目录 + 记忆」段失败时把库文件与登记一起回滚（K04-04）：库已经换成备份包的新库，
-  // 若此时抛错却只回 400，用户会停在「库是新的、文件是旧的」的混合状态。
-  const replaced = []
-  try {
-    for (const it of dirPlanOf(slug)) {
-      const src = path.join(tmpDir, it.prefix)
-      let has = false
-      try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
-      if (!has) continue
-      if (it.merge) {
-        // 共享目录：合并而非替换，保住其它班的文件（#11）
-        replaced.push({ dir: it.prefix, mergedFiles: mergeDir(src, it.dest) })
-      } else {
-        replaced.push({ dir: it.prefix, backup: replaceDir(src, it.dest, stamp) })
-      }
-    }
-
-    // AI 长期记忆：包里有就覆盖（v3 把它放在根目录 memory.md）
-    const memPath = path.join(tmpDir, 'memory.md')
-    if (fs.existsSync(memPath)) dbManager.writeMemory(slug, fs.readFileSync(memPath, 'utf8'))
-  } catch (err) {
-    rollbackDbAfterFailedRestore(slug, result)
-    throw new Error(`恢复文件阶段失败，数据库已回滚到恢复前状态：${err.message}`)
-  }
-
+// 从包内班级元信息构造 registry 整行。抽成纯函数是为了真跑判据：
+// 班名 / protect / 隐私包裹 / 账号归属任何一项被丢，恢复后都是用户能看见的错。
+function buildRegistryRow(c, username, dbKey, encrypted) {
+  const rec = c.registry || {}
+  const protect = rec.protect ? 1 : 0
   return {
-    slug: result.slug || slug,
-    username: result.username || username,
-    restoredFiles: manifest.fileCount,
-    restoredBytes: manifest.totalBytes,
-    dirs: replaced,
-    omitted: manifest.omitted || [],
+    slug: String(c.slug || ''),
+    username,
+    // 普通班用本机主密钥重新包裹；隐私班保留包里原有的密码/恢复词包裹。
+    wrapped_key: protect ? String(rec.wrapped_key || '') : (encrypted ? dbManager.wrapKey(dbKey) : ''),
+    encrypted: encrypted ? 1 : 0,
+    protect,
+    wrapped_by_password: String(rec.wrapped_by_password || ''),
+    wrapped_by_mnemonic: String(rec.wrapped_by_mnemonic || ''),
+    kdf_salt: String(rec.kdf_salt || ''),
+    mnemonic_salt: String(rec.mnemonic_salt || ''),
+    kdf_params_password: String(rec.kdf_params_password || ''),
+    kdf_params_mnemonic: String(rec.kdf_params_mnemonic || ''),
+    account_id: Number(rec.account_id) || 0,
+    class_name: String(rec.class_name || c.className || ''),
   }
 }
 
-module.exports = { receiveAndVerify, applyVerifiedBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore }
+function findDbFile(dir) {
+  try {
+    return (fs.readdirSync(dir) || []).find((n) => n.endsWith('.db') && !/-(wal|shm)$/.test(n)) || null
+  } catch (_) { return null }
+}
+
+/**
+ * 把已校验的 v5 账号包落盘。
+ * @param {object} p
+ * @param {string} p.tmpDir 解包目录
+ * @param {object} p.meta   bundle.json
+ * @param {object} p.manifest manifest.json
+ * @param {object} [p.body] 请求体：password / mnemonic（解库钥匙用）
+ * @returns {{username:string, classes:Array, prefs:object}}
+ */
+async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {} }) {
+  const account = meta.account || {}
+  const username = String(account.username || meta.username || '').trim()
+  if (!username) throw new Error('备份包缺少账号名')
+  const classes = Array.isArray(meta.classes) ? meta.classes : []
+  if (!classes.length) throw new Error('备份包里没有班级数据')
+
+  const stamp = Date.now()
+  const done = []
+  try {
+    for (const c of classes) {
+      const slug = String(c.slug || '')
+      if (!SLUG_RE.test(slug)) throw new Error('备份包里的班级标识无效：' + slug)
+      const encrypted = isEncryptedClass(c)
+      const dbKey = encrypted
+        ? dbManager.decryptBundleKey({
+          key: c.key,
+          wrappedByPassword: c.wrappedByPassword,
+          wrappedByMnemonic: c.wrappedByMnemonic,
+          passwordSalt: c.passwordSalt,
+          mnemonicSalt: c.mnemonicSalt,
+          kdfParamsPassword: c.kdfParamsPassword,
+          kdfParamsMnemonic: c.kdfParamsMnemonic,
+          password: body.password,
+          mnemonic: body.mnemonic,
+        })
+        : null
+
+      // 整行落位：班名 / protect / 隐私包裹 / 账号归属都从包里带回来。
+      const registryRow = buildRegistryRow(c, username, dbKey, encrypted)
+      const protect = registryRow.protect
+
+      const base = `classes/${slug}`
+      const dbDir = path.join(tmpDir, base, 'db')
+      const dbFile = findDbFile(dbDir)
+      if (!dbFile) throw new Error(`备份包里班级 ${slug} 缺少数据库文件`)
+      const dbResult = await dbManager.restoreBundle({
+        slug,
+        username,
+        srcPath: path.join(dbDir, dbFile),
+        srcWal: path.join(dbDir, `${dbFile}-wal`),
+        dbKey,
+        encrypted,
+        registryRow,
+      })
+      aiHelpers.clearTableColumnsCache()
+
+      const replaced = []
+      for (const it of dirPlanOf(slug, base)) {
+        const src = path.join(tmpDir, it.prefix)
+        let has = false
+        try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
+        if (!has) continue
+        replaced.push({ dir: it.prefix, backup: replaceDir(src, it.dest, stamp) })
+      }
+      const memPath = path.join(tmpDir, base, 'memory.md')
+      if (fs.existsSync(memPath)) dbManager.writeMemory(slug, fs.readFileSync(memPath, 'utf8'))
+
+      done.push({ slug, className: registryRow.class_name, protect: !!protect, dbResult, dirs: replaced })
+    }
+
+    // 账号凭证最后写：库都落位后才建 accounts 行，中途失败由上面的反向回滚兜底。
+    const passwordHash = String(account.passwordHash || '')
+    dbManager.accountImportRow({ username, passwordHash, role: String(account.role || 'teacher') })
+    const accountId = dbManager.linkAccount(username, passwordHash)
+    dbManager.backfillPasswordHash(accountId, passwordHash)
+
+    // 账号偏好：字符串偏好过白名单；登录保持天数是数字且由 authPolicy 归一，
+    // pickPrefs 只收字符串，所以这里单独取 days，不能让它被过滤掉。
+    const prefs = pickPrefs(meta.prefs)
+    const rawDays = meta.prefs && meta.prefs.days
+    if (rawDays !== undefined && Number.isFinite(Number(rawDays))) {
+      const days = Number(rawDays)
+      try { authPolicy.setDays(username, days); prefs.days = days } catch (_) { /* best-effort: 偏好失败不影响数据恢复 */ }
+    }
+    return {
+      username,
+      classes: done.map((d) => ({ slug: d.slug, className: d.className, protect: d.protect, dirs: d.dirs.length })),
+      prefs,
+    }
+  } catch (err) {
+    for (const d of done.slice().reverse()) rollbackDbAfterFailedRestore(d.slug, d.dbResult)
+    throw err
+  }
+}
+
+module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow }

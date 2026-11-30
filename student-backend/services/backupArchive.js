@@ -248,8 +248,10 @@ async function extractAndVerify(zipPath, destDir) {
     return JSON.parse(fs.readFileSync(abs, 'utf8'))
   }
   const meta = readJson(META_ENTRY)
-  // v4：库钥匙包裹改用 scrypt（salt + 参数随包）；v3 的单次 SHA-256 包不再支持。
-  if (meta.version !== 4) throw new Error(`不支持的备份包版本：${meta.version}`)
+  // v5 = 账号级备份（一个账号的全部班级 + accounts/registry + 账号偏好）。
+  // v3/v4 是单班包，已随多班级升级下线：项目没有正式用户，不做兼容债。
+  // 老包在这里统一拦下，提示必须是「请用新版导出」而不是含糊的版本号。
+  if (meta.version !== 5) throw new Error('备份包版本过旧，请用新版导出账号备份')
   const manifest = readJson(MANIFEST_ENTRY)
   const problems = await verifyManifest(destDir, manifest)
   if (problems.length) {

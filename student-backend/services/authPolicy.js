@@ -109,19 +109,38 @@ function setDays(account, days) {
 
 // 账号改名时把设置跟着搬过去：不改名的话，用户改一次用户名，
 // 「登录保持 180 天」会在没有任何提示的情况下退回 30 天。
+//
+// 目标键已存在怎么办（V9-I-47 拍板 2026-12-01）：
+// 那条残留只可能来自「已删除的账号」（删账号本应清键，见 deleteKey；旧版本没清，
+// 或跨库不同步）。改名的人正在把账号改成这个名字，用的是他自己的设置 ——
+// 明确以「改名者」为准覆盖残留，而不是让一个已不存在账号的旧设置反过来盖掉活人。
+// 这是显式决策，不是静默行为：返回 overwrittenResidual 让调用方/测试看得见。
 function renameKey(oldName, newName) {
   const from = key(oldName);
   const to = key(newName);
   if (!from || !to || from === to) return false;
   const list = load();
   if (!Object.prototype.hasOwnProperty.call(list, from)) return false;
-  // 目标键残留（旧账号删除后策略未清理 / 跨库不同步）时不能静默覆盖：
-  // 记一条日志，并按「正在改名的这个账号」的策略覆盖过去（用户刚点的是这次改名）。
-  if (Object.prototype.hasOwnProperty.call(list, to)) {
-    console.warn(`[authPolicy] 改名目标键已有残留策略，按旧名策略覆盖：${to}`);
+  const overwrittenResidual = Object.prototype.hasOwnProperty.call(list, to);
+  if (overwrittenResidual) {
+    console.warn(`[authPolicy] 改名目标键 ${to} 有已删账号的残留策略，按改名者设置覆盖：${to}`);
   }
   list[to] = list[from];
   delete list[from];
+  save();
+  return { changed: true, overwrittenResidual };
+}
+
+// 账号删除时清掉该账号名的登录保持策略：账号都没了，设置留着就是无主残留。
+// 不清的话，同名新账号（删旧建新是允许的）会继承上一个账号的「180 天」，
+// 而这个设置从界面上完全看不出来源（V9-I-47 源头治理）。
+// 与 renameKey 的分工：改名是「搬」，删号是「清」；两条路径都要维护这份文件。
+function deleteKey(account) {
+  const k = key(account);
+  if (!k) return false;
+  const list = load();
+  if (!Object.prototype.hasOwnProperty.call(list, k)) return false;
+  delete list[k];
   save();
   return true;
 }
@@ -181,7 +200,7 @@ function mediaTtlFor(account) {
 
 module.exports = {
   DAY, DEFAULT_DAYS, MIN_DAYS, MAX_DAYS, MIN_SESSION_TTL_MS,
-  daysFor, daysForSlug, setDays, renameKey, normalizeDays,
+  daysFor, daysForSlug, setDays, renameKey, deleteKey, normalizeDays,
   signOptsFor, slideWindowMs, sessionTtlMs, sessionTtlMsForSlug, mediaTtlFor,
   // —— 仅供单元测试构造场景，生产代码不要用 ——
   __test_reload: () => { cache = null; return load(); },

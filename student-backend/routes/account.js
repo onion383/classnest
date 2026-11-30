@@ -16,6 +16,8 @@ const { hash: bcryptHash, compare: bcryptCompare } = require('../services/bcrypt
 const { SECRET, auth, TOKEN_COOKIE_MAX_AGE, signMediaToken } = require('../middleware/auth');
 // 登录保持天数按账号配置：签发点一律现取，不再共享模块级常量
 const authPolicy = require('../services/authPolicy');
+// 随账号备份走的偏好白名单（主题 / 设备级设置刻意不进包）
+const { pickPrefs } = require('../services/accountPrefs');
 const secureChannel = require('../services/secureChannel');
 const { pickPhrase, formatPhrase } = require('../services/recoveryKey');
 const { sendError } = require('../utils/sendError');
@@ -28,7 +30,7 @@ const { renameUsernameWithCompensation } = require('../services/accountRename');
 const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
 const { localDateStr } = require('../utils/date');
 // v3 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
-const { receiveAndVerify, applyVerifiedBundle, dropTmp } = require('../services/bundleRestore');
+const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp } = require('../services/bundleRestore');
 
 // v3 备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
 let _backupUpload = null;
@@ -108,85 +110,104 @@ async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }
   return { bundle, wantEncrypt, keyFields };
 }
 
-// 备份导出 v3（ZIP）：库 + 用户文件 + 清单，流式写、不驻留内存。
-// 密码校验与库钥匙包裹走 resolveExportKeying（与恢复侧同一份实现）。
+// 账号备份导出 v5（ZIP）：一个账号一个包，带上它名下**所有班级**的库与文件、
+// accounts/registry 元信息和账号偏好。登录按账号走，备份也按账号走 —— 不再有「单班包」。
+// 流式写、不驻留内存；密码校验与库钥匙逐班包裹沿用 resolveExportKeying。
 router.post('/export-zip', auth(), async (req, res) => {
-  const slug = req.user && req.user.dbSlug ? req.user.dbSlug : 'default';
+  const username = String(req.user.username || '');
+  const classes = dbManager.listClasses(username);
+  if (!classes.length) return res.status(400).json({ error: '账号下没有可导出的班级' });
   const { password, encrypt = '1', dbPassword } = req.body || {};
   const user = userStore.findById(req.user.userId);
   if (!user) return res.status(401).json({ error: '账号不存在' });
+  const acc = dbManager.accountFindByUsername(username);
 
-  const keying = await resolveExportKeying({ slug, user, password, encrypt, dbPassword });
-  if (keying.error) return res.status(keying.status || 400).json({ error: keying.error });
-  const bundle = keying.bundle;
+  const files = [];
+  const dirs = [];
+  const texts = [];
+  const classMetas = [];
+  for (const cls of classes) {
+    const slug = cls.slug;
+    const keying = await resolveExportKeying({ slug, user, password, encrypt, dbPassword });
+    if (keying.error) return res.status(keying.status || 400).json({ error: keying.error });
+    const bundle = keying.bundle;
 
-  // 备份必须是「一致性快照」而不是裸文件拷贝：常驻连接在用户编辑后仍持有句柄，
-  // 最近若干提交可能只落在 -wal 里。先 checkpoint 把尾页合并进主库，包里只带一个
-  // 自包含的 .db；checkpoint 失败（例如库被独占）才退回三件套，由恢复侧重放 WAL。
-  const snapshotOk = dbManager.checkpointForBackup(slug, bundle.key, bundle.encrypted);
-  const dbFiles = (snapshotOk
-    ? [bundle.filePath]
-    : [bundle.filePath, `${bundle.filePath}-wal`, `${bundle.filePath}-shm`])
-    .filter((f) => { try { return require('fs').statSync(f).isFile() } catch (_) { return false } })
-    .map((f) => ({ name: `db/${require('path').basename(f)}`, path: f }));
+    // checkpoint 后仍把 -wal/-shm 一起收进包：窗口内的新提交靠恢复侧重放，不靠猜。
+    dbManager.checkpointForBackup(slug, bundle.key, bundle.encrypted);
+    const base = `classes/${slug}`;
+    for (const suffix of ['', '-wal', '-shm']) {
+      const p = bundle.filePath + suffix;
+      if (!require('fs').existsSync(p)) continue;
+      files.push({ name: `${base}/db/${require('path').basename(p)}`, path: p });
+    }
+
+    const rec = dbManager.registryFindBySlug(slug) || {};
+    classMetas.push({
+      slug,
+      className: String(rec.class_name || cls.className || ''),
+      encrypted: !!bundle.encrypted,
+      // 隐私包裹原样带：恢复侧据此保住 protect 档，不再用主密钥重新包裹而降级。
+      registry: {
+        wrapped_key: String(rec.wrapped_key || ''),
+        protect: rec.protect === 1,
+        wrapped_by_password: String(rec.wrapped_by_password || ''),
+        wrapped_by_mnemonic: String(rec.wrapped_by_mnemonic || ''),
+        kdf_salt: String(rec.kdf_salt || ''),
+        mnemonic_salt: String(rec.mnemonic_salt || ''),
+        kdf_params_password: String(rec.kdf_params_password || ''),
+        kdf_params_mnemonic: String(rec.kdf_params_mnemonic || ''),
+        account_id: Number(rec.account_id) || 0,
+        class_name: String(rec.class_name || cls.className || ''),
+      },
+      ...keying.keyFields,
+    });
+
+    const memory = dbManager.readMemory(slug) || '';
+    if (memory) texts.push({ name: `${base}/memory.md`, data: memory });
+    dirs.push(
+      { prefix: `${base}/uploads`, dir: dbManager.uploadsDirFor(slug) },
+      { prefix: `${base}/ai-skills`, dir: dbManager.skillsDir(slug) },
+      { prefix: `${base}/album-trash`, dir: dbManager.trashDirFor(slug) },
+      { prefix: `${base}/receipt-trash`, dir: dbManager.receiptTrashDirFor(slug) },
+      { prefix: `${base}/snapshots`, dir: dbManager.snapshotsDir(slug) },
+    );
+  }
 
   const meta = {
-    version: 4, // v4：库钥匙包裹改用 scrypt（salt + 参数随包），不再兼容 v3 的单次 SHA-256 包
-    slug: bundle.slug,
-    username: bundle.username,
-    encrypted: bundle.encrypted,
+    version: 5,
     exportedAt: new Date().toISOString(),
-    ...keying.keyFields,
+    username,
+    // 默认班只用于展示/日志，恢复一律按 classes[] 的 slug 走。
+    slug: classes[0].slug,
+    account: {
+      username,
+      passwordHash: String((acc && acc.password_hash) || user.password || ''),
+      role: String((acc && acc.role) || 'teacher'),
+    },
+    classes: classMetas,
+    prefs: { ...pickPrefs(req.body && req.body.prefs), days: authPolicy.daysFor(username) },
   };
 
-  // 文件名日期取本地日历日：toISOString 是 UTC，东八区清晨导出的备份会被标成前一天（F07-07）
+  // 文件名日期取本地日历日：toISOString 是 UTC，东八区清晨导出会被标成前一天。
   const stamp = localDateStr();
-  const asciiName = `classnest-backup-${String(slug).replace(/^@/, '')}-${stamp}.zip`;
+  const safeName = String(username).replace(/[\\/:*?"<>|]/g, '_');
+  const asciiName = `classnest-account-${safeName}-${stamp}.zip`;
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(`班集备份-${stamp}.zip`)}`);
+  res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(`账号备份-${safeName}-${stamp}.zip`)}`);
   res.setHeader('Cache-Control', 'no-store');
   try {
-    await writeBundle({
-      meta,
-      files: dbFiles,
-      texts: (() => {
-        const memory = dbManager.readMemory(slug) || '';
-        return memory ? [{ name: 'memory.md', data: memory }] : [];
-      })(),
-      dirs: [
-        { prefix: 'uploads', dir: dbManager.uploadsDir },
-        { prefix: 'ai-skills', dir: dbManager.skillsDir(slug) },
-        { prefix: 'album-trash', dir: dbManager.trashDir },
-        { prefix: 'receipt-trash', dir: dbManager.receiptTrashDir },
-        { prefix: 'snapshots', dir: dbManager.snapshotsDir(slug) },
-      ],
-    }, res);
+    await writeBundle({ meta, files, dirs, texts, omitted: ['album-thumbs'] }, res);
     res.end();
   } catch (err) {
-    // 已经开始写响应体了：只能中断连接，让客户端看到「下载不完整」而不是一个坏包
-    console.error('[backup] 导出 v3 失败:', err && err.message);
-    try { res.destroy(); } catch (_) { /* best-effort: 已断开 */ }
+    // 已经开始写响应体：只能中断连接，让客户端看到「下载不完整」而不是一个坏包。
+    console.error('[backup] 账号备份导出失败:', err && err.message);
+    try { res.destroy(); } catch (_) { /* best-effort */ }
   }
 });
 
-// 备份恢复（v3 ZIP）：上传整包 → 解到临时目录 → 逐项校验清单 → 才动现有文件。
-//
-// 顺序是这个 handler 的全部重点：
-//   ① 解包 + 校验（此时**一个现有文件都没动**，包坏/缺项/名字不安全都在这步失败）
-//   ② 校验通过才恢复库（复用 v2 的 restoreBundle：evict 连接 + 写库 + 改 registry）
-//   ③ 最后替换各文件目录，旧目录改名成 .bak-<时间戳>，不删
-// 中途失败最坏情况是「库换了、目录还没换」，此时 .bak 目录还在，用户能手动拿回。
-// —— v3 包落盘的公共部分已下沉到 services/bundleRestore.js ——
-// 这里只做「入口差异」：slug 从哪来、要不要确认覆盖、要不要签发登录态。
-// 落盘（写库 + 替换目录 + 清列缓存）只有一份实现 —— 它动的是用户的整库和全部文件。
-
-// 备份恢复（v3 ZIP · 离线引导，无需登录）：
-// 「新电脑只装了软件、本机一个账号都没有」时唯一能走的路径 —— 没有 JWT 可依，
-// 所以库身份（slug / 账号名）只能取自包内的 bundle.json。
-//
-// 与 /restore-zip 的关键差异只有「slug 从哪来」和「要不要确认覆盖」：
-//   · 本机已有同一 slug 且未确认 → 409 needConfirm，绝不静默覆盖现有数据
-//   · 已有且是超级隐私模式 → 拒绝（离线恢复会用主密钥重新包裹库钥匙，等于绕过隐私保护）
+// 账号备份恢复（v5 ZIP · 离线引导，无需登录）：
+// 新电脑一个账号都没有时唯一能走的路径 —— 没有 JWT 可依，账号身份只能取自包内 bundle.json。
+// 一次恢复这个账号名下的全部班级；v3/v4 单班包在 extractAndVerify 就被拒绝（不做兼容债）。
 router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, res, next), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '没有收到备份文件' });
 
@@ -199,41 +220,39 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
   }
 
   const { tmpDir, meta, manifest } = recv;
-  const slug = meta.slug;
-  // 账号名先归一（去首尾空白）再校验：registry 用它做登录定位，带空格的名字会「登不进去」
-  const username = normalizeUsername(meta.username || '');
   const finish = (status, body) => { dropTmp(tmpDir, req.file.path); return res.status(status).json(body) };
-
-  // 备份包是用户手里的普通 ZIP —— `bundle.json` 可以被人手改。
-  // slug 会被拼进 ai-skills/<slug>、snapshots/<slug> 这类路径，所以**先按内部格式卡死**，
-  // 不能指望下游 `restoreBundle` 的校验来兜（那是最后一道，不是第一道）。
-  if (typeof slug !== 'string' || !/^@[0-9a-f]{12}$/.test(slug)) {
-    return finish(400, { error: '备份包里的库标识无效，无法恢复' });
-  }
+  const username = normalizeUsername(String((meta.account && meta.account.username) || meta.username || ''));
   const nameErr = usernameError(username);
   if (nameErr) return finish(400, { error: `备份包里的账号名无效：${nameErr}` });
 
-  const existing = dbManager.registryFindBySlug(slug);
-  if (existing && existing.protect === 1) {
-    return finish(400, { error: '该账号已开启超级隐私模式，请先登录并在系统设置中关闭后再恢复备份' });
+  const classes = Array.isArray(meta.classes) ? meta.classes : [];
+  if (!classes.length) return finish(400, { error: '备份包里没有班级数据，请用新版导出账号备份' });
+  // slug 会被拼进 classes/<slug>/ 路径：先按内部格式卡死，不能等落盘时再兜。
+  const slugs = classes.map((c) => String((c && c.slug) || ''));
+  if (slugs.some((s) => !/^@[0-9a-f]{12}$/.test(s))) {
+    return finish(400, { error: '备份包里的班级标识无效，无法恢复' });
   }
-  if (existing && !(req.body && req.body.confirm)) {
+
+  // 本机已有这些 slug 中的任意一个 → 整次恢复需要确认一次；不是逐班问。
+  const existing = slugs.map((s) => dbManager.registryFindBySlug(s)).filter(Boolean);
+  if (existing.length && !(req.body && req.body.confirm)) {
     return finish(409, {
       needConfirm: true,
-      message: `本机已存在账号「${existing.username}」，恢复将覆盖其现有数据，是否确认？`,
+      message: `本机已存在账号「${username}」的部分班级（${existing.length} 个），恢复将覆盖这些班级，是否确认？`,
     });
   }
 
   let out;
   try {
-    out = await applyVerifiedBundle({ tmpDir, meta, manifest, slug, username, body: req.body });
+    out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body });
   } catch (err) {
     return finish(400, { error: err.message || '恢复失败' });
   }
 
-  // 恢复成功后直接签发登录态，前端据此跳首页，不必再手动登录一次
-  const sid = sessions.create(1, out.slug);
-  const payload = { userId: 1, username: out.username, role: 'teacher', dbSlug: out.slug, sid };
+  // 恢复成功后直接签发登录态，前端据此跳首页。默认班取包内第一个班。
+  const defaultSlug = out.classes[0].slug;
+  const sid = sessions.create(1, defaultSlug);
+  const payload = { userId: 1, username: out.username, role: 'teacher', dbSlug: defaultSlug, sid };
   const token = useJwt().sign(payload, SECRET, authPolicy.signOptsFor(out.username));
   secureChannel.bindAuth(req.sessionId, token);
   const mediaToken = signMediaToken(payload);
@@ -243,7 +262,7 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     ...out,
     token,
     mediaToken,
-    user: { id: 1, username: out.username, role: 'teacher', dbSlug: out.slug },
+    user: { id: 1, username: out.username, role: 'teacher', dbSlug: defaultSlug },
   });
 });
 
@@ -693,6 +712,11 @@ router.delete('/', auth(), (req, res) => {
     console.warn('[account] 删除账号失败:', err.message);
     return sendError(res, err, req);
   }
+  // 账号销毁成功后清登录保持策略：账号都没了，这条设置是无主残留。
+  // 只在全部班级删除成功后清 —— 上面 for 循环中途失败会走 catch 提前返回，
+  // 账号其实还在（部分班没删掉），那种情况绝不能清键。
+  // 与改名的 renameKey 分工：改名「搬」，删号「清」（V9-I-47 源头治理）。
+  authPolicy.deleteKey(u.username);
   // 账号都没了，其它窗口残留的 token 不能继续按旧 sid 通过鉴权 ——
   // 按全部班级吊销（只吊销当前班会让别的班窗口的 token 继续可用）。
   revokeAccountSessions(u.userId, slugs);

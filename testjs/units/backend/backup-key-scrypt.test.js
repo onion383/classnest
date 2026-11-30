@@ -60,13 +60,16 @@ test('decryptBundleKey：新字段解出；缺 salt 的旧包被拒绝', () => {
     /缺少口令派生盐|旧格式包已不支持/)
 })
 
-test('静态：导出端写 salt/params、版本 4；源码无单次 SHA-256 包裹', () => {
+test('静态：导出端写 salt/params、账号包版本 5；源码无单次 SHA-256 包裹', () => {
   const account = fs.readFileSync(path.join(BACKEND, 'routes/account.js'), 'utf8')
   assert.match(account, /newPrivacySalt\(\)/, '导出必须生成随机 salt')
   assert.match(account, /keyFields\.passwordSalt\s*=/, 'salt 必须写进 keyFields → meta')
   assert.match(account, /keyFields\.kdfParamsPassword\s*=/, '参数必须写进 keyFields → meta')
   assert.match(account, /wrapKeyByPrivacySecret\(bundle\.key/, '必须用 scrypt 包裹库钥匙')
-  assert.match(account, /version:\s*4/, '包版本必须升到 4')
+  assert.match(account, /version:\s*5/, '包版本必须升到账号级 5')
+  assert.match(account, /classes:\s*classMetas/, '必须一次导出账号名下所有班级')
+  assert.match(account, /account:\s*\{/, '必须带 accounts 凭证，不能等首次登录补建')
+  assert.match(account, /prefs:\s*\{/, '必须带账号偏好')
   assert.ok(!/wrapKeyBySecret/.test(account), '不许再用旧 SHA-256 包裹')
 
   const baseSrc = fs.readFileSync(path.join(BACKEND, 'dbManager/dbManager.base.js'), 'utf8')
@@ -76,9 +79,9 @@ test('静态：导出端写 salt/params、版本 4；源码无单次 SHA-256 包
   assert.match(noComments, /unwrapKeyByPrivacySecret\(wrappedByPassword/, '恢复端必须用 scrypt 解包')
 
   const archive = fs.readFileSync(path.join(BACKEND, 'services/backupArchive.js'), 'utf8')
-  assert.match(archive, /meta\.version !== 4/, '必须拒收旧版包')
+  assert.match(archive, /meta\.version !== 5/, '必须拒收旧版单班包')
 
   const restore = fs.readFileSync(path.join(BACKEND, 'services/bundleRestore.js'), 'utf8')
-  assert.match(restore, /passwordSalt:\s*meta\.passwordSalt/, '恢复端必须透传 salt')
-  assert.match(restore, /kdfParamsPassword:\s*meta\.kdfParamsPassword/, '恢复端必须透传参数')
+  assert.match(restore, /passwordSalt:\s*c\.passwordSalt/, '恢复端必须按班透传 salt')
+  assert.match(restore, /kdfParamsPassword:\s*c\.kdfParamsPassword/, '恢复端必须按班透传参数')
 })

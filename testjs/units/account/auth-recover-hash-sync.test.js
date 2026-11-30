@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01：正例真跑账号库 + 两条恢复分支抽 handler 真跑；反证抹掉真源码的同步块后真跑。
 // =========================================================================
 // auth-recover-hash-sync.test.js —— 恢复改密必须同步账号权威哈希（1-1 / #3 / 独立 H1）
 //
@@ -14,7 +14,7 @@
 //   ③ 变异反证：临时抹掉源码里的同步调用，②必须失败 —— 证明判据不是恒真。
 // =========================================================================
 const test = require('node:test')
-const { extractBlockByAnchor } = require('#testjs/units/_mechanism.cjs')
+const { extractBlockByAnchor, fakeRes } = require('#testjs/units/_mechanism.cjs')
 const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -71,39 +71,77 @@ test('accountSetPassword 真的改 accounts.password_hash（底座不假绿）',
     '同步函数没改权威列，接线再对也没用')
 })
 
-// ————————————————————————— ② 接线层 —————————————————————————
+// ————————————————————————— ②③ 两条分支真跑 + 变异反证 —————————————————————————
 
-test('恢复改密两条分支写 users.password 后都同步账号表', () => {
-  const { writes, synced } = syncBranchCount(recoverHandlerBody(cleanSrc()))
-  assert.equal(writes, 2, `应有两条写密码分支（隐私库 + 普通恢复词），实际 ${writes}`)
-  assert.equal(synced, 2, `两条分支都要同步权威哈希，实际只有 ${synced} 条 —— 漏的那条会锁死账号`)
-})
+// 抽 recover-password 的 handler 真跑：注入假的 dbManager / userStore / bcrypt，
+// 看两条分支写进 users.password 的哈希有没有同步到 accounts.password_hash。
+// 源码切片判据只数「账户同步块出现几次」，抹掉同步后照样能写完 users.password。
+function loadRecoverHandler(src = cleanSrc(), protectedMode = false) {
+  const block = extractBlockByAnchor(src, "router.post('/recover-password'")
+  const body = block.slice(block.indexOf('{') + 1, -1) // 锚点块含 router.post(...) 头，从第一个 { 起才是函数体
+  const calls = { synced: [], userWrites: [], revoked: [] }
+  const NAME = 'recover-sync-user'
+  const deps = {
+    findAccountsByPhrase: () => [NAME],
+    dbManager: {
+      isProtected: () => protectedMode,
+      resolveByUsername: () => ({ conn: {}, slug: '@recover001' }),
+      rewrapPassword: () => {},
+      accountFindByUsername: (n) => ({ id: 42, username: n }),
+      accountSetPassword: (id, hash) => calls.synced.push({ id, hash }),
+    },
+    userStore: {
+      setPasswordByName: (conn, n, hash) => calls.userWrites.push({ name: n, hash }),
+      findByUsername: () => ({ id: 7, username: NAME, recovery_hash: 'hash' }),
+    },
+    bcryptHash: async (p) => `HASH:${p}`,
+    verifyRestoreHash: () => true,
+    normalizePhrase: (s) => s,
+    revokeAccountSessions: (...a) => calls.revoked.push(a),
+    accountSlugsForRevoke: () => ['@recover001'],
+    sendError: (res, err) => res.status(500).json({ error: err.message }),
+  }
+  const run = new Function(...Object.keys(deps),
+    `return async function recover(req, res) {\n${body}\n};`)(...Object.values(deps))
+  return {
+    run, calls,
+    req: { body: { username: NAME, phrase: '短语', newPassword: 'newpass' } },
+  }
+}
 
-test('同步写的是权威账号名，不是库内可能过期的旧名', () => {
-  // 多班改名的账号：库内 users.username 可能还是旧名，但登录与改密认 accounts 里的名字。
-  // 这里只校验源码写法：用 name / user.username 查 accountFindByUsername，
-  // 且同步的哈希与写入 users.password 的是同一个变量（不能写一个、同步另一个）。
-  const body = recoverHandlerBody(cleanSrc())
-  assert.ok(/accountFindByUsername\s*\(\s*name\s*\)/.test(body), '隐私库分支要按账号名查 acc')
-  assert.ok(/accountFindByUsername\s*\(\s*user\.username\s*\)/.test(body), '恢复词分支要按账号名查 acc')
-  // 两块同步各用到刚算出的哈希：newHash / passwordHash
-  assert.match(body, /setPasswordByName\([^;]*newHash\);[\s\S]{0,400}accountSetPassword\([^;]*newHash\)/,
-    '隐私库分支写入与同步的哈希不一致')
-  assert.match(body, /setPasswordByName\([^;]*passwordHash\);[\s\S]{0,400}accountSetPassword\([^;]*passwordHash\)/,
-    '恢复词分支写入与同步的哈希不一致')
-})
+const RES = () => {
+  const r = fakeRes()
+  r.res.status = (code) => { r.calls.status.push(code); return r.res }
+  return r
+}
 
-// ————————————————————————— ③ 变异反证 —————————————————————————
+for (const protectedMode of [false, true]) {
+  const label = protectedMode ? '超级隐私库' : '普通恢复词'
+  test(`[行为] ${label}分支：写 users.password 后同步账号权威哈希`, async () => {
+    const h = loadRecoverHandler(cleanSrc(), protectedMode)
+    const res = RES()
+    await h.run(h.req, res.res)
+    assert.equal(h.calls.userWrites.length, 1, '必须写库内密码')
+    assert.equal(h.calls.synced.length, 1, '还要写 accounts.password_hash，否则新密码登录仍 401')
+    assert.equal(h.calls.synced[0].hash, h.calls.userWrites[0].hash, '两处必须是同一个哈希')
+    assert.equal(h.calls.synced[0].id, 42, '按权威账号名查到的 acc.id')
+    assert.equal(h.calls.revoked.length, 1, '改密后必须吊销该账号全部班级会话')
+  })
+}
 
-test('变异反证：抹掉两条同步调用后，接线判据必须失败', () => {
+test('[变异反证] 真抹掉两条同步块后，两条分支都不再同步', async () => {
   const original = cleanSrc()
-  // 抹掉形如 `try { const acc = dbManager.accountFindByUsername(...);
-  // if (acc) dbManager.accountSetPassword(...); } catch (err) { console.warn(...) }` 的同步块。
-  // 行注释已被 cleanSrc 去掉，所以按代码结构匹配，不依赖注释文字。
   const syncBlock = /\n\s*try\s*\{\s*\n\s*const acc = dbManager\.accountFindByUsername\([^\n]*\);\s*\n\s*if \(acc\) dbManager\.accountSetPassword\([^\n]*\);\s*\n\s*\}\s*catch \(err\) \{\s*\n\s*console\.warn\('\[auth\] 恢复改密同步账号密码失败:'[^\n]*\n\s*\}\n/g
   const mutated = original.replace(syncBlock, '\n')
-  // 先确认变异真的抹掉了东西（否则下面的断言是假绿）
-  assert.ok(mutated.length < original.length, '变异正则没匹配到任何同步块，反证失效')
-  const { synced } = syncBranchCount(recoverHandlerBody(mutated))
-  assert.ok(synced < 2, `变异后仍判 PASS（synced=${synced}）—— 接线判据是假绿，没真正锁住同步调用`)
+  const { writes, synced } = syncBranchCount(recoverHandlerBody(mutated))
+  assert.equal(writes, 2, '变异只该抹同步，不该动写密码的分支')
+  assert.equal(synced, 0, '同步块没被抹干净，反证失效')
+
+  for (const protectedMode of [false, true]) {
+    const h = loadRecoverHandler(mutated, protectedMode)
+    const res = RES()
+    await h.run(h.req, res.res)
+    assert.equal(h.calls.userWrites.length, 1, '库内密码照写')
+    assert.deepEqual(h.calls.synced, [], '同步被摘后账号权威哈希没更新 —— 判据必须抓到')
+  }
 })

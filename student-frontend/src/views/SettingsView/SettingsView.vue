@@ -80,7 +80,7 @@
             <button @click="openModal('username')" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme">修改用户名</button>
             <!-- 明文 / 无密码两档没有登录密码，也就没有「修改密码」可改：设密码请走「安全等级」 -->
             <button v-if="hasLoginPassword" @click="openModal('password')" class="bg-info hover:bg-info-hover text-text-inverse px-4 py-2 rounded transition-theme">修改密码</button>
-            <button @click="openModal('export')" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded transition-theme" :disabled="busyExport">导出数据库</button>
+            <button @click="openModal('export')" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded transition-theme" :disabled="busyExport">导出账号备份</button>
             <button @click="confirmLogout" class="bg-danger hover:bg-danger-hover text-text-inverse px-4 py-2 rounded transition-theme">退出登录</button>
           </div>
         </div>
@@ -966,11 +966,11 @@
         </div>
     </DialogShell>
 
-    <!-- 内嵌弹窗：导出数据库 -->
+    <!-- 内嵌弹窗：导出账号备份（一个账号的全部班级） -->
     <DialogShell :visible="modalType === 'export'" :z-index="10001" @overlay="closeModal">
         <div class="dialog-card bg-surface rounded-lg p-6 w-96 border border-border shadow-lg">
-          <h3 class="text-lg font-bold text-text mb-4">导出数据库</h3>
-          <p class="text-xs text-text-muted mb-3">导出当前账号的全部内容（业务数据 + 应用设置 + 账号 + 收据原件等文件）为 ZIP 备份包，换机后用对应的密码恢复。</p>
+          <h3 class="text-lg font-bold text-text mb-4">导出账号备份</h3>
+          <p class="text-xs text-text-muted mb-3">导出当前账号名下所有班级（业务数据、账号与显示偏好、收据原件等文件）为 ZIP 备份包；主题与本机设置不进包，换机后用对应密码恢复。</p>
           <!-- 无密码账号（明文 / 免密）不设密码，摆一个密码框只会让人以为「必须填点什么」 -->
           <input v-if="hasLoginPassword" v-model="exportPassword" type="password" placeholder="登录密码（只有本人能导出）" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="登录密码（只有本人能导出）"/>
           <template v-if="dbEncrypted">

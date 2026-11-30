@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01：删号 handler 抽出来真跑，反证改坏真源码后真跑一遍看是否只删当前班。
 // =========================================================================
 // account-delete-all-classes.test.js —— 删账号销毁全部班级（1-11 / #4）
 //
@@ -9,6 +9,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs, read } = require('#testjs/paths')
+const { extractBlockByAnchor } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -70,27 +71,51 @@ test('按全部 slug 吊销：两个班的旧会话都失效', () => {
 
 // ————————————————————————— ② 接线层 —————————————————————————
 
-function deleteHandler() {
-  const src = read('student-backend/routes/account.js')
-  const parts = src.split(/(?=router\.(?:get|post|put|patch|delete)\s*\()/)
-  return parts.find((p) => p.startsWith("router.delete('/'"))
+// 删号 handler 真跑：把全部班级塞进假 registry，看真 handler 是不是逐个删、按数组吊销。
+// 源码正则只数有没有那行循环；把循环换成只删当前班后照样有「deleteTeacher」字样。
+function loadDeleteHandler(src = read('student-backend/routes/account.js')) {
+  const block = extractBlockByAnchor(src, "router.delete('/'")
+  const body = block.slice(block.indexOf('{') + 1, -1)
+  const calls = { deleted: [], revoked: [], json: [], policyCleared: [] }
+  const deps = {
+    dbManager: {
+      registryFindAllByUsername: () => [{ slug: '@a00000000001' }, { slug: '@b00000000001' }],
+      deleteTeacher: (slug) => calls.deleted.push(slug),
+    },
+    // 删号路由 2026-12-01 起会清登录保持策略（V9-I-47）；真 handler 用到，补齐注入。
+    authPolicy: { deleteKey: (name) => calls.policyCleared.push(name) },
+    revokeAccountSessions: (uid, slugs) => calls.revoked.push({ uid, slugs }),
+    sendError: (res, err) => res.status(500).json({ error: err.message }),
+  }
+  const res = {
+    clearCookie: () => {},
+    status: (code) => { calls.status = code; return res },
+    json: (v) => { calls.json.push(v); return res },
+  }
+  const req = { user: { username: 'delete-all-user', dbSlug: '@a00000000001', userId: 77 } }
+  const run = new Function(...Object.keys(deps),
+    `return function removeAccount(req, res) {\n${body}\n};`)(...Object.values(deps))
+  return { run, calls, req, res }
 }
 
-test('删号 handler 收集全部班级并逐个删，按数组吊销', () => {
-  const h = deleteHandler()
-  assert.ok(h, '未找到 DELETE / handler')
-  assert.match(h, /registryFindAllByUsername\(/, '必须先收集全部班级')
-  assert.match(h, /for \(const slug of slugs\) dbManager\.deleteTeacher\(slug\)/, '要逐个删全部班')
-  assert.match(h, /revokeAccountSessions\(u\.userId,\s*slugs\)/, '吊销必须按全部 slug')
+test('[行为] 删号 handler 逐个删全部班级，并按全部 slug 吊销', () => {
+  const h = loadDeleteHandler()
+  h.run(h.req, h.res)
+  assert.deepEqual(h.calls.deleted, ['@a00000000001', '@b00000000001'],
+    '只删当前班会让别的班还能登录')
+  assert.deepEqual(h.calls.revoked, [{ uid: 77, slugs: ['@a00000000001', '@b00000000001'] }],
+    '吊销必须按全部 slug，不能只吊当前班')
+  assert.equal(h.calls.json[0].deletedClasses, 2)
+  assert.deepEqual(h.calls.policyCleared, ['delete-all-user'],
+    '账号删掉后必须清登录保持策略键，否则同名新账号会继承旧设置')
 })
 
-// ————————————————————————— ③ 变异反证 —————————————————————————
-
-test('变异反证：把 handler 改回只删当前班后，接线判据必须失败', () => {
-  const h = deleteHandler()
-  const mutated = h.replace(/for \(const slug of slugs\) dbManager\.deleteTeacher\(slug\)/,
-    'dbManager.deleteTeacher(u.dbSlug)')
-  assert.ok(mutated !== h, '变异没匹配到逐个删除循环')
-  assert.ok(!/for \(const slug of slugs\) dbManager\.deleteTeacher/.test(mutated),
-    '变异后接线判据应判失败')
+test('[变异反证] 真改回只删当前班后，同一行为判据必须红', () => {
+  const norm = read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
+  const broken = norm.replace('for (const slug of slugs) dbManager.deleteTeacher(slug);',
+    'dbManager.deleteTeacher(u.dbSlug);')
+  assert.notEqual(broken, norm, '变异未匹配：逐个删的循环写法变了')
+  const h = loadDeleteHandler(broken)
+  h.run(h.req, h.res)
+  assert.deepEqual(h.calls.deleted, ['@a00000000001'], '退回只删当前班后必须抓到')
 })

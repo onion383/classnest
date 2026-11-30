@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01：恢复 handler 抽出来真跑，反证把吊销参数退回单 slug 后再真跑一遍。
 // =========================================================================
 // auth-recover-revoke-all.test.js —— 恢复改密吊销账号全部班级会话（1-2 / N1 / H7）
 //
@@ -13,7 +13,7 @@
 //   ③ 变异反证：把参数退回单 slug 后，②必须失败。
 // =========================================================================
 const test = require('node:test')
-const { extractBlockByAnchor } = require('#testjs/units/_mechanism.cjs')
+const { extractBlockByAnchor, fakeRes } = require('#testjs/units/_mechanism.cjs')
 const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -72,28 +72,69 @@ test('revokeAccountSessions 传 slug 数组时清空该账号全部班级会话'
   assert.equal(sessions.has(otherUser), true, '不能误伤同 slug 的其它账号')
 })
 
-// ————————————————————————— ② 接线层 —————————————————————————
+// ————————————————————————— ②③ 两条分支真跑 + 变异反证 —————————————————————————
 
-test('两条恢复分支的吊销都用 accountSlugsForRevoke 数组口径', () => {
-  const result = checkRevokeWiring(recoverHandlerBody(cleanSrc()))
-  assert.equal(result.ok, true, result.why)
-})
+// 抽 recover-password handler 真跑：假 dbManager/userStore，记录吊销的第二参数。
+// 源码正则只检查「写了 accountSlugsForRevoke」，把参数换成裸 resolved.slug 后
+// 行为差别很大（另一班窗口的 token 还活着），这里直接看传进去的是什么。
+function loadRecoverRevoke(src = cleanSrc(), protectedMode = false) {
+  const block = extractBlockByAnchor(src, "router.post('/recover-password'")
+  const body = block.slice(block.indexOf('{') + 1, -1)
+  const calls = { revoked: [], userWrites: [], synced: [] }
+  const NAME = 'recover-revoke-user'
+  const deps = {
+    findAccountsByPhrase: () => [NAME],
+    dbManager: {
+      isProtected: () => protectedMode,
+      resolveByUsername: () => ({ conn: {}, slug: '@rva000000001' }),
+      rewrapPassword: () => {},
+      accountFindByUsername: (n) => ({ id: 42, username: n }),
+      accountSetPassword: (id, hash) => calls.synced.push({ id, hash }),
+    },
+    userStore: {
+      setPasswordByName: (conn, n, hash) => calls.userWrites.push({ name: n, hash }),
+      findByUsername: () => ({ id: 7, username: NAME, recovery_hash: 'hash' }),
+    },
+    bcryptHash: async (p) => `HASH:${p}`,
+    verifyRestoreHash: () => true,
+    normalizePhrase: (s) => s,
+    revokeAccountSessions: (uid, slugs) => calls.revoked.push({ uid, slugs }),
+    accountSlugsForRevoke: () => ['@rva000000001', '@rvb000000001'],
+    sendError: (res, err) => res.status(500).json({ error: err.message }),
+  }
+  const run = new Function(...Object.keys(deps),
+    `return async function recover(req, res) {\n${body}\n};`)(...Object.values(deps))
+  return {
+    run, calls,
+    req: { body: { username: NAME, phrase: '短语', newPassword: 'newpass' } },
+    res: fakeRes().res,
+  }
+}
 
-test('accountSlugsForRevoke 本地 helper 用 listClasses 取全班级、当前班排首位', () => {
-  const src = cleanSrc()
-  const helper = src.match(/function accountSlugsForRevoke\([^)]*\)[\s\S]*?\n\}/)
-  assert.ok(helper, 'auth.js 缺少 accountSlugsForRevoke helper')
-  assert.match(helper[0], /listClasses\s*\(/, 'helper 必须用 listClasses 取该账号全部班级')
-  assert.match(helper[0], /\[currentSlug,\s*\.\.\.rest\]/, '当前班要排首位（与 account.js 同口径）')
-})
+for (const protectedMode of [false, true]) {
+  const label = protectedMode ? '超级隐私库' : '普通恢复词'
+  test(`[行为] ${label}分支：按账号全部班级吊销会话`, async () => {
+    const h = loadRecoverRevoke(cleanSrc(), protectedMode)
+    await h.run(h.req, h.res)
+    assert.equal(h.calls.revoked.length, 1)
+    assert.deepEqual(h.calls.revoked[0].slugs, ['@rva000000001', '@rvb000000001'],
+      '只传当前班会让另一班窗口的旧 token 继续有效')
+    assert.equal(h.calls.revoked[0].uid, 7)
+  })
+}
 
-// ————————————————————————— ③ 变异反证 —————————————————————————
-
-test('变异反证：吊销参数退回单 slug 后，接线判据必须失败', () => {
-  const body = recoverHandlerBody(cleanSrc())
-  const mutated = body.replace(/revokeAccountSessions\(([^,]+),\s*accountSlugsForRevoke\([^)]*\)\)/g,
+test('[变异反证] 真把吊销参数换成单 slug 后，两条分支都只吊当前班', async () => {
+  const original = cleanSrc()
+  const mutated = original.replace(/revokeAccountSessions\(([^,]+),\s*accountSlugsForRevoke\([^)]*\)\)/g,
     'revokeAccountSessions($1, resolved.slug)')
-  assert.ok(mutated !== body, '变异没匹配到任何吊销调用')
-  const result = checkRevokeWiring(mutated)
-  assert.equal(result.ok, false, '退回单 slug 后接线判据仍判 PASS —— 判据是假绿，没真正锁住全班级口径')
+  assert.notEqual(mutated, original, '变异没匹配到吊销参数')
+  const result = checkRevokeWiring(recoverHandlerBody(mutated))
+  assert.equal(result.ok, false, '源码接线判据应该先红（旁证）')
+
+  for (const protectedMode of [false, true]) {
+    const h = loadRecoverRevoke(mutated, protectedMode)
+    await h.run(h.req, h.res)
+    assert.deepEqual(h.calls.revoked[0].slugs, '@rva000000001',
+      '退回单 slug 后另一班会话没被吊销 —— 判据必须抓到')
+  }
 })

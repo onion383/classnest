@@ -33,7 +33,11 @@ const calls = []
 const fakeDbManager = {
   dataDir: WORK,
   uploadsDir: path.join(WORK, 'uploads'),
+  uploadsDirFor: (slug) => path.join(WORK, 'uploads', slug),
   trashDir: path.join(WORK, 'album-trash'),
+  trashDirFor: (slug) => path.join(WORK, 'album-trash', slug),
+  receiptTrashDir: path.join(WORK, 'receipt-trash'),
+  receiptTrashDirFor: (slug) => path.join(WORK, 'receipt-trash', slug),
   skillsDir: (slug) => path.join(WORK, 'ai-skills', slug),
   snapshotsDir: (slug) => path.join(WORK, 'snapshots', slug),
   decryptBundleKey: (args) => {
@@ -45,6 +49,14 @@ const fakeDbManager = {
     calls.push({ fn: 'restoreBundle', args })
     return { slug: args.slug, username: args.username }
   },
+  wrapKey: (key) => `wrapped:${key}`,
+  registryImportRow: (row) => { calls.push({ fn: 'registryImportRow', row }) },
+  accountImportRow: (row) => { calls.push({ fn: 'accountImportRow', row }) },
+  linkAccount: (username, hash) => { calls.push({ fn: 'linkAccount', username, hash }); return 1 },
+  backfillPasswordHash: () => {},
+  registryDelete: () => {},
+  evictConn: () => {},
+  dbFilePath: (slug) => path.join(WORK, 'core', `${slug}.db`),
   writeMemory: (slug, text) => { calls.push({ fn: 'writeMemory', slug, text }) },
 }
 const dbManagerPath = require.resolve(abs('student-backend/dbManager/dbManager.js'))
@@ -56,7 +68,7 @@ require.cache[dbManagerPath] = {
 }
 
 const { writeBundle } = require('../../../student-backend/services/backupArchive')
-const { receiveAndVerify, applyVerifiedBundle, dropTmp } = require('../../../student-backend/services/bundleRestore')
+const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, buildRegistryRow } = require('../../../student-backend/services/bundleRestore')
 
 let seq = 0
 function dir(name) {
@@ -70,11 +82,18 @@ async function makeBundle({ slug = '@aaaaaaaaaaaa', username = '张三', encrypt
   const src = dir('src')
   const dbFile = path.join(src, 'x.db')
   fs.writeFileSync(dbFile, '假库内容')
+  const base = `classes/${slug}`
   const plan = {
-    meta: { version: 4, slug, username, encrypted, key: 'k' },
-    files: [{ name: 'db/x.db', path: dbFile }],
-    texts: [{ name: 'memory.md', data: '# 记忆' }],
-    dirs: dirs.map((d) => ({ prefix: d.prefix, dir: d.dir })),
+    meta: {
+      version: 5,
+      slug,
+      username,
+      account: { username, passwordHash: 'hash', role: 'teacher' },
+      classes: [{ slug, className: '测试班', encrypted, key: 'k', registry: { protect: 0, class_name: '测试班' } }],
+    },
+    files: [{ name: `${base}/db/x.db`, path: dbFile }],
+    texts: [{ name: `${base}/memory.md`, data: '# 记忆' }],
+    dirs: dirs.map((d) => ({ prefix: `${base}/${d.prefix}`, dir: d.dir })),
   }
   const zipPath = path.join(src, 'bundle.zip')
   const ws = fs.createWriteStream(zipPath)
@@ -104,23 +123,25 @@ function seed(dirPath, files) {
 // ---------------------------------------------------------------------------
 // ① 正常包：库、目录、记忆全落盘，旧目录进 .bak
 // ---------------------------------------------------------------------------
-test('正常包：库写入、共享目录合并（旧文件保留）、memory 覆盖', async () => {
+test('正常包：库写入、按班目录整份替换（旧文件进 .bak 可回滚）、memory 覆盖', async () => {
   calls.length = 0
   const up = dir('bundle-uploads')
   seed(up, { '收据A.pdf': '新收据' })
   const zip = await makeBundle({ dirs: [{ prefix: 'uploads', dir: up }] })
-  // 本机已有旧收据（其它班的）：uploads 是全局共享目录，恢复后必须还在（#11）
-  seed(fakeDbManager.uploadsDir, { '旧收据.pdf': '旧内容' })
+  // 本机该班已有旧收据：按班隔离后整份替换，旧文件进 .bak（C-041 可回滚）
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '旧收据.pdf': '旧内容' })
 
   const recv = await unpack(zip)
-  const out = await applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: {} })
+  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
 
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '收据A.pdf'), 'utf8'), '新收据', '包内文件合入')
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '旧收据.pdf'), 'utf8'), '旧内容',
-    '共享目录是 merge 不是 replace：别的班的旧收据必须留在原位（#11）')
-  const upEntry = out.dirs.find((d) => d.dir === 'uploads')
-  assert.equal(upEntry.backup, undefined, '共享目录不再整体替换，不应产生 .bak')
-  assert.equal(upEntry.mergedFiles, 1)
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '收据A.pdf'), 'utf8'), '新收据', '包内文件合入')
+  assert.ok(!fs.existsSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '旧收据.pdf')),
+    '按班整份替换：旧收据不再留在位（已进 .bak，可回滚）')
+  assert.equal(out.classes[0].dirs, 1, '应只替换 uploads 一个目录')
+  const dest = fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa')
+  const bakDirs = fs.readdirSync(path.dirname(dest)).filter((n) => n.startsWith(path.basename(dest) + '.bak-'))
+  assert.ok(bakDirs.some((n) => fs.existsSync(path.join(path.dirname(dest), n, '旧收据.pdf'))),
+    '旧文件必须进 .bak，失败可整体回滚（C-041）')
 
   const restored = calls.find((c) => c.fn === 'restoreBundle')
   assert.ok(restored, '必须调用 restoreBundle 落库')
@@ -140,13 +161,13 @@ test('正常包：库写入、共享目录合并（旧文件保留）、memory �
 test('包里没有 uploads → 本机 uploads 原样保留，绝不清空', async () => {
   calls.length = 0
   const zip = await makeBundle({ dirs: [] })
-  seed(fakeDbManager.uploadsDir, { '现有的.pdf': '不能丢' })
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await unpack(zip)
-  const out = await applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: {} })
+  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
 
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '现有的.pdf'), 'utf8'), '不能丢')
-  assert.equal(out.dirs.find((d) => d.dir === 'uploads'), undefined, '没内容就不该报告替换过')
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
+  assert.equal(out.classes[0].dirs, 0, '没内容就不该报告替换过')
   dropTmp(recv.tmpDir, null)
 })
 
@@ -154,12 +175,12 @@ test('包里 uploads 是空目录 → 同样不替换（空目录等于没有）
   calls.length = 0
   const empty = dir('empty-uploads')
   const zip = await makeBundle({ dirs: [{ prefix: 'uploads', dir: empty }] })
-  seed(fakeDbManager.uploadsDir, { '现有的.pdf': '不能丢' })
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await unpack(zip)
-  await applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: {} })
+  await applyVerifiedAccountBundle({ ...recv, body: {} })
 
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '现有的.pdf'), 'utf8'), '不能丢')
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
   dropTmp(recv.tmpDir, null)
 })
 // 注：ZIP 本身不保存空目录条目，所以「空目录」在真实包里表现为路径压根不存在，
@@ -174,14 +195,18 @@ test('包里没有 memory.md → 不覆盖现有记忆（别把 AI 记忆清空�
   const zipPath = path.join(src, 'b.zip')
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
-    meta: { version: 4, slug: '@aaaaaaaaaaaa', username: '张三', encrypted: false },
-    files: [{ name: 'db/x.db', path: dbFile }],
+    meta: {
+      version: 5, slug: '@aaaaaaaaaaaa', username: '张三',
+      account: { username: '张三', passwordHash: 'hash', role: 'teacher' },
+      classes: [{ slug: '@aaaaaaaaaaaa', encrypted: false, registry: { class_name: '测试班' } }],
+    },
+    files: [{ name: 'classes/@aaaaaaaaaaaa/db/x.db', path: dbFile }],
   }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
 
   const recv = await receiveAndVerify(asUpload(zipPath))
-  await applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: {} })
+  await applyVerifiedAccountBundle({ ...recv, body: {} })
   assert.equal(calls.filter((c) => c.fn === 'writeMemory').length, 0, '包里没有记忆就不该调 writeMemory')
   dropTmp(recv.tmpDir, null)
 })
@@ -198,22 +223,26 @@ test('包里没有 db/ 库文件 → 报错，且一个目录都没替换', asyn
   const ws = fs.createWriteStream(zipPath)
   // 故意只有 uploads、没有 db/ —— 用来证「先确认库文件存在，再动目录」这个顺序
   await writeBundle({
-    meta: { version: 4, slug: '@aaaaaaaaaaaa', username: '张三' },
-    texts: [{ name: 'memory.md', data: 'x' }],
-    dirs: [{ prefix: 'uploads', dir: pkgUploads }],
+    meta: {
+      version: 5, slug: '@aaaaaaaaaaaa', username: '张三',
+      account: { username: '张三', passwordHash: 'hash', role: 'teacher' },
+      classes: [{ slug: '@aaaaaaaaaaaa', registry: { class_name: '测试班' } }],
+    },
+    texts: [{ name: 'classes/@aaaaaaaaaaaa/memory.md', data: 'x' }],
+    dirs: [{ prefix: 'classes/@aaaaaaaaaaaa/uploads', dir: pkgUploads }],
   }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
 
-  seed(fakeDbManager.uploadsDir, { '现有的.pdf': '不能丢' })
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await receiveAndVerify(asUpload(zipPath))
   await assert.rejects(
-    () => applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: {} }),
-    /没有数据库文件/,
+    () => applyVerifiedAccountBundle({ ...recv, body: {} }),
+    /缺少数据库文件/,
   )
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '现有的.pdf'), 'utf8'), '不能丢')
-  assert.ok(!fs.existsSync(path.join(fakeDbManager.uploadsDir, '新.pdf')), '报错前不许替换目录')
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
+  assert.ok(!fs.existsSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '新.pdf')), '报错前不许替换目录')
   assert.equal(calls.find((c) => c.fn === 'restoreBundle'), undefined, '缺库文件时绝不能先落库')
   dropTmp(recv.tmpDir, null)
 })
@@ -223,15 +252,15 @@ test('加密包密码错误 → 抛错，库与目录都没动', async () => {
   const up = dir('wrong-pwd-uploads')
   seed(up, { '新.pdf': 'x' })
   const zip = await makeBundle({ dirs: [{ prefix: 'uploads', dir: up }] })
-  seed(fakeDbManager.uploadsDir, { '现有的.pdf': '不能丢' })
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await unpack(zip)
   await assert.rejects(
-    () => applyVerifiedBundle({ ...recv, slug: '@aaaaaaaaaaaa', username: '张三', body: { password: 'wrong' } }),
+    () => applyVerifiedAccountBundle({ ...recv, body: { password: 'wrong' } }),
     /密码不正确/,
   )
   assert.equal(calls.find((c) => c.fn === 'restoreBundle'), undefined)
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '现有的.pdf'), 'utf8'), '不能丢')
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
   dropTmp(recv.tmpDir, null)
 })
 
@@ -243,9 +272,9 @@ test('包里的文件被篡改 → receiveAndVerify 就失败，本机数据不�
   const broken = path.join(dir('broken'), 'b.zip')
   fs.writeFileSync(broken, buf)
 
-  seed(fakeDbManager.uploadsDir, { '现有的.pdf': '不能丢' })
+  seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
   await assert.rejects(() => receiveAndVerify(asUpload(broken)))
-  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDir, '现有的.pdf'), 'utf8'), '不能丢')
+  assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
 })
 
 // ---------------------------------------------------------------------------
@@ -272,6 +301,98 @@ test('dropTmp 同时清临时目录与上传文件，且对 null 不抛', () => 
 })
 
 // ---------------------------------------------------------------------------
+// ④-b v5 账号包：两个班一次恢复，班名/隐私标记/账号凭证/偏好一起落位
+// ---------------------------------------------------------------------------
+test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不再靠首次登录补', async () => {
+  calls.length = 0
+  const slugs = ['@aaaaaaaaaaaa', '@bbbbbbbbbbbb']
+  const src = dir('account-src')
+  const files = []
+  const dirs = []
+  for (const slug of slugs) {
+    const dbFile = path.join(src, `${slug}.db`)
+    fs.writeFileSync(dbFile, `库-${slug}`)
+    files.push({ name: `classes/${slug}/db/${slug}.db`, path: dbFile })
+    const up = dir(`account-up-${slug}`)
+    seed(up, { '收据.txt': slug })
+    dirs.push({ prefix: `classes/${slug}/uploads`, dir: up })
+  }
+  const zipPath = path.join(src, 'account.zip')
+  const ws = fs.createWriteStream(zipPath)
+  await writeBundle({
+    meta: {
+      version: 5,
+      username: '张老师',
+      account: { username: '张老师', passwordHash: 'hash-1', role: 'teacher' },
+      classes: slugs.map((slug, i) => ({
+        slug,
+        encrypted: false,
+        className: i === 0 ? '一班' : '二班',
+        registry: { class_name: i === 0 ? '一班' : '二班', protect: i === 1 ? 1 : 0, wrapped_by_mnemonic: i === 1 ? 'm-wrap' : '' },
+      })),
+      prefs: { mergeNotifications: '0', days: 90, evil: 'x' },
+    },
+    files,
+    dirs,
+  }, ws)
+  ws.end()
+  await new Promise((r) => ws.on('close', r))
+
+  const recv = await unpack(zipPath)
+  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
+  assert.equal(out.classes.length, 2)
+  assert.deepEqual(out.classes.map((c) => c.className), ['一班', '二班'])
+
+  const rows = calls.filter((c) => c.fn === 'restoreBundle').map((c) => c.args.registryRow)
+  assert.equal(rows.length, 2, '每个班都要带整行 registry 落库')
+  assert.equal(rows[0].class_name, '一班')
+  assert.equal(rows[1].class_name, '二班')
+  assert.equal(rows[1].protect, 1, '隐私班必须保住 protect')
+  assert.equal(rows[1].wrapped_by_mnemonic, 'm-wrap', '隐私包裹原样带回来')
+
+  const acc = calls.find((c) => c.fn === 'accountImportRow')
+  assert.ok(acc, '账号凭证必须随包落位，不能等首次登录补建')
+  assert.equal(acc.row.passwordHash, 'hash-1')
+  assert.ok(calls.find((c) => c.fn === 'linkAccount'), '两班要挂到同一个账号')
+  assert.deepEqual(out.prefs, { mergeNotifications: '0', days: 90 }, '字符串偏好走白名单，登录天数单独归一')
+  for (const slug of slugs) {
+    assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor(slug), '收据.txt'), 'utf8'), slug)
+  }
+  dropTmp(recv.tmpDir, null)
+})
+
+test('纯函数 buildRegistryRow：班名 / 隐私标记 / 归属一行不丢', () => {
+  const row = buildRegistryRow({
+    slug: '@cccccccccccc',
+    className: '包内班名',
+    registry: {
+      class_name: '表内班名', protect: 1, wrapped_key: '', wrapped_by_mnemonic: 'm',
+      kdf_salt: 'salt', mnemonic_salt: 'msalt', kdf_params_mnemonic: 'p', account_id: 7,
+    },
+  }, '张老师', 'key', true)
+  assert.equal(row.class_name, '表内班名')
+  assert.equal(row.protect, 1)
+  assert.equal(row.wrapped_key, '', '隐私班不能落主密钥包裹')
+  assert.equal(row.wrapped_by_mnemonic, 'm')
+  assert.equal(row.kdf_salt, 'salt')
+  assert.equal(row.mnemonic_salt, 'msalt')
+  assert.equal(row.account_id, 7)
+})
+
+test('变异反证：删掉班名与隐私保留逻辑，纯函数判据必须红', () => {
+  const src = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  const body = src.slice(src.indexOf('function buildRegistryRow'), src.indexOf('function findDbFile'))
+  const mutatedBody = body
+    .replace("wrapped_key: protect ? String(rec.wrapped_key || '') : (encrypted ? dbManager.wrapKey(dbKey) : ''),", "wrapped_key: '',")
+    .replace("class_name: String(rec.class_name || c.className || '')", "class_name: ''")
+  const mutated = new Function('dbManager', `${mutatedBody}\nreturn buildRegistryRow`)(fakeDbManager)
+  const row = mutated({ slug: '@cccccccccccc', registry: { class_name: '班名', protect: 1, wrapped_by_mnemonic: 'm' } }, '张老师', 'key', true)
+  assert.equal(row.class_name, '', '变异后班名应被抹掉')
+  assert.equal(row.protect, 1)
+  assert.equal(row.wrapped_key, '', '变异后主密钥包裹被去掉')
+})
+
+// ---------------------------------------------------------------------------
 // ⑤ 接线：恢复入口都走 bundleRestore，路由里没有任何自己写库的实现
 // ---------------------------------------------------------------------------
 test('接线：恢复入口走 bundleRestore，路由里没有任何自己写库的实现', () => {
@@ -279,7 +400,7 @@ test('接线：恢复入口走 bundleRestore，路由里没有任何自己写库
   assert.match(src, /require\('\.\.\/services\/bundleRestore'\)/, '必须引用共享 service')
   // X2-02：登录态 /restore-zip 已下线（前端零调用），仅剩离线入口；
   // 判据从「两个入口各一次」收紧为「唯一入口各一次」，仍不许任何一处自己实现。
-  assert.equal((src.match(/applyVerifiedBundle\(/g) || []).length, 1, '唯一入口调一次，不能有一处自己实现')
+  assert.equal((src.match(/applyVerifiedAccountBundle\(/g) || []).length, 1, '唯一入口调一次，不能有一处自己实现')
   assert.equal((src.match(/receiveAndVerify\(/g) || []).length, 1, '解包校验也必须是同一个入口')
 
   // v2 的 /restore 与 /restore-offline、登录态 /restore-zip 均已下线。
@@ -295,7 +416,7 @@ test('接线：离线入口在动数据之前卡住 slug 格式与覆盖确认',
   const src = fs.readFileSync(abs('student-backend/routes/account.js'), 'utf8')
   const at = src.indexOf("router.post('/restore-zip-offline'")
   assert.ok(at > 0, '缺少离线恢复路由')
-  const applyAt = src.indexOf('applyVerifiedBundle(', at)
+  const applyAt = src.indexOf('applyVerifiedAccountBundle(', at)
   assert.ok(applyAt > at, '离线入口没有调用落盘')
   const head = src.slice(at, applyAt) // 只看「拿到包之后、动数据之前」这一段
 
@@ -303,5 +424,10 @@ test('接线：离线入口在动数据之前卡住 slug 格式与覆盖确认',
   // 所以格式校验必须在落盘之前 —— 不能指望下游 restoreBundle 兜底（那是最后一道）。
   assert.match(head, /\^@\[0-9a-f\]\{12\}\$/, '缺少 slug 格式校验：恶意包里可以写 ../../ 之类')
   assert.match(head, /needConfirm/, '缺少覆盖确认：本机已有同账号时不许静默覆盖')
-  assert.match(head, /protect === 1/, '缺少超级隐私拦截：离线恢复等于绕开隐私保护')
+  // v5 改为整行落位保住 protect / 隐私包裹，不再用主密钥重新包裹而降级。
+  const svc = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  assert.match(svc, /buildRegistryRow\(c, username, dbKey, encrypted\)/, '落库必须走整行构造')
+  assert.match(svc, /wrapped_key: protect \?/, '隐私班不能落主密钥包裹')
+  const backup = fs.readFileSync(abs('student-backend/dbManager/dbManager.backup.js'), 'utf8')
+  assert.match(backup, /registryImportRow\(registryRow\)/, '整行必须真正写回 index.db')
 })

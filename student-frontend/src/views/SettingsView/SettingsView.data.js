@@ -8,6 +8,7 @@ import { pad2, localDateStr } from '../../utils/dateTime.js'
 import { invalidateSemesterStart } from '../../utils/semesterStart.js'
 import { clearMediaToken } from '../../utils/apiUrl'
 import { AUTH_API } from '../../utils/apiPaths.js'
+import { collectAccountPrefs } from '../../utils/accountPrefs.js'
 import { friendlyError } from '../../utils/blobError.js'
 // 删班 = 换库，与切班走同一条收尾：清模块级缓存 + 作废 KeepAlive 里的视图实例。
 import { resetUserScopedCaches } from '../../utils/userScopedCache.js'
@@ -731,7 +732,7 @@ export function useSettingsData(ctx) {
       const loginPwd = ctx.exportPassword.value
       // 有密码账号：必须先校验登录密码
       if (needsPassword && !loginPwd) {
-        ctx.showAlert('请输入登录密码以导出数据库')
+        ctx.showAlert('请输入登录密码以导出账号备份')
         return
       }
       // 勾选加密（仅加密库有意义）：无密码账号必须提供一个导出密码（否则没有口令可供包裹库钥匙）
@@ -742,7 +743,11 @@ export function useSettingsData(ctx) {
       ctx.busyExport.value = true
       ctx.exportProgress.value = 0
       try {
-        const body = { encrypt: ctx.exportEncrypt.value ? '1' : '0' }
+        const body = {
+          encrypt: ctx.exportEncrypt.value ? '1' : '0',
+          // 显示/行为偏好跟账号走（主题与设备级设置刻意不进包）
+          prefs: collectAccountPrefs(),
+        }
         if (needsPassword) body.password = loginPwd
         if (ctx.dbEncrypted.value && ctx.exportEncrypt.value && ctx.exportDbPwd.value) body.dbPassword = ctx.exportDbPwd.value
         // v3：整包 ZIP 流式下载（库 + 收据原件 + AI 技能 + 回收站 + 快照 + 清单）。
@@ -758,7 +763,7 @@ export function useSettingsData(ctx) {
         const url = URL.createObjectURL(res.data)
         const a = document.createElement('a')
         a.href = url
-        a.download = `${who}-备份-${date}.zip`
+        a.download = `${who}-账号备份-${date}.zip`
         document.body.appendChild(a)
         a.click()
         document.body.removeChild(a)
@@ -766,7 +771,7 @@ export function useSettingsData(ctx) {
         // 同步 revokeObjectURL 会让下载拿到 0 字节文件。
         setTimeout(() => URL.revokeObjectURL(url), 1000)
         ctx.closeModal()
-        ctx.showAlert('导出成功。备份包内含收据原件等文件，请妥善保管；加密导出时所用的数据库密码不在包内，请一并记住')
+        ctx.showAlert('账号备份导出成功：包含该账号名下所有班级的数据与文件，请妥善保管；加密导出时所用的数据库密码不在包内，请一并记住')
       } catch (err) {
         ctx.showAlert(friendlyError(err, '导出失败'))
       } finally {

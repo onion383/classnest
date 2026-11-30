@@ -102,13 +102,82 @@ test('派生：名单清理期严格大于 token 寿命（否则活跃用户被�
 
 test('改名：配置跟着账号名搬过去，旧键不残留', () => {
   authPolicy.setDays('old-name', 180)
-  assert.strictEqual(authPolicy.renameKey('old-name', 'new-name'), true)
+  assert.deepEqual(authPolicy.renameKey('old-name', 'new-name'), { changed: true, overwrittenResidual: false })
   assert.strictEqual(authPolicy.daysFor('new-name'), 180, '改名后不能退回默认 30 天')
   assert.strictEqual(authPolicy.daysFor('old-name'), 30, '旧名不能继续留着配置')
 
   // 没有配置的账号改名：无事发生，不报错
   assert.strictEqual(authPolicy.renameKey('no-such-account', 'whatever'), false)
   assert.strictEqual(authPolicy.renameKey('new-name', 'new-name'), false)
+})
+
+test('V9-I-47 改名撞残留：明确以改名者设置覆盖已删账号的旧设置', () => {
+  // 场景：ghost 是已删账号，策略文件里残留 180 天；alive 是正在改名的活账号，7 天。
+  authPolicy.setDays('ghost', 180)
+  authPolicy.setDays('alive', 7)
+  const r = authPolicy.renameKey('alive', 'ghost')
+  assert.deepEqual(r, { changed: true, overwrittenResidual: true },
+    '撞到残留必须显式回报 overwrittenResidual，不能静默')
+  assert.strictEqual(authPolicy.daysFor('ghost'), 7,
+    '改名后必须是改名者的 7 天，不是已删账号残留的 180 天 —— 反过来盖就错了')
+  assert.strictEqual(authPolicy.daysFor('alive'), 30, '旧名不能留配置')
+
+  // 落盘后重启仍在：不是只改了内存
+  authPolicy.__test_reload()
+  assert.strictEqual(authPolicy.daysFor('ghost'), 7, '覆盖结果必须落盘')
+})
+
+test('V9-I-47 删账号清键：策略跟着账号一起消失，同名新账号不继承旧设置', () => {
+  authPolicy.setDays('doomed', 180)
+  assert.strictEqual(authPolicy.daysFor('doomed'), 180)
+  assert.strictEqual(authPolicy.deleteKey('doomed'), true, '有键时删除应回报 true')
+  assert.strictEqual(authPolicy.daysFor('doomed'), 30, '删号后该键必须退回默认')
+  authPolicy.__test_reload()
+  assert.strictEqual(authPolicy.daysFor('doomed'), 30, '删除必须落盘，重启不能复活')
+
+  // 幂等：没键 / 空账号删了不报错
+  assert.strictEqual(authPolicy.deleteKey('doomed'), false, '已删的键再删应回报 false')
+  assert.strictEqual(authPolicy.deleteKey(null), false)
+  assert.strictEqual(authPolicy.daysFor('never-touched'), 30, '不能误伤其它账号')
+})
+
+test('[变异反证] 真编译改坏的 authPolicy：覆盖方向反转 / 不清键，判据必须红', () => {
+  // loadMutated 真编译服务源码（复用已隔离的 fs / dbManager，DATA_DIR 仍是临时目录），
+  // 两处变异分别真跑函数本体：
+  //   A. 把「list[to] = list[from]」改成保留残留 → 改名后应读回 180，判据要抓到；
+  //   B. 把 deleteKey 的 delete 去掉 → 删号后应仍读回 180，判据要抓到。
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const REL = 'student-backend/services/authPolicy.js'
+  const src = fs.readFileSync(path.join(BACKEND, 'services', 'authPolicy.js'), 'utf8')
+  // @pin student-backend/services/authPolicy.js#renameKey
+  assert.ok(src.includes('list[to] = list[from];'), '变异锚点 A 变了，同步改测试')
+  // @pin student-backend/services/authPolicy.js#deleteKey
+  assert.ok(src.includes('delete list[k];'), '变异锚点 B 变了，同步改测试')
+
+  const a = loadMutated(REL, (s) => s.replace('list[to] = list[from];', '/* 保留残留：故意不覆盖 */'))
+  // 用独立账号名，避免和上面用例的缓存互相干扰
+  a.setDays('mutant-ghost', 180)
+  a.setDays('mutant-alive', 7)
+  a.renameKey('mutant-alive', 'mutant-ghost')
+  assert.strictEqual(a.daysFor('mutant-ghost'), 180,
+    '变异后应读到残留的 180 —— 判据若仍说 7 就是假绿')
+
+  const b = loadMutated(REL, (s) => s.replace('delete list[k];', '/* 不清键：故意留着 */'))
+  b.setDays('mutant-doomed', 180)
+  b.deleteKey('mutant-doomed')
+  assert.strictEqual(b.daysFor('mutant-doomed'), 180,
+    '变异后应仍读到 180 —— 判据若说 30 就是假绿')
+})
+
+test('V9-I-47 接线：删账号路由清键，删班级路由不清（账号还在不能清）', () => {
+  // @pin student-backend/routes/account.js#*
+  const src = fs.readFileSync(path.join(BACKEND, 'routes', 'account.js'), 'utf8')
+  const delAccount = src.slice(src.indexOf("router.delete('/',"), src.indexOf("router.get('/login-policy'"))
+  const delClass = src.slice(src.indexOf("router.delete('/class'"), src.indexOf("router.delete('/',"))
+  assert.ok(delAccount.includes('authPolicy.deleteKey('), '删账号路由必须清策略键')
+  assert.ok(!delClass.includes('deleteKey'), '删班级路由绝不能清键 —— 账号还在，设置还要用')
+  assert.ok(delAccount.indexOf('authPolicy.deleteKey(') > delAccount.indexOf('for (const slug of slugs) dbManager.deleteTeacher(slug)'),
+    '必须等全部班级删除成功后才清键，中途失败账号还在')
 })
 
 test('落盘：配置写进 core/.auth-policy.json，重启（重新加载）后还在', () => {

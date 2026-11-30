@@ -209,7 +209,8 @@ import { storeMediaToken } from '../utils/apiUrl';
 import { fetchLocalAccounts, recoverFromLocalDb, submitRecoveredPassword } from '../utils/localRecover.js';
 import { useDisposables } from '../utils/disposables.js';
 import { createLatest } from '../utils/latestOnly.js';
-import { peekBundleMeta, bundleNeedsSecret } from '../utils/zipPeek.js';
+import { peekBundleMeta, bundleSecretFields } from '../utils/zipPeek.js';
+import { applyAccountPrefs } from '../utils/accountPrefs.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 // 悬停预取：ConfirmDialog 的 chunk 提前加载（供 @mouseenter → prefetch 使用）
@@ -273,16 +274,9 @@ const zipPeekGuard = createLatest();
 // 弹窗里显示哪个账号：从包内 bundle.json 探测（只认 v3 .zip）
 const restoreAccountName = computed(() => (restoreZipMeta.value && restoreZipMeta.value.username) || '');
 // 哪些口令框该出现 —— 直接由「包里有没有明文钥匙 / 用的是哪种包裹」决定。
-// 规则与「后端拿什么解钥匙」一一对应（见 utils/zipPeek.js 的 bundleNeedsSecret）。
-const restoreFields = computed(() => {
-  const meta = restoreZipMeta.value;
-  if (!meta) return { password: true, mnemonic: true }; // 还没选包：两个都摆着
-  if (!bundleNeedsSecret(meta)) return { password: false, mnemonic: false };
-  const byPwd = !!meta.wrappedByPassword;
-  const byMnem = !!meta.wrappedByMnemonic;
-  // 两种包裹都有时两个框都给；只有一种就只留那一个
-  return { password: byPwd || !byMnem, mnemonic: byMnem || !byPwd };
-});
+// 规则与「后端拿什么解钥匙」一一对应（见 utils/zipPeek.js 的 bundleSecretFields）。
+// v5 账号包里每个班各有一把钥匙，任一班要口令就显示对应输入框。
+const restoreFields = computed(() => bundleSecretFields(restoreZipMeta.value));
 const confirmVisible = ref(false);
 const confirmMounted = ref(false);
 const confirmMessage = ref('');
@@ -525,7 +519,7 @@ async function confirmRecovery() {
     })
     .finally(() => { busy.value = false; });
 }
-// 选中 v3 备份包（.zip）。只记句柄不读内容：File 是惰性引用，FormData 上传时
+// 选中 v5 账号备份包（.zip）。只记句柄不读内容：File 是惰性引用，FormData 上传时
 // Chromium 自己流式读盘 —— 把 ArrayBuffer 读进来在 GB 级包上会直接 OOM。
 async function pickZipFile(file) {
   if (!file) return;
@@ -539,7 +533,7 @@ async function pickZipFile(file) {
   if (!zipPeekGuard.isCurrent(token)) return; // 已经换了另一个包
   restoreZipMeta.value = meta;
   if (meta && meta.username) {
-    useNotification().info('已识别备份包，账号 ' + meta.username);
+    useNotification().info('已识别账号备份，账号 ' + meta.username);
   }
 }
 // v3 整包恢复：multipart 上传 → 后端解包校验 → 才动数据。
@@ -564,6 +558,8 @@ async function restoreFromZip(confirm) {
   busy.value = true;
   try {
     const res = await axios.post('/api/account/restore-zip-offline', fd);
+    // 账号包带回的偏好按白名单写回；主题/设备级设置不在包里，沿用本机原值。
+    applyAccountPrefs(res.data.prefs);
     // 恢复成功后后端已签发登录态，直接进首页
     if (res.data.token) {
       setToken(res.data.token);

@@ -101,6 +101,6 @@ test('V9-E01-01：导出孤儿清扫已接入后端导出前与主进程启动',
   assert.match(exp, /require\(['"]\.\.\/services\/exportCleanup['"]\)/, '后端要引用共享清扫')
   assert.match(exp, /sweepExportTmp\(\)/, '导出前仍要调用')
   // @pin electron/main/main.backend.js#sweepExportTmp
-  assert.match(backend, /require\(['"]\.\.\/student-backend\/services\/exportCleanup['"]\)/, '主进程要引用')
+  assert.match(backend, /require\(['"]\.\.\/\.\.\/student-backend\/services\/exportCleanup['"]\)/, '主进程要引用（electron/main/ 到仓库根须上跳两级）')
   assert.match(backend, /sweepExportTmp\(\)/, '启动时也要调用')
 })

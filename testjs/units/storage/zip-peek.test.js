@@ -14,7 +14,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 const { writeBundle } = require('../../../student-backend/services/backupArchive')
-const { peekBundleMeta, bundleNeedsSecret, isEncryptedMeta } = require('../../../student-frontend/src/utils/zipPeek.js')
+const { peekBundleMeta, bundleNeedsSecret, bundleSecretFields, isEncryptedMeta } = require('../../../student-frontend/src/utils/zipPeek.js')
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'zippeek-'))
 let seq = 0
@@ -98,12 +98,36 @@ test('第一个条目不是 bundle.json → null（格式变了就别猜）', as
   assert.equal(await peekBundleMeta(blob), null)
 })
 
+test('v5 账号包：任一班要密码就显示密码框，任一班要助记词就显示助记词框', () => {
+  const meta = {
+    version: 5,
+    username: '张老师',
+    classes: [
+      { slug: '@aaaaaaaaaaaa', encrypted: true, wrappedByPassword: 'p' },
+      { slug: '@bbbbbbbbbbbb', encrypted: true, wrappedByMnemonic: 'm' },
+    ],
+  }
+  assert.deepEqual(bundleSecretFields(meta), { password: true, mnemonic: true })
+  assert.equal(bundleNeedsSecret(meta), true)
+})
+
+test('v5 账号包：全是明文库或钥匙明文随包 → 不用输任何口令', () => {
+  const meta = {
+    version: 5,
+    classes: [
+      { slug: '@aaaaaaaaaaaa', encrypted: false },
+      { slug: '@bbbbbbbbbbbb', encrypted: true, key: 'plain-key' },
+    ],
+  }
+  assert.deepEqual(bundleSecretFields(meta), { password: false, mnemonic: false })
+})
+
 test('口径对账：前后端的「是否加密」判断必须是同一个表达式', () => {
   const front = fs.readFileSync(abs('student-frontend/src/utils/zipPeek.js'), 'utf8')
   const back = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
-  const expr = "!(meta.encrypted === false || meta.encrypted === 0 || meta.encrypted === '0')"
-  assert.ok(front.includes(expr), '前端 zipPeek 的 isEncryptedMeta 缺少与后端一致的表达式')
-  assert.ok(back.includes(expr), '后端 bundleRestore 的 isEncrypted 改了却没同步前端 —— 会导致输入框藏了但后端要密码')
+  const expr = "!(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')"
+  assert.ok(front.includes(expr), '前端 zipPeek 的 isEncryptedClass 缺少与后端一致的表达式')
+  assert.ok(back.includes(expr), '后端 bundleRestore 的 isEncryptedClass 改了却没同步前端 —— 会导致输入框藏了但后端要密码')
 })
 
 test.after(() => {

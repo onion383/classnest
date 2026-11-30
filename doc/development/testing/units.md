@@ -367,7 +367,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），388 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），389 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -406,7 +406,6 @@ classnest/
 | [`thumb-cache.test.js`](../../../testjs/units/album/thumb-cache.test.js) | 缩略图缓存三层：淘汰策略按真 blob 数（含「几千个 miss 标记不许误撤 blob」回归）、批量接口失败与「服务端确实没这张」语义分离（失败不写状态）、空闲 2 秒主动收缩集成 | 纯函数 + Vite SSR（集成） |
 | [`refresh-virtual.test.js`](../../../testjs/units/storage/refresh-virtual.test.js) | 虚拟相册刷新：按索引更新、补 EXIF/缩略图、源文件缺失保留行、幂等（9 项） | 需先 `claimScanTask`（否则 `waitWhilePaused` 误判取消） |
 | [`dbConnCache.test.js`](../../../testjs/units/storage/dbConnCache.test.js) | 数据库连接 LRU：驱逐跳过在用连接、全部在用时的软超限/硬顶 | 内存连接桩 |
-| [`uploads-slug-guard.test.js`](../../../testjs/units/backend/uploads-slug-guard.test.js) | 按班上传目录守卫：`checkUploadSlug` 比对 URL 班级号与媒体凭据 dbSlug，不符 401；去掉班级号比对后串班路径被放行的变异反证 | 纯函数 + 变异反证 |
 | [`pathGuard.test.js`](../../../testjs/units/security/pathGuard.test.js) | 路径防护：绝对路径校验、系统保护目录/符号链接/junction 拦截、可执行扩展名拒绝、建议文件名压平 | 纯函数 |
 | [`updateIntegrity.test.js`](../../../testjs/units/desktop/updateIntegrity.test.js) | 更新下载校验：https 强制、大小与 sha256 核对、缺 digest 时降级为仅大小；本地 mock 只放行回环 http | 纯函数 |
 | [`updater-manual-install.test.js`](../../../testjs/units/desktop/updater-manual-install.test.js) | 更新链不再静默执行未签名安装包：源解析 / 安装动作两个纯函数，真跑 UPDATE_INSTALL handler 的打开与 mock 定位两条路径、复核失败分支 | 注入假 electron 加载真实模块 + 抽 handler body 执行 |
@@ -460,6 +459,7 @@ classnest/
 | [`duty-enum-roundtrip.test.js`](../../../testjs/units/duty/duty-enum-roundtrip.test.js) | 值日周期/星期枚举前后端一致性（v8 · 5-4 / G11）的**行为测试**：把前端设置弹窗每个选项经后端 `writeConfig`→`readConfig` 真库往返，断言原样取回；两侧枚举漂移时后端会把界面能选的值静默退回默认 | 真库往返 + 前端 ESM 动态 `import()`；2 条用例 |
 | [`duty-dedupe-whole-table.test.js`](../../../testjs/units/duty/duty-dedupe-whole-table.test.js) | 「整表去重」开关必须真的生效（A3-01）：`ctx` 里状态都是 ref/computed，`ref(true) === true` 恒为 false，判据必须解包后再比较 | 纯函数；4 条用例 |
 | [`duty-dimension-fail-visible.test.js`](../../../testjs/units/duty/duty-dimension-fail-visible.test.js) | 切换分组维度失败必须「让用户看见」（V10-F02-06）：`loadDimensionGroups` 的 catch 只 `console.error` 时，界面会停在旧维度的分组名单上，用户以为切过去了、接着排表就排到错的人。真跑 `dimension.js`（esbuild 打单文件 ESM、只把 axios 换成桩），失败必调 `showReject()` 且写 `rejectText`，成功不弹提示 | 真跑（桩替 axios）；2 条用例 + 摘掉 `showReject` 的变异反证 |
+| [`account-prefs-parity.test.js`](../../../testjs/units/account/account-prefs-parity.test.js) | 账号偏好白名单前后端对账（v5 账号备份）：导出端收集与恢复端过滤必须是同一份键集，漂移会让「偏好跟账号走」变成假承诺；含白名单外键丢弃与删项变异反证 | 运行时真值（后端 require + 前端 ESM import）；3 条用例 |
 | [`duty-index.test.js`](../../../testjs/units/duty/duty-index.test.js) | 值日指数累加单源化：展示值与排表账本共用 `accumulateDutyIndex`，只有结算区间不同；刷新必须同时刷两处 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`duty-ordered-arrange.test.js`](../../../testjs/units/duty/duty-ordered-arrange.test.js) | 独立条件「顺序选项」：行优先 / 列优先与反向只作用于行内、列内，不改变跨行列的填充顺序 | 纯函数；4 条用例 |
 | [`duty-packed-arrange.test.js`](../../../testjs/units/duty/duty-packed-arrange.test.js) | 「随机分组」接入流水线：与 `duty-packing` 分工不同，这里锁「整条 pipeline 真的调用了装箱内核」，而不是内核本身 | 前端 ESM 动态 `import()`；4 条用例 |

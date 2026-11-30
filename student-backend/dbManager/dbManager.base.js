@@ -49,7 +49,7 @@ const paths = require('./dbManager.paths');
 const {
   dataDir, coreDir, contentDir, cacheDir, logsDir, ensureDir,
   indexPath, dbMasterKeyPath, jwtSecretPath, sessionsPath, authPolicyPath, lastDbPath, dbFilePath,
-  uploadsDir, backgroundDir, thumbsDir, trashDir, receiptTrashDir,
+  uploadsDir, uploadsDirFor, backgroundDir, thumbsDir, trashDir, trashDirFor, receiptTrashDir, receiptTrashDirFor,
   snapshotsDirRoot, snapshotsDir, memoryDir, skillsDirRoot, skillsDir,
   ffmpegCacheDir, backendLogPath, startupLogPath, inpLogPath,
 } = paths;
@@ -362,6 +362,69 @@ function registryUpsert(slug, username, wrappedKey, encrypted = 1) {
   `).run(slug, username, wrappedKey, encrypted ? 1 : 0);
 }
 
+// v5 账号备份恢复：整行写回 registry。
+// 不能用 registryUpsert —— 它只写 username / wrapped_key / encrypted 三列，会把班名、
+// 隐私标记、隐私口令包裹和账号归属全丢掉；分开恢复两个单班包时的「空班名 / 隐私降级」
+// 就是这么来的。账号包一次性带齐这些列，恢复时整行落位。
+function registryImportRow(row) {
+  ensureIndex();
+  indexDb.prepare(`
+    INSERT INTO registry(
+      slug, username, wrapped_key, encrypted, protect,
+      wrapped_by_password, wrapped_by_mnemonic, kdf_salt, mnemonic_salt,
+      kdf_params_password, kdf_params_mnemonic, account_id, class_name
+    ) VALUES (
+      @slug, @username, @wrapped_key, @encrypted, @protect,
+      @wrapped_by_password, @wrapped_by_mnemonic, @kdf_salt, @mnemonic_salt,
+      @kdf_params_password, @kdf_params_mnemonic, @account_id, @class_name
+    )
+    ON CONFLICT(slug) DO UPDATE SET
+      username = excluded.username,
+      wrapped_key = excluded.wrapped_key,
+      encrypted = excluded.encrypted,
+      protect = excluded.protect,
+      wrapped_by_password = excluded.wrapped_by_password,
+      wrapped_by_mnemonic = excluded.wrapped_by_mnemonic,
+      kdf_salt = excluded.kdf_salt,
+      mnemonic_salt = excluded.mnemonic_salt,
+      kdf_params_password = excluded.kdf_params_password,
+      kdf_params_mnemonic = excluded.kdf_params_mnemonic,
+      account_id = excluded.account_id,
+      class_name = excluded.class_name
+  `).run({
+    slug: String(row.slug || ''),
+    username: String(row.username || ''),
+    wrapped_key: String(row.wrapped_key || ''),
+    encrypted: row.encrypted ? 1 : 0,
+    protect: row.protect ? 1 : 0,
+    wrapped_by_password: String(row.wrapped_by_password || ''),
+    wrapped_by_mnemonic: String(row.wrapped_by_mnemonic || ''),
+    kdf_salt: String(row.kdf_salt || ''),
+    mnemonic_salt: String(row.mnemonic_salt || ''),
+    kdf_params_password: String(row.kdf_params_password || ''),
+    kdf_params_mnemonic: String(row.kdf_params_mnemonic || ''),
+    account_id: Number(row.account_id) || 0,
+    class_name: String(row.class_name || ''),
+  });
+}
+
+// v5 账号备份恢复：把账号凭证写回 index.db。
+// 老的单班恢复不带 accounts 行，用户恢复后第一次登录才懒补建，期间改密/改名会静默丢同步。
+// 账号包把凭证一起带回来，恢复完账号就是完整的，不依赖「先登录一次」。
+function accountImportRow(row) {
+  ensureIndex();
+  indexDb.prepare(`
+    INSERT INTO accounts(username, password_hash, role) VALUES (@username, @password_hash, @role)
+    ON CONFLICT(username) DO UPDATE SET
+      password_hash = excluded.password_hash,
+      role = excluded.role
+  `).run({
+    username: String(row.username || ''),
+    password_hash: String(row.password_hash || ''),
+    role: String(row.role || 'teacher'),
+  });
+}
+
 // 仅切换某库的加密标记（明文化时保留原 wrapped_key 作占位，NOT NULL 约束不允许置空）
 function registrySetEncrypted(slug, encrypted) {
   ensureIndex();
@@ -509,7 +572,7 @@ module.exports = {
   // v2 分层布局：core / content / cache / logs 与所有具体路径常量
   coreDir, contentDir, cacheDir, logsDir,
   indexPath, dbMasterKeyPath, jwtSecretPath, sessionsPath, authPolicyPath, lastDbPath, dbFilePath,
-  uploadsDir, backgroundDir, thumbsDir, trashDir, receiptTrashDir,
+  uploadsDir, uploadsDirFor, backgroundDir, thumbsDir, trashDir, trashDirFor, receiptTrashDir, receiptTrashDirFor,
   snapshotsDirRoot, snapshotsDir, memoryDir, skillsDirRoot, skillsDir,
   ffmpegCacheDir, backendLogPath, startupLogPath, inpLogPath,
   wrapKey,
@@ -546,6 +609,8 @@ module.exports = {
   registryFindByUsername,
   registryFindBySlug,
   registryUpsert,
+  registryImportRow,
+  accountImportRow,
   registrySetEncrypted,
   registryRename,
   registryDelete,

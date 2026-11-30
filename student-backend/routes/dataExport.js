@@ -659,13 +659,20 @@ function collectZipItems(body) {
   // 只认 uploads 根目录下的文件名（basename 压平），穿越不出去；
   // 单个文件读失败只跳过它，不让整包导出失败（少一张收据也比全丢好）。
   if (groups.length) {
-    const uploadsRoot = path.resolve(dbManager.uploadsDir);
+    // 收据路径按班分："/uploads/@班/xxx.jpg" 从该班子目录读。无班级号的老路径跳过（不做兼容）。
     for (const g of groups) {
       // 收支编码可能为空（用户没填）或重名，空就落到「未编号」
       const code = safeSegment(g && g.code, '未编号');
       for (const it of (g && Array.isArray(g.items) ? g.items : [])) {
-        const base = path.basename(String((it && it.path) || ''));
+        const raw = String((it && it.path) || '');
+        const base = path.basename(raw);
         if (!base || base === '.' || base === '..') continue;
+        // 从 /uploads/<slug>/<file> 解析班级号；缺班级号或非法 slug 都跳过这一个。
+        const segs = raw.split(/[\\/]/).filter(Boolean);
+        const slug = segs.length >= 3 ? segs[segs.length - 2] : '';
+        let uploadsRoot;
+        try { uploadsRoot = path.resolve(dbManager.uploadsDirFor(slug)); }
+        catch (_) { continue; } // 非法 slug：跳过这一个，不让导出中断
         const abs = path.join(uploadsRoot, base);
         if (!abs.startsWith(uploadsRoot + path.sep)) continue;
         try {

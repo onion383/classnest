@@ -10,7 +10,8 @@ const path = require('path');
 const { initSchema } = require('../schema/schema');
 const { normalizePhrase } = require('../services/recoveryKey');
 const {
-  dbFilePath, thumbsDir, openFile, wrapKey, unwrapKey, newPrivacySalt,
+  dbFilePath, thumbsDir, uploadsDirFor, trashDirFor, receiptTrashDirFor, skillsDir, snapshotsDir,
+  openFile, wrapKey, unwrapKey, newPrivacySalt,
   SCRYPT_PARAMS, serializeScryptParams,
   wrapKeyByPrivacySecret, unwrapKeyByPrivacySecret,
   setUnlockedKey, getUnlockedKey,
@@ -136,7 +137,12 @@ function deleteTeacher(slug) {
   // 异步删（几万文件的同步 rm 会卡住事件循环），失败也不影响删账号结果 ——
   // 剩下的由「空间管理 → 回收」按库对账兜住（登记与库文件都没了 = 整个目录是孤儿）。
   if (/^[A-Za-z0-9_@-]{1,64}$/.test(slug)) {
-    fs.promises.rm(path.join(thumbsDir, slug), { recursive: true, force: true }).catch(() => {}); // best-effort: 孤儿缩略图目录清理失败可忽略
+    // 内容目录已按班分桶：删班后这些目录再无人引用，一并异步清理（不再有「全局共享」的顾虑）。
+    // 背景图是全局的，不在其中。best-effort：删失败由空间管理按库对账兜底。
+    for (const dir of [path.join(thumbsDir, slug), uploadsDirFor(slug), trashDirFor(slug),
+      receiptTrashDirFor(slug), skillsDir(slug), snapshotsDir(slug)]) {
+      fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); // best-effort: 孤儿目录清理失败由空间管理对账兜底
+    }
   }
 }
 

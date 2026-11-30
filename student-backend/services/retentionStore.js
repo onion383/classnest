@@ -286,7 +286,16 @@ function restoreReceipt(key) {
   if (!found) return { ok: false, error: '文件不存在或路径无效' }
   const original = receiptOriginalName(found.name)
   if (!original) return { ok: false, error: '归档文件名无法还原' }
-  const uploads = dbManager.uploadsDir
+  // 回收站按班分桶：key 形如 "@班/归档名"，搬回该班的 uploads 子目录。
+  // 没有班级号的老路径直接拒绝（无正式用户，不做兼容）。
+  const parts = String(key).split('/').filter(Boolean)
+  if (parts.length < 2) return { ok: false, error: '归档路径缺少班级号' }
+  let uploads
+  try {
+    uploads = dbManager.uploadsDirFor(parts[0])
+  } catch (_) {
+    return { ok: false, error: '归档班级号无效' }
+  }
   const target = path.resolve(uploads, path.basename(original))
   if (!target.startsWith(path.resolve(uploads) + path.sep)) return { ok: false, error: '目标路径无效' }
   if (fs.existsSync(target)) return { ok: false, error: '原位置已有同名文件，未覆盖' }

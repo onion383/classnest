@@ -83,6 +83,7 @@ classnest/
 │   │   ├── writeWithUndo.js  # 写与撤销登记同事务（V9-I-13）：取/移 _undoSpec、校验 spec、在单事务里写+登记回 undoId(s)
 │   │   ├── unzipSafe.js  # 安全解压
 │   │   ├── uploadSignatures.js  # 收据上传的类型判定：扩展名白名单（图片 20MB / PDF 30MB / ooxml 30…
+│   │   ├── uploadsSlugGuard.js  # 上传目录按班隔离的守卫：比对 URL 班级号与媒体凭据 dbSlug，不符 401
 │   │   ├── usernameRules.js
 │   │   ├── userStore.js  # users：登录取凭据、改用户名、改密码、恢复哈希
 │   │   ├── widgetSettingsStore.js  # widget_settings：挂件设置、桌面应用列表、班级信息
@@ -407,6 +408,7 @@ classnest/
 
 - 公共逻辑一旦被两个以上路由使用就下沉到 `services/`（后端公共服务目录），路由只做参数校验与编排。
 - 所有写库入口必须先过 `sanitize`（数据清洗，按字段白名单过滤）；所有跨表引用变更走 `studentRelations`（学生引用维护）/ `studentRename`（学生改名级联）。
+| [`services/uploadsSlugGuard.js`](../../../student-backend/services/uploadsSlugGuard.js) | 上传目录按班隔离的守卫：比对 URL 里的班级号与媒体凭据的 dbSlug，不符返回 401，防止改 URL 读别班收据 |
 - 扫描不再与 HTTP 共用进程：`sharp`（图片处理库）的 `libuv`（Node 异步 I/O 线程池）是**进程级**的，只有 `fork`（创建子进程）才有独立池。
 - `fullScan`（全量扫描）先收齐清单、最后才删清单外的行；`collectMediaFiles`（收集媒体文件）返回 `null` 表示被中断，禁止兜成空数组（会删光索引）。
 - 断点用**文件路径**（增量扫描）或**行 id**（虚拟相册），不用序号。

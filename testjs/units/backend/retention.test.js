@@ -18,12 +18,13 @@ const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
 const fx = createBackendDb({ label: 'retention' })
 test('V10-K04-02：收据恢复 TOCTOU——预检通过后目标被占，不得覆盖', () => {
   const dbm = require('../../../student-backend/dbManager/dbManager')
-  const archived = '1700000000000-123456-toctou.jpg'
-  const trashDir = dbm.receiptTrashDir
+  const slug = '@retentiontest'
+  const archived = slug + '/1700000000000-123456-toctou.jpg'
+  const trashDir = dbm.receiptTrashDirFor(slug)
   fs.mkdirSync(trashDir, { recursive: true })
-  const src = path.join(trashDir, archived)
+  const src = path.join(trashDir, path.basename(archived))
   fs.writeFileSync(src, ' archived-bytes ')
-  const uploads = dbm.uploadsDir
+  const uploads = dbm.uploadsDirFor(slug)
   fs.mkdirSync(uploads, { recursive: true })
   const target = path.join(uploads, 'toctou.jpg')
   fs.writeFileSync(target, ' original-content ')
@@ -42,16 +43,18 @@ test('V10-K04-02：收据恢复 TOCTOU——预检通过后目标被占，不得
   assert.equal(fs.readFileSync(target, 'utf8'), ' original-content ', '并发占用的文件不能被覆盖或删除')
   // @pin student-backend/services/retentionStore.js#restoreReceipt
   assert.ok(fs.existsSync(src), '源归档仍留着，供用户重试')
+  fs.rmSync(trashDir, { recursive: true, force: true }) // 本用例临时目录，避免串扰后续统计
 })
 
 test('V9-K04-02：硬链接建成后删源失败——回滚目标，不留「源+目标」双份', () => {
   const dbm = require('../../../student-backend/dbManager/dbManager')
-  const archived = '1700000000000-123456-linkfail.jpg'
-  const trashDir = dbm.receiptTrashDir
+  const slug = '@retentiontest'
+  const archived = slug + '/1700000000000-123456-linkfail.jpg'
+  const trashDir = dbm.receiptTrashDirFor(slug)
   fs.mkdirSync(trashDir, { recursive: true })
-  const src = path.join(trashDir, archived)
+  const src = path.join(trashDir, path.basename(archived))
   fs.writeFileSync(src, ' archived-bytes ')
-  const uploads = dbm.uploadsDir
+  const uploads = dbm.uploadsDirFor(slug)
   fs.mkdirSync(uploads, { recursive: true })
   const target = path.join(uploads, 'linkfail.jpg')
   try { fs.unlinkSync(target) } catch (_) { /* 用例前清干净 */ }
@@ -76,6 +79,7 @@ test('V9-K04-02：硬链接建成后删源失败——回滚目标，不留「�
   assert.equal(fs.existsSync(target), false, '本次新建的目标必须回滚，不能留双份')
   // @pin student-backend/services/retentionStore.js#restoreReceipt
   assert.equal(fs.readFileSync(src, 'utf8'), ' archived-bytes ', '源归档保留供重试')
+  fs.rmSync(trashDir, { recursive: true, force: true }) // 本用例临时目录，避免串扰后续统计
 })
 
 test.after(() => fx.close())
@@ -328,13 +332,15 @@ test('V9-K03-02 回收站预览 MIME：svg 不内联返回', () => {
 
 test('收据恢复：搬回 uploads 还原原名；同名冲突拒绝；坏归档名拒绝', () => {
   const dbm = require('../../../student-backend/dbManager/dbManager')
-  const dir = dbm.receiptTrashDir
-  const uploads = dbm.uploadsDir
+  const slug = '@restoretest'
+  const dir = dbm.receiptTrashDirFor(slug)
+  const uploads = dbm.uploadsDirFor(slug)
+  fs.mkdirSync(dir, { recursive: true })
   for (const f of fs.readdirSync(dir, { withFileTypes: true })) {
     if (f.isFile()) fs.rmSync(path.join(dir, f.name), { force: true })
   }
-  const archived = '1700000000000-123456-照片.jpg'
-  const src = path.join(dir, archived)
+  const archived = slug + '/1700000000000-123456-照片.jpg'
+  const src = path.join(dir, path.basename(archived))
   fs.writeFileSync(src, 'receipt-bytes')
   const target = path.join(uploads, '照片.jpg')
   fs.rmSync(target, { force: true }) // 清掉可能的残留
@@ -354,6 +360,6 @@ test('收据恢复：搬回 uploads 还原原名；同名冲突拒绝；坏归�
 
   // 归档名不符合 {stamp}-{rand}-{name} 时拒绝，不猜
   assert.equal(retention.restoreReceipt('random-file.jpg').ok, false)
-  fs.rmSync(src, { force: true })
+  fs.rmSync(dir, { recursive: true, force: true })
   fs.rmSync(target, { force: true })
 })

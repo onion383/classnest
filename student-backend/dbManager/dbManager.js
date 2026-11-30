@@ -42,6 +42,8 @@ module.exports = {
   backfillPasswordHash: account.backfillPasswordHash,
   registrySetClassName: base.registrySetClassName,
   registryUpsert: base.registryUpsert,
+  registryImportRow: base.registryImportRow,
+  accountImportRow: base.accountImportRow,
   accountFindByUsername: base.accountFindByUsername,
   // 多班级：改密/改账号名要同步账号表（各库 users 表不再作为校验依据）
   accountSetPassword: base.accountSetPassword,
@@ -118,10 +120,13 @@ module.exports = {
   lastDbPath: base.lastDbPath,
   // dbFilePath 已在上面从 backup 门面导出（backup 内部也取自 paths），不要重复声明
   uploadsDir: base.uploadsDir,
+  uploadsDirFor: base.uploadsDirFor,
   backgroundDir: base.backgroundDir,
   thumbsDir: base.thumbsDir,
   trashDir: base.trashDir,
+  trashDirFor: base.trashDirFor,
   receiptTrashDir: base.receiptTrashDir,
+  receiptTrashDirFor: base.receiptTrashDirFor,
   memoryDir: base.memoryDir,
   skillsDirRoot: base.skillsDirRoot,
   ffmpegCacheDir: base.ffmpegCacheDir,

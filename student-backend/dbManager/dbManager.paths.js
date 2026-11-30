@@ -54,9 +54,20 @@ function dbFilePath(slug) {
 
 // ---- content：用户内容（随备份包走） ----
 const uploadsDir = ensureDir(path.join(contentDir, 'uploads'));
+// 背景图保持全局共享（切班背景不变）；收据/相册文件按 slug 分目录。
 const backgroundDir = ensureDir(path.join(uploadsDir, 'background'));
 const trashDir = ensureDir(path.join(contentDir, 'album-trash'));
 const receiptTrashDir = ensureDir(path.join(contentDir, 'receipt-trash'));
+
+// 按班隔离的目录。slug 与 dbFilePath 同一白名单：非法直接拒绝，绝不落到 path.join（K01-16 同款）。
+function safeSlug(slug) {
+  const s = String(slug == null ? '' : slug);
+  if (!/^[A-Za-z0-9_@-]+$/.test(s)) throw new Error('非法的库标识');
+  return s;
+}
+const uploadsDirFor = (slug) => ensureDir(path.join(uploadsDir, safeSlug(slug)));
+const trashDirFor = (slug) => ensureDir(path.join(trashDir, safeSlug(slug)));
+const receiptTrashDirFor = (slug) => ensureDir(path.join(receiptTrashDir, safeSlug(slug)));
 const snapshotsDirRoot = ensureDir(path.join(contentDir, 'snapshots'));
 const memoryDir = ensureDir(path.join(contentDir, 'ai-memory'));
 const skillsDirRoot = ensureDir(path.join(contentDir, 'ai-skills'));
@@ -93,9 +104,12 @@ module.exports = {
   lastDbPath,
   dbFilePath,
   uploadsDir,
+  uploadsDirFor,
   backgroundDir,
   trashDir,
+  trashDirFor,
   receiptTrashDir,
+  receiptTrashDirFor,
   snapshotsDirRoot,
   snapshotsDir,
   memoryDir,

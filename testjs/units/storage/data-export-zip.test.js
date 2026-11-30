@@ -30,8 +30,10 @@ process.env.DB_MASTER_KEY = 'test-only-master-key'
 
 const router = require('../../../student-backend/routes/dataExport')
 
-// v2 布局：上传文件在 content/uploads，dbManager.uploadsDir 也指向这里
-const uploads = path.join(tmp, 'content', 'uploads')
+// 上传文件按班分桶：content/uploads/@班/。收据路径带班级号，导出据此找文件。
+const dbm = require('../../../student-backend/dbManager/dbManager')
+const TEST_SLUG = '@exporttest'
+const uploads = dbm.uploadsDirFor(TEST_SLUG)
 fs.mkdirSync(uploads, { recursive: true })
 
 function readZipEntries(zipPath) {
@@ -100,7 +102,7 @@ test('收据按路径流式进包：不整文件读进内存，包仍能被标�
   try {
     res = await postZip({
       entries: [{ name: '学生名单.csv', data: Buffer.from('姓名\n张三').toString('base64') }],
-      receiptGroups: [{ code: 'F001', items: [{ path: `/uploads/${name}`, name }] }],
+      receiptGroups: [{ code: 'F001', items: [{ path: `/uploads/${TEST_SLUG}/${name}`, name }] }],
     })
   } finally {
     fs.readFileSync = orig
@@ -122,7 +124,7 @@ test('收据按路径流式进包：不整文件读进内存，包仍能被标�
 test('收据文件不存在时只跳过该文件，其它条目照常出包', async () => {
   const res = await postZip({
     entries: [{ name: '班费.xlsx', data: Buffer.from('X').toString('base64') }],
-    receiptGroups: [{ code: 'F002', items: [{ path: '/uploads/不存在.pdf', name: '不存在.pdf' }] }],
+    receiptGroups: [{ code: 'F002', items: [{ path: `/uploads/${TEST_SLUG}/不存在.pdf`, name: '不存在.pdf' }] }],
   })
   assert.equal(res.status, 200)
   const zipPath = path.join(tmp, 'skip.zip')
@@ -201,7 +203,7 @@ test('D-058：/zip 与 /zip-to-file 同入参必须打出同一份包（双源�
       { name: '学生名单.csv', data: Buffer.from('姓名\n张三').toString('base64') },
       { name: '班费.csv', data: Buffer.from('类型,金额\n收,10').toString('base64') },
     ],
-    receiptGroups: [{ code: 'F009', items: [{ path: `/uploads/${name}`, name }] }],
+    receiptGroups: [{ code: 'F009', items: [{ path: `/uploads/${TEST_SLUG}/${name}`, name }] }],
     // 不设密码：加密条目 yauzl 读不回来，比的是「条目与内容」而不是加密位
     // （加密位本身由上面那条用例单独锁）
   }

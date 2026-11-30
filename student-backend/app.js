@@ -148,8 +148,18 @@ if (secureChannel.hasMaster()) {
 }
 
 // 静态图片资源鉴权：收据、背景图均需登录（Cookie/Header 校验），避免敏感文件被未授权访问
-// 目录统一指向 DATA_DIR/uploads（可写，打包后位于 userData，不在只读 asar 内）
-app.use('/uploads', authStatic(), express.static(dbManager.uploadsDir));
+// 收据按班隔离：URL 形如 /uploads/@班/时间戳-随机.jpg。静态服务不能只按 URL 里的班级号取文件，
+// 否则拿到自己令牌的人把 URL 里的号改成别的班就能读别班收据 —— 必须比对令牌里的 dbSlug，
+// 不一致直接 401。背景图仍走全局 background 目录（切班背景不变，见 SettingsView 空间管理）。
+app.use('/uploads', authStatic(), (req, res, next) => {
+  const { checkUploadSlug } = require('./services/uploadsSlugGuard');
+  const tokenSlug = String((req.user && req.user.dbSlug) || 'default');
+  const guard = checkUploadSlug(req.path, tokenSlug);
+  if (!guard.ok) return res.status(401).json({ error: '无权访问其它班级的文件' });
+  // 去掉班级号前缀后交给 express.static：它负责 Range / 缓存 / 目录穿越防护。
+  req.url = guard.rest || '/';
+  return express.static(dbManager.uploadsDirFor(guard.slug))(req, res, next);
+});
 app.use('/api/background', authStatic(), express.static(dbManager.backgroundDir));
 
 // ===================== 关键路由（登录页必需） =====================
@@ -335,6 +345,16 @@ function startServer(port, attempt = 0) {
       } catch (_) { /* best-effort: 临时文件清理失败不影响启动 */ }
     });
 
+    // MCP 令牌跨库两写崩溃会留下「DB 有明文、core 索引无」的孤儿（B-006）。
+    // 延迟 4 秒异步清理：首屏加载完成后再做，不拖慢启动；每次库写入 only 读索引，
+    // 不碰鉴权路径。失败静默（用户拍板 2026-12-01）。
+    setTimeout(() => {
+      try {
+        const n = require('./services/mcpTokenStore').sweepOrphanPlain();
+        if (n) console.log(`[mcp] 已清理 ${n} 个孤儿令牌明文`);
+      } catch (_) { /* best-effort: 清理失败不影响运行 */ }
+    }, 4000).unref?.();
+
     // 2-17 归因：区分「TCP 连接到达」与「请求进入 Express」。
     // 若连接到达早、请求日志晚，说明后端事件循环被占；若连接本身晚，说明在 OS/客户端建连段。
     if (process.env.PERF_STARTUP === '1') {
@@ -470,7 +490,12 @@ function startServer(port, attempt = 0) {
         // multer 的 limits 只能设一个总上限，按「最大的一类」给；分类上限在 handler 里判
         const MAX_UPLOAD_BYTES = Math.max(...Object.values(KINDS).map((k) => k.maxBytes));
         const storage = multer.diskStorage({
-          destination: (req, file, cb) => cb(null, dbManager.uploadsDir),
+          // 收据按班落盘：写进当前请求班级的 uploads 子目录（auth 已把 dbSlug 放进 req.user）。
+          destination: (req, file, cb) => {
+            try {
+              cb(null, dbManager.uploadsDirFor((req.user && req.user.dbSlug) || 'default'));
+            } catch (err) { cb(err); }
+          },
           filename: (req, file, cb) => {
             const ext = (path.extname(file.originalname) || '.bin').toLowerCase();
             const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
@@ -507,7 +532,8 @@ function startServer(port, attempt = 0) {
                 files.push({
                   // 收据字段存的是新结构（对象数组），旧数据可能是纯字符串数组，
                   // 前端读取时统一归一化（见 FeeManagement.vue 的 normalizeReceipts）
-                  path: `/uploads/${f.filename}`,
+                  // 路径带班级号：静态服务据此选目录并校验令牌归属（老数据无班级号的走兼容分支）。
+                  path: `/uploads/${(req.user && req.user.dbSlug) || 'default'}/${f.filename}`,
                   name: originalName || f.filename,
                   size: f.size,
                   kind: receiptKind(check.kind),
@@ -527,10 +553,11 @@ function startServer(port, attempt = 0) {
             // 收据从图片扩到视频后，删除只改数组会让 uploads 悄悄涨到几个 G。
             router.post('/receipt-trash', (req, res) => {
               const list = Array.isArray(req.body && req.body.paths) ? req.body.paths : [];
+              const slug = (req.user && req.user.dbSlug) || 'default';
               const moved = moveReceiptsToTrash(
                 list,
-                dbManager.uploadsDir,
-                dbManager.receiptTrashDir
+                dbManager.uploadsDirFor(slug),
+                dbManager.receiptTrashDirFor(slug)
               );
               res.json({ moved });
             });

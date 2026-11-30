@@ -36,14 +36,28 @@ const PROVIDER_PRESETS = {
   custom: { base_url: '', model: '' },
 };
 
-// 出站地址校验统一走 services/aiEndpoint（协议 / 主机 / 元数据地址闸，N3-08）
-const { normalizeAiBaseUrl } = require('../../services/aiEndpoint');
+// 出站地址校验统一走 services/aiEndpoint（协议 / 主机 / 元数据 / 私网 / 重定向 / DNS 解析 IP，N3-08 + TBD-001）
+const { normalizeAiBaseUrl, guardedFetch } = require('../../services/aiEndpoint');
+
+// 白名单口径只在这里算一次：已保存模型的 host + 当前请求里显式填的 host。
+// 「测试连接 / 发现模型」发生在保存之前，当前地址还没进模型表，所以要临时放行；
+// 否则用户第一次添加本地 Ollama 会被自己刚填的地址挡住。
+function egressOpts(cfg) {
+  const allowHosts = aiConfigStore.allowedEgressHosts();
+  const temporary = [];
+  try {
+    const u = new URL(String(cfg.base_url || ''));
+    if (u.hostname) temporary.push(u.hostname.toLowerCase());
+  } catch (_) { /* best-effort: 空地址/非法 URL 走 preset，preset 都是公网，无需临时放行 */ }
+  return { allowHosts, temporaryAllowHosts: temporary };
+}
 
 function resolveEndpoint(cfg) {
   const preset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS.custom;
-  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '');
+  const opts = egressOpts(cfg);
+  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', opts);
   const model = cfg.model || preset.model;
-  return { url: `${base}/chat/completions`, model };
+  return { url: `${base}/chat/completions`, model, egress: opts };
 }
 
 // 推理开关 → 各服务商的请求参数（不支持的服务商返回空对象，避免注入未知字段导致 400）
@@ -79,14 +93,15 @@ function discoverCacheKey(provider, base, apiKey) {
 async function discoverModels(cfg) {
   if (!cfg.api_key) throw new Error('尚未填写 API Key');
   const preset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS.custom;
-  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '');
+  const opts = egressOpts(cfg);
+  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', opts);
   const cacheKey = discoverCacheKey(cfg.provider, base, cfg.api_key);
   const hit = discoverCache.get(cacheKey);
   if (hit && Date.now() - hit.at < DISCOVER_TTL_MS) return hit.models.slice();
-  const r = await fetch(`${base}/models`, {
+  const r = await guardedFetch(`${base}/models`, {
     headers: { Authorization: `Bearer ${cfg.api_key}` },
     signal: AbortSignal.timeout(20000),
-  });
+  }, opts);
   if (!r.ok) {
     const text = await r.text();
     throw new Error(`模型服务返回 ${r.status}: ${text.slice(0, 200)}`);
@@ -111,13 +126,13 @@ async function discoverModels(cfg) {
 async function testConnection(cfg) {
   if (!cfg.api_key) return { ok: false, message: '尚未填写 API Key' };
   try {
-    const { url, model } = resolveEndpoint(cfg);
-    const r = await fetch(url, {
+    const { url, model, egress } = resolveEndpoint(cfg);
+    const r = await guardedFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.api_key}` },
       body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 }),
       signal: AbortSignal.timeout(20000),
-    });
+    }, egress);
     if (!r.ok) {
       const text = await r.text();
       return { ok: false, message: publicToolError(`模型服务返回 ${r.status}: ${text.slice(0, 300)}`) };

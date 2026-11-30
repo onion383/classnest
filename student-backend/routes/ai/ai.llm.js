@@ -1,6 +1,7 @@
 const dbManager = require('../../dbManager/dbManager');
 const { READ_TABLES, WRITE_TABLES } = require('./ai.constants');
 const { resolveEndpoint, reasoningParams } = require('./ai.config');
+const { guardedFetch } = require('../../services/aiEndpoint');
 const { privacy } = require('../../services/aiPrivacy');
 
 // ---------------- 长期记忆（md 文档） ----------------
@@ -155,13 +156,13 @@ function buildSubagentPrompt({ name, task, returns, context, privacyOn } = {}) {
 // 保留本函数是为了给「一次性拿全量回复」的场景留一个可复用入口
 // （如将来的脚本调用）；新写对话流程请直接用 consumeStream。
 async function callLLM(cfg, messages, tools) {
-  const { url, model } = resolveEndpoint(cfg);
-  const r = await fetch(url, {
+  const { url, model, egress } = resolveEndpoint(cfg);
+  const r = await guardedFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.api_key}` },
     body: JSON.stringify({ model, messages, tools, tool_choice: 'auto', temperature: 0.2, ...reasoningParams(cfg.provider, cfg.reasoning) }),
     signal: AbortSignal.timeout(90000),
-  });
+  }, egress);
   if (!r.ok) {
     const text = await r.text();
     throw new Error(`模型服务错误 ${r.status}: ${text.slice(0, 300)}`);
@@ -196,17 +197,17 @@ function createIdleAbort(externalSignal, ms) {
 }
 
 async function consumeStream(cfg, history, onDelta, onReasoning, clientSignal, toolsOverride) {
-  const { url, model } = resolveEndpoint(cfg);
+  const { url, model, egress } = resolveEndpoint(cfg);
   const body = { model, messages: history, tools: toolsOverride || getTools(), tool_choice: 'auto', temperature: 0.2, stream: true, stream_options: { include_usage: true }, ...reasoningParams(cfg.provider, cfg.reasoning) };
   // 客户端中途「中断」时 clientSignal 会 abort，同步掐断上游模型请求，避免白跑；
   // 没有客户端信号时也要有兜底，但兜底必须是**空闲**超时（见 createIdleAbort）
   const idle = createIdleAbort(clientSignal, 120000);
-  const r = await fetch(url, {
+  const r = await guardedFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.api_key}` },
     body: JSON.stringify(body),
     signal: idle.signal,
-  });
+  }, egress);
   if (!r.ok) {
     const text = await r.text();
     throw new Error(`模型服务错误 ${r.status}: ${text.slice(0, 300)}`);

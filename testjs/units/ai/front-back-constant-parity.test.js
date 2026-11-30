@@ -40,6 +40,35 @@ test('④ widget_settings 提案预览显示「系统设置」（Q3-01 曾漏）
   assert.equal(tableLabel('widget_settings'), '系统设置')
 })
 
+// 反向（B-003 缺口）：上面只保证「后端表 → 前端有标签」。反过来，后端删表/改名后
+// 前端 LABELS 里的旧键没删，提案预览仍会给幽灵表挂中文名，没人发现。
+// 判据：前端标签的键集必须是后端（READ ∪ WRITE ∪ JSON_WRITE）的子集。
+const backendTableNames = () => new Set([
+  ...Object.keys(be.READ_TABLES),
+  ...Object.keys(be.WRITE_TABLES),
+  ...Object.keys(be.JSON_WRITE_TABLES),
+])
+
+/** 纯函数：返回前端标签里后端已不存在的键（便于喂变异副本） */
+function orphanLabels(labels, known) {
+  return Object.keys(labels).filter((t) => !known.has(t))
+}
+
+test('④ 反向：前端 LABELS 没有后端已不存在的孤儿表名', async () => {
+  const { LABELS } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  assert.ok(Object.keys(LABELS).length >= 10, '前端标签不该被清空导致空集合假绿')
+  assert.deepEqual(orphanLabels(LABELS, backendTableNames()), [],
+    '前端 LABELS 有后端已不存在的表名，提案预览会给幽灵表挂中文标签')
+})
+
+test('变异反证：给前端标签塞一个后端不存在的表名，反向判据必须红', () => {
+  const known = backendTableNames()
+  const mutated = { ...Object.fromEntries([...known].slice(0, 1).map((t) => [t, '样本'])), ghost_table: '幽灵表' }
+  assert.deepEqual(orphanLabels(mutated, known), ['ghost_table'],
+    '后端没有的表名必须被报出来，否则这条反向对账是假绿')
+})
+
 test('⑥ 后端 FRONT_SETTINGS 白名单每项，设置提案说明都显示各自的中文名', async () => {
   const { frontProposalHint } = await loadMessages()
   const settingKeys = Object.keys(schema.FRONT_SETTINGS)

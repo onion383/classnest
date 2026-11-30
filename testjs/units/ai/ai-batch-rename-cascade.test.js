@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01 已结案：变异反证用真编译路由 + 真库回放；静态源码判据只作旁证。
 // =========================================================================
 // ai-batch-rename-cascade.test.js —— AI 批量改学生姓名级联（3-1 / #44 / 独立 M2）
 //
@@ -15,6 +15,7 @@ const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { createBackendDb, ROOT } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 const fx = createBackendDb({ label: 'ai-batch-rename' })
 let base
@@ -71,11 +72,20 @@ test('接线：update 分支在改主表后、同事务内调 renameStudentRefs(
     '改学生姓名要带 id 调 renameStudentRefs')
 })
 
-test('变异反证：抹掉 renameStudentRefs 调用后接线判据失败', () => {
-  const src = fs.readFileSync(abs('student-backend/routes/ai/ai.dataRoutes.js'), 'utf8')
-  const mutated = src.replace(/renamed = renameStudentRefs\(old\['姓名'\], after\['姓名'\], id\);/, 'renamed = null;')
-  assert.ok(mutated !== src, '变异没匹配到级联调用')
-  assert.doesNotMatch(mutated, /renameStudentRefs\(old\['姓名'\], after\['姓名'\], id\)/, '变异后判据应失败')
+test('[变异反证] 真编译抹掉级联的路由后，值日/请假里旧名残留', async () => {
+  const broken = loadMutated('student-backend/routes/ai/ai.dataRoutes.js', (s) => s.replace(
+    /renamed = renameStudentRefs\(old\['姓名'\], after\['姓名'\], id\);/, 'renamed = null;'))
+  const mutantBase = await fx.mount('/api/mutant-ai', broken)
+  const conn = fx.reset()
+  seed(conn)
+  const res = await fetch(mutantBase + '/apply-batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ops: [{ action: 'update', table: 'students', id: 1, changes: { 姓名: '张三丰' } }] }),
+  })
+  assert.equal(res.status, 200)
+  assert.equal(conn.prepare('SELECT 姓名 FROM students WHERE id = 1').get().姓名, '张三丰', '主表还是改了')
+  assert.deepEqual(dutyCells(conn).daily.扫地.周一, ['张三'], '级联被摘后值日仍留旧名 —— 判据必须抓到')
+  assert.equal(conn.prepare('SELECT 姓名 FROM leave_records WHERE id = 1').get().姓名, '张三', '请假也留旧名')
 })
 
 // ---------- 写/读闸门：执行端必须与设置里的「只读 / 完全禁止」同口径 ----------

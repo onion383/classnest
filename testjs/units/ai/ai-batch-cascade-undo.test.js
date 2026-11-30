@@ -1,4 +1,4 @@
-// V10-U02-01：本文件的源码串副本变异是**静态旁证**，不是真模块回放；真回放范式见 ai-read-scope-gate.test.js（loadMutated + 依赖 stub + 真调函数）。
+// V10-U02-01 已结案：变异反证用真编译路由 + 真库回放；静态源码判据只作旁证。
 // =========================================================================
 // ai-batch-cascade-undo.test.js —— AI 批量删学生的级联撤销（1-4 / 第二轮 N2）
 //
@@ -16,10 +16,17 @@
 // =========================================================================
 const test = require('node:test')
 const { abs, read } = require('#testjs/paths')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 
 const BACK_SRC = 'student-backend/routes/ai/ai.dataRoutes.js'
 const FRONT_SRC = 'student-frontend/src/composables/ai/aiExec.js'
+
+// 真库夹具只建一次：两个夹具并存时，首个夹具关闭的连接仍被 require.cache 里的
+// 依赖模块抓着，后编译的变异路由会打到已关闭连接（db.prepare is not a function）。
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const fx = createBackendDb({ label: 'ai-batch-cascade-undo' })
+test.after(() => fx.close())
 
 function bodyBetween(src, startRe, endRe) {
   const lines = src.split(/\r?\n/)
@@ -120,24 +127,13 @@ test('变异反证：newRow 退回未清洗的 data.changes，判据必须红', 
   assert.equal(undoSnapshotOk(bad), false, '快照脏值还能判绿 = 判据是假绿')
 })
 
-test('变异反证：后端抹掉返回值、前端抹掉登记，判据都必须失败', () => {
-  const back = read(BACK_SRC).replace(/let purged = null;/, 'let purged = null; // mutated')
-    .replace(/purged = purgeStudentRelations/, '/*x*/ purgeStudentRelations')
-  assert.equal(backendWiringOk(back).ok, false, '后端判据假绿：抹掉返回值仍判 PASS')
-
-  const front = read(FRONT_SRC).replace(/_pushUndo\('student_cascade_delete'/, "_pushUndo('ROW_DELETE_MUTATED'")
-  assert.equal(frontWiringOk(front).ok, false, '前端判据假绿：抹掉级联登记仍判 PASS')
-})
-
 // ————————————————— ⑤ 行为：真 HTTP 批量删 → 用回执快照级联撤销（T03-09） —————————————————
 // ①②③④ 都停在「源码里有这个字段/这行调用」，但真正会出事的是三条链**串起来**
 // 能不能跑通：purge 快照字段名 == 执行器读的字段名 == 前端展开的 payload 名。
 // 任一处改名，静态断言全绿而用户撤销后仍然只剩半个人。这里用真库 + 真路由 + 真执行器跑一遍。
 test('行为：AI 批量删学生后，回执快照经撤销执行器能把七处一起恢复', async () => {
-  const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
-  const fx = createBackendDb({ label: 'ai-batch-cascade-undo' })
-  try {
-    const conn = fx.reset()
+  const conn = fx.reset()
+  {
     conn.prepare('INSERT INTO students (id, position, 姓名) VALUES (?, ?, ?)').run(1, 1, '张三')
     conn.prepare('INSERT INTO students (id, position, 姓名) VALUES (?, ?, ?)').run(2, 2, '李四')
     conn.prepare('INSERT INTO leave_records (id, student_id, 姓名) VALUES (1, 1, ?)').run('张三')
@@ -195,7 +191,24 @@ test('行为：AI 批量删学生后，回执快照经撤销执行器能把七�
       [[1, 2], [null, null]], '座位原位放回')
     assert.deepEqual(JSON.parse(conn.prepare("SELECT cells FROM duty_slots WHERE kind = 'current'").get().cells).daily.扫地.周一,
       ['张三', '李四'], '值日按原索引插回')
-  } finally {
-    fx.close()
   }
+})
+
+// 放最后：与上面的行为用例共用同一个夹具，避免第二个夹具的 db Proxy 覆盖第一个。
+test('[变异反证] 真编译丢掉 purge 返回值的路由后，回执不再带级联快照', async () => {
+  assert.equal(backendWiringOk(read(BACK_SRC).replace('purged = purgeStudentRelations', '/*x*/ purgeStudentRelations')).ok, false,
+    '源码接线判据应先红（旁证）')
+  const broken = loadMutated(BACK_SRC, (s) => s.replace('purged = purgeStudentRelations', '/*x*/ purgeStudentRelations'))
+  const conn = fx.reset()
+  conn.prepare('INSERT INTO students (id, position, 姓名) VALUES (1, 1, ?)').run('张三')
+  const base = await fx.mount('/api/mutant-ai', broken)
+  const res = await fetch(base + '/apply-batch', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ops: [{ action: 'delete', table: 'students', id: 1 }] }),
+  })
+  const j = await res.json()
+  assert.equal(res.status, 200, JSON.stringify(j))
+  const del = j.results.find((x) => x.action === 'delete')
+  assert.equal(del.undoType, undefined, '丢掉 purge 返回值后回执不该再带 undoType')
+  assert.equal(del.purged, undefined, '级联快照没了 —— 撤销只能恢复主表，判据必须抓到')
 })

@@ -3,6 +3,7 @@ const dbManager = require('../../dbManager/dbManager');
 const aiConversationStore = require('../../services/aiConversationStore');
 const { privacy } = require('../../services/aiPrivacy');
 const { resolveEndpoint } = require('./ai.config');
+const { guardedFetch } = require('../../services/aiEndpoint');
 
 const router = express.Router();
 
@@ -36,7 +37,7 @@ function messagesToTranscript(list) {
 
 // 调用模型把「旧摘要 + 新增对话」合并成一份新摘要（不带工具）
 async function summarizeConversation(cfg, prevSummary, chunk, slug) {
-  const { url, model } = resolveEndpoint(cfg);
+  const { url, model, egress } = resolveEndpoint(cfg);
   // 坑6：压缩摘要是独立 fetch，不走 3.1/3.3 任何闸门。transcript 来自 ai_messages 原文，
   // 必须单独出站替换，否则每次压缩都把整段真名真号再外发一遍；落库的摘要仍是真值。
   const out = (v) => privacy.substitute(v, slug);
@@ -44,12 +45,12 @@ async function summarizeConversation(cfg, prevSummary, chunk, slug) {
   const sys = '你是对话摘要助手。请把用户与助手的对话压缩成简洁的要点摘要，保留关键事实、已达成的结论、用户的偏好与约束、以及尚未完成的事项；不要编造、不要添加对话中不存在的信息。只输出摘要正文，不要标题也不要客套话。';
   const user = (prevSummary ? `已有的摘要：\n${out(prevSummary)}\n\n` : '')
     + `请把下面这段新增对话合并进摘要（保持时间顺序与要点）：\n${transcript}`;
-  const r = await fetch(url, {
+  const r = await guardedFetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.api_key}` },
     body: JSON.stringify({ model, messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], temperature: 0.2 }),
     signal: AbortSignal.timeout(120000),
-  });
+  }, egress);
   if (!r.ok) throw new Error(`摘要接口返回 ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const j = await r.json();
   const text = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;

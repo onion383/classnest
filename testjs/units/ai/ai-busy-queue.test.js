@@ -1,4 +1,3 @@
-// // 行为归属：忙碌队列的入队/出队与部分失败撤回需真实 AI 流，由 GUI 联调覆盖；本文件钉接线形态，防「函数还在但没人调用」。
 // =========================================================================
 // ai-busy-queue.test.js —— 忙碌队列丢附件 + 部分失败无法撤回（3-4 / #17）
 //
@@ -8,42 +7,162 @@
 // 修法①：入队存 file，出队恢复 attachedFile；② undoIds 直接绑 proposal，
 //   catch 里按 undoIds 长度标 partial + executed=true 保留撤回入口。
 //
-// 判据：源码接线 + 变异反证。
+// 判据：抽产品函数真跑（假 ctx / 假 axios / 假通知注入），四条产品侧变异反证。
 // =========================================================================
 const test = require('node:test')
-const { abs } = require('#testjs/paths')
+const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
-const CHAT = fs.readFileSync(abs('student-frontend/src/composables/ai/aiChat.js'), 'utf8')
-const EXEC = fs.readFileSync(abs('student-frontend/src/composables/ai/aiExec.js'), 'utf8')
+const CHAT = 'student-frontend/src/composables/ai/aiChat.js'
+const EXEC = 'student-frontend/src/composables/ai/aiExec.js'
 
-test('入队保留附件，出队恢复 attachedFile', () => {
-  // 入队对象里有 file 字段
-  const enqueue = CHAT.slice(CHAT.indexOf('ctx.queuedMessages.value.push('), CHAT.indexOf('ctx.input.value', CHAT.indexOf('ctx.queuedMessages.value.push(')))
-  assert.match(enqueue, /file: file \|\| null/, '入队必须存附件')
-  // 出队恢复
-  assert.match(CHAT, /ctx\.attachedFile\.value = q\.file \|\| null/, '出队必须恢复附件')
+function loadChatFns(src = read(CHAT)) {
+  const calls = { sent: [], errors: [] }
+  const ctx = {
+    input: { value: '排队的问题' },
+    attachedFile: { value: { name: 'a.png' } },
+    busy: { value: true },
+    conversationId: { value: 7 },
+    queuedMessages: { value: [] },
+    send: async () => { calls.sent.push({ text: ctx.input.value, file: ctx.attachedFile.value }) },
+    sendNextQueued: async () => {},
+  }
+  const deps = { ctx, reportError: (e, c) => calls.errors.push(c) }
+  const wrap = (name, args) => new Function(...Object.keys(deps),
+    `return async function ${name}(${args.join(',')}) {\n${extractFunctionInner(src, name)}\n};`)(...Object.values(deps))
+  return { ctx, calls, send: wrap('send', ['auto', 'autoText', 'target', 'feedbackText']), next: wrap('sendNextQueued', []) }
+}
+
+test('[行为] 排队时附件一起入队，输入框和附件槽清空', async () => {
+  const { ctx, send } = loadChatFns()
+  await send(false)
+  assert.equal(ctx.queuedMessages.value.length, 1, '忙碌时必须排进队列')
+  assert.deepEqual(ctx.queuedMessages.value[0].file, { name: 'a.png' }, '附件必须随消息存下来')
+  assert.equal(ctx.queuedMessages.value[0].text, '排队的问题')
+  assert.equal(ctx.input.value, '')
+  assert.equal(ctx.attachedFile.value, null)
 })
 
-test('aiExec 逐项写入的 undoIds 直接绑到 proposal（部分成功也留得住）', () => {
-  assert.match(EXEC, /const undoIds = \(m\.proposal\.undoIds = Array\.isArray\(m\.proposal\.undoIds\)/,
-    '逐项写入的 undoIds 要绑到 proposal，不能只存局部变量')
+test('[行为] 出队时恢复附件再发，队列清空', async () => {
+  const { ctx, calls, send, next } = loadChatFns()
+  await send(false)
+  ctx.busy.value = false
+  await next()
+  assert.equal(calls.sent.length, 1, '必须发出排队的那一条')
+  assert.deepEqual(calls.sent[0].file, { name: 'a.png' }, '发出去时附件还在，不能只剩文字')
+  assert.equal(ctx.queuedMessages.value.length, 0)
+  assert.deepEqual(calls.errors, [])
 })
 
-test('catch 按已登记撤销数标 partial，保留撤回入口', () => {
-  const catchBody = EXEC.slice(EXEC.indexOf('} catch (err) {', EXEC.indexOf('async executeProposal')), EXEC.indexOf('const msg = err.response'))
-  assert.match(catchBody, /const partial = Array\.isArray\(m\.proposal\.undoIds\) && m\.proposal\.undoIds\.length > 0/,
-    '要按已成功项的撤销数判断部分成功')
-  assert.match(catchBody, /m\.proposal\.executed = partial/, '部分成功要保留 executed=true')
-  assert.match(catchBody, /m\.proposal\.partial = partial/, '要标 partial')
+test('[行为] 发送失败把消息放回队首（附件还在）', async () => {
+  const { ctx, calls, send } = loadChatFns()
+  await send(false)
+  ctx.busy.value = false
+  const q = ctx.queuedMessages.value[0]
+  ctx.send = async () => { throw new Error('network down') }
+  // 重新包装 sendNextQueued，让它读到上面这个会抛错的 ctx.send
+  const deps = { ctx, reportError: (e, c) => calls.errors.push(c) }
+  const next = new Function(...Object.keys(deps),
+    `return async function sendNextQueued() {\n${extractFunctionInner(read(CHAT), 'sendNextQueued')}\n};`)(...Object.values(deps))
+  await next()
+  assert.deepEqual(ctx.queuedMessages.value[0], q, '发送失败必须放回队首')
+  assert.equal(calls.errors.length, 1)
 })
 
-test('变异反证：恢复附件/保留 undoIds 去掉后判据失败', () => {
-  const noFile = CHAT.replace('file: file || null,', '/* 丢附件 */')
-  assert.ok(noFile !== CHAT, '变异没匹配到入队附件')
-  assert.doesNotMatch(noFile, /file: file \|\| null/, '变异后附件判据应失败')
-  const noBind = EXEC.replace('const undoIds = (m.proposal.undoIds = Array.isArray(m.proposal.undoIds) ? m.proposal.undoIds : [])', 'const undoIds = []')
-  assert.ok(noBind !== EXEC, '变异没匹配到 undoIds 绑定')
-  assert.doesNotMatch(noBind, /const undoIds = \(m\.proposal\.undoIds =/, '变异后撤销绑定判据应失败')
+function loadExec(src = read(EXEC)) {
+  const calls = { pushes: [], posts: [], notes: [], feedbacks: [] }
+  const ctx = {
+    _pushUndo: async (...args) => { calls.pushes.push(args); return args[0] === 'row_insert' ? 'u1' : null },
+    _rowName: (r) => r.姓名 || '行',
+    cleanPayload: (r) => r,
+    _sendFeedback: async (...args) => calls.feedbacks.push(args),
+  }
+  const deps = {
+    useNotification: () => ({
+      success: (m) => calls.notes.push(['success', m]),
+      error: (m) => calls.notes.push(['error', m]),
+    }),
+    axios: {
+      post: async (url, body) => {
+        calls.posts.push({ url, body })
+        if (calls.posts.length === 2) throw new Error('第二批写入失败')
+        return { data: { id: 1, undoId: 'u1' } }
+      },
+    },
+    ctx,
+    EXEC: { score_records: { url: '/api/scores', undoKey: 'scores' } },
+    DOC_UNDO_KEY: {},
+  }
+  const run = new Function(...Object.keys(deps),
+    `return async function executeProposal(m) {\n${extractFunctionInner(src, 'executeProposal')}\n};`)(...Object.values(deps))
+  return { run, calls }
+}
+const proposalOf = () => ({
+  proposal: {
+    table: 'score_records', operation: 'add', batch: true, label: '新增成绩',
+    data: { rows: [{ 姓名: '张三', 分值: 1 }, { 姓名: '李四', 分值: 2 }] },
+  },
+})
+
+test('[行为] 批量写入部分失败：已成功项的撤销 ID 留在提案上，仍可撤回', async () => {
+  const { run, calls } = loadExec()
+  const m = proposalOf()
+  await run(m)
+  assert.equal(calls.posts.length, 2, '第一行成功、第二行失败')
+  assert.deepEqual(m.proposal.undoIds, ['u1'], '已成功项的撤销 ID 必须留在提案上')
+  assert.equal(m.proposal.executing, false)
+  assert.equal(m.proposal.executed, true, '部分成功也要保留「已执行」标记，撤回入口才在')
+  assert.equal(m.proposal.partial, true)
+  assert.equal(m.proposal.dismissed, false)
+  assert.equal(calls.feedbacks.length, 1, '失败原因要回给 AI 继续处理')
+})
+
+test('[变异反证] 附件入队/出队恢复摘掉后，行为判据必须红', async () => {
+  const norm = read(CHAT).replace(/\r\n/g, '\n')
+  const noEnqueue = norm.replace('file: file || null,', '/* 丢附件 */')
+  const noRestore = norm.replace('ctx.attachedFile.value = q.file || null', '/* 不恢复附件 */')
+  assert.notEqual(noEnqueue, norm, '变异未匹配：入队附件写法变了')
+  assert.notEqual(noRestore, norm, '变异未匹配：出队恢复写法变了')
+
+  const a = loadChatFns(noEnqueue)
+  await a.send(false)
+  a.ctx.busy.value = false
+  await a.next()
+  assert.equal(a.calls.sent[0].file, null, '入队丢附件后发出去必然没附件 —— 判据必须抓到')
+
+  const b = loadChatFns(noRestore)
+  await b.send(false)
+  b.ctx.busy.value = false
+  await b.next()
+  assert.equal(b.calls.sent[0].file, null, '出队不恢复附件后发出去必然没附件 —— 判据必须抓到')
+})
+
+test('[变异反证] undoIds 不绑提案 / 部分成功标记摘掉后，行为判据必须红', async () => {
+  const norm = read(EXEC).replace(/\r\n/g, '\n')
+  const localOnly = norm.replace(
+    'const undoIds = (m.proposal.undoIds = Array.isArray(m.proposal.undoIds) ? m.proposal.undoIds : [])',
+    'const undoIds = []')
+  const noExecuted = norm.replace('m.proposal.executed = partial', 'm.proposal.executed = false')
+  const noPartial = norm.replace(
+    'const partial = Array.isArray(m.proposal.undoIds) && m.proposal.undoIds.length > 0',
+    'const partial = false')
+  for (const [label, src] of [['undoIds 局部变量', localOnly], ['executed 不保留', noExecuted], ['partial 恒 false', noPartial]]) {
+    assert.notEqual(src, norm, `变异未匹配：${label} 的源码写法变了`)
+  }
+
+  const a = loadExec(localOnly)
+  const ma = proposalOf()
+  await a.run(ma)
+  assert.equal(ma.proposal.undoIds, undefined, 'undoIds 只存局部变量 → 提案上没有撤销 ID')
+
+  const b = loadExec(noExecuted)
+  const mb = proposalOf()
+  await b.run(mb)
+  assert.equal(mb.proposal.executed, false, '部分成功不保留执行标记 → 撤回入口消失')
+
+  const c = loadExec(noPartial)
+  const mc = proposalOf()
+  await c.run(mc)
+  assert.equal(mc.proposal.partial, false, 'partial 恒 false → 部分失败被当成全失败')
 })

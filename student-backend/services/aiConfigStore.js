@@ -172,6 +172,27 @@ function listModels() {
   return db.prepare('SELECT id, name, provider, base_url, model, is_active, api_key, reasoning FROM ai_models ORDER BY id').all()
 }
 
+// 已保存模型里出现过的 host = 用户显式授权过的出站目标（SSRF 白名单，2026-12-01）。
+// 从 ai_models.base_url 现算而不是另存一份：白名单不会与模型列表漂移（删了模型就失效），
+// 也不用加 schema 列 / 迁移。页面脚本想加白名单必须走带鉴权的模型写入 API。
+function allowedEgressHosts() {
+  // best-effort: 这份白名单只用于「放行已保存的内网地址」，读不到时退回空数组最安全
+  // （公网与回环照常走，内网被拒）。不能让它把对话主路径带崩 —— 单测里假 fetch
+  // 不绑数据库连接、生产里库临时打不开，都是同一类场景。
+  let rows = []
+  try {
+    rows = db.prepare('SELECT base_url FROM ai_models').all()
+  } catch (_) { /* best-effort: 白名单降级为空，校验入口自然拒私网 */ }
+  const hosts = new Set()
+  for (const r of rows) {
+    try {
+      const u = new URL(String(r.base_url || ''))
+      if (u.hostname) hosts.add(u.hostname.toLowerCase().replace(/\.$/, ''))
+    } catch (_) { /* best-effort: 老数据里可能有非 URL，跳过；校验入口会拒 */ }
+  }
+  return [...hosts]
+}
+
 // 同一服务商已配置过密钥时可留空自动复用。
 function findReusableApiKey(provider) {
   const row = db.prepare("SELECT api_key FROM ai_models WHERE provider = ? AND api_key != '' ORDER BY id LIMIT 1").get(provider)
@@ -252,6 +273,7 @@ module.exports = {
   LOG_KEEP_MIN,
   LOG_KEEP_MAX,
   readActiveModel,
+  allowedEgressHosts,
   setEnabled,
   setFloatingEnabled,
   listModels,

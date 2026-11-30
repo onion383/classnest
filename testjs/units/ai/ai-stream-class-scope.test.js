@@ -24,17 +24,48 @@ test('aiChat 引入 classScopeKey 并在 _streamReply 开头捕获发起代次',
   assert.match(body, /const myScope = classScopeKey\.value/, '未在流开始时捕获代次')
 })
 
-test('提案执行前校验代次未变（scopeStillCurrent 参与条件）', () => {
-  const src = read(CHAT)
-  assert.match(src, /const scopeStillCurrent = classScopeKey\.value === myScope/, '未计算代次是否仍有效')
-  const gate = src.slice(src.indexOf('const scopeStillCurrent'), src.indexOf('await ctx.executeProposal(last)'))
-  assert.match(gate, /if \(scopeStillCurrent[\s\S]*ctx\.permissionMode\.value === AI_PERMISSION_FULL/,
-    '提案执行条件必须包含代次校验')
+// finally 收尾段真跑：从 scopeStillCurrent 到 sendNextQueued 是产品代码原文切片，
+// 注入假 ctx / classScopeKey 直接执行，看切班后旧流会不会把旧提案写进新班。
+// 静态源码判据只数作用域变量出现次数；把比较改成 `= true` 照样绿。
+const GATE_START = 'const scopeStillCurrent' // 起点用短锚点：变异把比较改成 true 后仍找得到
+const GATE_END = "ctx.sendNextQueued().catch((e) => console.error('[aiChat] 发送排队消息失败', e))"
+function loadFinallyGate(src = read(CHAT), scopeNow = 'A') {
+  const start = src.indexOf(GATE_START)
+  const end = src.indexOf(GATE_END, start)
+  assert.ok(start >= 0 && end > start, '找不到 finally 收尾段锚点：源码写法变了，需同步更新')
+  // 切片止于最后一个 if 的调用行，补它的收尾括号才是一段合法 JS
+  const code = src.slice(start, end + GATE_END.length) + '\n}'
+  const calls = { proposals: [], lists: 0, nexts: 0, errors: [] }
+  const ctx = {
+    permissionMode: { value: 'full' },
+    executeProposal: async (m) => { calls.proposals.push(m) },
+    busy: { value: true },
+    loadConversationList: async () => { calls.lists += 1 },
+    streamDepth: { value: 1 },
+    sendNextQueued: async () => { calls.nexts += 1 },
+  }
+  const last = { proposal: { kind: 'data', executed: false, dismissed: false }, interrupted: false }
+  const quiet = { error: (...a) => calls.errors.push(a) }
+  const run = new Function('ctx', 'classScopeKey', 'myScope', 'last', 'AI_PERMISSION_FULL', 'console',
+    `return async function finallyGate() {\n${code}\n};`)(
+    ctx, { value: scopeNow }, 'A', last, 'full', quiet)
+  return { run, calls, last }
+}
+
+test('[行为] 同班：流收尾照常执行提案，并发送队列下一条', async () => {
+  const g = loadFinallyGate(read(CHAT), 'A')
+  await g.run()
+  assert.equal(g.calls.proposals.length, 1, '同班的全权限提案要自动执行')
+  assert.equal(g.calls.lists, 1, '会话列表照常刷新')
+  assert.equal(g.calls.nexts, 1, 'streamDepth 归零后要发下一条排队消息')
 })
 
-test('队列下一条发送也受代次保护', () => {
-  const src = read(CHAT)
-  assert.match(src, /if \(scopeStillCurrent && ctx\.streamDepth\.value === 0/, '切班后旧流不能再发排队消息')
+test('[行为] 切班后旧流不执行旧提案，也不发排队消息', async () => {
+  const g = loadFinallyGate(read(CHAT), 'B')
+  await g.run()
+  assert.deepEqual(g.calls.proposals, [], '旧班的提案绝不能写进新班')
+  assert.equal(g.calls.nexts, 0, '切班后旧流不能继续消费队列')
+  assert.equal(g.calls.lists, 1, '会话列表刷新与班级无关，照常')
 })
 
 test('onUnmounted abort 在途流（第二道防线）', () => {
@@ -43,11 +74,18 @@ test('onUnmounted abort 在途流（第二道防线）', () => {
   assert.match(unmount, /abortCtrl\.value\.abort\(\)/, '卸载时未 abort 在途流')
 })
 
-test('变异反证：去掉代次校验后判据必须失败', () => {
-  const src = read(CHAT)
-  const mutated = src
-    .replace('const scopeStillCurrent = classScopeKey.value === myScope', 'const scopeStillCurrent = true')
-    .replace('if (scopeStillCurrent && ctx.streamDepth.value === 0', 'if (ctx.streamDepth.value === 0')
-  assert.ok(mutated !== src, '变异没匹配到代次校验')
-  assert.doesNotMatch(mutated, /const scopeStillCurrent = classScopeKey\.value === myScope/, '变异后代次判据应失败')
+test('[变异反证] 抹掉代次校验后，切班行为判据必须红', async () => {
+  const norm = read(CHAT).replace(/\r\n/g, '\n')
+  const noScope = norm.replace('const scopeStillCurrent = classScopeKey.value === myScope', 'const scopeStillCurrent = true')
+  const noQueueGate = norm.replace('if (scopeStillCurrent && ctx.streamDepth.value === 0', 'if (ctx.streamDepth.value === 0')
+  assert.notEqual(noScope, norm, '变异未匹配：提案代次校验写法变了')
+  assert.notEqual(noQueueGate, norm, '变异未匹配：队列代次校验写法变了')
+
+  const a = loadFinallyGate(noScope, 'B')
+  await a.run()
+  assert.equal(a.calls.proposals.length, 1, '切班后仍执行旧提案 —— 判据必须抓到')
+
+  const b = loadFinallyGate(noQueueGate, 'B')
+  await b.run()
+  assert.equal(b.calls.nexts, 1, '切班后旧流仍发排队消息 —— 判据必须抓到')
 })

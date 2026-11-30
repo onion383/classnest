@@ -227,7 +227,43 @@ function remove(id, slug) {
   return true;
 }
 
+// 清理跨库两写崩溃遗留的孤儿明文（V9-I-45 / B-006，2026-12-01 用户拍板 A）。
+// create 的第 1 步写 DB 明文、第 2 步写 core 索引；进程若在两步之间被强杀，
+// DB 里会留一条 core 索引不存在的明文行 —— 没人能鉴权它，却一直占着明文副本。
+// 判据只认「DB 有、core 无」这一个方向：反过来「core 有、DB 无」是合法状态
+// （老令牌没明文副本，verify 仍可用），绝不能删 core 索引。
+// 由启动钩子延迟 4 秒异步调用，不拖慢启动；失败静默，绝不影响运行。
+function sweepOrphanPlain(deps = {}) {
+  // 依赖可注入：生产走真 dbManager / db；单测用假依赖真跑逻辑，不依赖夹具缓存的模块实例。
+  const mgr = deps.dbManager || dbManager
+  const database = deps.db || db
+  const list = deps.readAll || readAll
+  let removed = 0
+  let classes = []
+  try {
+    classes = mgr.registryListValid() || []
+  } catch (_) { return 0 }
+  const known = new Set(list().map((x) => x && x.hash).filter(Boolean))
+  for (const c of classes) {
+    const slug = c && c.slug
+    if (!slug) continue
+    try {
+      // 用 withDb 进对应库；超级隐私库此时没有钥匙，跳过（下次解锁后再清）。
+      mgr.withDb(slug, () => {
+        const rows = database.prepare('SELECT hash FROM mcp_tokens').all()
+        for (const r of rows) {
+          if (known.has(r.hash)) continue
+          try {
+            removed += database.prepare('DELETE FROM mcp_tokens WHERE hash = ?').run(r.hash).changes || 0
+          } catch (_) { /* best-effort: 单条删失败不阻断其它条目 */ }
+        }
+      })
+    } catch (_) { /* best-effort: 库打不开/无此表时跳过，不影响其它库 */ }
+  }
+  return removed
+}
+
 module.exports = {
   create, verify, list, getPlain, revoke, revokeBySlug, remove,
-  setSuspendedByAccount, hashToken, FILE,
+  setSuspendedByAccount, sweepOrphanPlain, hashToken, FILE,
 };

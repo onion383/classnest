@@ -52,8 +52,11 @@ test('方向B U4：令牌明文可复制（core 只留索引 + 班级库存明�
 
   // 反证点 1：core 索引文件里绝不能出现明文
   const coreText = fs.readFileSync(FILE, 'utf8')
+  // @pin student-backend/services/mcpTokenStore.js#create
   assert.ok(!coreText.includes(created.token), 'core 文件不许含明文令牌')
+  // @pin student-backend/services/mcpTokenStore.js#create
   assert.ok(coreText.includes(tokenStore.hashToken(created.token)), 'core 文件存的是 hash')
+  // @pin student-backend/services/mcpTokenStore.js#create
   assert.ok(!/token_plain/.test(coreText), 'core 索引不含明文字段名')
 
   // 反证点 2：明文副本落在班级库，getPlain 能读回（模拟刷新页面后重新复制）
@@ -139,3 +142,63 @@ test('方向B U4 源码判据：鉴权只读 core 索引、明文只在 getPlain
   assert.match(plainBody, /item\.slug !== slug/, 'getPlain 校验 slug 一致，防跨库')
 })
 
+
+test('B-006 孤儿清理：只删「DB 有、core 无」的明文，不动「core 有、DB 无」的老令牌', () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const REL = 'student-backend/services/mcpTokenStore.js'
+  const orphanHash = 'orphan-' + 'a'.repeat(58)
+  const validHash = 'valid-' + 'b'.repeat(58)
+  // 假库：一行孤儿明文（core 无）+ 一行合法令牌明文（core 有）
+  const rows = [{ hash: orphanHash }, { hash: validHash }]
+  let deleted = []
+  const fakeDb = {
+    prepare(sql) {
+      return {
+        all: () => rows.slice(),
+        run: (h) => { deleted.push(h); rows.splice(rows.findIndex((r) => r.hash === h), 1); return { changes: 1 } },
+      }
+    },
+  }
+  const fakeMgr = { registryListValid: () => [{ slug: 's1' }], withDb: (_s, fn) => fn() }
+  const fakeRead = () => [{ hash: validHash, slug: 's1' }]
+  const store = backendRequire(path.join(BACKEND, 'services/mcpTokenStore.js'))
+  const n = store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: fakeRead })
+  assert.equal(n, 1, '只应清掉 1 条孤儿明文')
+  assert.deepEqual(deleted, [orphanHash])
+  assert.deepEqual(rows.map((r) => r.hash), [validHash], 'core 里合法的那条不能被删')
+
+  // 幂等：再扫一次没有孤儿，返回 0
+  assert.equal(store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: fakeRead }), 0)
+})
+
+test('B-006 启动钩子：延迟 4 秒异步调用，不进启动同步路径', () => {
+  const { read } = require('#testjs/paths')
+  const src = read('student-backend/app.js')
+  // @pin student-backend/app.js#startServer
+  assert.match(src, /setTimeout\(\(\) => \{[\s\S]{0,220}sweepOrphanPlain\(\)[\s\S]{0,120}\}, 4000\)/,
+    '必须在启动后用 4 秒延迟调 sweepOrphanPlain')
+  // @pin student-backend/app.js#startServer
+  assert.match(src, /\}, 4000\)\.unref\?\.\(\)/, '延迟任务要 unref，不能钉住进程退出')
+  // @pin student-backend/services/mcpTokenStore.js#sweepOrphanPlain
+  assert.match(read('student-backend/services/mcpTokenStore.js'), /function sweepOrphanPlain\(/)
+})
+
+test('[变异反证] 真编译反向清理逻辑（删 core 有、留 DB 孤儿的明文）时，判据必须红', () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const { read } = require('#testjs/paths')
+  const REL = 'student-backend/services/mcpTokenStore.js'
+  assert.ok(read(REL).includes('if (known.has(r.hash)) continue'), '变异锚点变了，同步改测试')
+  const mut = loadMutated(REL, (s) => s.replace('if (known.has(r.hash)) continue', 'if (!known.has(r.hash)) continue'))
+  const knownHash = 'k'.repeat(64)
+  let deleted = []
+  const fakeDb = {
+    prepare: () => ({
+      all: () => [{ hash: knownHash }],
+      run: (h) => { deleted.push(h); return { changes: 1 } },
+    }),
+  }
+  const fakeMgr = { registryListValid: () => [{ slug: 's' }], withDb: (_s, fn) => fn() }
+  mut.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [{ hash: knownHash, slug: 's' }] })
+  assert.deepEqual(deleted, [knownHash],
+    '变异后删掉了 core 里的合法令牌 —— 这正是要防的方向，判据必须抓到')
+})

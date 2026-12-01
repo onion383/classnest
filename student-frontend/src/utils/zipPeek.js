@@ -11,6 +11,7 @@
 
 const META_NAME = 'bundle.json'
 const LOCAL_SIG = 0x04034b50 // PK\x03\x04
+const CONTAINER_MAGIC = 'CNFC' // 明文库整包加密容器（后端 filesContainer.js 同源）
 const DESC_SIG = [0x50, 0x4b, 0x07, 0x08] // PK\x07\x08（数据描述符）
 const DEFAULT_PEEK = 64 * 1024
 
@@ -31,6 +32,8 @@ export function isEncryptedMeta(meta) {
 /** 这个包要显示哪些口令框。解析不出来时两个都显示。 */
 export function bundleSecretFields(meta) {
   if (!meta || typeof meta !== 'object') return { password: true, mnemonic: true }
+  // 整包加密的明文库：头部带账号和档位，但只有导出密码，没有库钥匙/助记词。
+  if (meta.packageEncrypted) return { password: true, mnemonic: false }
   if (meta.version === 5 && Array.isArray(meta.classes)) {
     const classes = meta.classes.filter(Boolean)
     if (!classes.length) return { password: true, mnemonic: true }
@@ -54,6 +57,16 @@ export function bundleNeedsSecret(meta) {
 }
 
 /**
+ * 恢复后要不要设新登录密码。明文/免密档本来就没有登录密码，强制设一个
+ * 等于把账号偷偷升级成密码模式。读不到档位时按「要设」处理（与 bundleSecretFields
+ * 的降级口径一致：宁可多问一句，不能把一个有密码的账号恢复成免密）。
+ */
+export function bundleNeedsNewPassword(meta) {
+  const level = meta && meta.account && meta.account.level
+  return !(level === 'plain' || level === 'nopass')
+}
+
+/**
  * 从 File/Blob 里读出 `bundle.json`。
  * @param {Blob} blob 用户选中的 .zip
  * @returns {Promise<object|null>} 不是我们的包 / 格式不符 / 解析失败 → null
@@ -69,6 +82,19 @@ export async function peekBundleMeta(blob, opts = {}) {
   }
   if (buf.length < 30) return null
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength)
+  // 明文库整包加密后外层不是 zip，bundle.json 读不到；容器头明文带账号/档位，
+  // 前端靠它决定「显示导出密码框 + 不设新登录密码」，读不出就返回 null 走降级。
+  if (new TextDecoder('utf-8').decode(buf.subarray(0, 4)) === CONTAINER_MAGIC) {
+    try {
+      const len = dv.getUint32(4, false) // 后端用 writeUInt32BE 写头部长度
+      if (len <= 0 || 8 + len > buf.length) return null
+      const header = JSON.parse(new TextDecoder('utf-8').decode(buf.subarray(8, 8 + len)))
+      if (header.version !== 1 || header.kind !== 'bundle' || !header.account) return null
+      return { version: 5, packageEncrypted: true, account: header.account, classes: [] }
+    } catch (_) {
+      return null
+    }
+  }
   if (dv.getUint32(0, true) !== LOCAL_SIG) return null
 
   const method = dv.getUint16(8, true)

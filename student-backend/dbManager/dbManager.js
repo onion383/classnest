@@ -55,6 +55,7 @@ module.exports = {
   rewrapPassword: account.rewrapPassword,
   // 超级隐私模式：解锁后的库钥匙只在内存；锁库用于登出
   getUnlockedKey: base.getUnlockedKey,
+  setUnlockedKey: base.setUnlockedKey,
   getUnlockSource: base.getUnlockSource,
   lockDb: conn.lockDb,
   registryFindByUsername: base.registryFindByUsername,
@@ -69,6 +70,7 @@ module.exports = {
   serializeScryptParams: base.serializeScryptParams,
   SCRYPT_PARAMS: base.SCRYPT_PARAMS,
   wrapKeyByPrivacySecret: base.wrapKeyByPrivacySecret,
+  derivePrivacyKey: base.derivePrivacyKey,
   decryptBundleKey: base.decryptBundleKey,
   current: conn.current,
   currentSlug: conn.currentSlug,

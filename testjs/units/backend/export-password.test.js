@@ -1,0 +1,198 @@
+// =========================================================================
+// export-password.test.js —— X-04：导出密码强制独立 + 最低强度
+//
+// 判据锁三件事：① 有登录密码的账号不得回退到登录密码包裹库钥匙；
+// ② 独立导出密码必须满足强度且不能与登录密码相同；③ 抽掉任一守卫后
+// 弱口令 / 登录口令会被接受（变异反证）。
+// =========================================================================
+const test = require('node:test')
+const assert = require('node:assert')
+const { read } = require('#testjs/paths')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+
+const ACCOUNT = 'student-backend/routes/account.js'
+const src = () => read(ACCOUNT).replace(/\r\n/g, '\n')
+
+function loadStrength(source) {
+  const body = extractFunctionInner(source, 'exportPasswordError')
+  return new Function('EXPORT_PWD_MIN', 'EXPORT_PWD_SHORT_MIN',
+    `return function exportPasswordError(pwd) {${body}};`)(12, 8)
+}
+
+function loadKeying(source, compare = async (pwd, hash) => pwd === hash) {
+  const wrapped = []
+  const dbManager = {
+    exportBundle: () => ({ encrypted: true, key: 'KEY', filePath: '/x.db' }),
+    newPrivacySalt: () => 'salt',
+    SCRYPT_PARAMS: {},
+    serializeScryptParams: () => 'params',
+    wrapKeyByPrivacySecret: (key, pwd) => { wrapped.push(pwd); return `wrapped:${pwd}` },
+  }
+  const body = extractFunctionInner(source, 'resolveExportKeying')
+  const run = new Function('dbManager', 'bcryptCompare', 'exportPasswordError',
+    `return async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }) {\n${body}\n};`)(
+    dbManager, compare, loadStrength(source))
+  return { run, wrapped }
+}
+
+const LOGIN = 'LoginPass123!'
+const arg = (dbPassword) => ({ slug: 's', user: { password: LOGIN }, password: LOGIN, encrypt: '1', dbPassword })
+
+test('① 强度：长句口令按码点计；短口令须含三类字符', () => {
+  const check = loadStrength(src())
+  assert.equal(check('这是一句十二字以上的口令'), null, '中文长句口令应放行')
+  assert.equal(check('abcdefghijkl'), null, '12 位纯小写应放行')
+  assert.equal(check('Abcdef1!'), null, '8 位四类字符应放行')
+  assert.match(check(''), /请设置独立导出密码/)
+  assert.match(check('abcdefg'), /至少 12 位|至少 8 位/, '不足 8 位必须拒')
+  assert.match(check('abcdefgh'), /至少 12 位|至少 8 位/, '8 位只有一类字符必须拒')
+})
+
+test('② 有登录密码账号：不传导出密码 / 弱口令 / 与登录密码相同一律拒', async () => {
+  const { run, wrapped } = loadKeying(src())
+  assert.match((await run(arg(''))).error, /请设置独立导出密码/, '不得回退到登录密码')
+  assert.match((await run(arg('bad'))).error, /至少 12 位/, '弱口令被拒')
+  assert.match((await run(arg(LOGIN))).error, /不能与登录密码相同/)
+  assert.deepEqual(wrapped, [], '三条拒绝路径都不该包裹库钥匙')
+})
+
+test('③ 独立密码通过校验：用它包裹库钥匙，不复用登录密码', async () => {
+  const { run, wrapped } = loadKeying(src())
+  const out = await run(arg('独立口令ABC123!'))
+  assert.equal(out.error, undefined)
+  assert.equal(out.wantEncrypt, true)
+  assert.equal(out.keyFields.wrappedByPassword, 'wrapped:独立口令ABC123!')
+  assert.deepEqual(wrapped, ['独立口令ABC123!'])
+})
+
+test('④ 无登录密码账号同样必须单独设置导出密码', async () => {
+  const { run, wrapped } = loadKeying(src())
+  const base = { slug: 's', user: { password: '' }, password: '', encrypt: '1' }
+  assert.match((await run({ ...base, dbPassword: '' })).error, /请设置独立导出密码/)
+  const out = await run({ ...base, dbPassword: '独立口令ABC123!' })
+  assert.equal(out.error, undefined)
+  assert.deepEqual(wrapped, ['独立口令ABC123!'])
+})
+
+test('[变异反证] 摘掉强度守卫：弱口令会被用来包裹库钥匙', async () => {
+  const original = src()
+  const mutant = original.replace(
+    '    const pwdErr = exportPasswordError(dbPassword);\n    if (pwdErr) return { error: pwdErr, status: 400 };\n', '')
+  assert.notEqual(mutant, original, '变异没匹配到强度守卫，需同步改测试')
+  const { run, wrapped } = loadKeying(mutant)
+  await run(arg('bad'))
+  assert.deepEqual(wrapped, ['bad'], '守卫摘掉后弱口令应被接受 —— 判据必须抓到')
+})
+
+test('[变异反证] 摘掉「不得与登录密码相同」：登录口令回头被复用', async () => {
+  const original = src()
+  const mutant = original.replace(
+    '    if (hasPassword && await bcryptCompare(dbPassword, user.password)) {\n      return { error: \'导出密码不能与登录密码相同\', status: 400 };\n    }\n', '')
+  assert.notEqual(mutant, original, '变异没匹配到独立性守卫，需同步改测试')
+  const { run, wrapped } = loadKeying(mutant)
+  await run(arg(LOGIN))
+  assert.deepEqual(wrapped, [LOGIN], '守卫摘掉后登录口令应被接受 —— 判据必须抓到')
+})
+
+
+test('导出包不再携带 passwordHash：恢复与设密已合成一步', () => {
+  const accountSrc = require('#testjs/paths').read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
+  const at = accountSrc.indexOf('    account: {')
+  assert.ok(at > 0, '导出 meta.account 段变了，需同步改测试')
+  const block = accountSrc.slice(at, accountSrc.indexOf('    classes: classMetas', at))
+  assert.equal(block.includes('passwordHash:'), false, '包里不能再出现明文 hash')
+  assert.match(block, /passwordHashOmitted: true/, '恢复侧靠这个标记确认是新包')
+  assert.match(block, /level: securityLevelForBundle\(/,
+    '包内必须带安全等级：明文/免密档恢复时不能再强制设新登录密码')
+})
+
+// 明文库没有库钥匙可包裹：勾选加密时改用独立口令把整个包加密。
+// 强度 / 不得与登录密码相同的规则必须与加密库导出完全一致，不能在这里放宽。
+function loadPackagePwd(source) {
+  const start = source.indexOf('  // 明文库勾了加密')
+  const end = source.indexOf('\n  const meta = {', start)
+  assert.ok(start > 0 && end > start, '导出侧整包加密校验段变了，需同步改测试')
+  const block = source.slice(start, end)
+  const build = (code) => new Function(
+    'allPlain', 'encrypt', 'dbPassword', 'user', 'res', 'exportPasswordError', 'bcryptCompare',
+    `return async function(allPlain, encrypt, dbPassword, user, res, exportPasswordError, bcryptCompare){\n${code}\n return packagePwd };`)()
+  return { block, build }
+}
+
+function packageRes() {
+  const errors = []
+  return { errors, res: { status: () => ({ json: (o) => { errors.push(o.error); return {} } }) } }
+}
+
+test('⑤ 明文库整包加密：复用同一套导出密码规则，弱口令/与登录密码相同都拒', async () => {
+  const source = src()
+  const { block, build } = loadPackagePwd(source)
+  const check = loadStrength(source)
+  const compare = async (pwd, hash) => pwd === hash
+  const user = { password: LOGIN }
+  const { errors, res } = packageRes()
+  const run = build(block)
+
+  await run(true, '1', 'bad', user, res, check, compare)
+  assert.match(errors.at(-1) || '', /至少 12 位/, '弱口令要被拒')
+  await run(true, '1', LOGIN, user, res, check, compare)
+  assert.match(errors.at(-1) || '', /不能与登录密码相同/, '不能复用登录密码')
+  assert.equal(await run(true, '1', '独立口令ABC123!', user, res, check, compare), '独立口令ABC123!',
+    '合法口令用于整包加密')
+  assert.equal(await run(false, '1', 'bad', user, res, check, compare), null, '加密库仍走 files.bin 分支')
+  // 真输出必须走容器（而不是普通 zip），且容器头带档位供前端只读判断
+  // @pin student-backend/routes/account.js#packagePwd
+  assert.match(source, /createBundleContainer\(tmpZip, packagePwd, \{ username, level: meta\.account\.level \}\)/)
+  // @pin student-backend/routes/account.js#packagePwd
+  assert.match(source, /packageEncrypted: !!packagePwd/)
+})
+
+test('⑥ 设置页：明文库勾选加密也校验两遍并传独立导出密码', () => {
+  const data = read('student-frontend/src/views/SettingsView/SettingsView.data.js').replace(/\r\n/g, '\n')
+  const guard = 'if (ctx.exportEncrypt.value) {'
+  assert.ok(data.includes(guard), '明文库不再被 dbEncrypted 挡在加密之外')
+  assert.equal(data.includes('ctx.dbEncrypted.value && ctx.exportEncrypt.value'), false, '旧限制必须删掉')
+  // @pin student-frontend/src/views/SettingsView/SettingsView.data.js#exportDb
+  assert.match(data, /if \(ctx\.exportEncrypt\.value && ctx\.exportDbPwd\.value\) body\.dbPassword/,
+    '勾选加密就把导出密码带给后端')
+  const mutant = data.replace(guard, 'if (ctx.dbEncrypted.value && ctx.exportEncrypt.value) {')
+  assert.notEqual(mutant, data, '变异没匹配到设置页加密判据，需同步改测试')
+  assert.equal(mutant.includes(guard), false, '变异后回到旧限制 —— 判据必须抓到')
+  const vue = read('student-frontend/src/views/SettingsView/SettingsView.vue')
+  assert.equal(vue.includes('当前数据库未加密，导出的备份包为明文'), false, '旧文案必须删掉')
+})
+
+// 第一步的预检：与恢复共用 receiveAndVerify，只验包/口令，不落盘、不签登录态。
+test('⑦ 预检接口：只解包校验、清临时目录，不碰现有数据', () => {
+  const s = src()
+  const at = s.indexOf("router.post('/restore-zip-offline/precheck'")
+  assert.ok(at > 0, '预检路由不在了，需同步改测试')
+  const block = s.slice(at, s.indexOf("router.post('/restore-zip-offline'", at + 1))
+  // @pin student-backend/routes/account.js#receiveAndVerify
+  assert.match(block, /receiveAndVerify\(req\.file, req\.body\)/, '先解外层 zip 与容器')
+  // 只解 zip 不够：库钥匙/files.bin 才用导出密码，必须跑完整 prepare 才能验出口令错。
+  // @pin student-backend/routes/account.js#applyVerifiedAccountBundle
+  assert.match(block, /applyVerifiedAccountBundle\(\{[\s\S]{0,220}verifyKeysOnly: true/,
+    '预检跑完整准备阶段（验库钥匙/文件容器），但不进 commit')
+  assert.equal(block.includes('useJwt()'), false, '预检不能签登录态')
+  // @pin student-backend/routes/account.js#dropTmp
+  const cleanups = block.match(/dropTmp\(recv\.tmpDir, req\.file\.path\)/g) || []
+  assert.equal(cleanups.length, 2, '成功和失败两条路径都要清临时目录与上传文件')
+  assert.match(block, /ok: true/)
+  // 变异反证：verifyKeysOnly 改成 false → 预检会走完整落盘，判据必须抓到
+  const mutant = block.replace('verifyKeysOnly: true', 'verifyKeysOnly: false')
+  assert.notEqual(mutant, block, '变异没匹配到 verifyKeysOnly，需同步改测试')
+  assert.equal(mutant.includes('verifyKeysOnly: true'), false, '摘掉只验钥匙标记后判据必须红')
+})
+
+test('[变异反证] 摘掉明文库整包加密守卫：弱口令直接被收下 → 判据必须红', async () => {
+  const source = src()
+  const { block, build } = loadPackagePwd(source)
+  const mutant = block.replace('    if (pwdErr) return res.status(400).json({ error: pwdErr });\n', '')
+  assert.notEqual(mutant, block, '变异没匹配到强度守卫，需同步改测试')
+  const { errors, res } = packageRes()
+  const got = await build(mutant)(true, '1', 'bad', { password: LOGIN }, res,
+    loadStrength(source), async (pwd, hash) => pwd === hash)
+  assert.equal(got, 'bad', '摘掉守卫后弱口令会被收下 —— 判据必须抓到')
+  assert.deepEqual(errors, [])
+})

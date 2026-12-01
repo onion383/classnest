@@ -1,4 +1,5 @@
 import { getToken, clearAuth } from '../utils/authStorage.js'
+import { clearMediaToken } from '../utils/apiUrl.js'
 import { createRouter, createWebHistory, createWebHashHistory } from 'vue-router'
 import axios from 'axios'
 import { ensureDashboardData } from '../composables/useDashboardData'
@@ -54,11 +55,22 @@ router.beforeEach(async (to, from) => {
   // 这条与 main.js 的「路由安装完成」配对；只记首次，跳页不重复打。
   if (!from.matched.length) mark('路由守卫进入')
   const stored = getToken()
+  // 登录页是「重新认证」的入口，带残留 token 进去必须先清掉。
+  // 用户「自己导出再导入」时本机还留着指向旧库的 token：数据库被替换后它立刻失效，
+  // 之后任意带它的请求拿到 401 就被全局当成「登录已过期」弹提示 + 踢回登录页。
+  // 不清的话还会被下面 `to.path === '/login' ? '/'` 弹回首页，用户根本进不了登录页。
+  // 备份恢复已并回登录页内部（mode='restore'），走的是同一条清理：doRestore 里也清 token。
+  if (to.path === '/login' && stored) {
+    clearAuth()
+    clearMediaToken()
+    return true
+  }
   if (stored && isTokenExpired(stored)) {
     // 残留的过期 token 直接在路由阶段清除，避免先渲染内部页、再被 401 踢回登录页的闪烁。
     // 用 clearAuth 而不是只清 token：currentUser 与用户级缓存（开学日/仪表盘快照）
     // 会一起清掉，否则下一个登录的人可能看到上一个人的数据（审查 v4 · B11-13）。
     clearAuth()
+    // 目标已经是登录页就放行，不能 return '/login' 自我重定向 —— 那会死循环。
     return to.path === '/login' ? true : '/login'
   }
   if (!stored) {
@@ -69,7 +81,10 @@ router.beforeEach(async (to, from) => {
   // 校验在后台进行，若 token 已被后端作废（如账号/数据库变更），由响应拦截器统一处理 401
   // （清 token + 提示 + 回登录页）。这样后端未就绪时首屏不再干等 /api/me 的往返。
   if (from.matched.length === 0) {
-    axios.get('/api/me').catch(() => {}) // best-effort: 首屏身份探测失败由后续路由守卫处理
+    // 标记 __skipAuth：这只是首屏身份探测，失败交给后续路由守卫处理即可。
+    // 不标记的话 401 会走全局 onAuthExpired，弹「登录已过期」并把用户踹走 ——
+    // 「导出再导入」后 JWT 未到期但后端会话已变，正好命中这种假过期。
+    axios.get('/api/me', { __skipAuth: true }).catch(() => {}) // best-effort: 首屏探测失败交给后续路由守卫，不打断导航
   }
 
   // 已登录进入首页：提前并发拉取 Dashboard 数据，让数据与组件下载/挂载并行，减少首屏等待

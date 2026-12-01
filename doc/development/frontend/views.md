@@ -52,7 +52,7 @@ classnest/
             ├── LeaveManagement.vue  # /leaves
             ├── LeaveRecordsTab.vue  # LeaveManagement
             ├── LeaveTodayTab.vue  # LeaveManagement
-            ├── Login.vue  # /login
+            ├── Login.vue  # /login（含恢复形态 restore / setPassword）
             ├── ScoreManagement.vue  # /scores
             ├── ScoreStatsTab.vue  # ScoreManagement
             ├── ScoreTodayTab.vue  # ScoreManagement
@@ -81,7 +81,7 @@ classnest/
 | [`DashboardView.vue`](../../../student-frontend/src/views/DashboardView.vue) | `/` | 概览首页：班级信息大框 + 卡片瀑布流 | `GET/PUT /api/widget-settings/class-info`、`GET /api/album/{id}/photos`、`/photo/{id}/thumb` |
 | [`ClassroomView.vue`](../../../student-frontend/src/views/ClassroomView.vue) | `/students` | 学生信息 / 班干部管理（`Tabs`，标签页） | `GET/POST/PUT/DELETE /api/students`（动态表 `factory`（工厂））、`/api/cadres` |
 | [`FeeManagement.vue`](../../../student-frontend/src/views/FeeManagement.vue) | `/fee` | 班费记录 + 收据上传 | `/api/fee-records`、`POST /api/fee-records/upload-receipt` |
-| [`Login.vue`](../../../student-frontend/src/views/Login.vue) | `/login` | 登录 / 注册 / 恢复密钥 / 离线恢复（仅 .zip）/ 找回密码 | `/api/db-login`、`/api/login`、`/api/register`、`/api/account/restore-zip-offline`、`/api/recover-password` |
+| [`Login.vue`](../../../student-frontend/src/views/Login.vue) | `/login` | 登录 / 注册 / 恢复密钥 / 找回密码 / 备份迁移（形态 `restore`）：文件入口只收 `.zip`，选后本页切形态并 peek 包元信息决定导出口令框；按包内 `account.level` 分流，`plain` / `nopass` 直接恢复不设新密码，`password` / `privacy` 两步设密码后一次提交；本机库走「使用本机信息恢复」 | `/api/login`、`/api/register`、`/api/recover-password`、`/api/db-recover`、`/api/account/restore-zip-offline` |
 | [`SettingsView/`](../../../student-frontend/src/views/SettingsView/SettingsView.vue) | `/settings` | 账号 / 撤销记录 / 外观 / 工具箱 / 桌面组件 / 路径 / 数据 / 性能 / 数据库 | `/api/undo`、`/api/account/*`、`/api/widget-settings` |
 | [`ScheduleView/`](../../../student-frontend/src/views/ScheduleView/ScheduleView.vue) | `/schedule` | 实行课表 / 一般课表、周历史 | `/api/schedule`、`/master`、`/settings`、`/history`、`/snapshot`、`/apply-master` |
 | [`SeatView.vue`](../../../student-frontend/src/views/SeatView.vue) | `/seats` | 座位编排、模板、历史、回填 | `/api/seats`、`/master/cell`、`/history`、`/snapshot`、`/apply-master` |

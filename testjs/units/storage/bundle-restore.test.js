@@ -45,11 +45,27 @@ const fakeDbManager = {
     if (args.password === 'wrong') throw new Error('密码不正确，无法解开备份包')
     return Buffer.from('fake-db-key-32-bytes-long-xxxxx')
   },
+  // 阶段①在临时目录里写新密码：假连接接受 prepare/pragma/close，并记下写的哈希。
+  openFile: (dbPath, dbKey, encrypted) => ({
+    prepare(sql) {
+      return {
+        get: () => ({ id: 7 }),
+        run: (hash, id) => calls.push({ fn: 'tempWritePassword', dbPath, hash, id }),
+      }
+    },
+    pragma: () => {},
+    close: () => {},
+  }),
+  serializeScryptParams: (p) => JSON.stringify(p),
+  wrapKeyByPrivacySecret: (key, secret, salt) => `wrapped:${key}:${secret}:${salt}`,
   restoreBundle: (args) => {
     calls.push({ fn: 'restoreBundle', args })
     return { slug: args.slug, username: args.username }
   },
   wrapKey: (key) => `wrapped:${key}`,
+  derivePrivacyKey: (pwd, salt) => require('node:crypto').createHash('sha256').update(String(pwd) + String(salt)).digest(),
+  newPrivacySalt: () => 'test-salt',
+  SCRYPT_PARAMS: { N: 1024, r: 8, p: 1 },
   registryImportRow: (row) => { calls.push({ fn: 'registryImportRow', row }) },
   accountImportRow: (row) => { calls.push({ fn: 'accountImportRow', row }) },
   linkAccount: (username, hash) => { calls.push({ fn: 'linkAccount', username, hash }); return 1 },
@@ -69,6 +85,14 @@ require.cache[dbManagerPath] = {
 
 const { writeBundle } = require('../../../student-backend/services/backupArchive')
 const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, buildRegistryRow } = require('../../../student-backend/services/bundleRestore')
+const { createFilesContainer, createBundleContainer } = require('../../../student-backend/services/filesContainer')
+
+// 恢复现在必须同时给新登录密码：统一通过这里注入，避免 14 个调用点各自补参数。
+const NEW_PASSWORD = 'new-login-password'
+const NEW_HASH = 'hash:new-login-password'
+function apply(args) {
+  return applyVerifiedAccountBundle({ newPassword: NEW_PASSWORD, newHash: NEW_HASH, ...args })
+}
 
 let seq = 0
 function dir(name) {
@@ -78,7 +102,7 @@ function dir(name) {
 }
 
 // 造一个真 zip：db/ 下放个假库文件，按需附带若干用户目录
-async function makeBundle({ slug = '@aaaaaaaaaaaa', username = '张三', encrypted = true, dirs = [] } = {}) {
+async function makeBundle({ slug = '@aaaaaaaaaaaa', username = '张三', encrypted = true, dirs = [], account, fileEntries = [], filesMode = 'plain' } = {}) {
   const src = dir('src')
   const dbFile = path.join(src, 'x.db')
   fs.writeFileSync(dbFile, '假库内容')
@@ -86,12 +110,13 @@ async function makeBundle({ slug = '@aaaaaaaaaaaa', username = '张三', encrypt
   const plan = {
     meta: {
       version: 5,
+      filesMode,
       slug,
       username,
-      account: { username, passwordHash: 'hash', role: 'teacher' },
+      account: account || { username, passwordHashOmitted: true, role: 'teacher' },
       classes: [{ slug, className: '测试班', encrypted, key: 'k', registry: { protect: 0, class_name: '测试班' } }],
     },
-    files: [{ name: `${base}/db/x.db`, path: dbFile }],
+    files: [{ name: `${base}/db/x.db`, path: dbFile }, ...fileEntries],
     texts: [{ name: `${base}/memory.md`, data: '# 记忆' }],
     dirs: dirs.map((d) => ({ prefix: `${base}/${d.prefix}`, dir: d.dir })),
   }
@@ -132,7 +157,7 @@ test('正常包：库写入、按班目录整份替换（旧文件进 .bak 可�
   seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '旧收据.pdf': '旧内容' })
 
   const recv = await unpack(zip)
-  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
+  const out = await apply({ ...recv, body: {} })
 
   assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '收据A.pdf'), 'utf8'), '新收据', '包内文件合入')
   assert.ok(!fs.existsSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '旧收据.pdf')),
@@ -148,6 +173,7 @@ test('正常包：库写入、按班目录整份替换（旧文件进 .bak 可�
   assert.equal(restored.args.slug, '@aaaaaaaaaaaa')
   // 2-11 之后：传 srcPath（解包目录里现成的库文件），不再读进内存转 base64
   assert.ok(typeof restored.args.srcPath === 'string', '应传 srcPath 而不是 base64')
+  // @pin student-backend/services/bundleRestore.js#restoreBundle
   assert.equal(fs.readFileSync(restored.args.srcPath, 'utf8'), '假库内容', '库内容要逐字节带过去')
   assert.equal(restored.args.data, undefined, '不再走 base64 中转（100MB 库会白占约 230MB 堆）')
   assert.ok(restored.args.dbKey, '加密包必须解出库钥匙')
@@ -164,7 +190,7 @@ test('包里没有 uploads → 本机 uploads 原样保留，绝不清空', asyn
   seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await unpack(zip)
-  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
+  const out = await apply({ ...recv, body: {} })
 
   assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
   assert.equal(out.classes[0].dirs, 0, '没内容就不该报告替换过')
@@ -178,7 +204,7 @@ test('包里 uploads 是空目录 → 同样不替换（空目录等于没有）
   seed(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), { '现有的.pdf': '不能丢' })
 
   const recv = await unpack(zip)
-  await applyVerifiedAccountBundle({ ...recv, body: {} })
+  await apply({ ...recv, body: {} })
 
   assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
   dropTmp(recv.tmpDir, null)
@@ -196,8 +222,8 @@ test('包里没有 memory.md → 不覆盖现有记忆（别把 AI 记忆清空�
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
     meta: {
-      version: 5, slug: '@aaaaaaaaaaaa', username: '张三',
-      account: { username: '张三', passwordHash: 'hash', role: 'teacher' },
+      version: 5, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
+      account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: [{ slug: '@aaaaaaaaaaaa', encrypted: false, registry: { class_name: '测试班' } }],
     },
     files: [{ name: 'classes/@aaaaaaaaaaaa/db/x.db', path: dbFile }],
@@ -206,7 +232,7 @@ test('包里没有 memory.md → 不覆盖现有记忆（别把 AI 记忆清空�
   await new Promise((r) => ws.on('close', r))
 
   const recv = await receiveAndVerify(asUpload(zipPath))
-  await applyVerifiedAccountBundle({ ...recv, body: {} })
+  await apply({ ...recv, body: {} })
   assert.equal(calls.filter((c) => c.fn === 'writeMemory').length, 0, '包里没有记忆就不该调 writeMemory')
   dropTmp(recv.tmpDir, null)
 })
@@ -224,8 +250,8 @@ test('包里没有 db/ 库文件 → 报错，且一个目录都没替换', asyn
   // 故意只有 uploads、没有 db/ —— 用来证「先确认库文件存在，再动目录」这个顺序
   await writeBundle({
     meta: {
-      version: 5, slug: '@aaaaaaaaaaaa', username: '张三',
-      account: { username: '张三', passwordHash: 'hash', role: 'teacher' },
+      version: 5, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
+      account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: [{ slug: '@aaaaaaaaaaaa', registry: { class_name: '测试班' } }],
     },
     texts: [{ name: 'classes/@aaaaaaaaaaaa/memory.md', data: 'x' }],
@@ -238,7 +264,7 @@ test('包里没有 db/ 库文件 → 报错，且一个目录都没替换', asyn
 
   const recv = await receiveAndVerify(asUpload(zipPath))
   await assert.rejects(
-    () => applyVerifiedAccountBundle({ ...recv, body: {} }),
+    () => apply({ ...recv, body: {} }),
     /缺少数据库文件/,
   )
   assert.equal(fs.readFileSync(path.join(fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa'), '现有的.pdf'), 'utf8'), '不能丢')
@@ -256,7 +282,7 @@ test('加密包密码错误 → 抛错，库与目录都没动', async () => {
 
   const recv = await unpack(zip)
   await assert.rejects(
-    () => applyVerifiedAccountBundle({ ...recv, body: { password: 'wrong' } }),
+    () => apply({ ...recv, body: { password: 'wrong' } }),
     /密码不正确/,
   )
   assert.equal(calls.find((c) => c.fn === 'restoreBundle'), undefined)
@@ -322,8 +348,9 @@ test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不�
   await writeBundle({
     meta: {
       version: 5,
+      filesMode: 'plain',
       username: '张老师',
-      account: { username: '张老师', passwordHash: 'hash-1', role: 'teacher' },
+      account: { username: '张老师', passwordHashOmitted: true, role: 'teacher' },
       classes: slugs.map((slug, i) => ({
         slug,
         encrypted: false,
@@ -339,7 +366,7 @@ test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不�
   await new Promise((r) => ws.on('close', r))
 
   const recv = await unpack(zipPath)
-  const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
+  const out = await apply({ ...recv, body: {} })
   assert.equal(out.classes.length, 2)
   assert.deepEqual(out.classes.map((c) => c.className), ['一班', '二班'])
 
@@ -352,7 +379,7 @@ test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不�
 
   const acc = calls.find((c) => c.fn === 'accountImportRow')
   assert.ok(acc, '账号凭证必须随包落位，不能等首次登录补建')
-  assert.equal(acc.row.passwordHash, 'hash-1')
+  assert.equal(acc.row.password_hash, NEW_HASH, '恢复即设密：账号直接写真哈希，没有待设密中间态')
   assert.ok(calls.find((c) => c.fn === 'linkAccount'), '两班要挂到同一个账号')
   assert.deepEqual(out.prefs, { mergeNotifications: '0', days: 90 }, '字符串偏好走白名单，登录天数单独归一')
   for (const slug of slugs) {
@@ -397,11 +424,19 @@ test('变异反证：删掉班名与隐私保留逻辑，纯函数判据必须�
 // ---------------------------------------------------------------------------
 test('接线：恢复入口走 bundleRestore，路由里没有任何自己写库的实现', () => {
   const src = fs.readFileSync(abs('student-backend/routes/account.js'), 'utf8')
+  // @pin student-backend/routes/account.js#applyVerifiedAccountBundle
   assert.match(src, /require\('\.\.\/services\/bundleRestore'\)/, '必须引用共享 service')
   // X2-02：登录态 /restore-zip 已下线（前端零调用），仅剩离线入口；
   // 判据从「两个入口各一次」收紧为「唯一入口各一次」，仍不许任何一处自己实现。
-  assert.equal((src.match(/applyVerifiedAccountBundle\(/g) || []).length, 1, '唯一入口调一次，不能有一处自己实现')
-  assert.equal((src.match(/receiveAndVerify\(/g) || []).length, 1, '解包校验也必须是同一个入口')
+  assert.equal((src.match(/applyVerifiedAccountBundle\(/g) || []).length, 2,
+    '预检 + 恢复各一次，都走同一个 service，不许路由自己写库')
+  assert.equal((src.match(/receiveAndVerify\(/g) || []).length, 2, '预检与恢复共用同一份解包校验')
+  const precheckAt = src.indexOf("router.post('/restore-zip-offline/precheck'")
+  const restoreAt = src.indexOf("router.post('/restore-zip-offline'", precheckAt + 1)
+  assert.ok(precheckAt > 0 && restoreAt > precheckAt, '路由定位变了，需同步改测试')
+  // @pin student-backend/routes/account.js#applyVerifiedAccountBundle
+  assert.match(src.slice(precheckAt, restoreAt), /verifyKeysOnly: true/, '预检那一趟不能落盘')
+  assert.equal(src.slice(restoreAt).includes('verifyKeysOnly: true'), false, '真正恢复必须落盘')
 
   // v2 的 /restore 与 /restore-offline、登录态 /restore-zip 均已下线。
   // 判据相应收紧：路由层不许再出现任何直接写库的调用，且旧入口不能回潮。
@@ -430,4 +465,338 @@ test('接线：离线入口在动数据之前卡住 slug 格式与覆盖确认',
   assert.match(svc, /wrapped_key: protect \?/, '隐私班不能落主密钥包裹')
   const backup = fs.readFileSync(abs('student-backend/dbManager/dbManager.backup.js'), 'utf8')
   assert.match(backup, /registryImportRow\(registryRow\)/, '整行必须真正写回 index.db')
+})
+
+// ---------------------------------------------------------------------------
+// ⑥ X-01/X-02：新版包不携带登录哈希 → 恢复后落「待设密」哨兵
+// ---------------------------------------------------------------------------
+test('新版包恢复后直接写新登录密码哈希，没有待设密哨兵', async () => {
+  calls.length = 0
+  const zip = await makeBundle({
+    account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
+  })
+  const recv = await unpack(zip)
+  const out = await apply({ ...recv, body: {} })
+
+  const row = calls.find((c) => c.fn === 'accountImportRow').row
+  assert.equal(row.password_hash, NEW_HASH, '恢复即设密，账号立即可用')
+  assert.notEqual(row.password_hash, '', '空 hash 会被判成免密账号（V11-Q-03）')
+  assert.equal(out.pendingPassword, undefined, '不再有待设密标记')
+  dropTmp(recv.tmpDir, null)
+})
+
+test('⑥b 明文/免密档包恢复后仍是免密：不写哈希、不往库里塞密码', async () => {
+  for (const level of ['plain', 'nopass']) {
+    calls.length = 0
+    const zip = await makeBundle({
+      account: { username: '张三', passwordHashOmitted: true, level, role: 'teacher' },
+    })
+    const recv = await unpack(zip)
+    // 没有新密码/哈希也要能恢复：这两档本来就没有登录密码
+    const out = await applyVerifiedAccountBundle({ ...recv, body: {} })
+    const row = calls.find((c) => c.fn === 'accountImportRow').row
+    assert.equal(row.password_hash, '', `${level} 档不能写出登录哈希`)
+    assert.equal(calls.find((c) => c.fn === 'linkAccount').hash, '', `${level} 档账号表哈希也要空`)
+    assert.equal(calls.some((c) => c.fn === 'tempWritePassword'), false, `${level} 档不能往库里写密码`)
+    assert.equal(out.pendingPassword, undefined)
+    dropTmp(recv.tmpDir, null)
+  }
+})
+
+test('[变异反证] 免密档也写库内密码：明文包被升级成密码模式 → 判据必须红', async () => {
+  const svcPath = abs('student-backend/services/bundleRestore.js')
+  const original = fs.readFileSync(svcPath, 'utf8')
+  const guard = "      if (needsNewPassword) tmpConn.prepare('UPDATE users SET password = ? WHERE id = ?').run(newHash, u.id)"
+  const mutant = original.replace(guard,
+    "      tmpConn.prepare('UPDATE users SET password = ? WHERE id = ?').run(newHash, u.id)")
+  assert.notEqual(mutant, original, '变异没匹配到免密档跳过写密码的守卫，需同步改测试')
+  const mutantPath = svcPath + '.nopass-mutant.cjs'
+  fs.writeFileSync(mutantPath, mutant)
+  try {
+    const mod = require(mutantPath)
+    const zip = await makeBundle({
+      account: { username: '张三', passwordHashOmitted: true, level: 'plain', role: 'teacher' },
+    })
+    const recv = await unpack(zip)
+    calls.length = 0
+    await mod.applyVerifiedAccountBundle({ ...recv, body: {} })
+    assert.equal(calls.some((c) => c.fn === 'tempWritePassword'), true,
+      '摘掉守卫后明文包也被写密码 —— 判据必须抓到')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    fs.rmSync(mutantPath, { force: true })
+  }
+})
+
+test('老包（没有 passwordHashOmitted 标记）直接被拒，不做兼容', async () => {
+  calls.length = 0
+  const zip = await makeBundle({ account: { username: '张三', passwordHash: 'hash', role: 'teacher' } })
+  const recv = await unpack(zip)
+  await assert.rejects(() => apply({ ...recv, body: {} }), /新版账号标记/)
+  assert.equal(calls.some((c) => c.fn === 'accountImportRow'), false, '老包不能被悄悄导进去')
+  dropTmp(recv.tmpDir, null)
+})
+
+test('[变异反证] 抹掉老包拒绝守卫：老包会被导入，判据必须抓到', async () => {
+  const svcPath = abs('student-backend/services/bundleRestore.js')
+  const original = fs.readFileSync(svcPath, 'utf8')
+  const guard = "  if (!meta.account || meta.account.passwordHashOmitted !== true) {\n    throw new Error('备份包缺少新版账号标记，请用新版导出账号备份')\n  }\n"
+  const mutant = original.replace(guard, '')
+  assert.notEqual(mutant, original, '变异没匹配到老包拒绝守卫，需同步改测试')
+  const mutantPath = svcPath + '.mutant.cjs'
+  fs.writeFileSync(mutantPath, mutant)
+  try {
+    const mod = require(mutantPath)
+    const zip = await makeBundle({ account: { username: '张三', passwordHash: 'hash', role: 'teacher' } })
+    const recv = await unpack(zip)
+    calls.length = 0
+    await mod.applyVerifiedAccountBundle({ newPassword: NEW_PASSWORD, newHash: NEW_HASH, ...recv, body: {} })
+    assert.equal(calls.find((c) => c.fn === 'accountImportRow').row.password_hash, NEW_HASH,
+      '守卫摘掉后老包应被导入 —— 判据必须抓到')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    fs.rmSync(mutantPath, { force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// ⑦ X-07 B：外层只有 files.bin，恢复时解密解压回按班目录
+// ---------------------------------------------------------------------------
+test('files.bin 容器：外层看不到照片，恢复后照片/收据按班还原', async () => {
+  calls.length = 0
+  const srcUploads = dir('encrypted-uploads')
+  seed(srcUploads, { '照片.jpg': '加密照片内容' })
+  const container = await createFilesContainer(
+    [{ prefix: 'classes/@aaaaaaaaaaaa/uploads', dir: srcUploads }], 'export-password')
+  try {
+    const zip = await makeBundle({
+      encrypted: false,
+      filesMode: 'encrypted',
+      fileEntries: [{ name: 'classes/@aaaaaaaaaaaa/files.bin', path: container.file }],
+    })
+    const recv = await unpack(zip)
+    const raw = fs.readFileSync(path.join(recv.tmpDir, 'classes/@aaaaaaaaaaaa/files.bin'))
+    assert.equal(raw.includes(Buffer.from('照片.jpg')), false, '外层包内必须是密文')
+
+    const dest = fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa')
+    seed(dest, { '旧照片.jpg': '旧内容' })
+    const out = await apply({ ...recv, body: { password: 'export-password' } })
+    assert.equal(out.classes[0].dirs, 1, '容器里的目录也要按一份落位')
+    assert.equal(fs.readFileSync(path.join(dest, '照片.jpg'), 'utf8'), '加密照片内容')
+    assert.ok(!fs.existsSync(path.join(dest, '旧照片.jpg')), '整份替换仍按 C-041 回滚壳语义')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    container.cleanup()
+  }
+})
+
+test('files.bin 口令不对：恢复失败且不替换任何目录', async () => {
+  calls.length = 0
+  const srcUploads = dir('encrypted-uploads-wrong')
+  seed(srcUploads, { '照片.jpg': '加密照片内容' })
+  const container = await createFilesContainer(
+    [{ prefix: 'classes/@aaaaaaaaaaaa/uploads', dir: srcUploads }], 'export-password')
+  try {
+    const zip = await makeBundle({
+      encrypted: false,
+      filesMode: 'encrypted',
+      fileEntries: [{ name: 'classes/@aaaaaaaaaaaa/files.bin', path: container.file }],
+    })
+    const recv = await unpack(zip)
+    const dest = fakeDbManager.uploadsDirFor('@aaaaaaaaaaaa')
+    seed(dest, { '旧照片.jpg': '不能丢' })
+    await assert.rejects(() => apply({ ...recv, body: { password: 'wrong' } }), /auth|decrypt|解密/i)
+    assert.equal(fs.readFileSync(path.join(dest, '旧照片.jpg'), 'utf8'), '不能丢', '解密失败时本机照片不能被替换')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    container.cleanup()
+  }
+})
+
+test('不兼容过渡包：缺 filesMode 标记 / 标记加密却缺 files.bin 都拒', async () => {
+  // 缺标记：makeBundle 显式写空串绕过默认值
+  const noMode = await makeBundle({ filesMode: '' })
+  let recv = await unpack(noMode)
+  await assert.rejects(() => apply({ ...recv, body: {} }), /文件模式标记/)
+  dropTmp(recv.tmpDir, null)
+
+  // 标记加密但没有容器：不能退回「从解包目录读明文目录」的旧行为
+  const noContainer = await makeBundle({ filesMode: 'encrypted' })
+  recv = await unpack(noContainer)
+  await assert.rejects(() => apply({ ...recv, body: { password: 'x' } }), /照片加密容器/)
+  dropTmp(recv.tmpDir, null)
+})
+
+// ---------------------------------------------------------------------------
+// 两阶段提交：密码与隐私钥匙在临时目录写好/验证，全部成功后才动现有数据。
+// 用户拍板：中途退出或任何失败，旧账号必须照常可用。
+// ---------------------------------------------------------------------------
+test('新密码先在临时库写好，之后才 restoreBundle 落盘（顺序不能反）', async () => {
+  calls.length = 0
+  const zip = await makeBundle()
+  const recv = await unpack(zip)
+  await apply({ ...recv, body: {} })
+  const write = calls.findIndex((c) => c.fn === 'tempWritePassword')
+  const commit = calls.findIndex((c) => c.fn === 'restoreBundle')
+  const account = calls.findIndex((c) => c.fn === 'accountImportRow')
+  assert.ok(write >= 0 && commit >= 0 && account >= 0, '三步都要发生')
+  assert.ok(write < commit, '必须先在临时目录写新密码，再落盘')
+  assert.ok(commit < account, '账号凭证最后写')
+  assert.equal(calls.find((c) => c.fn === 'tempWritePassword').hash, NEW_HASH)
+  dropTmp(recv.tmpDir, null)
+})
+
+test('临时库写密码失败：不落盘、不写账号，现有数据不动', async () => {
+  calls.length = 0
+  const zip = await makeBundle()
+  const recv = await unpack(zip)
+  // 让 openFile 抛错，模拟「临时库写不进新密码」
+  const original = fakeDbManager.openFile
+  fakeDbManager.openFile = () => { throw new Error('临时库无法写入') }
+  try {
+    await assert.rejects(() => apply({ ...recv, body: {} }), /临时库无法写入/)
+    assert.equal(calls.filter((c) => c.fn === 'restoreBundle').length, 0, '落盘一步都不能发生')
+    assert.equal(calls.filter((c) => c.fn === 'accountImportRow').length, 0, '账号不能被改')
+    assert.equal(calls.filter((c) => c.fn === 'replaceDir').length, 0, '用户目录不能被换')
+  } finally {
+    fakeDbManager.openFile = original
+    dropTmp(recv.tmpDir, null)
+  }
+})
+
+test('[变异反证] 把写密码挪到落盘之后：顺序判据必须红', async () => {
+  const svcPath = abs('student-backend/services/bundleRestore.js')
+  const original = fs.readFileSync(svcPath, 'utf8')
+  // 把阶段①里的 UPDATE 整段注释掉（模拟先落盘、后写密码的旧行为）
+  const mutant = original.replace(
+    "      if (needsNewPassword) tmpConn.prepare('UPDATE users SET password = ? WHERE id = ?').run(newHash, u.id)",
+    '      // 变异：不写密码就落盘')
+  assert.notEqual(mutant, original, '变异没匹配到临时库写密码，需同步改测试')
+  const mutantPath = svcPath + '.order-mutant.cjs'
+  fs.writeFileSync(mutantPath, mutant)
+  try {
+    const mod = require(mutantPath)
+    const zip = await makeBundle()
+    const recv = await unpack(zip)
+    calls.length = 0
+    await mod.applyVerifiedAccountBundle({ newPassword: NEW_PASSWORD, newHash: NEW_HASH, ...recv, body: {} })
+    assert.equal(calls.findIndex((c) => c.fn === 'tempWritePassword'), -1,
+      '摘掉写密码后临时库不再有新哈希 —— 判据必须抓到')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    fs.rmSync(mutantPath, { force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+// ⑧ 明文库整包加密：外层是 CNFC 容器，必须先解出内层 zip 再走原来的校验流程。
+// ---------------------------------------------------------------------------
+async function checkContainerRestore(mod, container) {
+  const recv = await mod.receiveAndVerify(asUpload(container.file), { password: 'export-pass' })
+  assert.equal(recv.meta.account.level, 'plain', '解出的 meta 要带原档位')
+  assert.ok(recv.manifest, '解出后照原路径逐项校验清单')
+  dropTmp(recv.tmpDir, null)
+}
+
+test('⑧ 整包加密包：正确口令解出内层包，错口令在替换前失败', async () => {
+  const zip = await makeBundle({
+    account: { username: '张三', passwordHashOmitted: true, level: 'plain', role: 'teacher' },
+  })
+  const container = await createBundleContainer(zip, 'export-pass', { username: '张三', level: 'plain' })
+  try {
+    calls.length = 0
+    await checkContainerRestore({ receiveAndVerify }, container)
+    await assert.rejects(
+      () => receiveAndVerify(asUpload(container.file), { password: 'wrong' }),
+      /unable to authenticate|auth|decrypt|解密|导出密码/i, '错口令必须在落盘前失败')
+    assert.equal(calls.some((c) => c.fn === 'restoreBundle'), false, '错口令不能动任何现有数据')
+  } finally {
+    container.cleanup()
+  }
+})
+
+test('[变异反证] 跳过外层解密：容器被当 zip 解包 → 判据必须红', async () => {
+  const svcPath = abs('student-backend/services/bundleRestore.js')
+  const original = fs.readFileSync(svcPath, 'utf8')
+  const mutant = original.replace('    if (container) {', '    if (false) {')
+  assert.notEqual(mutant, original, '变异没匹配到外层容器解密分支，需同步改测试')
+  const mutantPath = svcPath + '.container-mutant.cjs'
+  fs.writeFileSync(mutantPath, mutant)
+  const zip = await makeBundle({
+    account: { username: '张三', passwordHashOmitted: true, level: 'plain', role: 'teacher' },
+  })
+  const container = await createBundleContainer(zip, 'export-pass', { username: '张三', level: 'plain' })
+  try {
+    const mod = require(mutantPath)
+    await assert.rejects(() => checkContainerRestore(mod, container),
+      /解包|zip|格式|解密|auth/i, '摘掉解密后正确口令也解不出 —— 判据必须抓到')
+  } finally {
+    fs.rmSync(mutantPath, { force: true })
+    container.cleanup()
+  }
+})
+
+// ---------------------------------------------------------------------------
+// ⑨ 预检只验库钥匙：大库最重的 files.bin 解密留到真正恢复时只跑一遍。
+// ---------------------------------------------------------------------------
+test('⑨ verifyKeysOnly：错口令立刻失败，不落盘、不解密文件容器', async () => {
+  const zip = await makeBundle()
+  const recv = await unpack(zip)
+  calls.length = 0
+  await assert.rejects(
+    () => applyVerifiedAccountBundle({ ...recv, body: { password: 'wrong' }, verifyKeysOnly: true }),
+    /密码不正确|无法解开备份包/)
+  assert.equal(calls.some((c) => c.fn === 'restoreBundle'), false, '预检不落盘')
+  assert.equal(calls.some((c) => c.fn === 'accountImportRow'), false, '预检不写账号')
+  assert.equal(calls.some((c) => c.fn === 'tempWritePassword'), false, '预检不写新密码')
+  dropTmp(recv.tmpDir, null)
+})
+
+test('⑨b verifyKeysOnly 成功：真解了库钥匙，但不碰临时库', async () => {
+  const zip = await makeBundle()
+  const recv = await unpack(zip)
+  calls.length = 0
+  const out = await applyVerifiedAccountBundle({ ...recv, body: {}, verifyKeysOnly: true })
+  assert.equal(out.verifyKeysOnly, true)
+  assert.equal(calls.filter((c) => c.fn === 'decryptBundleKey').length, 1, '只解库钥匙验证口令')
+  assert.equal(calls.some((c) => c.fn === 'restoreBundle'), false)
+  assert.equal(calls.some((c) => c.fn === 'tempWritePassword'), false)
+  dropTmp(recv.tmpDir, null)
+})
+
+test('⑨c verifyKeysOnly 不解 files.bin：缺容器的包也能预检口令', async () => {
+  // 声明 filesMode=encrypted 却不放 files.bin —— 只验钥匙时应照常通过；
+  // 一旦有人把预检改回完整 prepare，这里会因「缺少照片加密容器」失败。
+  const zip = await makeBundle({ filesMode: 'encrypted' })
+  const recv = await unpack(zip)
+  calls.length = 0
+  const out = await applyVerifiedAccountBundle({ ...recv, body: {}, verifyKeysOnly: true })
+  assert.equal(out.verifyKeysOnly, true, '预检不该去解 files.bin')
+  dropTmp(recv.tmpDir, null)
+})
+
+test('[变异反证] 预检退化成完整 prepare：会解 files.bin → 判据必须红', async () => {
+  const svcPath = abs('student-backend/services/bundleRestore.js')
+  const original = fs.readFileSync(svcPath, 'utf8')
+  const at = original.indexOf('  if (verifyKeysOnly) {')
+  const end = original.indexOf('  // ---------- 阶段① prepare', at)
+  assert.ok(at > 0 && end > at, 'verifyKeysOnly 提前返回段变了，需同步改测试')
+  const mutant = original.replace(original.slice(at, end), '')
+  assert.notEqual(mutant, original, '变异没匹配到 verifyKeysOnly 提前返回')
+  const mutantPath = svcPath + '.verify-keys-mutant.cjs'
+  fs.writeFileSync(mutantPath, mutant)
+  try {
+    const mod = require(mutantPath)
+    const zip = await makeBundle({ filesMode: 'encrypted' })
+    const recv = await unpack(zip)
+    calls.length = 0
+    await assert.rejects(
+      () => mod.applyVerifiedAccountBundle({
+        ...recv, body: {}, verifyKeysOnly: true, newPassword: NEW_PASSWORD, newHash: NEW_HASH,
+      }),
+      /缺少照片加密容器/, '摘掉提前返回后会去解 files.bin —— 判据必须抓到')
+    dropTmp(recv.tmpDir, null)
+  } finally {
+    fs.rmSync(mutantPath, { force: true })
+  }
 })

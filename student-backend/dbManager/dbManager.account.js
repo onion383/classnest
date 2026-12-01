@@ -278,8 +278,10 @@ function disablePrivacy(username, { password }) {
 // 改登录密码时同步换掉「密码包裹」（恢复词包裹不受影响）。
 // useMemoryKey：本次会话就是用恢复词解锁的（用户已忘记旧密码），直接用内存里的库钥匙重包裹，
 // 不再要求旧密码；否则必须用旧密码解包验证。
-function rewrapPassword(username, { oldPassword, newPassword, useMemoryKey = false }) {
-  const rec = registryFindByUsername(username);
+function rewrapPassword(username, { oldPassword, newPassword, useMemoryKey = false, slug = '' }) {
+  // 多班级：默认取第一个班（兼容原有改密调用）；显式传 slug 时可逐班重包，
+  // 用于备份恢复后的「待设密」账号给每个隐私班换上新密码包裹。
+  const rec = slug ? registryFindBySlug(slug) : registryFindByUsername(username);
   if (!rec || rec.protect !== 1) return { changed: false };
   let unlocked = oldPassword
     ? unlockPrivacy(rec, { password: oldPassword })

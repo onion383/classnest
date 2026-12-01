@@ -103,6 +103,12 @@
 :root[data-theme="base"][data-mode="night"] main {
   background-color: #0b1220;
 }
+/* 登录页铺满窗口：Electron 窗口底色是 #f0f4f8（浅蓝灰），登录路由上 body/main 的
+   深底不一定盖到整屏，必须显式给 .login-bg 上夜间底色，否则卡片深、背景浅。 */
+:root[data-theme="base"][data-mode="night"] .login-bg {
+  background-color: #0b1220;
+  background-image: none;
+}
 :root[data-theme="base"][data-mode="night"] .window-title-bar {
   background: #0b1220;
   border-bottom-color: #22304a;

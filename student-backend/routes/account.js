@@ -8,7 +8,7 @@ const useJwt = () => (_jwt || (_jwt = require('jsonwebtoken')));
 const { db } = require('../db');
 const userStore = require('../services/userStore');
 const dbManager = require('../dbManager/dbManager');
-const { resolveSecurityLevel } = require('../utils/securityLevel');
+const { resolveSecurityLevel, securityLevelForBundle, bundleNeedsNewPassword } = require('../utils/securityLevel');
 // bcryptjs 只在改用户名/改密码/删除账号等「用户操作」里用到，不需要在后端就绪前加载：
 // 改为首次调用时才 require，避免把它的冷加载成本压在启动关键路径上（行为完全不变）。
 // 惰性加载逻辑已下沉到 services/bcryptAsync.js，本文件只引用它的异步接口。
@@ -28,6 +28,8 @@ const { revokeAccountSessions, rotateAccountSessions } = require('../services/cr
 const { renameUsernameWithCompensation } = require('../services/accountRename');
 // 备份包 v3（ZIP）：库 + 用户文件 + 清单，流式写 / 解包校验
 const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
+const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
+const { finished, pipeline } = require('node:stream/promises');
 const { localDateStr } = require('../utils/date');
 // v3 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
 const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp } = require('../services/bundleRestore');
@@ -46,6 +48,24 @@ function backupUploadMw() {
     _backupUpload = multer({ dest: dir, limits: { fileSize: ZIP64_LIMITS.uploadBytes } });
   }
   return _backupUpload.single('file');
+}
+
+// 导出密码强度（X-04）：与登录密码无关的一道口令。长句口令按码点计长度，
+// 短口令必须混用至少三类字符；中文标点等非字母数字算一类。
+const EXPORT_PWD_MIN = 12;
+const EXPORT_PWD_SHORT_MIN = 8;
+function exportPasswordError(pwd) {
+  const chars = typeof pwd === 'string' ? [...pwd] : [];
+  if (!chars.length) return '请设置独立导出密码';
+  if (chars.length >= EXPORT_PWD_MIN) return null;
+  if (chars.length < EXPORT_PWD_SHORT_MIN) return '导出密码至少 12 位，或至少 8 位且包含三类字符';
+  const s = String(pwd);
+  let classes = 0;
+  if (/[a-z]/.test(s)) classes++;
+  if (/[A-Z]/.test(s)) classes++;
+  if (/[0-9]/.test(s)) classes++;
+  if (/[^A-Za-z0-9]/.test(s)) classes++;
+  return classes >= 3 ? null : '导出密码至少 12 位，或至少 8 位且包含三类字符';
 }
 
 // 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（v2 JSON 包与 v3 ZIP 包共用）。
@@ -74,21 +94,17 @@ async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }
   }
   const wantEncrypt = encrypt === '1';
 
-  // 解析用于包裹库钥匙的「导出密码」：
-  //   - 勾选加密且源库本身是加密库：
-  //       有密码账号：dbPassword 留空则默认用账号密码；填了则以输入框为准。
-  //       无密码账号：必须提供 dbPassword（否则没有口令可供派生包裹钥匙）。
-  //   - 不勾选加密、或源库是明文库：库钥匙明文随包带回（明文库无钥匙，无需任何口令）。
+  // 解析用于包裹库钥匙的「导出密码」（X-04）：一律单独填写，不回退到登录密码；
+  // 有登录密码时还必须与登录密码不同，避免「加密强度 = 6 位登录密码」。
+  // 不勾选加密、或源库是明文库：库钥匙明文随包带回（明文库无钥匙，无需任何口令）。
   let wrapPwd = null;
   if (bundle.encrypted && wantEncrypt) {
-    if (hasPassword) {
-      wrapPwd = dbPassword && dbPassword.length ? dbPassword : password;
-    } else {
-      if (!dbPassword || !dbPassword.length) {
-        return { error: '该账号未设置密码，请设置一个导出密码以加密备份', status: 400 };
-      }
-      wrapPwd = dbPassword;
+    const pwdErr = exportPasswordError(dbPassword);
+    if (pwdErr) return { error: pwdErr, status: 400 };
+    if (hasPassword && await bcryptCompare(dbPassword, user.password)) {
+      return { error: '导出密码不能与登录密码相同', status: 400 };
     }
+    wrapPwd = dbPassword;
   }
 
   const keyFields = {};
@@ -107,7 +123,8 @@ async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }
     // 未加密：库钥匙明文随包带回，换机免密恢复
     keyFields.key = bundle.key;
   }
-  return { bundle, wantEncrypt, keyFields };
+  // wrapPwd 只给「加密导出」的用户文件容器用：与库钥匙共用同一独立导出密码。
+  return { bundle, wantEncrypt, keyFields, wrapPwd };
 }
 
 // 账号备份导出 v5（ZIP）：一个账号一个包，带上它名下**所有班级**的库与文件、
@@ -126,11 +143,17 @@ router.post('/export-zip', auth(), async (req, res) => {
   const dirs = [];
   const texts = [];
   const classMetas = [];
+  const tempContainers = [];
+  let filesMode = 'plain';
+  let allPlain = true; // 明文库没有库钥匙可包裹：勾选加密时改为整包加密，而不是 files.bin
+  // 提前返回 / 客户端断开 / 写包失败都要清临时内层包，别在 os.tmpdir() 留几百 MB 垃圾。
+  res.on('close', () => { for (const cleanup of tempContainers) { try { cleanup() } catch (_) { /* best-effort */ } } });
   for (const cls of classes) {
     const slug = cls.slug;
     const keying = await resolveExportKeying({ slug, user, password, encrypt, dbPassword });
     if (keying.error) return res.status(keying.status || 400).json({ error: keying.error });
     const bundle = keying.bundle;
+    if (bundle.encrypted) allPlain = false;
 
     // checkpoint 后仍把 -wal/-shm 一起收进包：窗口内的新提交靠恢复侧重放，不靠猜。
     dbManager.checkpointForBackup(slug, bundle.key, bundle.encrypted);
@@ -164,24 +187,54 @@ router.post('/export-zip', auth(), async (req, res) => {
 
     const memory = dbManager.readMemory(slug) || '';
     if (memory) texts.push({ name: `${base}/memory.md`, data: memory });
-    dirs.push(
+    const userDirs = [
       { prefix: `${base}/uploads`, dir: dbManager.uploadsDirFor(slug) },
       { prefix: `${base}/ai-skills`, dir: dbManager.skillsDir(slug) },
       { prefix: `${base}/album-trash`, dir: dbManager.trashDirFor(slug) },
       { prefix: `${base}/receipt-trash`, dir: dbManager.receiptTrashDirFor(slug) },
       { prefix: `${base}/snapshots`, dir: dbManager.snapshotsDir(slug) },
-    );
+    ];
+    if (keying.wrapPwd) {
+      // X-07 B：加密导出时用户文件不裸奔。先打内层 zip 再用导出密码加密，
+      // 外层清单里只出现 classes/<slug>/files.bin 一个条目。
+      filesMode = 'encrypted';
+      const container = await createFilesContainer(userDirs, keying.wrapPwd);
+      files.push({ name: `${base}/files.bin`, path: container.file });
+      tempContainers.push(container.cleanup);
+    } else {
+      // 明文导出：保持原样逐目录入包（用户已明确选择不加密）。
+      dirs.push(...userDirs);
+    }
+  }
+
+  // 明文库勾了加密：库没有钥匙可包裹，改为用独立口令把整个包加密。
+  // 强度 / 不得与登录密码相同的规则与加密库导出完全一致，不能在这里放宽。
+  const wantEncrypt = encrypt === '1';
+  let packagePwd = null;
+  if (allPlain && wantEncrypt) {
+    const pwdErr = exportPasswordError(dbPassword);
+    if (pwdErr) return res.status(400).json({ error: pwdErr });
+    if (user.password && await bcryptCompare(dbPassword, user.password)) {
+      return res.status(400).json({ error: '导出密码不能与登录密码相同' });
+    }
+    packagePwd = dbPassword;
   }
 
   const meta = {
     version: 5,
+    filesMode,
+    packageEncrypted: !!packagePwd,
     exportedAt: new Date().toISOString(),
     username,
     // 默认班只用于展示/日志，恢复一律按 classes[] 的 slug 走。
     slug: classes[0].slug,
     account: {
       username,
-      passwordHash: String((acc && acc.password_hash) || user.password || ''),
+      // X-01：登录哈希是极便宜的离线验证靶子，明文 JSON 里不带。
+      // 显式标记让恢复侧区分「新版省略」与「老包里本来就是空的免密账号」。
+      passwordHashOmitted: true,
+      // 档位随包走：明文/免密账号恢复后仍免密，不能被恢复流程偷偷升级成密码模式。
+      level: securityLevelForBundle(classMetas, !!((acc && acc.password_hash) || user.password)),
       role: String((acc && acc.role) || 'teacher'),
     },
     classes: classMetas,
@@ -195,13 +248,72 @@ router.post('/export-zip', auth(), async (req, res) => {
   res.setHeader('Content-Type', 'application/zip');
   res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(`账号备份-${safeName}-${stamp}.zip`)}`);
   res.setHeader('Cache-Control', 'no-store');
+  const plan = { meta, files, dirs, texts, omitted: ['album-thumbs'] };
   try {
-    await writeBundle({ meta, files, dirs, texts, omitted: ['album-thumbs'] }, res);
-    res.end();
+    if (packagePwd) {
+      // 整包加密：先写临时 zip，再用独立口令包成 CNFC 容器。
+      // 后缀仍是 .zip（登录页只收 .zip），但内容是加密容器，普通解压软件打不开。
+      const os = require('os');
+      const path = require('path');
+      const fsx = require('fs');
+      const crypto = require('node:crypto');
+      const tmpZip = path.join(os.tmpdir(), `classnest-export-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.zip`);
+      let container = null;
+      try {
+        const ws = fsx.createWriteStream(tmpZip);
+        await writeBundle(plan, ws);
+        ws.end();
+        await finished(ws);
+        container = await createBundleContainer(tmpZip, packagePwd, { username, level: meta.account.level });
+        await pipeline(fsx.createReadStream(container.file), res);
+      } finally {
+        try { fsx.rmSync(tmpZip, { force: true }) } catch (_) { /* best-effort */ }
+        if (container) { try { container.cleanup() } catch (_) { /* best-effort */ } }
+      }
+    } else {
+      await writeBundle(plan, res);
+      res.end();
+    }
   } catch (err) {
     // 已经开始写响应体：只能中断连接，让客户端看到「下载不完整」而不是一个坏包。
     console.error('[backup] 账号备份导出失败:', err && err.message);
     try { res.destroy(); } catch (_) { /* best-effort */ }
+  } finally {
+    for (const cleanup of tempContainers) { try { cleanup() } catch (_) { /* best-effort */ } }
+  }
+});
+
+// 恢复第一步的口令预检：只解包校验，不碰任何现有数据、不写账号、不签登录态。
+// 前端没有（也不该有）scrypt/AES-GCM 的第二套实现，真校验必须走后端同一份 receiveAndVerify；
+// 放在「下一步」而不是最终恢复，填错口令就能当场改，不必输完新密码再退回来。
+router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw()(req, res, next), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: '没有收到备份文件' });
+  let recv;
+  try {
+    recv = await receiveAndVerify(req.file, req.body);
+  } catch (err) {
+    dropTmp(null, req.file.path);
+    return res.status(400).json({ error: err.message || '备份包无法读取' });
+  }
+  // 只验库钥匙：它与 files.bin 用同一导出口令派生，钥匙解开就说明口令对。
+  // files.bin 的解密是大库最重的一步，留到真正恢复时只跑一遍；这里不解、不开库、不落盘。
+  try {
+    const checked = await applyVerifiedAccountBundle({
+      tmpDir: recv.tmpDir, meta: recv.meta, manifest: recv.manifest,
+      body: req.body, verifyKeysOnly: true,
+    });
+    dropTmp(recv.tmpDir, req.file.path);
+    const account = recv.meta.account || {};
+    return res.json({
+      ok: true,
+      account: {
+        username: String(checked.username || account.username || recv.meta.username || ''),
+        level: String(account.level || ''),
+      },
+    });
+  } catch (err) {
+    dropTmp(recv.tmpDir, req.file.path);
+    return res.status(400).json({ error: err.message || '备份包校验失败' });
   }
 });
 
@@ -213,7 +325,7 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
 
   let recv;
   try {
-    recv = await receiveAndVerify(req.file);
+    recv = await receiveAndVerify(req.file, req.body);
   } catch (err) {
     dropTmp(null, req.file.path);
     return res.status(400).json({ error: err.message || '备份包无法读取' });
@@ -242,17 +354,29 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     });
   }
 
+  // 新密码是这次恢复的一部分：先在临时目录用它把库和钥匙写好、验证通过，
+  // 全部成功才替换旧数据 —— 中途退出/失败，旧账号照常可用。
+  // 明文/免密档包里本来就没有登录密码，恢复后仍保持免密；只有 password/privacy 才设新密码。
+  const needsNewPassword = bundleNeedsNewPassword(meta.account && meta.account.level);
+  const newPassword = needsNewPassword ? String((req.body && req.body.newPassword) || '') : '';
+  if (needsNewPassword && newPassword.length < 6) {
+    return finish(400, { error: '请设置新登录密码（至少 6 位）' });
+  }
+  const acc0 = dbManager.accountFindByUsername(username);
+  const userId = Number(acc0 && acc0.id) || 1;
+
   let out;
   try {
-    out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body });
+    const newHash = needsNewPassword ? await bcryptHash(newPassword, 10) : '';
+    out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body, newPassword, newHash });
   } catch (err) {
     return finish(400, { error: err.message || '恢复失败' });
   }
 
-  // 恢复成功后直接签发登录态，前端据此跳首页。默认班取包内第一个班。
+  // 恢复 + 设密一次完成，直接签发登录态进首页。默认班取包内第一个班。
   const defaultSlug = out.classes[0].slug;
-  const sid = sessions.create(1, defaultSlug);
-  const payload = { userId: 1, username: out.username, role: 'teacher', dbSlug: defaultSlug, sid };
+  const sid = sessions.create(userId, defaultSlug);
+  const payload = { userId, username: out.username, role: 'teacher', dbSlug: defaultSlug, sid };
   const token = useJwt().sign(payload, SECRET, authPolicy.signOptsFor(out.username));
   secureChannel.bindAuth(req.sessionId, token);
   const mediaToken = signMediaToken(payload);
@@ -262,7 +386,7 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     ...out,
     token,
     mediaToken,
-    user: { id: 1, username: out.username, role: 'teacher', dbSlug: defaultSlug },
+    user: { id: userId, username: out.username, role: 'teacher', dbSlug: defaultSlug },
   });
 });
 

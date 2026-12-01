@@ -54,6 +54,7 @@ classnest/
 │   │   ├── ocr.js  # 文字识别
 │   │   ├── pdfDomShim.js  # PDF DOM 兼容层
 │   │   ├── pendingRegs.js  # 注册草稿暂存
+│   │   ├── filesContainer.js  # 加密容器：照片/收据内层 zip、明文库整包（scrypt + AES-256-GCM）
 │   │   ├── perfMem.js  # 导出内存峰值探针（v6 · 0-5）：PERF_EXPORT=1 时 memSnapshot…
 │   │   ├── provisionalStudents.js  # 临时学生建档
 │   │   ├── receiptTrash.js  # 收据文件移进 dataDir/receipt-trash/。收据扩到视频后，删除只改数据库数…
@@ -303,9 +304,10 @@ classnest/
 - **注意事项**：条目名一律过 `sanitizeEntryName`；`album-thumbs`（缩略图）是派生数据不入包，但**必须写进 `omitted`**，否则用户会以为备份漏了东西；`bundle.json` 放在第一个条目且 store 不压缩，前端 `zipPeek` 才能只读 64KB 判断要不要口令。
 
 #### [`services/bundleRestore.js`](../../../student-backend/services/bundleRestore.js) · 备份包落盘还原
-- **定位**：把「已校验通过的 v3 包」落到磁盘的**唯一实现**，登录中恢复与新机离线恢复两个入口共用（v6 · N2-02）。
-- **导出**：`receiveAndVerify(file)`（解到 `.restore-<时间戳>` 并逐项校验，**不碰现有数据**）、`applyVerifiedBundle(...)`（按目录计划替换，旧目录改名成 `.bak-<stamp>` 不删）。
-- **注意事项**：包为空目录 / 缺 `uploads` / 缺 `memory.md` 时一律**不替换**（空目录等于没有，别把现有文件或 AI 记忆清空）；整库被换掉后必须同步失效列缓存（`ai.helpers` 反向引用是刻意保留的一处）；失败时清理临时目录，不在数据目录留 GB 级残骸。
+- **定位**：把「已校验通过的 v5 账号包」落到磁盘的**唯一实现**，登录页离线恢复走这里（v11 · 两阶段提交）。
+- **导出**：`receiveAndVerify(file, body)`（外层是 CNFC 容器时先用 `body.password` 解出内层 zip，再解到 `.restore-<时间戳>` 并逐项校验，**不碰现有数据**）、`applyVerifiedAccountBundle({ tmpDir, meta, manifest, body, newPassword, newHash, verifyKeysOnly })`（阶段①全在临时目录解钥匙/写密码/解文件容器，阶段②才换库+换目录+写账号）。
+- **预检减负**：`verifyKeysOnly: true` 只解库钥匙验导出密码（几十字节），不解 `files.bin`、不开临时库、不落盘；大库最重的解密只在真正恢复时跑一遍。代价是「包被篡改/库文件损坏」要等恢复时才报，口令错仍当场发现。
+- **注意事项**：不做旧包兼容（`passwordHashOmitted` / `filesMode` / `account.level` 三个标记都要有）；`account.level` 为 `plain` / `nopass` 时不写任何密码，恢复后仍是免密档，不能偷偷升级成密码模式；整库被换掉后必须同步失效列缓存（`ai.helpers` 反向引用是刻意保留的一处）；失败时清理临时目录，不在数据目录留 GB 级残骸。
 
 #### [`services/pdfDomShim.js`](../../../student-backend/services/pdfDomShim.js) · PDF DOM 兼容层
 - **定位**：纯 JS 最小 `DOMMatrix` 实现，供 pdfjs 文本提取（替代 35MB 的 canvas 依赖）。
@@ -345,7 +347,7 @@ classnest/
 | [`utils/publicToolError.js`](../../../student-backend/utils/publicToolError.js) | MCP 外部错误文案脱敏（V9-K02-01）：server 与 stdio 转发器共用，避免两处正则漂移 | `publicToolError` |
 | [`utils/textHead.js`](../../../student-backend/utils/textHead.js) | 只读文件头部 N 个字符：按字节读够用就停，避免「为截断而整份读入」（20MB 的 txt 会先变成约 40MB 的 UTF-16 字符串）；读满时裁掉落在多字节序列中间的不完整尾字节，不产生 U+FFFD | `readTextHead`、`decodeHead`、`trimIncomplete` |
 | [`utils/slugScopes.js`](../../../student-backend/utils/slugScopes.js) | 按库（slug）隔离的进程内状态：各库 `album_photos.id` 独立自增，裸 id 键 / 全局攒批会串库。状态自己登记，登出统一失效 | `safeSlug`、`createSlugBuckets`、`createSlugBatch`、`clearAllForSlug` |
-| [`utils/securityLevel.js`](../../../student-backend/utils/securityLevel.js) | 账号安全等级判定（`plain` / `nopass` / `password` / `privacy`）。**口径单源**：设置页判档与「本机信息恢复」分流都走这里，各写一份会分叉成「显示免密、登录却要密码」。明文库判定排在密码判定之前（明文档不该有密码哈希） | `resolveSecurityLevel` |
+| [`utils/securityLevel.js`](../../../student-backend/utils/securityLevel.js) | 账号安全等级判定（`plain` / `nopass` / `password` / `privacy`）。**口径单源**：设置页判档、「本机信息恢复」分流、账号包导出写 `meta.account.level` 与恢复侧「要不要设新登录密码」都走这里。明文库判定排在密码判定之前（明文档不该有密码哈希）；包档位解析不出时按需密码处理 | `resolveSecurityLevel`、`securityLevelForBundle`、`bundleNeedsNewPassword` |
 | [`utils/semester.js`](../../../student-backend/utils/semester.js) | 学期推荐值（按当前月份推学期名与起止日期）。**两个调用方共用这一份**：设置页「增加学期」与课表路由、首次引导页（引导时库还没打开，走 routes 的实现会直接撞上未打开的 db）。抄两份会导致「设置页推荐的学期和引导页不一样」 | `autoSemester` |
 | [`utils/backendRoot.js`](../../../student-backend/utils/backendRoot.js) | 后端根目录（`student-backend/`）的唯一来源。打包时后端被 esbuild 合成单文件（v6 · 2-17），合并后所有模块共用一个 `__dirname`，源码态 `path.resolve(__dirname, '..')` 会整体上移一级；`.env`、`data/`、`resources/`、`worker.scan.js` 这些「相对后端根目录」的路径统一走这里。源码态按本文件位置推导，bundle 态由主进程 fork 时注入 `BACKEND_ROOT` | `BACKEND_ROOT` |
 | [`services/zipWriter.js`](../../../student-backend/services/zipWriter.js) | ZIP 的共用零件（不含打包流程）：CRC32（含增量版，供流式大文件边读边算）、归档内路径净化、ZipCrypto key 流。**刻意不用 AES**：Windows 资源管理器只认传统加密，AES 必须装 7-Zip，普通用户会看到「文件已损坏」；代价是只能防随手打开，不能当强加密宣传。无第三方依赖（后端原有依赖里没有 zip 写库） | `crc32`、`crc32Start/Update/End`、`sanitizeEntryName`、`createZipCrypto` |
@@ -370,6 +372,7 @@ classnest/
 | [`services/semesterStore.js`](../../../student-backend/services/semesterStore.js) | `semesters`：列表、增删改、切换当前；**「当前学期」的唯一判定**（无标记时回退最新一条） | `list`、`findCurrent`、`findById`、`create`、`setCurrent`、`update`、`updateRange`、`remove` |
 | [`services/searchQuery.js`](../../../student-backend/services/searchQuery.js) | 全局搜索的查询实现：各数据源 SQL 与内存 JSON 源、分页、展示文案 | `runSearch` |
 | [`services/userStore.js`](../../../student-backend/services/userStore.js) | `users`：登录取凭据、改用户名、改密码、恢复哈希 | `findById`、`findCredentials`、`updateUsername`、`updatePassword`、`updateRecoveryHash` |
+| [`services/filesContainer.js`](../../../student-backend/services/filesContainer.js) | 导出加密容器：用户文件内层 zip + 明文库整包（CNFC 头带账号/档位供前端 peek）；导出密码 scrypt 派生 AES-256-GCM，只用于备份包 | `createFilesContainer`、`extractFilesContainer`、`createBundleContainer`、`extractBundleContainer`、`readContainerHeader` |
 | [`services/widgetSettingsStore.js`](../../../student-backend/services/widgetSettingsStore.js) | `widget_settings`：挂件设置、桌面应用列表、班级信息 | `readSettings`、`updateSettings`、`readDesktopApps`、`writeDesktopApps` |
 | [`services/aiStore.js`](../../../student-backend/services/aiStore.js) | AI 域（`routes/ai/**`）：表结构缓存、引用统计、工具所需的各业务表查询、按表单行 CRUD | `tableColumns`、`countReferences`、`rowsByIds`、`insertRow`、`updateColumns`、`deleteRow`、`queryAll` |
 | [`services/aiConfigStore.js`](../../../student-backend/services/aiConfigStore.js) | `ai_settings` / `ai_models`：开关、启用模型、密钥复用判断、模型 CRUD | `readFlags`、`readActiveModel`、`listModels`、`activateModel`、`updateModel`、`setReasoning` |

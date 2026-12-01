@@ -230,9 +230,10 @@ test('[静态] N5-14 看板 10 个 div 链接可聚焦、Enter/Space 可触发�
 })
 
 test('[静态] N5-14 登录页的 4 个假锚点都能用键盘触发', () => {
+  // 恢复形态已并回登录页；设密页那一步已砍掉，只剩恢复页的「返回登录」。
   const src = stripComments(read(LOGIN))
   const anchors = src.match(/<a class="cursor-pointer underline[^>]*>/g) || []
-  assert.equal(anchors.length, 4, `登录页假锚点应有 4 个，实际 ${anchors.length}`)
+  assert.equal(anchors.length, 4, `登录页假锚点共应有 4 个，实际 ${anchors.length}`)
   for (const a of anchors) {
     assert.match(a, /role="button"/)
     assert.match(a, /tabindex="0"/)

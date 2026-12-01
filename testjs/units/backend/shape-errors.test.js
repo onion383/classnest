@@ -86,7 +86,7 @@ function loadResolveKeying(exportErr, appSrc = read(ACCOUNT)) {
     serializeScryptParams: () => '',
     wrapKeyByPrivacySecret: () => 'wrapped',
   }
-  const deps = { dbManager, bcryptCompare: async () => true }
+  const deps = { dbManager, bcryptCompare: async () => true, exportPasswordError: () => null }
   // 原函数签名是解构参数 ({ slug, user, password, encrypt, dbPassword })，抽出的 body
   // 引用的是裸变量，包装时要还原这层解构。
   const run = new Function(...Object.keys(deps),

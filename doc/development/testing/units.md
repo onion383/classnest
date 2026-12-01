@@ -15,7 +15,8 @@ classnest/
         │   ├── auth-sync.test.js  # 跨窗口登录态同步（v6 · 2-3b）：滑动续期只换 token 不算换人；换号/登出先清用户级缓存再广播 AUTH_CHANGED_EVENT，三个窗口入口共用一份判定
         │   ├── account-data-dialog.test.js  # 查看 AI 记录时管理弹窗必须保留、聊天记录弹窗层级更高
         │   ├── login-contrast.test.js  # 登录页文字对比度按 WCAG 现算：登录页直接压在背景图上、卡片是半透明玻璃，换背景图就可能…
-        │   ├── login-file-picker.test.js  # 「从数据库登录」是唯一的文件入口：渲染层一个 按扩展名分派，不再有第二个「从备份包恢复」按钮
+        │   ├── login-file-picker.test.js  # 「从备份包迁移」唯一文件入口：只收 .zip，本页切恢复形态并 peek 包元信息；.db/.json 给提示
+        │   ├── restore-view.test.js  # 恢复并回登录页内部形态：选包后 peek 口令框、设密带凭据、残留 token 三处防线
         │   ├── session-revocation.test.js  # 凭证变更 → 全账号会话失效（A1-16）：账号维度必须是 (userId, dbSlug)…
         │   ├── sessions-ttl.test.js  # 会话名单的活动时间与清理（V5-009）：at 改为最后一次活动时间（1 小时节流落盘），否…
         │   ├── token-renewal.test.js  # 滑动续期「换代即作废」（X2-08）：响应合法，唯一线索是「发请求时是哪一代」；代次不符一律…
@@ -132,6 +133,7 @@ classnest/
         │   ├── access-timeline-total.test.js  # 访问记录时间线的「条数口径」（#33）
         │   ├── backend-kill-tree.test.js  # 后端子进程必须整树清理，不留孙进程
         │   ├── backup-key-scrypt.test.js  # 备份包口令派生必须是有 salt 的 scrypt
+        │   ├── export-password.test.js  # 导出密码强制独立并满足最低强度（X-04）
         │   ├── cors-origin-null.test.js  # CORS 不许无条件信任 Origin: null（判定函数边界）
         │   ├── cors-mechanism.test.js  # CORS 白名单/暴露头固定机制：AST 抽产品配置 + 真 cors/express 请求，不写死源码文本
         │   ├── data-checks-dangling.test.js  # 数据体检的「孤立数据」规则
@@ -289,6 +291,7 @@ classnest/
         ├── storage/
         │   ├── blob-error.test.js  # 二进制下载失败体归一（A4-01）：responseType:'blob' 时 4xx 的 …
         │   ├── bundle-restore.test.js  # v3 包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时都不许把本机目录清空；替换与…
+        │   ├── files-container.test.js  # 照片/收据原件导出加密容器（X-07 B）
         │   ├── unzip-actual-total.test.js  # 解压实际流出字节的跨条目总量闸（D-033）：声明体积可伪造，跨条目累计拦合计写爆磁盘
         │   ├── data-export-zip.test.js  # 数据导出 /api/data/zip 的流式打包（v6 · P2-01）：①收据按磁盘路径流…
         │   ├── dbConnCache.test.js  # 数据库连接 LRU：驱逐跳过在用连接、全部在用时的软超限/硬顶
@@ -373,7 +376,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），396 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），399 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -453,6 +456,7 @@ classnest/
 | [`undo-cascade-same-tx.test.js`](../../../testjs/units/backend/undo-cascade-same-tx.test.js) | 级联删除与撤销登记同事务（v8 · 5-2 / Q2-01）：服务端 `deleteStudentCascade` 把七处清理 + 删学生 + `undoStore.push` 收进一个事务，① 删除后 `undo_history` 立即可见（无第二次请求）、② 让撤销 INSERT 失败则七处一起回滚、③ 前端消费响应 `undoId` 不再二次登记 | 真内存库 + 故障注入 + 接线断言；3 条用例 |
 | [`blob-error.test.js`](../../../testjs/units/storage/blob-error.test.js) | 二进制下载失败体归一（A4-01）：`responseType:'blob'` 时 4xx 的 `data` 也是 Blob，必须还原成对象，既有 `err.response?.data?.error` 才能拿到后端原因 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`bundle-restore.test.js`](../../../testjs/units/storage/bundle-restore.test.js) | v3 包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时**都不许**把本机目录清空；替换与备份目录成对，失败不留一半 | 临时目录 + 真包；4 条用例 |
+| [`files-container.test.js`](../../../testjs/units/storage/files-container.test.js) | 照片/收据加密容器（X-07 B）：外层看不到文件名与明文、口令错误或密文被改一律 GCM 失败、导出加密时照片不进明文目录；三条变异反证 | 真 scrypt + 真 AES-GCM + 变异反证 |
 | [`unzip-actual-total.test.js`](../../../testjs/units/storage/unzip-actual-total.test.js) | **解压实际流出字节的跨条目总量闸**（V9-K05-02 / D-033）：ZIP 头声明体积可伪造、单条目闸每条重置，N 个条目合计写爆磁盘。真跑 `loadMutated` 把总量阈值调到 10 字节并去掉声明闸，三个各 6 字节的条目第三个必被拒；变异反证删掉累计那行 → 三条目全过 → 红 | `loadMutated` 真编译 + 真解压；正常路径与变异反证 |
 | [`context-menu-exclusive.test.js`](../../../testjs/units/ui/context-menu-exclusive.test.js) | 右键菜单互斥：座位页行标签与列头是**两个组件实例**，只能靠模块级登记表让新菜单把旧菜单关掉 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`context-menu-transition.test.js`](../../../testjs/units/ui/context-menu-transition.test.js) | 右键菜单过渡：先用 `visibility: hidden` 量尺寸再显示（避免贴边溢出），过渡结束态必须与量尺寸时的定位一致 | 前端 ESM 动态 `import()`；3 条用例 |
@@ -486,7 +490,8 @@ classnest/
 | [`login-contrast.test.js`](../../../testjs/units/account/login-contrast.test.js) | 登录页文字对比度按 WCAG 现算：登录页直接压在背景图上、卡片是半透明玻璃，换背景图就可能从「能看清」变成「整片糊」 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`inp-longtask.test.js`](../../../testjs/units/meta/inp-longtask.test.js) | 主线程长任务观察（v6 · 0-2）：16ms 起记录、不支持 `longtask` 时不装配、`observe` 抛错返回 `null`、单条 `onRecord` 抛错不影响后续；渲染层必须把 `longTasks` 汇总进 `dump` 并落 `inp.log`，`reset` 清空 | 前端 ESM 动态 `import()`；6 条用例 |
 | [`ipc-binary-payload.test.js`](../../../testjs/units/desktop/ipc-binary-payload.test.js) | IPC 大对象载荷（P3-07 / N2-07）：背景图 >2MB 直接传 `ArrayBuffer`（主进程拒收非二进制、不再解 base64）；业务 ZIP 走磁盘中转，主进程只搬 `classnest-export/` 内的 `.zip`、不设 50MB 上限 | AST 取处理器范围；2 条用例 |
-| [`login-file-picker.test.js`](../../../testjs/units/account/login-file-picker.test.js) | 「从数据库登录」是**唯一**的文件入口：渲染层一个 `<input type="file" accept=".db,.json,.zip">` 按扩展名分派，不再有第二个「从备份包恢复」按钮 | 前端 ESM 动态 `import()`；4 条用例 |
+| [`login-file-picker.test.js`](../../../testjs/units/account/login-file-picker.test.js) | 「从备份包迁移」唯一文件入口：一个 `<input type="file" accept=".zip">`，选后本页切 `mode='restore'` 并 peek 包元信息；`.db` / `.json` 只给可读提示、不发 db-login | 抽真函数 + 变异反证；9 条用例 |
+| [`restore-view.test.js`](../../../testjs/units/account/restore-view.test.js) | 恢复形态并回登录页：选包后必须 peek（否则口令框不出现）、残留 token 三处防线（守卫清 / 首屏探测豁免 / 401 白名单）、守卫不再自我重定向；不再有 `/restore` 路由 | 抽真函数 + 变异反证；14 条用例 |
 | [`media-credential.test.js`](../../../testjs/units/album/media-credential.test.js) | 静态资源凭据（V5-005）：打包版页面是 `file://`，取图属跨站，`SameSite=Lax` 的 httpOnly Cookie 不随 `<img>` 发送，两种模式都必须用 `scope=media` 受限凭据 | 纯函数；3 条用例 |
 | [`orphan-check.test.js`](../../../testjs/units/backend/orphan-check.test.js) | 只读孤儿检查器的可信度（v6 §0-4）：一个「永远返回 0」的检查器最容易是假的，所以把 `--selftest`（种 6 条已知孤儿）挂进 CI，改坏判定就变红 | 临时明文库；2 条用例 |
 | [`overview-endpoints.test.js`](../../../testjs/units/backend/overview-endpoints.test.js) | 座位/值日首屏概览（P3-15）：`/seats/overview` 与三个单端点、`/duty/overview` 与四个单端点逐字段一致；名册只含 id/姓名/学号；两个前端首屏只发 1 个请求且失败回退单端点 | 内存库 + 真 router；4 条用例 |
@@ -619,6 +624,7 @@ classnest/
 | [`search-shortcut.test.js`](../../../testjs/units/backend/search-shortcut.test.js) | 全局搜索快捷键 Ctrl/Cmd+K 的纯判定与 `App.vue` 接线（不抢 Shift/Alt） | 纯函数 + 接线 |
 | [`secure-no-token-plaintext.test.js`](../../../testjs/units/security/secure-no-token-plaintext.test.js) | 无登录态请求必须走明文：加密拦截器不得把无 token 的公开写请求封包，否则登录/注册/恢复等接口全部 401 | 纯函数 + 接线 |
 | [`shape-errors.test.js`](../../../testjs/units/backend/shape-errors.test.js) | 响应形状 / 失败与空结果区分（B-5）：关联预览失败不当无关联、`DB_LOCKED`→401、不存在 id→404、座位快照带 `types` | 内存库 |
+| [`export-password.test.js`](../../../testjs/units/backend/export-password.test.js) | 导出密码强制独立（X-04）：不回退登录密码、长句口令≥12 码点或短口令≥8 位含三类、不得与登录密码相同；两条变异反证 | 抽真函数 + 变异反证 |
 | [`silent-failure.test.js`](../../../testjs/units/backend/silent-failure.test.js) | 静默失败 / 假成功（A-5）：失败必须可见反馈、不关闭弹窗、回传真实条数（E02-07 / F02-02/06/10 / K03-14） | 源码判据 |
 | [`state-lifecycle.test.js`](../../../testjs/units/runtime/state-lifecycle.test.js) | 模块状态 / 用户级重置（B-6）：撤销状态换号复位、退出先收子进程、取消保留续扫断点、探活结果必判、活动加载只认最后一次等 | 源码 + 行为 |
 | [`sweep-fixes-c2.test.js`](../../../testjs/units/runtime/sweep-fixes-c2.test.js) | 档 C-2 业务规则与算法单点：满组跨组交换兜底、空命题不误报、装饰字段保留、分组快照回填 `student_id`、课表几何越界、`restartWindow` 顺序、`ai.config` 双挂载 | 算法真跑 + 真内存库 |

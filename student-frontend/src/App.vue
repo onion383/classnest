@@ -819,7 +819,7 @@ watch(() => route.path, (to, from) => {
   if (route.path === '/ai-assistant') assistantOpen.value = false
   // 切页时收起搜索弹窗
   searchOpen.value = false
-  // 刚登录：登录页没有 token，上面几处都跳过了，这里补一次工具箱状态
+  // 刚登录：登录页没有 token，上面几处都跳过了，这里补一次工具箱状态。
   if (from === '/login' && to !== '/login') {
     applyToolboxPreference()
     startOverdueLeaveBadge()

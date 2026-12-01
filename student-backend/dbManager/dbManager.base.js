@@ -564,6 +564,7 @@ function registrySetPasswordWrap(slug, passwordSalt, wrappedByPassword, kdfParam
 }
 
 module.exports = {
+  derivePrivacyKey,
   getDatabase,
   MASTER_KEY,
   WRAP_KEY,

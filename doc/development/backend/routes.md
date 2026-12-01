@@ -81,7 +81,7 @@ classnest/
 - **定位**：后端 HTTP 路由层（`student-backend/routes/`），负责挂载点、接口清单与每个接口的处理链。
 - **公共逻辑**：所有业务接口经 `auth(['teacher'])`（鉴权中间件，只允许教师角色）→ `JWT`（登录令牌）校验 → `dbManager.withDb`（按当前库执行回调的包装函数）绑定当前库；路由内做参数校验、`sanitize`（数据清洗）清洗、事务写库、撤销登记与统一 JSON 响应。
 - **局限**：不展开数据层加密/多库细节、安全通道握手、AI 提案与撤销执行器内部实现；这些见 [data-layer.md](./data-layer.md)、[topics/security.md](../topics/security.md)、[topics/ai.md](../topics/ai.md)。
-- **规模**：共 258 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
+- **规模**：共 259 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
 
 
 ### 处理标准的写法
@@ -125,7 +125,7 @@ flowchart TD
 | GET | `/me` | 校验 token 后返回当前用户与库标识 |
 | GET | `/media-token` | 签发/回填静态资源用的短时媒体 token（`<img>` / CSS `url()` 无法带头部） |
 | POST | `/logout` | 清 Cookie 并失效当前会话 |
-| POST | `/db-login` | 选择账号库并校验（隐私模式下走口令包裹） |
+| POST | `/db-login` | 选择账号库并校验（隐私模式下走口令包裹）；前端登录页已不调用（本机库改走 `/db-recover`），路由暂留待清理 |
 | POST | `/db-recover` | 凭本机登记库 + 主密钥恢复登录；`password` 档只发 recover 态（仅授权改密），`plain` / `nopass` 直接发常规 token |
 | POST | `/login` | bcrypt 异步比对 → 签发 7 天 JWT → 写 httpOnly Cookie |
 | POST | `/register` | 注册；`defer=1` 时任何等级都只存草稿（首次引导用），否则非隐私等级立即建库 |
@@ -146,9 +146,10 @@ flowchart TD
 | 方法 | 路径 | 处理要点 |
 | --- | --- | --- |
 | POST | `/export` | 导出备份包（v2：加密库 + 登记信息，整包 base64 一次返回） |
-| POST | `/export-zip` | 导出备份包 v3（流式 ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。**无 `Content-Length`**，收据原件不读进内存；`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令）。写响应体阶段出错只能 `res.destroy()`，让客户端看到「下载不完整」 |
+| POST | `/export-zip` | 导出备份包 v5（流式 ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。**无 `Content-Length`**，收据原件不读进内存；`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令/新登录密码，含 `account.level`）。明文库勾选加密时改为整包 CNFC 容器（独立口令、头部带账号/档位），不再逐目录塞 `files.bin`。写响应体阶段出错只能 `res.destroy()`，让客户端看到「下载不完整」 |
 | POST | `/restore` | 从备份包恢复（v2） |
-| POST | `/restore-zip-offline` | 登录页离线恢复 v3 包（无鉴权，slug 直接从包内 `bundle.json` 取） |
+| POST | `/restore-zip-offline/precheck` | 恢复第一步的口令预检（无鉴权）：`receiveAndVerify` 解外层包后用 `applyVerifiedAccountBundle({ verifyKeysOnly: true })` **只解库钥匙**验口令（与 `files.bin` 同源），不解大文件容器、不开临时库、不落盘不签登录态，临时目录与上传文件当场清理。大库最重的解密只在真正恢复时跑一遍 |
+| POST | `/restore-zip-offline` | 登录页离线恢复 v5 账号包（无鉴权，slug 直接从包内 `bundle.json` 取）。外层是 CNFC 容器时先用导出密码解出内层 zip；按 `account.level` 分流：`plain` / `nopass` 不设新密码、恢复后仍免密；`password` / `privacy` 与恢复一起设新登录密码，全在临时目录验过后才替换旧数据 |
 | POST | `/db-encryption` | 切换加密状态，用 NDJSON 流逐步上报进度（GET 查询入口已下线，前端不读；查询走 `/security-level`） |
 | POST | `/restore-offline` | 离线恢复（v2，登录页使用） |
 | PUT | `/username` / `/password` | 改名（同步学生档案引用）/ 改密。`plain` / `nopass` 档 `users.password` 为空：改名**不校验密码**，改密即「设首个密码」；前端在这两档隐藏密码框与「修改密码」按钮，设密码只能走 `/security-level` |

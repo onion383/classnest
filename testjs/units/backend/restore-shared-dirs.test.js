@@ -81,19 +81,28 @@ test('对照：replaceDir 会整体替换并留 .bak（失败可据此回滚）'
 function wiringGuard(source) {
   let ast
   try { ast = analyze(source).ast } catch (e) { return { ok: false, why: '解析失败：' + e.message } }
-  let loop = null
+  // 两阶段提交后：dirPlanOf 循环在 prepare 阶段只收集目录，replaceDir 在 commit 阶段调用。
+  // 判据看整个 applyVerifiedAccountBundle 函数，而不是某个循环体 —— 语义仍是
+  // 「只用 replaceDir、不用 mergeDir」，但不再依赖代码落在哪个循环里。
+  let fn = null
   walk(ast.program, (n) => {
-    if (loop || n.type !== 'ForOfStatement') return
-    const r = n.right
-    if (r && r.type === 'CallExpression' && r.callee.type === 'Identifier' && r.callee.name === 'dirPlanOf') loop = n
+    if (fn || n.type !== 'FunctionDeclaration') return
+    if (n.id && n.id.name === 'applyVerifiedAccountBundle') fn = n
   })
-  if (!loop) return { ok: false, why: '找不到 for (… of dirPlanOf(slug)) 循环' }
+  if (!fn) return { ok: false, why: '找不到 applyVerifiedAccountBundle' }
   let calls = []
-  walk(loop.body, (n) => {
+  walk(fn.body, (n) => {
     if (n.type === 'CallExpression' && n.callee.type === 'Identifier') calls.push(n.callee.name)
   })
-  if (!calls.includes('replaceDir')) return { ok: false, why: '恢复循环里没有 replaceDir' }
-  if (calls.includes('mergeDir')) return { ok: false, why: '恢复循环里还有 mergeDir —— 按班隔离后不该再走合并分支' }
+  let dirPlanLoop = false
+  walk(fn.body, (n) => {
+    if (n.type !== 'ForOfStatement') return
+    const r = n.right
+    if (r && r.type === 'CallExpression' && r.callee.type === 'Identifier' && r.callee.name === 'dirPlanOf') dirPlanLoop = true
+  })
+  if (!dirPlanLoop) return { ok: false, why: '找不到 for (… of dirPlanOf(slug)) 循环' }
+  if (!calls.includes('replaceDir')) return { ok: false, why: '恢复流程里没有 replaceDir' }
+  if (calls.includes('mergeDir')) return { ok: false, why: '恢复流程里还有 mergeDir —— 按班隔离后不该再走合并分支' }
   return { ok: true, why: '' }
 }
 
@@ -114,8 +123,8 @@ test('接线判据对格式化免疫：插注释、换行都不误红', () => {
 test('变异反证：恢复循环退回 mergeDir 后，接线判据必须红', () => {
   const src = fs.readFileSync(RESTORE_SRC, 'utf8')
   const mutated = src.replace(
-    'replaced.push({ dir: it.prefix, backup: replaceDir(src, it.dest, stamp) })',
-    'replaced.push({ dir: it.prefix, mergedFiles: mergeDir__(src, it.dest) })')
+    'for (const it of p.dirs) replaced.push({ dir: it.prefix, backup: replaceDir(it.src, it.dest, stamp) })',
+    'for (const it of p.dirs) replaced.push({ dir: it.prefix, mergedFiles: mergeDir__(it.src, it.dest) })')
   assert.notEqual(mutated, src, '变异没匹配到恢复循环')
   const r = wiringGuard(mutated)
   assert.equal(r.ok, false, '退回合并后判据仍 PASS —— 判据假绿')

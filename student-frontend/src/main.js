@@ -56,7 +56,8 @@ setupApiClient({
     // 不能再弹「登录已过期」——那会把用户主动的动作说成出错，也会把「已退出登录」盖掉。
     if (isLoggingOut()) return
     const url = (config?.url || '')
-    const isAuthReq = /(login|register|restore|recover)/i.test(url)
+    // set-initial-password 也是恢复流程的一部分（备份恢复后的设密收尾），不能当成「登录过期」。
+    const isAuthReq = /(login|register|restore|recover|set-initial-password)/i.test(url)
     if (!config?.__skipAuth && !isAuthReq && Date.now() - lastAuthPrompt > 2000) {
       lastAuthPrompt = Date.now()
       // 用 clearAuth 而不是只清 token：currentUser 与用户级缓存（开学日 / 仪表盘快照）

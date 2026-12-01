@@ -973,20 +973,25 @@
           <p class="text-xs text-text-muted mb-3">导出当前账号名下所有班级（业务数据、账号与显示偏好、收据原件等文件）为 ZIP 备份包；主题与本机设置不进包，换机后用对应密码恢复。</p>
           <!-- 无密码账号（明文 / 免密）不设密码，摆一个密码框只会让人以为「必须填点什么」 -->
           <input v-if="hasLoginPassword" v-model="exportPassword" type="password" placeholder="登录密码（只有本人能导出）" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="登录密码（只有本人能导出）"/>
-          <template v-if="dbEncrypted">
-            <!-- 底部间距交给容器：勾选框 / 输入框 / 提示语的显隐组合有好几种，
-                 逐个加 mb-4 必然出现「少显示一个就多一截空白」 -->
-            <div class="mb-4">
-              <label class="flex items-center gap-2 text-sm text-text mb-2 cursor-pointer select-none">
-                <input type="checkbox" v-model="exportEncrypt" class="w-4 h-4 accent-warning" />
-                数据库密码加密导出
-              </label>
-              <input v-if="exportEncrypt" v-model="exportDbPwd" type="password" :placeholder="hasLoginPassword ? '数据库密码（留空则用登录密码）' : '请设置导出密码（换机恢复时要输）'" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" :aria-label="hasLoginPassword ? '数据库密码（留空则用登录密码）' : '请设置导出密码（换机恢复时要输）'"/>
-              <!-- 没有登录密码时，这个导出密码就是换机恢复的**唯一凭证**；包里不存它，丢了就打不开 -->
-              <p v-if="!hasLoginPassword && exportEncrypt" class="text-xs text-text-muted mt-2">该账号没有登录密码，导出密码不会存进备份包，换机恢复时要用它解开 —— 请记牢。</p>
-            </div>
-          </template>
-          <p v-else class="text-xs text-text-muted mb-4">当前数据库未加密，导出的备份包为明文，无需设置导出密码。</p>
+          <!-- 明文库也能加密备份包：它没有库钥匙可包裹，改为整包加密。 -->
+          <div class="mb-4">
+            <label class="flex items-center gap-2 text-sm text-text mb-2 cursor-pointer select-none">
+              <input type="checkbox" v-model="exportEncrypt" class="w-4 h-4 accent-warning" />
+              加密导出备份包
+              <AppHelp text="数据库已加密时加密库钥匙与照片、收据原件、快照、技能文件；明文库则加密整个备份包（普通解压软件打不开）。导出密码单独设置，不能与登录密码相同；至少 12 位，或 8 位且含三类字符。请勿外发备份包。" aria-label="加密导出说明" :z-index="10002" />
+            </label>
+            <!-- 勾选后两个密码框是「长出来」的：内层 max-height 过渡带动弹窗高度连续变化。
+                 不能把过渡加在弹窗根上 —— 那里高度是 auto，CSS 过渡对 auto 无效。 -->
+            <Transition name="export-pwd">
+              <div v-if="exportEncrypt">
+                <!-- 独立导出密码是换机恢复的唯一凭证：打错一次，备份包就废了。强制输两遍。 -->
+                <input v-model="exportDbPwd" type="password" placeholder="独立导出密码（至少 12 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" aria-label="独立导出密码（至少 12 位）"/>
+                <input v-model="exportDbPwdConfirm" type="password" placeholder="再输一次导出密码" autocomplete="new-password" class="border border-border bg-surface text-text mt-2 p-2 w-full rounded" aria-label="再输一次导出密码"/>
+                <!-- 导出密码是换机恢复的**唯一凭证**；包里不存它，丢了就打不开 -->
+                <p class="text-xs text-text-muted mt-2">导出密码不会存进备份包，换机恢复时要用它解开 —— 请记牢。</p>
+              </div>
+            </Transition>
+          </div>
           <div class="flex justify-end gap-2">
             <button @click="closeModal" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme">取消</button>
             <button @click="exportDb" :disabled="busyExport" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50">
@@ -1200,6 +1205,7 @@ const busyUsername = ref(false)
 const exportPassword = ref('')
 const exportEncrypt = ref(true)
 const exportDbPwd = ref('')
+const exportDbPwdConfirm = ref('')
 const busyExport = ref(false)
 // 导出是流式的、没有 Content-Length（边扫边写），所以报不了百分比；
 // 但至少要把「已经写出多少」显示出来 —— 否则 GB 级备份期间用户会当成卡死并强杀进程。
@@ -1631,7 +1637,7 @@ const ctx = {
   // 状态 ref（.value 访问）
   settingsSearch, settingsSearchOpen, searchPopup, searchActiveIndex, settingsSections, settingsItems,
   modalType, newUsername, usernamePassword, oldPassword, newPassword, confirmPassword, pwdError, busyPwd,
-  usernameError, busyUsername, exportPassword, exportEncrypt, exportDbPwd, busyExport, exportProgress,
+  usernameError, busyUsername, exportPassword, exportEncrypt, exportDbPwd, exportDbPwdConfirm, busyExport, exportProgress,
   semesters, semesterId, semesterNameDraft, showRenameSemester, newSemesterName, showAddSemester,
   showDeleteSemester, busySemester, busySemesterDate, semesterStart, semesterEnd, semesterDateErrorText,
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
@@ -1793,6 +1799,20 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 导出弹窗勾选「加密导出备份包」后，两个密码框从 0 长到实际高度。
+   过渡加在内层 max-height 上，弹窗根高度由内容撑着，会跟着逐帧变化。
+   关闭动画时全局 html.no-animations 会把时长压到 0，这里不用另外判断。 */
+.export-pwd-enter-active,
+.export-pwd-leave-active {
+  transition: opacity 0.2s ease, max-height 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: hidden;
+  max-height: 160px;
+}
+.export-pwd-enter-from,
+.export-pwd-leave-to {
+  opacity: 0;
+  max-height: 0;
+}
 /* 「当前班级」旁边的「切换」：白色毛玻璃小胶囊。
    配方与 ClassInfoDialog 的 .glass-cancel 同源（半透明白 + 背景模糊），
    保证全应用所有毛玻璃按钮观感一致；字色跟随主题，夜间不会变成白底黑字的硬块。 */

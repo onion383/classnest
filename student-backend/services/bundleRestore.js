@@ -18,20 +18,35 @@ const aiHelpers = require('../routes/ai/ai.helpers')
 const { extractAndVerify, replaceDir } = require('./backupArchive')
 const authPolicy = require('./authPolicy')
 const { pickPrefs } = require('./accountPrefs')
+const { extractFilesContainer, readContainerHeader, extractBundleContainer } = require('./filesContainer')
+const { bundleNeedsNewPassword } = require('../utils/securityLevel')
 
 const SLUG_RE = /^@[0-9a-f]{12}$/
 
 // 上传落地的临时文件 → 解到数据目录下的 .restore-<时间戳> → 逐项校验清单。
 // **这一步不碰任何现有数据**：包坏、缺项、名字不安全全在这里失败，用户的库和文件还是原样。
-async function receiveAndVerify(file) {
+async function receiveAndVerify(file, body = {}) {
   if (!file || !file.path) throw new Error('没有收到备份文件')
   const tmpDir = path.join(dbManager.dataDir, `.restore-${Date.now()}`)
+  let decryptedZip = null
   try {
-    const verified = await extractAndVerify(file.path, tmpDir)
+    let bundlePath = file.path
+    // 明文库可以整包加密导出：外层是 CNFC 容器（不是 zip），先用导出密码解出内层 zip。
+    // 口令错 / tag 校验失败在这里就抛，后面 extractAndVerify 与落盘一步都不会走。
+    const container = readContainerHeader(file.path)
+    if (container) {
+      if (container.header.kind !== 'bundle') throw new Error('不是账号备份包加密容器')
+      decryptedZip = path.join(dbManager.dataDir, `.restore-${Date.now()}-decrypted.zip`)
+      await extractBundleContainer(file.path, body.password, decryptedZip)
+      bundlePath = decryptedZip
+    }
+    const verified = await extractAndVerify(bundlePath, tmpDir)
     return { tmpDir, ...verified }
   } catch (err) {
     dropTmp(tmpDir, null)
     throw err
+  } finally {
+    if (decryptedZip) { try { fs.rmSync(decryptedZip, { force: true }) } catch (_) { /* best-effort */ } }
   }
 }
 
@@ -119,74 +134,159 @@ function findDbFile(dir) {
  * @param {object} p.meta   bundle.json
  * @param {object} p.manifest manifest.json
  * @param {object} [p.body] 请求体：password / mnemonic（解库钥匙用）
+ * @param {string} [p.newPassword] 新登录密码明文：阶段①在临时目录写进库、重包隐私钥匙；免密档不需要
+ * @param {string} [p.newHash] 新登录密码的 bcrypt：写进 accounts 与各库 users；免密档不需要
  * @returns {{username:string, classes:Array, prefs:object}}
+ *
+ * 两阶段提交：① prepare 全部在临时目录做（解钥匙/写密码/重包/解文件容器），
+ * 任何一步失败都不碰现有数据；② 全部成功后才 commit 落盘（换库+换目录+写账号）。
+ * 用户拍板：不在「账号还没设密码」时就替换旧数据 —— 中途退出旧账号必须照常可用。
+ * 明文/免密档包不带登录密码，恢复后仍是免密档，不能被悄悄升级成密码模式。
+ *
+ * verifyKeysOnly：预检专用 —— 只解库钥匙验证导出密码（几十字节的 scrypt + GCM），
+ * 不解 files.bin、不开临时库、不写任何数据。大库最重的解密只会在真正恢复时跑一遍。
  */
-async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {} }) {
+async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, newPassword, newHash, verifyKeysOnly = false }) {
   const account = meta.account || {}
   const username = String(account.username || meta.username || '').trim()
   if (!username) throw new Error('备份包缺少账号名')
   const classes = Array.isArray(meta.classes) ? meta.classes : []
   if (!classes.length) throw new Error('备份包里没有班级数据')
+  // 不做旧包兼容：在任何落盘动作之前就拒掉没有新版标记的包。
+  if (!meta.account || meta.account.passwordHashOmitted !== true) {
+    throw new Error('备份包缺少新版账号标记，请用新版导出账号备份')
+  }
+  // 同理不兼容「有账号标记但没有文件模式」的过渡包：明确区分加密容器包与明文库包。
+  if (meta.filesMode !== 'encrypted' && meta.filesMode !== 'plain') {
+    throw new Error('备份包缺少新版文件模式标记，请用新版导出账号备份')
+  }
+  // 新流程不再有「待设密」中间态：设密档必须同时拿到新密码与已算好的哈希；
+  // 明文/免密档按包内档位保持免密，不写任何密码。
+  const needsNewPassword = bundleNeedsNewPassword(account.level)
+  if (needsNewPassword && !verifyKeysOnly && (!newPassword || !newHash)) throw new Error('恢复需要同时设置新的登录密码')
 
+  // 预检只验导出密码。库钥匙和 files.bin 用同一口令派生，钥匙解开就说明口令对；
+  // files.bin 的 GCM tag / 库文件损坏这类「包坏了」留到恢复时发现（自己导出的包不会遇到）。
+  if (verifyKeysOnly) {
+    for (const c of classes) {
+      if (!isEncryptedClass(c)) continue
+      dbManager.decryptBundleKey({
+        key: c.key,
+        wrappedByPassword: c.wrappedByPassword,
+        wrappedByMnemonic: c.wrappedByMnemonic,
+        passwordSalt: c.passwordSalt,
+        mnemonicSalt: c.mnemonicSalt,
+        kdfParamsPassword: c.kdfParamsPassword,
+        kdfParamsMnemonic: c.kdfParamsMnemonic,
+        password: body.password,
+        mnemonic: body.mnemonic,
+      })
+    }
+    return { username, verifyKeysOnly: true }
+  }
+
+  // ---------- 阶段① prepare：只动临时目录，失败时现有数据一根指头都没碰 ----------
+  const prepared = []
+  for (const c of classes) {
+    const slug = String(c.slug || '')
+    if (!SLUG_RE.test(slug)) throw new Error('备份包里的班级标识无效：' + slug)
+    const encrypted = isEncryptedClass(c)
+    const dbKey = encrypted
+      ? dbManager.decryptBundleKey({
+        key: c.key,
+        wrappedByPassword: c.wrappedByPassword,
+        wrappedByMnemonic: c.wrappedByMnemonic,
+        passwordSalt: c.passwordSalt,
+        mnemonicSalt: c.mnemonicSalt,
+        kdfParamsPassword: c.kdfParamsPassword,
+        kdfParamsMnemonic: c.kdfParamsMnemonic,
+        password: body.password,
+        mnemonic: body.mnemonic,
+      })
+      : null
+    const base = `classes/${slug}`
+    const registryRow = buildRegistryRow(c, username, dbKey, encrypted)
+    const protect = registryRow.protect
+
+    // 隐私班：包里带来的是源机器的「导出密码」包裹，这里改用新登录密码重新包裹。
+    // 必须在临时目录里用明钥匙做 —— 落盘后再做就又回到「先替换后失败」的老问题。
+    if (needsNewPassword && protect === 1 && dbKey) {
+      const salt = dbManager.newPrivacySalt()
+      const params = dbManager.SCRYPT_PARAMS
+      registryRow.wrapped_by_password = dbManager.wrapKeyByPrivacySecret(dbKey, newPassword, salt, params)
+      registryRow.kdf_salt = salt
+      registryRow.kdf_params_password = dbManager.serializeScryptParams(params)
+    }
+
+    const dbDir = path.join(tmpDir, base, 'db')
+    const dbFile = findDbFile(dbDir)
+    if (!dbFile) throw new Error(`备份包里班级 ${slug} 缺少数据库文件`)
+    const srcPath = path.join(dbDir, dbFile)
+
+    // 写新哈希到**临时库**：openFile 走的是解出的库钥匙，不依赖本机 registry 包裹。
+    // 这样「密码能不能写进去」在落盘前就验过了；写失败直接抛，现有库不动。
+    const tmpConn = dbManager.openFile(srcPath, dbKey, encrypted)
+    try {
+      const u = tmpConn.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get()
+      if (!u) throw new Error(`备份包里班级 ${slug} 没有账号记录`)
+      // 免密档保留包内原样（users.password 本来就是空的），不在这里凭空造一个密码。
+      if (needsNewPassword) tmpConn.prepare('UPDATE users SET password = ? WHERE id = ?').run(newHash, u.id)
+      tmpConn.pragma('wal_checkpoint(TRUNCATE)')
+    } finally {
+      tmpConn.close()
+    }
+
+    // 加密导出的文件容器也在这里解：口令错 / tag 被改 → 落盘前就失败。
+    let filesRoot = tmpDir
+    if (meta.filesMode === 'encrypted') {
+      const container = path.join(tmpDir, base, 'files.bin')
+      if (!fs.existsSync(container)) throw new Error(`备份包缺少照片加密容器：${slug}`)
+      filesRoot = path.join(tmpDir, `.files-${slug}`)
+      await extractFilesContainer(container, body.password, filesRoot)
+    }
+
+    const dirs = []
+    for (const it of dirPlanOf(slug, base)) {
+      const src = path.join(filesRoot, it.prefix)
+      let has = false
+      try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
+      if (has) dirs.push({ prefix: it.prefix, dest: it.dest, src })
+    }
+    prepared.push({
+      slug, username, encrypted, dbKey, srcPath,
+      srcWal: path.join(dbDir, `${dbFile}-wal`),
+      registryRow, protect, dirs,
+      memory: (() => {
+        const p = path.join(tmpDir, base, 'memory.md')
+        return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
+      })(),
+    })
+  }
+
+  // ---------- 阶段② commit：全部验证通过后才动现有数据 ----------
   const stamp = Date.now()
   const done = []
   try {
-    for (const c of classes) {
-      const slug = String(c.slug || '')
-      if (!SLUG_RE.test(slug)) throw new Error('备份包里的班级标识无效：' + slug)
-      const encrypted = isEncryptedClass(c)
-      const dbKey = encrypted
-        ? dbManager.decryptBundleKey({
-          key: c.key,
-          wrappedByPassword: c.wrappedByPassword,
-          wrappedByMnemonic: c.wrappedByMnemonic,
-          passwordSalt: c.passwordSalt,
-          mnemonicSalt: c.mnemonicSalt,
-          kdfParamsPassword: c.kdfParamsPassword,
-          kdfParamsMnemonic: c.kdfParamsMnemonic,
-          password: body.password,
-          mnemonic: body.mnemonic,
-        })
-        : null
-
-      // 整行落位：班名 / protect / 隐私包裹 / 账号归属都从包里带回来。
-      const registryRow = buildRegistryRow(c, username, dbKey, encrypted)
-      const protect = registryRow.protect
-
-      const base = `classes/${slug}`
-      const dbDir = path.join(tmpDir, base, 'db')
-      const dbFile = findDbFile(dbDir)
-      if (!dbFile) throw new Error(`备份包里班级 ${slug} 缺少数据库文件`)
+    for (const p of prepared) {
       const dbResult = await dbManager.restoreBundle({
-        slug,
-        username,
-        srcPath: path.join(dbDir, dbFile),
-        srcWal: path.join(dbDir, `${dbFile}-wal`),
-        dbKey,
-        encrypted,
-        registryRow,
+        slug: p.slug, username: p.username,
+        srcPath: p.srcPath, srcWal: p.srcWal,
+        dbKey: p.dbKey, encrypted: p.encrypted, registryRow: p.registryRow,
       })
       aiHelpers.clearTableColumnsCache()
 
       const replaced = []
-      for (const it of dirPlanOf(slug, base)) {
-        const src = path.join(tmpDir, it.prefix)
-        let has = false
-        try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
-        if (!has) continue
-        replaced.push({ dir: it.prefix, backup: replaceDir(src, it.dest, stamp) })
-      }
-      const memPath = path.join(tmpDir, base, 'memory.md')
-      if (fs.existsSync(memPath)) dbManager.writeMemory(slug, fs.readFileSync(memPath, 'utf8'))
+      for (const it of p.dirs) replaced.push({ dir: it.prefix, backup: replaceDir(it.src, it.dest, stamp) })
+      if (p.memory !== null) dbManager.writeMemory(p.slug, p.memory)
 
-      done.push({ slug, className: registryRow.class_name, protect: !!protect, dbResult, dirs: replaced })
+      done.push({ slug: p.slug, className: p.registryRow.class_name, protect: !!p.protect, dbResult, dirs: replaced })
     }
 
     // 账号凭证最后写：库都落位后才建 accounts 行，中途失败由上面的反向回滚兜底。
-    const passwordHash = String(account.passwordHash || '')
-    dbManager.accountImportRow({ username, passwordHash, role: String(account.role || 'teacher') })
-    const accountId = dbManager.linkAccount(username, passwordHash)
-    dbManager.backfillPasswordHash(accountId, passwordHash)
+    // 直接写真哈希 —— 新密码已在临时库写好，账号立即可用，没有「待设密」中间态。
+    dbManager.accountImportRow({ username, password_hash: needsNewPassword ? newHash : '', role: String(account.role || 'teacher') })
+    const accountId = dbManager.linkAccount(username, needsNewPassword ? newHash : '')
+    dbManager.backfillPasswordHash(accountId, newHash)
 
     // 账号偏好：字符串偏好过白名单；登录保持天数是数字且由 authPolicy 归一，
     // pickPrefs 只收字符串，所以这里单独取 days，不能让它被过滤掉。

@@ -417,6 +417,7 @@ export function useSettingsData(ctx) {
       ctx.exportPassword.value = ''
       ctx.exportEncrypt.value = ctx.dbEncrypted.value
       ctx.exportDbPwd.value = ''
+      ctx.exportDbPwdConfirm.value = ''
     },
     closeModal() {
       ctx.modalType.value = ''
@@ -428,6 +429,7 @@ export function useSettingsData(ctx) {
       ctx.confirmPassword.value = ''
       ctx.exportPassword.value = ''
       ctx.exportDbPwd.value = ''
+      ctx.exportDbPwdConfirm.value = ''
     },
     showAlert(msg) {
       ctx.dialog.value = { visible: true, message: msg, type: 'alert', showCancel: false }
@@ -735,10 +737,17 @@ export function useSettingsData(ctx) {
         ctx.showAlert('请输入登录密码以导出账号备份')
         return
       }
-      // 勾选加密（仅加密库有意义）：无密码账号必须提供一个导出密码（否则没有口令可供包裹库钥匙）
-      if (ctx.dbEncrypted.value && ctx.exportEncrypt.value && !needsPassword && !ctx.exportDbPwd.value) {
-        ctx.showAlert('该账号未设置密码，请设置一个导出密码以加密备份')
-        return
+      // 明文库也能勾选加密（整包加密），一律单独填导出密码，不回退到登录密码；强度由后端统一判定
+      if (ctx.exportEncrypt.value) {
+        if (!ctx.exportDbPwd.value) {
+          ctx.showAlert('请设置独立导出密码以加密备份')
+          return
+        }
+        // 包里不存导出密码，打错就没有第二次机会 —— 必须两遍一致才放行。
+        if (ctx.exportDbPwd.value !== ctx.exportDbPwdConfirm.value) {
+          ctx.showAlert('两次输入的导出密码不一致')
+          return
+        }
       }
       ctx.busyExport.value = true
       ctx.exportProgress.value = 0
@@ -749,7 +758,7 @@ export function useSettingsData(ctx) {
           prefs: collectAccountPrefs(),
         }
         if (needsPassword) body.password = loginPwd
-        if (ctx.dbEncrypted.value && ctx.exportEncrypt.value && ctx.exportDbPwd.value) body.dbPassword = ctx.exportDbPwd.value
+        if (ctx.exportEncrypt.value && ctx.exportDbPwd.value) body.dbPassword = ctx.exportDbPwd.value
         // v3：整包 ZIP 流式下载（库 + 收据原件 + AI 技能 + 回收站 + 快照 + 清单）。
         // responseType: 'blob' 让 axios 不要把二进制当文本解 —— 否则中文文件名与 CRC 全毁。
         const res = await axios.post('/api/account/export-zip', body, {
@@ -771,7 +780,7 @@ export function useSettingsData(ctx) {
         // 同步 revokeObjectURL 会让下载拿到 0 字节文件。
         setTimeout(() => URL.revokeObjectURL(url), 1000)
         ctx.closeModal()
-        ctx.showAlert('账号备份导出成功：包含该账号名下所有班级的数据与文件，请妥善保管；加密导出时所用的数据库密码不在包内，请一并记住')
+        ctx.showAlert('账号备份导出成功：包含该账号名下所有班级的数据与文件，请妥善保管；加密导出时所用的独立导出密码不在包内，请一并记住')
       } catch (err) {
         ctx.showAlert(friendlyError(err, '导出失败'))
       } finally {

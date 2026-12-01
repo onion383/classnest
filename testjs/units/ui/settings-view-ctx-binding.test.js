@@ -134,3 +134,66 @@ test('V9-I-52：备份文件名用本地日期，不用 UTC', () => {
   // @pin student-frontend/src/utils/dateTime.js#localDateStr
   assert.match(src, /localDateStr\(\)/, '备份文件名应走本地日期口径')
 })
+
+// ---------------------------------------------------------------------------
+// 独立导出密码是换机恢复的唯一凭证（包里不存），打错一次备份包就废了。
+// 必须两遍一致才放行；确认框要进模板、进 ctx 袋、开/关弹窗都要清。
+// ---------------------------------------------------------------------------
+test('导出密码必须二次确认：模板有确认框、ctx 有绑定、开/关弹窗都清', () => {
+  const tpl = templateOf(viewSrc())
+  assert.match(tpl, /v-model="exportDbPwdConfirm"/, '模板里没有导出密码确认框')
+  assert.match(tpl, /再输一次导出密码/, '确认框要能看出用途')
+  const vue = viewSrc()
+  assert.match(vue, /exportDbPwdConfirm, busyExport/, '确认框 ref 忘了解构进 ctx 袋 —— 模板拿到 undefined')
+  const data = fs.readFileSync(path.join(VIEW_DIR, 'SettingsView.data.js'), 'utf8')
+  assert.equal((data.match(/ctx\.exportDbPwdConfirm\.value = ''/g) || []).length, 2,
+    'openModal 和 closeModal 都要清确认框，不能留上一轮的明文口令')
+})
+
+test('[行为] 两次导出密码不一致时拦截导出：真跑 exportDb 前置校验', async () => {
+  const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+  const data = fs.readFileSync(path.join(VIEW_DIR, 'SettingsView.data.js'), 'utf8').replace(/\r\n/g, '\n')
+  const body = extractFunctionInner(data, 'exportDb')
+  const events = []
+  const ctx = {
+    hasLoginPassword: { value: false }, exportPassword: { value: '' },
+    dbEncrypted: { value: true }, exportEncrypt: { value: true },
+    exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
+    exportProgress: { value: 0 }, busyExport: { value: false },
+    showAlert: (m) => events.push({ alert: m }),
+  }
+  const deps = {
+    ctx, collectAccountPrefs: () => ({}), useNotification: () => ({ success: () => {} }),
+    axios: { post: async () => { throw new Error('不该发出导出请求') } },
+  }
+  const run = new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))
+  await run()
+  assert.ok(events.some((e) => /两次输入的导出密码不一致/.test(e.alert || '')),
+    '不一致必须给出明确提示，不能闷头导出')
+  assert.equal(ctx.busyExport.value, false, '拦截时不能进入 busy 态')
+})
+
+test('[变异反证] 抹掉二次确认校验：错密码也会导出 —— 判据必须红', async () => {
+  const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+  const data = fs.readFileSync(path.join(VIEW_DIR, 'SettingsView.data.js'), 'utf8').replace(/\r\n/g, '\n')
+  const mutant = data.replace(
+    /        if \(ctx\.exportDbPwd\.value !== ctx\.exportDbPwdConfirm\.value\) \{\n[\s\S]{0,130}?\n        \}\n/, '')
+  assert.notEqual(mutant, data, '变异没匹配到二次确认校验，需同步改测试')
+  const body = extractFunctionInner(mutant, 'exportDb')
+  const events = []
+  let sent = false
+  const ctx = {
+    hasLoginPassword: { value: false }, exportPassword: { value: '' },
+    dbEncrypted: { value: true }, exportEncrypt: { value: true },
+    exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
+    exportProgress: { value: 0 }, busyExport: { value: false },
+    showAlert: (m) => events.push({ alert: m }),
+  }
+  const deps = {
+    ctx, collectAccountPrefs: () => ({}), useNotification: () => ({ success: () => {} }),
+    friendlyError: (err) => String(err && err.message || err),
+    axios: { post: async () => { sent = true; return { data: new Blob() } } },
+  }
+  await new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))()
+  assert.equal(sent, true, '守卫摘掉后错密码也照样导出 —— 判据必须抓到')
+})

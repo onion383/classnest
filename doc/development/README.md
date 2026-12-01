@@ -99,7 +99,7 @@
 | 文档 | 主要内容 |
 | --- | --- |
 | [`testing/README.md`](./testing/README.md) | testjs 目录分工与入库规则、入口命令矩阵、runner 与旗标、结论台账、新增脚本流程 |
-| [`testing/units.md`](./testing/units.md) | 396 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
+| [`testing/units.md`](./testing/units.md) | 399 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
 | [`testing/behavior.md`](./testing/behavior.md) | 10 个行为层测试：暴露面、失败语义、架构标准、登录态、串行保存等 |
 | [`testing/smoke.md`](./testing/smoke.md) | 28 个链路冒烟脚本：前置环境、产物顺序、退出码判据 |
 | [`testing/probe.md`](./testing/probe.md) | 56 个探针：启动/性能、渲染绘制、相册查看器、表格拖拽、Vapor、其他 |

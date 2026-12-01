@@ -14,7 +14,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 const { writeBundle } = require('../../../student-backend/services/backupArchive')
-const { peekBundleMeta, bundleNeedsSecret, bundleSecretFields, isEncryptedMeta } = require('../../../student-frontend/src/utils/zipPeek.js')
+const { peekBundleMeta, bundleNeedsSecret, bundleSecretFields, isEncryptedMeta, bundleNeedsNewPassword } = require('../../../student-frontend/src/utils/zipPeek.js')
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'zippeek-'))
 let seq = 0
@@ -120,6 +120,61 @@ test('v5 账号包：全是明文库或钥匙明文随包 → 不用输任何口
     ],
   }
   assert.deepEqual(bundleSecretFields(meta), { password: false, mnemonic: false })
+})
+
+// 明文/免密档不能被恢复流程偷偷升级成密码模式：
+// 包内档位说「免密」，前端就不能再摆新密码框、后端也不能写哈希。
+test('v5 包档位决定要不要设新登录密码：明文/免密跳过，密码/隐私要设', () => {
+  for (const level of ['plain', 'nopass']) {
+    assert.equal(bundleNeedsNewPassword({ account: { level } }), false, `${level} 档本来就没有登录密码`)
+  }
+  for (const level of ['password', 'privacy', undefined]) {
+    assert.equal(bundleNeedsNewPassword({ account: { level } }), true, `${level} 档必须设新密码`)
+  }
+  assert.equal(bundleNeedsNewPassword(null), true, '读不到档位时保守多问一句')
+})
+
+test('[变异反证] 摘掉免密两档判断：明文包也会被要求设密码 → 判据必须红', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/utils/zipPeek.js'), 'utf8')
+  const at = src.indexOf('export function bundleNeedsNewPassword')
+  const body = src.slice(src.indexOf('{', at) + 1, src.indexOf('\n}', at))
+  const mutant = body.replace("level === 'plain' || level === 'nopass'", 'false')
+  assert.notEqual(mutant, body, '变异没匹配到档位判断，需同步改测试')
+  const fn = new Function('meta', mutant)
+  assert.equal(fn({ account: { level: 'plain' } }), true, '摘掉判断后明文包要设密码 —— 判据必须抓到')
+})
+
+// 明文库整包加密后外层不是 zip：前端靠容器头明文带出的账号/档位判口令框与设密步骤。
+function containerBlob(account) {
+  const header = Buffer.from(JSON.stringify({ version: 1, kind: 'bundle', account }))
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(header.length, 0)
+  return new Blob([Buffer.concat([Buffer.from('CNFC'), len, header, Buffer.alloc(64, 7)])])
+}
+
+test('v5 整包加密容器：peek 读头部档位，只显示导出密码框、明文库仍免密', async () => {
+  const meta = await peekBundleMeta(containerBlob({ username: '张三', level: 'plain' }))
+  assert.equal(meta.packageEncrypted, true)
+  assert.deepEqual(meta.account, { username: '张三', level: 'plain' })
+  assert.deepEqual(bundleSecretFields(meta), { password: true, mnemonic: false }, '整包加密没有助记词框')
+  assert.equal(bundleNeedsNewPassword(meta), false, '明文库不能被悄悄升级成密码模式')
+})
+
+test('[变异反证] 容器不看 packageEncrypted：两个口令框都冒出来 → 判据必须红', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/utils/zipPeek.js'), 'utf8')
+  const guard = "  if (meta.packageEncrypted) return { password: true, mnemonic: false }\n"
+  const mutant = src.replace(guard, '')
+  assert.notEqual(mutant, src, '变异没匹配到整包加密口令判据，需同步改测试')
+  const load = (code) => {
+    const at = code.indexOf('export function bundleSecretFields')
+    const body = code.slice(code.indexOf('{', at) + 1, code.indexOf('\n}', at))
+    return new Function('isEncryptedClass', 'isEncryptedMeta', `return function(meta){${body}};`)(
+      (c) => !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0'),
+      (m) => !!(m && m.encrypted !== false && m.encrypted !== 0 && m.encrypted !== '0'))
+  }
+  const meta = { version: 5, packageEncrypted: true, account: { level: 'plain' }, classes: [] }
+  assert.deepEqual(load(mutant)(meta), { password: true, mnemonic: true },
+    '摘掉守卫后两个框都显示 —— 判据必须抓到')
 })
 
 test('口径对账：前后端的「是否加密」判断必须是同一个表达式', () => {

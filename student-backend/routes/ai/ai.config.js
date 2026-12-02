@@ -2,6 +2,7 @@ const express = require('express');
 const crypto = require('crypto');
 const aiConfigStore = require('../../services/aiConfigStore');
 const { publicToolError } = require('../../utils/publicToolError');
+const { sendError, clientError } = require('../../utils/sendError');
 const { privacy: aiPrivacy } = require('../../services/aiPrivacy');
 
 const router = express.Router();
@@ -37,27 +38,29 @@ const PROVIDER_PRESETS = {
 };
 
 // 出站地址校验统一走 services/aiEndpoint（协议 / 主机 / 元数据 / 私网 / 重定向 / DNS 解析 IP，N3-08 + TBD-001）
-const { normalizeAiBaseUrl, guardedFetch } = require('../../services/aiEndpoint');
+const { normalizeAiBaseUrl, guardedFetch, temporaryAllowHosts: tempAllowHosts } = require('../../services/aiEndpoint');
 
-// 白名单口径只在这里算一次：已保存模型的 host + 当前请求里显式填的 host。
-// 「测试连接 / 发现模型」发生在保存之前，当前地址还没进模型表，所以要临时放行；
-// 否则用户第一次添加本地 Ollama 会被自己刚填的地址挡住。
-function egressOpts(cfg) {
+// 白名单口径只在这里算一次：已保存模型的 host，外加（**仅限测试连接 / 发现模型**）
+// 当前请求里显式填的 host。
+// 为什么要区分：temporaryAllowHosts 会让私网判定对这个 host 失效。放在对话 / 记忆
+// 主路径上，等于「任何能改 base_url 的路径都自动获得内网出站授权」（导入包写入
+// ai_models、被改过的配置都会被算成授权）；而那两个端点是用户当场填地址、当场
+// 点按钮，授权意图明确，也就「第一次添加本地 Ollama」必须放行的场景（V11-R-04）。
+function egressOpts(cfg, { temporary = false } = {}) {
   const allowHosts = aiConfigStore.allowedEgressHosts();
-  const temporary = [];
-  try {
-    const u = new URL(String(cfg.base_url || ''));
-    if (u.hostname) temporary.push(u.hostname.toLowerCase());
-  } catch (_) { /* best-effort: 空地址/非法 URL 走 preset，preset 都是公网，无需临时放行 */ }
-  return { allowHosts, temporaryAllowHosts: temporary };
+  // 临时白名单的判定在 aiEndpoint 里（纯函数，可单测）：这里只决定「要不要」。
+  const temporaryAllowHosts = tempAllowHosts(cfg.base_url, temporary);
+  return { allowHosts, temporaryAllowHosts };
 }
 
-function resolveEndpoint(cfg) {
+// opts.temporary 只在测试连接 / 发现模型时传 true，默认不给 —— 对话主路径不能自己
+// 给自己发授权。
+function resolveEndpoint(cfg, opts = {}) {
   const preset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS.custom;
-  const opts = egressOpts(cfg);
-  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', opts);
+  const egress = egressOpts(cfg, opts);
+  const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', egress);
   const model = cfg.model || preset.model;
-  return { url: `${base}/chat/completions`, model, egress: opts };
+  return { url: `${base}/chat/completions`, model, egress };
 }
 
 // 推理开关 → 各服务商的请求参数（不支持的服务商返回空对象，避免注入未知字段导致 400）
@@ -93,7 +96,8 @@ function discoverCacheKey(provider, base, apiKey) {
 async function discoverModels(cfg) {
   if (!cfg.api_key) throw new Error('尚未填写 API Key');
   const preset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS.custom;
-  const opts = egressOpts(cfg);
+  // 发现模型发生在保存之前，地址还没进模型表 → 显式临时放行本次填写的 host
+  const opts = egressOpts(cfg, { temporary: true });
   const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', opts);
   const cacheKey = discoverCacheKey(cfg.provider, base, cfg.api_key);
   const hit = discoverCache.get(cacheKey);
@@ -126,7 +130,8 @@ async function discoverModels(cfg) {
 async function testConnection(cfg) {
   if (!cfg.api_key) return { ok: false, message: '尚未填写 API Key' };
   try {
-    const { url, model, egress } = resolveEndpoint(cfg);
+    // 测试连接同样在保存之前，用户当场填的地址要能试
+    const { url, model, egress } = resolveEndpoint(cfg, { temporary: true });
     const r = await guardedFetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.api_key}` },
@@ -205,28 +210,30 @@ router.get('/models', (req, res) => {
 
 // POST /api/ai/models —— 添加模型：先自动测连通，通过才保存
 router.post('/models', async (req, res) => {
+  try {
     const { name, provider, base_url, model, api_key } = req.body;
-  if (!model) return res.status(400).json({ error: '请填写模型名' });
-  // 同一服务商已配置过密钥时可留空自动复用；否则必须填写
-  let key = api_key || '';
-  if (!key) key = aiConfigStore.findReusableApiKey(provider || 'deepseek');
-  if (!key) return res.status(400).json({ error: '请填写 API Key' });
-  const t = await testConnection({ provider, base_url, model, api_key: key });
-  if (!t.ok) return res.status(400).json({ error: t.message });
-  const cnt = aiConfigStore.countModels();
-  const isActive = cnt === 0 ? 1 : 0; // 首个添加的模型自动设为选中
-  const info = aiConfigStore.insertModel({
-    name: name || model,
-    provider: provider || 'deepseek',
-    base_url: base_url || '',
-    model,
-    api_key: key,
-    is_active: isActive,
-  });
-  // 并发首添时两个请求都可能读到 count===0 并各自置 1（K01-08）。
-  // 插入后统一走 activateModel 的「先清其余、再置目标」事务，最终只会留下一条 active。
-  if (isActive) aiConfigStore.activateModel(info.lastInsertRowid);
-  res.json({ success: true, message: t.message + '，已添加', id: info.lastInsertRowid });
+    if (!model) return res.status(400).json({ error: '请填写模型名' });
+    // 同一服务商已配置过密钥时可留空自动复用；否则必须填写
+    let key = api_key || '';
+    if (!key) key = aiConfigStore.findReusableApiKey(provider || 'deepseek');
+    if (!key) return res.status(400).json({ error: '请填写 API Key' });
+    const t = await testConnection({ provider, base_url, model, api_key: key });
+    if (!t.ok) return res.status(400).json({ error: t.message });
+    const cnt = aiConfigStore.countModels();
+    const isActive = cnt === 0 ? 1 : 0; // 首个添加的模型自动设为选中
+    const info = aiConfigStore.insertModel({
+      name: name || model,
+      provider: provider || 'deepseek',
+      base_url: base_url || '',
+      model,
+      api_key: key,
+      is_active: isActive,
+    });
+    // 并发首添时两个请求都可能读到 count===0 并各自置 1（K01-08）。
+    // 插入后统一走 activateModel 的「先清其余、再置目标」事务，最终只会留下一条 active。
+    if (isActive) aiConfigStore.activateModel(info.lastInsertRowid);
+    res.json({ success: true, message: t.message + '，已添加', id: info.lastInsertRowid });
+  } catch (err) { sendError(res, err, req); }
 });
 
 // PUT /api/ai/models/:id/active —— 选中某个模型为当前使用
@@ -264,39 +271,41 @@ router.post('/models/discover', async (req, res) => {
     let key = api_key || '';
     if (!key) key = aiConfigStore.findReusableApiKey(provider || 'deepseek');
     const models = await discoverModels({ provider, base_url, api_key: key });
-    if (!models.length) throw new Error('该服务商未返回可用模型');
+    if (!models.length) throw clientError('该服务商未返回可用模型');
     res.json({ success: true, models });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
 // PUT /api/ai/models/:id —— 编辑模型：可改 名称/服务商/模型名/Base URL/API Key，先验证连通再保存。
 //   仅传 model（卡片内下拉切换）时，其余字段沿用原值。API Key 留空表示不改动（优先沿用本条已有密钥）。
 router.put('/models/:id', async (req, res) => {
+  try {
     const id = Number(req.params.id);
-  const existing = aiConfigStore.findModel(id);
-  if (!existing) return res.status(404).json({ error: '模型不存在' });
-  const { provider, name, base_url, model, api_key } = req.body;
-  if (!model) return res.status(400).json({ error: '请选择模型' });
-  const nextProvider = provider || existing.provider;
-  const nextBaseUrl = base_url == null ? existing.base_url : base_url;
-  // 密钥：填了用新的；服务商未变且留空时沿用本条已有密钥（或同服务商其它条目的密钥）
-  let key = api_key || '';
-  if (!key && nextProvider === existing.provider) {
-    key = aiConfigStore.findReusableApiKey(nextProvider) || existing.api_key || '';
-  }
-  if (!key) return res.status(400).json({ error: '请填写 API Key' });
-  const t = await testConnection({ provider: nextProvider, base_url: nextBaseUrl, model, api_key: key });
-  if (!t.ok) return res.status(400).json({ error: t.message });
-  aiConfigStore.updateModel(id, {
-    name: typeof name === 'string' && name.length ? name : existing.name,
-    provider: nextProvider,
-    base_url: nextBaseUrl,
-    model,
-    api_key: key,
-  });
-  res.json({ success: true, message: t.message + '，已保存' });
+    const existing = aiConfigStore.findModel(id);
+    if (!existing) return res.status(404).json({ error: '模型不存在' });
+    const { provider, name, base_url, model, api_key } = req.body;
+    if (!model) return res.status(400).json({ error: '请选择模型' });
+    const nextProvider = provider || existing.provider;
+    const nextBaseUrl = base_url == null ? existing.base_url : base_url;
+    // 密钥：填了用新的；服务商未变且留空时沿用本条已有密钥（或同服务商其它条目的密钥）
+    let key = api_key || '';
+    if (!key && nextProvider === existing.provider) {
+      key = aiConfigStore.findReusableApiKey(nextProvider) || existing.api_key || '';
+    }
+    if (!key) return res.status(400).json({ error: '请填写 API Key' });
+    const t = await testConnection({ provider: nextProvider, base_url: nextBaseUrl, model, api_key: key });
+    if (!t.ok) return res.status(400).json({ error: t.message });
+    aiConfigStore.updateModel(id, {
+      name: typeof name === 'string' && name.length ? name : existing.name,
+      provider: nextProvider,
+      base_url: nextBaseUrl,
+      model,
+      api_key: key,
+    });
+    res.json({ success: true, message: t.message + '，已保存' });
+  } catch (err) { sendError(res, err, req); }
 });
 
 // PUT /api/ai/models/:id/reasoning —— 切换该模型是否开启推理（思考模式）

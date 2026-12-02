@@ -184,7 +184,7 @@ test('变异反证：去掉云元数据黑名单后（同时放开私网闸）�
   // 元数据地址 169.254.* 同时命中私网闸；只搬掉黑名单仍会被私网闸拦住，
   // 所以两道都拿掉，才能单独验证「黑名单本身」是不是判据的一部分。
   const mut = loadMutated(ENDPOINT, (s) => s
-    .replace('if (BLOCKED_HOSTS.has(u.hostname.toLowerCase())) {', 'if (false) {')
+    .replace('if (isMetadataHost(u.hostname)) {', 'if (false) {')
     .replace(PRIVATE_GUARD, 'if (false) {\n      /* x */'))
   assert.equal(mut.normalizeAiBaseUrl('http://169.254.169.254/latest/meta-data'),
     'http://169.254.169.254/latest/meta-data')
@@ -209,3 +209,153 @@ test('变异反证：去掉私网闸后 192.168.* 被放行；关掉连接层 IP
 function fsHas(rel, needle) {
   return read(rel).includes(needle)
 }
+
+// ---------- ⑤ IPv4-in-IPv6 的三种写法（V11-R-01 / R-02）----------
+// 同一个内网地址有无数种写法，只按字面量拦一定漏。判据全部落在 classifyIp 的
+// 归一结果上 —— 它一旦退回「字符串自己猜」，这批判据立刻红。
+
+test('V11-R-01：IPv4-mapped 的十六进制压缩写法必须判 private', () => {
+  // ::ffff:a9fe:a9fe === ::ffff:169.254.169.254 === 169.254.169.254
+  assert.equal(EP.classifyIp('::ffff:a9fe:a9fe'), 'private')
+  assert.equal(EP.classifyIp('::ffff:7f00:1'), 'loopback', '映射的回环也算回环')
+  assert.equal(EP.canonicalIp('[::ffff:a9fe:a9fe]'), '169.254.169.254',
+    '必须归一成点分 IPv4 才能和元数据黑名单比')
+  assert.throws(() => normalizeAiBaseUrl('http://[::ffff:a9fe:a9fe]/latest/meta-data'), /元数据服务/,
+    '映射写法绕过了字符串黑名单 —— 必须仍报元数据')
+  assert.throws(() => normalizeAiBaseUrl('http://[::ffff:10.0.0.1]/v1'), /内网/)
+})
+
+test('V11-R-02：NAT64 与 6to4 内嵌的 IPv4 要解出来再判', () => {
+  assert.equal(EP.classifyIp('64:ff9b::a9fe:a9fe'), 'private', 'NAT64 包着 169.254.169.254')
+  assert.equal(EP.classifyIp('64:ff9b::a00:1'), 'private', 'NAT64 包着 10.0.0.1')
+  // 只有 IPv6 的网络访问公网 IPv4 必须经 NAT64，包公网必须放行（不然误伤一大片）
+  assert.equal(EP.classifyIp('64:ff9b::808:808'), 'public')
+  assert.equal(EP.classifyIp('2002:a9fe:a9fe::'), 'private', '6to4 第 2~5 字节就是 IPv4')
+  assert.equal(EP.classifyIp('2002:808:808::1'), 'public')
+  assert.throws(() => normalizeAiBaseUrl('http://[2002:a9fe:a9fe::]/v1'), /元数据服务/)
+})
+
+test('V11-R-03：白名单域名解析到私网要留痕；IP 字面量不吵', () => {
+  const seen = []
+  const orig = console.warn
+  console.warn = (...a) => seen.push(a.join(' '))
+  try {
+    // 用独一无二的 host 名，避开模块级去重表里可能已有的键
+    EP.assertResolvedIpAllowed('r03-nas.local', '192.168.1.10', { allowHosts: ['r03-nas.local'] })
+    EP.assertResolvedIpAllowed('r03-nas.local', '192.168.1.10', { allowHosts: ['r03-nas.local'] })
+    assert.equal(seen.filter((x) => x.includes('r03-nas.local')).length, 1,
+      '同一个 (host, ip) 只记一次，否则每个请求刷一行')
+    const before = seen.length
+    EP.assertResolvedIpAllowed('192.168.1.10', '192.168.1.10', { allowHosts: ['192.168.1.10'] })
+    assert.equal(seen.length, before, '用户亲手填的 IP 字面量不该告警')
+  } finally {
+    console.warn = orig
+  }
+})
+
+test('V11-R-04：临时白名单默认关闭，只有保存之前那次请求才开', () => {
+  assert.deepEqual(EP.temporaryAllowHosts('http://10.0.0.9:11434/v1', false), [],
+    '对话 / 记忆主路径默认拿不到临时授权')
+  assert.deepEqual(EP.temporaryAllowHosts('http://10.0.0.9:11434/v1', true), ['10.0.0.9'])
+  assert.deepEqual(EP.temporaryAllowHosts('', true), [])
+  assert.deepEqual(EP.temporaryAllowHosts('not a url', true), [])
+})
+
+test('V11-R-04 行为：未保存的内网地址主路径拒、测试连接放行、保存后主路径通行', () => {
+  // 白名单来源（aiConfigStore 查 ai_models）已由上面「白名单派生」那条真库覆盖；
+  // 这里只关心一件事：temporary 这个开关到底有没有默认关上，所以把它 stub 成可控列表。
+  const { abs } = require('#testjs/paths')
+  const path = require('node:path')
+  const Module = require('node:module')
+  const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+  const fx = createBackendDb({ label: 'ai-egress-temporary' })
+  const allowState = { hosts: [] }
+  const origLoad = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (req === '../../services/aiConfigStore' && /routes[\\/]ai[\\/]ai\.config\.js$/.test(parent && parent.filename || '')) {
+      return { allowedEgressHosts: () => allowState.hosts }
+    }
+    return origLoad.call(this, req, parent, isMain)
+  }
+  const file = require.resolve(path.join(abs('student-backend'), 'routes', 'ai', 'ai.config.js'))
+  delete require.cache[file]
+  let cfgMod
+  try {
+    cfgMod = require(file)
+  } finally {
+    Module._load = origLoad
+  }
+  try {
+    const cfg = { provider: 'custom', base_url: 'http://10.0.0.9:11434/v1', model: 'qwen' }
+    assert.throws(() => cfgMod.resolveEndpoint(cfg), /内网/,
+      'ai.llm / ai.memory 不传 temporary：未保存的内网地址必须拒（R-04 的副作用就在这里）')
+    const ok = cfgMod.resolveEndpoint(cfg, { temporary: true })
+    assert.equal(ok.url, 'http://10.0.0.9:11434/v1/chat/completions', '测试连接 / 发现模型要能试')
+    assert.deepEqual(ok.egress.temporaryAllowHosts, ['10.0.0.9'])
+
+    // 保存进模型表（白名单里有它）之后，主路径不靠临时授权也能通
+    allowState.hosts = ['10.0.0.9']
+    assert.equal(cfgMod.resolveEndpoint(cfg).url, 'http://10.0.0.9:11434/v1/chat/completions')
+  } finally {
+    delete require.cache[file]
+    fx.close()
+  }
+})
+
+test('接线：只有测试连接 / 发现模型显式传 temporary', () => {
+  const cfg = read('student-backend/routes/ai/ai.config.js')
+  // @pin student-backend/routes/ai/ai.config.js#egressOpts
+  assert.equal((cfg.match(/temporary: true/g) || []).length, 2,
+    'discoverModels 与 testConnection 各一处，多一处就是主路径又给自己发了授权')
+  for (const rel of ['ai.llm.js', 'ai.memory.js']) {
+    const src = read('student-backend/routes/ai/' + rel)
+    // @pin student-backend/routes/ai/ai.config.js#resolveEndpoint
+    assert.doesNotMatch(src, /temporary/, `${rel} 是对话主路径，不能传临时授权`)
+  }
+})
+
+// ---- 变异反证：R-01 / R-02 / R-03 / R-04 各自的守位 ----
+
+test('变异反证：摘掉 IPv4-mapped 分支，十六进制写法必须漏过去', () => {
+  const anchor = 'if ((allZero(b, 0, 10) && b[10] === 0xff && b[11] === 0xff) || allZero(b, 0, 12)) {'
+  assert.ok(fsHas(ENDPOINT, anchor), '映射分支锚点变了，同步改变异')
+  const mut = loadMutated(ENDPOINT, (s) => s.replace(anchor, 'if (false) {'))
+  assert.equal(mut.classifyIp('::ffff:a9fe:a9fe'), 'public', '摘掉后映射写法变公网 —— 正是 R-01')
+  assert.equal(EP.classifyIp('::ffff:a9fe:a9fe'), 'private')
+})
+
+test('变异反证：摘掉 NAT64 / 6to4 分支，内嵌私网必须漏过去', () => {
+  const nat64 = 'if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && allZero(b, 4, 12)) {'
+  const s2 = 'if (b[0] === 0x20 && b[1] === 0x02) return classifyIpv4(b.slice(2, 6))'
+  assert.ok(fsHas(ENDPOINT, nat64) && fsHas(ENDPOINT, s2), 'NAT64 / 6to4 锚点变了，同步改变异')
+  const m1 = loadMutated(ENDPOINT, (s) => s.replace(nat64, 'if (false) {'))
+  assert.equal(m1.classifyIp('64:ff9b::a9fe:a9fe'), 'public')
+  const m2 = loadMutated(ENDPOINT, (s) => s.replace(s2, 'if (false) return classifyIpv4(b.slice(2, 6))'))
+  assert.equal(m2.classifyIp('2002:a9fe:a9fe::'), 'public')
+  assert.equal(EP.classifyIp('64:ff9b::a9fe:a9fe'), 'private')
+  assert.equal(EP.classifyIp('2002:a9fe:a9fe::'), 'private')
+})
+
+test('变异反证：摘掉白名单漂移告警，DNS 劫持就完全无声', () => {
+  const anchor = 'if (hostAllowed(hostname, opts.allowHosts) && !isIpLiteral(hostname)) warnAllowListDrift(hostname, ip)'
+  assert.ok(fsHas(ENDPOINT, anchor), '告警锚点变了，同步改变异')
+  const mut = loadMutated(ENDPOINT, (s) => s.replace(anchor, 'if (false) warnAllowListDrift(hostname, ip)'))
+  const seen = []
+  const orig = console.warn
+  console.warn = (...a) => seen.push(a.join(' '))
+  try {
+    mut.assertResolvedIpAllowed('r03b-nas.local', '192.168.1.10', { allowHosts: ['r03b-nas.local'] })
+  } finally {
+    console.warn = orig
+  }
+  assert.equal(seen.length, 0, '摘掉后一条告警都不打 —— 正是 R-03 说的「静默放行」')
+})
+
+test('变异反证：临时白名单默认放行，对话主路径就自己发了内网授权', () => {
+  const anchor = 'function temporaryAllowHosts(baseUrl, enabled) {\n  if (!enabled) return []'
+  assert.ok(fsHas(ENDPOINT, anchor), '默认关闭锚点变了，同步改变异')
+  const mut = loadMutated(ENDPOINT, (s) => s.replace(anchor, 'function temporaryAllowHosts(baseUrl, enabled) {\n  if (false) return []'))
+  assert.deepEqual(mut.temporaryAllowHosts('http://10.0.0.9:11434/v1', false), ['10.0.0.9'],
+    '默认值一改，未保存的内网地址在主路径上也放行了 —— 正是 R-04')
+  assert.deepEqual(EP.temporaryAllowHosts('http://10.0.0.9:11434/v1', false), [])
+})

@@ -171,6 +171,30 @@ test('B-006 孤儿清理：只删「DB 有、core 无」的明文，不动「cor
   assert.equal(store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: fakeRead }), 0)
 })
 
+test('V11-P-04：core 索引读不出来时 sweep 不删任何明文，真为空才清孤儿', () => {
+  const orphanHash = 'orphan-' + 'c'.repeat(58)
+  const rows = [{ hash: orphanHash }]
+  let deleted = []
+  const fakeDb = {
+    prepare: () => ({
+      all: () => rows.slice(),
+      run: (h) => { deleted.push(h); return { changes: 1 } },
+    }),
+  }
+  const fakeMgr = { registryListValid: () => [{ slug: 's1' }], withDb: (_s, fn) => fn() }
+  const store = backendRequire(path.join(BACKEND, 'services/mcpTokenStore.js'))
+  const broken = () => ({ ok: false, list: [] })
+
+  // 文件损坏 / 缺失：known 不可信，fail-closed
+  // @pin student-backend/services/mcpTokenStore.js#sweepOrphanPlain
+  assert.equal(store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAllStatus: broken }), 0)
+  assert.deepEqual(deleted, [], '索引读不出来不能把所有明文令牌当孤儿删光')
+  // 索引确实为空：原有的清孤儿语义必须保留
+  // @pin student-backend/services/mcpTokenStore.js#sweepOrphanPlain
+  assert.equal(store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAllStatus: () => ({ ok: true, list: [] }) }), 1)
+  assert.deepEqual(deleted, [orphanHash])
+})
+
 test('B-006 启动钩子：延迟 4 秒异步调用，不进启动同步路径', () => {
   const { read } = require('#testjs/paths')
   const src = read('student-backend/app.js')
@@ -201,4 +225,133 @@ test('[变异反证] 真编译反向清理逻辑（删 core 有、留 DB 孤儿�
   mut.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [{ hash: knownHash, slug: 's' }] })
   assert.deepEqual(deleted, [knownHash],
     '变异后删掉了 core 里的合法令牌 —— 这正是要防的方向，判据必须抓到')
+})
+
+// ---------- V11-E-03 / P-05 / P-06：sweep 的三个口径 ----------
+
+test('V11-E-03：宽限期内的新行不判孤儿，超期的照清', () => {
+  const now = Date.now()
+  const fresh = 'fresh-' + 'd'.repeat(58)
+  const old = 'old-' + 'e'.repeat(58)
+  const rows = [
+    { hash: fresh, created_at: new Date(now - 60 * 1000).toISOString() },          // 1 分钟前
+    { hash: old, created_at: new Date(now - 60 * 60 * 1000).toISOString() },       // 1 小时前
+  ]
+  const deleted = []
+  let rowsNow = rows.slice()
+  const fakeDb = {
+    prepare: () => ({
+      all: () => rowsNow.slice(),
+      run: (h) => { deleted.push(h); rowsNow = rowsNow.filter((r) => r.hash !== h); return { changes: 1 } },
+    }),
+    pragma: () => {},
+  }
+  const fakeMgr = { registryListValid: () => [{ slug: 's1' }], withDb: (_s, fn) => fn() }
+  const store = backendRequire(path.join(BACKEND, 'services/mcpTokenStore.js'))
+
+  const n = store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [] })
+  assert.equal(n, 1)
+  assert.deepEqual(deleted, [old],
+    '刚建的那条可能正处在「DB 已写、索引未落」之间，删了就永远复制不出明文')
+
+  // 宽限期可注入：设 0 就退回「见孤儿就删」的旧行为
+  deleted.length = 0
+  rowsNow = rows.slice()
+  store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [], graceMs: 0 })
+  assert.deepEqual(deleted, [fresh, old], 'graceMs=0 时两条都算孤儿')
+})
+
+test('V11-P-05：onlySlugs 只扫刚解锁的那个库', () => {
+  const seen = []
+  const fakeMgr = {
+    registryListValid: () => [{ slug: 'locked' }, { slug: 'unlocked' }],
+    withDb: (s, fn) => { seen.push(s); fn() },
+  }
+  const fakeDb = { prepare: () => ({ all: () => [], run: () => ({ changes: 0 }) }), pragma: () => {} }
+  const store = backendRequire(path.join(BACKEND, 'services/mcpTokenStore.js'))
+
+  store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [], onlySlugs: ['unlocked'] })
+  assert.deepEqual(seen, ['unlocked'], '启动时扫不到的隐私库，解锁后只补扫它自己')
+})
+
+test('V11-P-05 接线：登录成功（库已解锁）后补扫本班', () => {
+  const { read } = require('#testjs/paths')
+  const src = read('student-backend/routes/auth.js')
+  assert.match(src, /sweepOrphanAfterUnlock\(dbSlug\)/,
+    '登录成功点必须补扫刚解锁的库 —— 否则孤儿明文要等下次重启')
+  // @pin student-backend/routes/auth.js#sweepOrphanAfterUnlock
+  assert.match(src, /function sweepOrphanAfterUnlock\(slug\)[\s\S]{0,240}sweepOrphanPlain\(\{ onlySlugs: \[slug\] \}\)/,
+    '补扫函数必须限定在刚解锁的那个库')
+})
+
+test('V11-P-06：真删过行的库才 checkpoint，没删的不做', () => {
+  const orphan = 'orphan-' + 'f'.repeat(58)
+  let rowsNow = [{ hash: orphan }]
+  const marks = []
+  const fakeDb = {
+    prepare: () => ({
+      all: () => rowsNow.slice(),
+      run: (h) => { rowsNow = rowsNow.filter((r) => r.hash !== h); return { changes: 1 } },
+    }),
+    pragma: (p) => { marks.push(p) },
+  }
+  const fakeMgr = { registryListValid: () => [{ slug: 's1' }], withDb: (_s, fn) => fn() }
+  const store = backendRequire(path.join(BACKEND, 'services/mcpTokenStore.js'))
+
+  store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [] })
+  assert.deepEqual(marks, ['wal_checkpoint(TRUNCATE)'],
+    '明文库 WAL 页没过加密，删掉的令牌会留在 -wal 里，必须刷掉')
+
+  marks.length = 0
+  store.sweepOrphanPlain({ dbManager: fakeMgr, db: fakeDb, readAll: () => [] })
+  assert.deepEqual(marks, [], '没有要清的行就别 fsync')
+})
+
+test('[变异反证] 摘掉宽限期 / onlySlugs / checkpoint，三条判据各自必须红', () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const { read } = require('#testjs/paths')
+  const REL = 'student-backend/services/mcpTokenStore.js'
+  const src = read(REL)
+  const GRACE = 'if (!Number.isNaN(created) && created > cutoff) continue'
+  const ONLY = 'if (onlySlugs && !onlySlugs.has(slug)) continue'
+  const CKPT = "try { database.pragma('wal_checkpoint(TRUNCATE)') }"
+  for (const a of [GRACE, ONLY, CKPT]) assert.ok(src.includes(a), '变异锚点变了：' + a)
+
+  const now = Date.now()
+  const fresh = 'fresh-' + 'g'.repeat(58)
+  // ageMs 控制这一行「多新」：① 要宽限期内的，②③ 要过期的（否则宽限期先把它们挡住了）
+  const mk = (deleted, marks, ageMs = 60 * 1000) => {
+    let rowsNow = [{ hash: fresh, created_at: new Date(now - ageMs).toISOString() }]
+    return {
+      prepare: () => ({
+        all: () => rowsNow.slice(),
+        run: (h) => { deleted.push(h); rowsNow = rowsNow.filter((r) => r.hash !== h); return { changes: 1 } },
+      }),
+      pragma: (p) => { marks.push(p) },
+    }
+  }
+  const mgrMany = { registryListValid: () => [{ slug: 'a' }, { slug: 'b' }], withDb: (_s, fn) => fn() }
+
+  // ① 摘掉宽限期 → 刚建的那条被删
+  let d1 = []; let m1 = []
+  const mu1 = loadMutated(REL, (s) => s.replace(GRACE, 'if (false) continue'))
+  mu1.sweepOrphanPlain({ dbManager: mgrMany, db: mk(d1, m1), readAll: () => [], onlySlugs: ['a'] })
+  assert.deepEqual(d1, [fresh], '摘掉宽限就误删在途令牌的明文 —— 正是 E-03')
+
+  // ② 摘掉 onlySlugs → 两个库都扫
+  const visited = []
+  let d2 = []; let m2 = []
+  const mu2 = loadMutated(REL, (s) => s.replace(ONLY, 'if (false) continue'))
+  mu2.sweepOrphanPlain({
+    dbManager: { registryListValid: () => [{ slug: 'a' }, { slug: 'b' }], withDb: (s, fn) => { visited.push(s); fn() } },
+    db: mk(d2, m2, 60 * 60 * 1000), readAll: () => [], onlySlugs: ['a'],
+  })
+  assert.deepEqual(visited, ['a', 'b'], '摘掉限定就跑去开没钥匙的库 —— 正是 P-05 要省的那趟')
+
+  // ③ 摘掉 checkpoint → 不留残页回收点
+  let d3 = []; let m3 = []
+  const mu3 = loadMutated(REL, (s) => s.replace(CKPT, 'try { void 0 }'))
+  mu3.sweepOrphanPlain({ dbManager: mgrMany, db: mk(d3, m3, 60 * 60 * 1000), readAll: () => [], onlySlugs: ['a'] })
+  assert.equal(d3.length, 1, '行还是删掉了')
+  assert.deepEqual(m3, [], '但 WAL 残页没人刷 —— 正是 P-06')
 })

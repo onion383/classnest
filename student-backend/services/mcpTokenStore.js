@@ -28,19 +28,30 @@ const crypto = require('crypto');
 const dbManager = require('../dbManager/dbManager');
 const { db } = require('../db');
 
-const FILE = path.join(dbManager.coreDir, '.mcp-tokens.json');
+const FILE = path.join(dbManager.coreDir, '.mcp-tokens.json')
+
+// 孤儿明文清理的宽限期：这段时间内新建的行不判孤儿。
+// create 是「先写 DB 明文、再写 core 索引」的两步，中间窗口里的行一旦被当孤儿删掉，
+// 索引随后写成功 → 鉴权可用但「复制令牌」永远读不到明文（V11-E-03）。
+const ORPHAN_GRACE_MS = 5 * 60 * 1000;
 
 function hashToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex');
 }
 
-function readAll() {
+// 读索引要区分「文件不存在/损坏」与「索引真的为空」：sweep 会把「DB 有、core 无」
+// 当孤儿删，前者若被当成空集就会误删全量明文令牌（V11-P-04）。
+function readAllWithStatus() {
   try {
     const data = JSON.parse(fs.readFileSync(FILE, 'utf8'));
-    return Array.isArray(data) ? data : [];
+    return { ok: true, list: Array.isArray(data) ? data : [] };
   } catch (_) {
-    return [];
+    return { ok: false, list: [] };
   }
+}
+
+function readAll() {
+  return readAllWithStatus().list;
 }
 
 // core 索引写盘必须原子：直接 writeFileSync 会先截断目标，断电/崩溃时留下半截 JSON，
@@ -233,29 +244,57 @@ function remove(id, slug) {
 // 判据只认「DB 有、core 无」这一个方向：反过来「core 有、DB 无」是合法状态
 // （老令牌没明文副本，verify 仍可用），绝不能删 core 索引。
 // 由启动钩子延迟 4 秒异步调用，不拖慢启动；失败静默，绝不影响运行。
+//
+// 两个口径要守住：
+//   · 宽限期：刚建的令牌可能正处在「DB 已写、索引还没落盘」的两步之间（create 的
+//     这两步虽都在同步段内，但跨进程 / 未来加了 await 都会重现）。误删的后果是
+//     「鉴权能用、复制令牌永远读不到」，只能撤销重建；多留 5 分钟明文没有代价（V11-E-03）。
+//   · onlySlugs：隐私库启动时没有钥匙、被跳过，用户本次会话解锁后要能补扫那一个库（V11-P-05）。
 function sweepOrphanPlain(deps = {}) {
   // 依赖可注入：生产走真 dbManager / db；单测用假依赖真跑逻辑，不依赖夹具缓存的模块实例。
   const mgr = deps.dbManager || dbManager
   const database = deps.db || db
-  const list = deps.readAll || readAll
+  // 注入兼容：老用例只给 readAll；新用例可给 readAllStatus 模拟文件损坏/缺失。
+  const readStatus = deps.readAllStatus || (deps.readAll
+    ? () => ({ ok: true, list: deps.readAll() })
+    : readAllWithStatus)
+  const graceMs = Number.isFinite(deps.graceMs) ? deps.graceMs : ORPHAN_GRACE_MS
+  const onlySlugs = Array.isArray(deps.onlySlugs) ? new Set(deps.onlySlugs.filter(Boolean)) : null
   let removed = 0
   let classes = []
   try {
     classes = mgr.registryListValid() || []
   } catch (_) { return 0 }
-  const known = new Set(list().map((x) => x && x.hash).filter(Boolean))
+  // 索引读不出来时 known 不可信：宁可留下孤儿明文，也不能把所有令牌当孤儿删光。
+  const status = readStatus()
+  if (!status || status.ok === false) return 0
+  const known = new Set((status.list || []).map((x) => x && x.hash).filter(Boolean))
+  const cutoff = Date.now() - graceMs
   for (const c of classes) {
     const slug = c && c.slug
     if (!slug) continue
+    if (onlySlugs && !onlySlugs.has(slug)) continue
     try {
       // 用 withDb 进对应库；超级隐私库此时没有钥匙，跳过（下次解锁后再清）。
       mgr.withDb(slug, () => {
-        const rows = database.prepare('SELECT hash FROM mcp_tokens').all()
+        const rows = database.prepare('SELECT hash, created_at FROM mcp_tokens').all()
+        let removedHere = 0
         for (const r of rows) {
           if (known.has(r.hash)) continue
+          // 宽限期内新建的：索引可能还没写，别急着当孤儿删（V11-E-03）
+          const created = Date.parse(r.created_at)
+          if (!Number.isNaN(created) && created > cutoff) continue
           try {
-            removed += database.prepare('DELETE FROM mcp_tokens WHERE hash = ?').run(r.hash).changes || 0
+            removedHere += database.prepare('DELETE FROM mcp_tokens WHERE hash = ?').run(r.hash).changes || 0
           } catch (_) { /* best-effort: 单条删失败不阻断其它条目 */ }
+        }
+        removed += removedHere
+        // 明文库的 WAL 页没有加密：删掉的行会一直留在 -wal 里，直到下次 checkpoint。
+        // 备份导出会 checkpoint，但手动拷贝 / 磁盘镜像不会 —— 这里主动收尾（V11-P-06）。
+        // 加密库同样无害：多一次 fsync，只在真删过行时做。
+        if (removedHere) {
+          try { database.pragma('wal_checkpoint(TRUNCATE)') }
+          catch (_) { /* best-effort: checkpoint 失败只影响残页回收，不影响删除本身 */ }
         }
       })
     } catch (_) { /* best-effort: 库打不开/无此表时跳过，不影响其它库 */ }

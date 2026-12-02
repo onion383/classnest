@@ -25,7 +25,8 @@ classnest/
 │   │   ├── aiWriteScope.js  # 只读 / 读写档的唯一判定点：合并 readonly_tables 与 closed_tab…
 │   │   ├── albumStore.js  # 相册索引 albums / album_photos：列表与封面、照片分页、索引复制与删除、…
 │   │   ├── authPolicy.js  # 登录保持天数
-│   │   ├── backupArchive.js  # 备份包 v3 写包
+│   │   ├── backupArchive.js  # 账号备份包 v5 写包器
+│   │   ├── backupMutex.js  # 导出 / 恢复的进程内互斥：拿不到就 409 说清谁在跑，不排队
 │   │   ├── bcryptAsync.js  # 用户名规则
 │   │   ├── bundleRestore.js  # 备份包落盘还原
 │   │   ├── businessRules.js  # 业务规则校验
@@ -40,6 +41,7 @@ classnest/
 │   │   ├── dutyCycle.js  # 大扫除命中日
 │   │   ├── dutyMode.js  # 值日单元格工具
 │   │   ├── dutyWrite.js  # 值日域写入的事务唯一出口，供路由、AI 工具与撤销执行器复用
+│   │   ├── diskSpace.js  # 落盘前的磁盘余量预检：bavail 取可用块、按安全系数与固定余量折算额度
 │   │   ├── exportQuery.js  # 导出侧只读查询：单表读取失败返回空结果，不拖垮整份导出
 │   │   ├── ffmpeg.js  # 视频处理封装
 │   │   ├── groupDim.js  # 分组维度 / 小组 / 成员：CRUD 与复合事务操作（改组数、删维度带快照、移动成员、智能…
@@ -61,6 +63,7 @@ classnest/
 │   │   ├── recoveryKey.js  # 恢复密钥
 │   │   ├── retentionStore.js  # ai_settings.retention_json：四类数据（AI 消息 / 历史快照 /…
 │   │   ├── rollcallCandidates.js  # 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，设置读不到抛错
+│   │   ├── restoreWriteGuard.js  # 恢复期间的写闸：写请求 503，读放行，恢复自身两个入口放行
 │   │   ├── sanitize.js  # 数据清洗
 │   │   ├── scoreStore.js  # score_records：全量/分页列表、学生定位、导入、首页摘要
 │   │   ├── searchLimits.js  # 全局搜索分页
@@ -296,7 +299,24 @@ classnest/
 - **定位**：自研安全解压（拦截符号链接、路径穿越、绝对路径、反斜杠）。
 - **调用方**：备份恢复、字体/资源导入。
 
-#### [`services/backupArchive.js`](../../../student-backend/services/backupArchive.js) · 备份包 v3 写包
+#### [`services/restoreWriteGuard.js`](../../../student-backend/services/restoreWriteGuard.js) · 恢复期间的写闸
+- **定位**：离线恢复进行中拒绝所有写请求（v11 · INCR-06）。这段时间里写请求会拿着恢复前的缓存连接写进「已被替换掉的旧库文件」，或往正被 rename 的目录里落文件。
+- **导出**：`restoreWriteGuard(req, res, next)`（Express 中间件）、`RESTORE_PATHS`（放行的恢复入口）。挂在 `app.js` 安全通道之后、静态资源之前。
+- **注意事项**：只拦写方法 —— `GET` / `HEAD` / `OPTIONS` 放行，恢复完成前首页仍要能读；恢复自身的 `POST /api/account/restore-zip-offline`（含 `/precheck`）必须放行，否则把自己挡死；导出不触发写闸（导出只读）。
+
+#### [`services/backupMutex.js`](../../../student-backend/services/backupMutex.js) · 导出 / 恢复互斥
+- **定位**：备份类操作（导出、离线恢复）在进程内串行化（v11 · INCR-06 / INCR-13）。缺互斥的后果不是「慢」，是「包是拼起来的」：导出逐班 checkpoint + 逐班读文件之间没有事务，两次导出交错会产出「主库来自 A 次、WAL 来自 B 次」的包；恢复正在 `replaceDir` 时导出在读同一个目录；两个恢复会互相 rename 对方的 `.bak`。
+- **导出**：`tryAcquire(kind, user)` 返回 `{ok:true, release}` 或 `{ok:false, reason, busy}`、`busyInfo()`、`reset()`（仅单测）。
+- **语义**：拿不到就**拒绝**（路由回 409 + `code=BACKUP_BUSY`），不排队 —— 排队的恢复会让用户在登录页干等到超时，排队的导出会在恢复之后才开始、读到的已是新数据。`release` 幂等（`res.on('close')` 与 `finish` 都会调）。
+- **注意事项**：只覆盖单进程（Electron 只有一个后端进程，扫描子进程不碰这两条路由）；预检（`/restore-zip-offline/precheck`）只读上传的包，不占锁。
+
+#### [`services/diskSpace.js`](../../../student-backend/services/diskSpace.js) · 落盘前的磁盘余量预检
+- **定位**：恢复/导出在**动现有数据之前**问一次「盘够不够」（v11 · INCR-11）。以前没有预检，空间不够只在写到一半时以 `ENOSPC` 暴露 —— 那时旧目录已改名 `.bak`、旧库已断开，用户看到的是「恢复失败 + 数据没了」。
+- **导出**：`freeBytes(dir, statfs?)`（取 `bavail` 而非 `bfree`，否则会把 root 保留区算成可用空间）、`requiredBytes(sizes)`（总量 × 安全系数 + 固定余量，覆盖 SQLite 的 `-wal`/`-shm` 与目录统计误差）、`assertEnoughSpace(dir, needBytes, opts?)`（不够则抛 `code=ENOSPC_PREFLIGHT`，调用方可用 507 与「包坏了」区分）。
+- **调用方**：`services/bundleRestore.js`（commit 前按库文件 + 待写目录字节数预检）。
+- **注意事项**：`statfs` 可注入仅用于真跑判据，产品路径一律用 `fs.statfsSync`；固定余量与安全系数是「刚好够也会 ENOSPC」的兜底，不是上限保护。
+
+#### [`services/backupArchive.js`](../../../student-backend/services/backupArchive.js) · 账号备份包 v5 写包器
 - **定位**：整库备份包（ZIP：库 + 用户文件 + 清单）的**写包**实现（v6 · N2-02）。只写包，不碰还原。
 - **导出**：`writeBundle`、`extractAndVerify`、`replaceDir`、`META_ENTRY` / `MANIFEST_ENTRY`、`ZIP64_LIMITS` 等。
 - **ZIP64（>4GB）**：写侧 `services/zipStream.js` 在条目/整包超 32 位时自动切 ZIP64（本地头 extra + 24 字节描述符 + EOCD64）；本模块的 `ZIP64_LIMITS` 统一解包闸（单条目 64GB / 总量 512GB）与上传上限（见 `routes/account.js` 的 multer），三处同源，避免「写得出来、恢复不了」。压缩炸弹防护靠「按实际写入字节算 + 超限中断」机制，不靠具体数字。
@@ -307,7 +327,9 @@ classnest/
 - **定位**：把「已校验通过的 v5 账号包」落到磁盘的**唯一实现**，登录页离线恢复走这里（v11 · 两阶段提交）。
 - **导出**：`receiveAndVerify(file, body)`（外层是 CNFC 容器时先用 `body.password` 解出内层 zip，再解到 `.restore-<时间戳>` 并逐项校验，**不碰现有数据**）、`applyVerifiedAccountBundle({ tmpDir, meta, manifest, body, newPassword, newHash, verifyKeysOnly })`（阶段①全在临时目录解钥匙/写密码/解文件容器，阶段②才换库+换目录+写账号）。
 - **预检减负**：`verifyKeysOnly: true` 只解库钥匙验导出密码（几十字节），不解 `files.bin`、不开临时库、不落盘；大库最重的解密只在真正恢复时跑一遍。代价是「包被篡改/库文件损坏」要等恢复时才报，口令错仍当场发现。
-- **注意事项**：不做旧包兼容（`passwordHashOmitted` / `filesMode` / `account.level` 三个标记都要有）；`account.level` 为 `plain` / `nopass` 时不写任何密码，恢复后仍是免密档，不能偷偷升级成密码模式；整库被换掉后必须同步失效列缓存（`ai.helpers` 反向引用是刻意保留的一处）；失败时清理临时目录，不在数据目录留 GB 级残骸。
+- **注意事项**：不做旧包兼容（只硬拒 `passwordHashOmitted` / `filesMode` 两项，`account.level` 是偏好字段不是兼容标记）；`account.level` 为 `plain` / `nopass` 时不写任何密码，恢复后仍是免密档，不能偷偷升级成密码模式；整库被换掉后必须同步失效列缓存（`ai.helpers` 反向引用是刻意保留的一处）；失败时清理临时目录，不在数据目录留 GB 级残骸。
+- **失败语义（v11）**：commit 前先用 `services/diskSpace.js` 预检磁盘余量（不够则 `ENOSPC_PREFLIGHT`，不碰任何现有数据）；中途失败按「账号行 → 目录 → 记忆 → 库」逆序回滚 —— 记忆文档与账号行都在目录/库之外，漏掉任一个就是「库回到旧版、记忆/凭证却是新包的」；错误上挂 `err.partial = { failedSlug, failedClassName, rolledBack, rollbackProblems }`，路由随响应体返回，让界面能说清卡在哪个班、哪几个班已撤回。
+- **导出**：`pickRestoreUserId(accAfter, accBefore)`（签发登录态用的 userId：落库后优先、恢复前快照兜底、都没有返回 0，绝不用字面量 1 —— 本机已有别的账号时会话会被绑到别人身上）。
 
 #### [`services/pdfDomShim.js`](../../../student-backend/services/pdfDomShim.js) · PDF DOM 兼容层
 - **定位**：纯 JS 最小 `DOMMatrix` 实现，供 pdfjs 文本提取（替代 35MB 的 canvas 依赖）。

@@ -16,6 +16,7 @@ const dbManager = require('../dbManager/dbManager')
 // 跟着落盘一起做：拆给调用方去调，就等于又留了一个「谁忘了调」的坑。
 const aiHelpers = require('../routes/ai/ai.helpers')
 const { extractAndVerify, replaceDir } = require('./backupArchive')
+const { assertEnoughSpace, requiredBytes } = require('./diskSpace')
 const authPolicy = require('./authPolicy')
 const { pickPrefs } = require('./accountPrefs')
 const { extractFilesContainer, readContainerHeader, extractBundleContainer } = require('./filesContainer')
@@ -94,6 +95,27 @@ function rollbackDbAfterFailedRestore(slug, result) {
   }
 }
 
+
+/**
+ * 目录内所有文件的字节数（磁盘预检的输入）。best-effort：单个 stat 失败按 0 计，
+ * 预检的固定余量兜住误差，不因为一个读不到的文件让整次恢复中止。
+ * @param {string} dir 目录绝对路径
+ * @returns {number} 字节数
+ */
+function dirSizeBytes(dir) {
+  let total = 0
+  const walk = (p) => {
+    let entries = []
+    try { entries = fs.readdirSync(p, { withFileTypes: true }) } catch (_) { return }
+    for (const e of entries) {
+      const abs = path.join(p, e.name)
+      if (e.isDirectory()) walk(abs)
+      else { try { total += fs.statSync(abs).size } catch (_) { /* 见函数注释 */ } }
+    }
+  }
+  walk(dir)
+  return total
+}
 function isEncryptedClass(c) {
   return !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')
 }
@@ -252,10 +274,16 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
       if (has) dirs.push({ prefix: it.prefix, dest: it.dest, src })
     }
+    // 落盘要占多少字节（INCR-11 磁盘预检的输入）：库 + 每个目录里的文件。
+    // 只统计本次要写进去的新内容；同卷 rename 不额外占空间，但这些字节数是保守上界
+    // （跨卷退化成复制时的实际用量）。
+    let sizeBytes = 0
+    try { sizeBytes += fs.statSync(srcPath).size } catch (_) { sizeBytes = 0 }
+    for (const d of dirs) sizeBytes += dirSizeBytes(d.src)
     prepared.push({
       slug, username, encrypted, dbKey, srcPath,
       srcWal: path.join(dbDir, `${dbFile}-wal`),
-      registryRow, protect, dirs,
+      registryRow, protect, dirs, sizeBytes,
       memory: (() => {
         const p = path.join(tmpDir, base, 'memory.md')
         return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
@@ -264,6 +292,9 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   }
 
   // ---------- 阶段② commit：全部验证通过后才动现有数据 ----------
+  // 动现有数据之前先问一次「盘够不够」（INCR-11）。以前只在写到一半时以 ENOSPC 暴露，
+  // 那时旧目录已改名 .bak、旧库已 evict，用户看到的是「恢复失败 + 照片全没了」。
+  assertEnoughSpace(dbManager.dataDir, requiredBytes(prepared.map((p) => p.sizeBytes)))
   const stamp = Date.now()
   const done = []
   try {

@@ -20,7 +20,7 @@ const authPolicy = require('../services/authPolicy');
 const { pickPrefs } = require('../services/accountPrefs');
 const secureChannel = require('../services/secureChannel');
 const { pickPhrase, formatPhrase } = require('../services/recoveryKey');
-const { sendError } = require('../utils/sendError');
+const { sendError, userError } = require('../utils/sendError');
 const { normalizeUsername, usernameError } = require('../services/usernameRules');
 const sessions = require('../services/sessions');
 // 凭证变更（改密 / 删账号）后「全账号会话失效」的唯一动作层，规则不在路由里各写一遍
@@ -31,6 +31,8 @@ const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
 const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
 const { finished, pipeline } = require('node:stream/promises');
 const { localDateStr } = require('../utils/date');
+// 导出 / 恢复互斥：两条链路都在换文件和逐班取快照，并发会让快照时点交错（INCR-06 / INCR-13）
+const backupMutex = require('../services/backupMutex');
 // v3 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
 const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp } = require('../services/bundleRestore');
 
@@ -134,6 +136,15 @@ router.post('/export-zip', auth(), async (req, res) => {
   const username = String(req.user.username || '');
   const classes = dbManager.listClasses(username);
   if (!classes.length) return res.status(400).json({ error: '账号下没有可导出的班级' });
+  // 导出与「另一个导出 / 恢复」互斥（V11-INCR-13 / INCR-06）：逐班 checkpoint 与逐班读文件
+  // 之间没有事务，两次导出交错就会拼出「主库来自 A、WAL 来自 B」的包；恢复正在换文件时
+  // 导出更是会读到半新半旧。拿不到就当场拒绝，不让用户在后台排一小时。
+  const lock = backupMutex.tryAcquire('export', username);
+  if (!lock.ok) return res.status(409).json({ error: lock.reason, code: 'BACKUP_BUSY' });
+  // 响应结束（正常/中断/错误）都释放：路由里有十来个提前 return，逐个包 try/finally 会漏。
+  // finish 与 close 都挂上（release 幂等）：keep-alive 连接下两者触发时机不完全一致。
+  res.on('close', () => lock.release());
+  res.on('finish', () => lock.release());
   const { password, encrypt = '1', dbPassword } = req.body || {};
   const user = userStore.findById(req.user.userId);
   if (!user) return res.status(401).json({ error: '账号不存在' });
@@ -323,6 +334,14 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
 router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, res, next), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: '没有收到备份文件' });
 
+  // 恢复与「另一个恢复 / 导出」互斥（V11-INCR-06）：两个恢复会互相 rename 对方的 .bak，
+  // 导出正在读的目录也会被 replaceDir 换掉。离线恢复是急救路径 —— 必须立刻给出确定答复，
+  // 所以是拒绝而不是排队（排队会让用户在登录页干等到超时）。
+  const lock = backupMutex.tryAcquire('restore', '');
+  if (!lock.ok) return res.status(409).json({ error: lock.reason, code: 'BACKUP_BUSY' });
+  res.on('close', () => lock.release());
+  res.on('finish', () => lock.release());
+
   let recv;
   try {
     recv = await receiveAndVerify(req.file, req.body);
@@ -370,7 +389,9 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     const newHash = needsNewPassword ? await bcryptHash(newPassword, 10) : '';
     out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body, newPassword, newHash });
   } catch (err) {
-    return finish(400, { error: err.message || '恢复失败' });
+    const body = { error: userError(err, '恢复失败，请检查备份文件或磁盘空间') };
+    if (err.code === 'ENOSPC_PREFLIGHT') { body.code = err.code; return finish(507, body); }
+    return finish(400, body);
   }
 
   // 恢复 + 设密一次完成，直接签发登录态进首页。默认班取包内第一个班。

@@ -373,18 +373,18 @@ html.window-resizing :is(.table-scroll-wrapper, .grid-view-container) table {
 html:is(.sidebar-collapsing, .window-resizing) :is(.table-scroll-wrapper, .grid-view-container > .overflow-auto) {
   overflow-x: hidden;
 }
-/* 座位临时表 / 模板表切换后闪一下的根因：base 主题单独给滚动条写了 10px 高、
-   实色 thumb，网格表挂载那一帧哪怕只有 1px 溢出也会画出一条明显的横条；
-   glass/glass2 是 8px 低对比皮肤，同样的帧肉眼看不见。
-   这里只收掉 base 下网格表的横向滚动条皮肤，内容照样能横向滚动（拖区域 / Shift+滚轮），
-   只是不再画出那条一闪而过的条。 */
+/* 横向滚动提示：Webkit 的 ::-webkit-scrollbar 只在真有溢出时才占空间，
+   把 height 写成 0 会让窄屏/缩放后溢出也没有任何可见提示（用户以为内容被裁掉了）。
+   保留一条 8px 的细条，与 glass/glass2 的皮肤厚度一致；无溢出时它不出现。 */
 :root[data-theme="base"] .grid-view-container > .overflow-auto::-webkit-scrollbar:horizontal {
-  height: 0;
+  height: 8px;
 }
 
 /* 表格淡出期间中央的状态提示：图标在上、文案在下，排版沿用空态（.dt-empty / .grid-empty）。
    挂在非滚动的 relative 父级上，不会随表格内容滚走；不接管指针事件。
-   盖上瞬时（和表格淡出同步），复原走 120ms 淡出，与表格 160ms 淡入叠在一起更自然。 */
+   盖上瞬时（和表格淡出同步），复原走 120ms 淡出，与表格 160ms 淡入叠在一起更自然。
+   圈圈与文案沿用首屏占位页（splash）同款：双环自转 + 13px 浅灰文案，
+   配色同样对齐 splash/splash.css 的日间 / 夜间两套取值。 */
 .layout-shift-hint {
   position: absolute;
   inset: 0;
@@ -394,11 +394,34 @@ html:is(.sidebar-collapsing, .window-resizing) :is(.table-scroll-wrapper, .grid-
   align-items: center;
   justify-content: center;
   gap: 10px;
-  color: var(--color-text-secondary, #64748b);
+  color: #6b7280;
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
   font-size: 13px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 120ms ease;
+}
+/* 双环：淡轨道（stroke-opacity 见模板） + 一段进度弧自转，与 splash 的圈圈同构 */
+.layout-shift-hint .hint-ring {
+  color: #1e40af;
+  flex-shrink: 0;
+}
+.layout-shift-hint .hint-ring-arc {
+  animation: layout-hint-rotate 1.4s linear infinite;
+  transform-origin: center;
+}
+@keyframes layout-hint-rotate {
+  to { transform: rotate(360deg); }
+}
+/* 夜间与 splash 占位页同色：玻璃档浅灰、base 档取自己的次要灰；圈圈统一夜间主蓝 */
+:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .layout-shift-hint {
+  color: #7f8ea6;
+}
+:root[data-mode="night"][data-theme="base"] .layout-shift-hint {
+  color: #718096;
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .layout-shift-hint .hint-ring {
+  color: #60a5fa;
 }
 html:is(.sidebar-collapsing, .window-resizing) .layout-shift-hint {
   opacity: 1;

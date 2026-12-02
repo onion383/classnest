@@ -351,11 +351,14 @@
     @cancel="discardConfirmVisible = false"
   />
   <!-- 布局变动窗口（侧栏折叠 / 拖窗口）里表格内容淡出，只剩一块玻璃容易被当成卡死，
-       所以在表格区域中央给一枚会自转的图标 + 文案。竖排排版沿用空态，
+       所以在表格区域中央给与首屏占位页（splash）同款的双环圈圈 + 文案。竖排排版沿用空态，
        显示完全由 <html> 上的 class 驱动，不进响应式、不参与表格逻辑。
        样式见 styles/index.css 的 .layout-shift-hint。 -->
   <div class="layout-shift-hint" aria-hidden="true">
-    <IconGlyph name="loading" :size="22" tint="current" glyph :stroke-width="1.8" />
+    <svg class="hint-ring" width="34" height="34" viewBox="0 0 22 22">
+      <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="3" />
+      <circle class="hint-ring-arc" cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="42" stroke-dashoffset="12" stroke-linecap="round" />
+    </svg>
     <span>正在调整表格布局</span>
   </div>
   </div>

@@ -380,7 +380,7 @@ const {
   applyMasterToActive, applyActiveToMaster,
 } = { ...master, ...active }
 const {
-  fetchHistoryWeeks, confirmDeleteHistorySnapshot,
+  confirmDeleteHistorySnapshot, refreshHistory,
 } = history
 const { retryFailedLoads, _applyRowFocus } = common
 
@@ -488,13 +488,7 @@ const historyExportRows = computed(() => {
   })
 })
 
-async function refreshHistory() {
-  await fetchHistoryWeeks()
-  notifySuccess('已刷新历史课表记录')
-}
-
-function openHistoryExport() {
-  if (!historySnapshot.value || !historyExportRows.value.length) {
+function openHistoryExport() {  if (!historySnapshot.value || !historyExportRows.value.length) {
     notifyInfo('暂无历史课表记录可导出')
     return
   }

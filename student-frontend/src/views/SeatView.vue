@@ -585,12 +585,19 @@ async function applySharedSettings(settings) {
   const prevWeights = weightWeights.value.map(r => [...r])
   // 两张表一起改：设置是共享的，只改「当前显示」那张会让两张表几何分叉，
   // 而权重表只能跟其中一套几何 —— 分叉之后切视图权重就整体错位。
-  await Promise.all([activeGrid.saveSettings(settings), masterGrid.saveSettings(settings)])
+  const saved = await Promise.all([activeGrid.saveSettings(settings), masterGrid.saveSettings(settings)])
+  // 有一张没存住：saveSettings 已把它自己的界面几何回滚了，但另一张可能已经落库 ——
+  // 此时两张表在库里就真的不一致了。以库为准重拉一次，界面不假装「设置已生效」
+  // （审查 v11 · B-02 的另一半：只在内存回滚，另一张表已经存住仍会分叉）。
+  const ok = saved.every(Boolean)
+  if (!ok) await Promise.all([activeGrid.load(), masterGrid.load()])
   if (!weightLoaded.value) return
-  // 权重与座位数据同一套搬法：按座位列序号对齐（见 remapSeatsToGeometry）
+  // 权重与座位数据同一套搬法：按座位列序号对齐（见 remapSeatsToGeometry）。
+  // 几何若被回滚，这一步等于把被 watch 裁掉的权重按快照还原，必须照跑。
   weightWeights.value = remapSeatsToGeometry(
     prevWeights, prevCols, prevTypes, weightRows.value, weightCols.value, weightTypes.value)
-  await saveWeight()
+  // 没存住就别再把权重写库：权重跟着几何走，几何没落库时写它只会留下又一份分叉。
+  if (ok) await saveWeight()
 }
 async function requestSaveSettings(settings) {
   if (hasTrimmedData(activeGrid, settings) || hasTrimmedData(masterGrid, settings)) {

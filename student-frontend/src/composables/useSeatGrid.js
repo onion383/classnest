@@ -324,7 +324,10 @@ export function useSeatGrid(apiBase, options = {}) {
   // 设置：newCols 是「座位列数」（用户视角），内部换算成网格总列数再落库。
   // 几何决策（含「手绘空位必须跟着座位列序号搬」）全在 reshapeGeometry 里：
   // 这里只做接线，不要再自己拼 formulaTypes —— 那会把空位全冲掉，且无任何提示。
+  // 落库失败必须回滚内存几何（审查 v11 · B-02）：否则界面显示新行数/列数、库里还是旧的，
+  // 下一次读回或撤销都会按库里那套几何解释界面上的座位下标。return ok 供调用方决定后续。
   async function saveSettings({ rows: newRows, cols: newCols, mode: newMode }) {
+    const before = snapshotGeometry()
     const next = reshapeGeometry(seats.value, cols.value, types.value, newRows, newCols, newMode)
     rows.value = newRows
     cols.value = next.gridCols
@@ -332,7 +335,9 @@ export function useSeatGrid(apiBase, options = {}) {
     types.value = next.types
     seats.value = next.seats
     settingsVisible.value = false
-    await save()
+    const ok = await save()
+    if (!ok) restoreGeometry(before)
+    return ok
   }
 
   // ==================== 设置空位（画笔）====================

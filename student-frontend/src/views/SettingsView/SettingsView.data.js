@@ -3,13 +3,14 @@
 import { getCurrentUser, setCurrentUser, clearAuth, markLoggingOut } from '../../utils/authStorage.js'
 import { reportError } from '../../utils/reportError.js'
 import axios from 'axios'
-import { listUndo, listUndoStale, rewindTo, replayTo, clearUndo, undoOnly, undoBatch, undoById } from '../../api/undo'
+import { listUndo, listUndoStale, rewindTo, replayTo, clearUndo, undoOnly, undoBatch, undoById, retryPendingFile } from '../../api/undo'
 import { pad2, localDateStr } from '../../utils/dateTime.js'
 import { invalidateSemesterStart } from '../../utils/semesterStart.js'
 import { clearMediaToken } from '../../utils/apiUrl'
 import { AUTH_API } from '../../utils/apiPaths.js'
 import { collectAccountPrefs } from '../../utils/accountPrefs.js'
 import { friendlyError } from '../../utils/blobError.js'
+import { clearRefs } from '../../utils/clearSensitive.js'
 // 删班 = 换库，与切班走同一条收尾：清模块级缓存 + 作废 KeepAlive 里的视图实例。
 import { resetUserScopedCaches } from '../../utils/userScopedCache.js'
 import { bumpClassScope } from '../../utils/classScope.js'
@@ -137,9 +138,9 @@ export function useSettingsData(ctx) {
         invalidateSemesterStart()
         ctx.showAddSemester.value = false
         await ctx.loadSemesterSettings()
-        ctx.notifySuccess(`已增加学期：${res.data.name}`)
+        ctx.notifySuccess(`已新建学期：${res.data.name}`)
       } catch (err) {
-        reportError(err, { action: '增加学期' })
+        reportError(err, { action: '新建学期' })
       } finally {
         ctx.busySemester.value = false
       }
@@ -159,9 +160,9 @@ export function useSettingsData(ctx) {
         invalidateSemesterStart()
         ctx.showRenameSemester.value = false
         await ctx.loadSemesterSettings()
-        ctx.notifySuccess('学期名已修改')
+        ctx.notifySuccess('学期已重命名')
       } catch (err) {
-        reportError(err, { action: '修改学期名' })
+        reportError(err, { action: '重命名学期' })
       }
     },
     // 学期起止日期：改完点「保存」才写入。
@@ -228,12 +229,33 @@ export function useSettingsData(ctx) {
       try {
         const { data } = await listUndo()
         ctx.undoGroups.value = (data.groups || []).map(g => ({ ...g, entries: foldUndoEntries(g.records) }))
+        // 后端在这次列表请求里已经先扫过一遍文件补偿待办：这个数字是「收不掉的」，
+        // 不是「待收敛的」—— 文件在原位的大多当场就补好了，不该打扰用户。
+        ctx.undoPendingFile.value = Number(data.pendingFile) || 0
       } catch { } finally { // best-effort: 撤销分组读不到时按空列表展示，loading 仍会结束
         ctx.undoLoading.value = false
       }
       // 列表先铺开，再单独算「当前这张表」的失效 —— 没算完也不挡渲染，
       // 顶多晚一帧才出现「已失效」标。
       ctx.loadUndoStale(activeUndoKey(ctx))
+    },
+    // 文件补偿重试：用户看到「N 条文件操作未收尾」后，修好磁盘/权限再点一次。
+    // 收不掉的条数与原因都由后端回（400 也带 pendingFile），界面据此更新提示。
+    async retryPendingFile() {
+      if (ctx.busyUndo.value) return
+      ctx.busyUndo.value = true
+      try {
+        const { data } = await retryPendingFile()
+        ctx.undoPendingFile.value = Number(data.pendingFile) || 0
+        ctx.notifySuccess(`已补完 ${data.fixed || 0} 条文件操作`)
+        await ctx.loadUndo()
+      } catch (err) {
+        const body = err.response?.data || {}
+        ctx.undoPendingFile.value = Number(body.pendingFile) || ctx.undoPendingFile.value
+        ctx.notifyError(body.error || '重试文件补偿失败')
+      } finally {
+        ctx.busyUndo.value = false
+      }
     },
     // 失效状态与列表分开取：面板一次只铺一张表，就只算那一张（每表上限 50 条）。
     // 只返回失效的 id → 原因；可撤的不占字节。算不出来不影响撤销本身（静默跳过）。
@@ -782,6 +804,8 @@ export function useSettingsData(ctx) {
         ctx.closeModal()
         ctx.showAlert('账号备份导出成功：包含该账号名下所有班级的数据与文件，请妥善保管；加密导出时所用的独立导出密码不在包内，请一并记住')
       } catch (err) {
+        // 导出失败：弹窗还开着，口令不能留在内存里等用户下次打开（v11 · INCR-16）
+        clearRefs([ctx.exportPassword, ctx.exportDbPwd, ctx.exportDbPwdConfirm])
         ctx.showAlert(friendlyError(err, '导出失败'))
       } finally {
         ctx.busyExport.value = false

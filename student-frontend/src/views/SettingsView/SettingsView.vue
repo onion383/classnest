@@ -4,11 +4,6 @@
     <div class="w-full bg-surface shadow-md rounded-xl mb-6 px-5 py-3 border border-border min-h-[4.5rem] flex items-center justify-between gap-4">
       <div class="flex items-center gap-4 flex-wrap">
         <h1 class="text-2xl font-bold text-text flex items-center gap-2"><IconGlyph name="settings" /> 系统设置</h1>
-        <!-- 顶部快捷入口：MCP 设置（一键滚到分区），始终可见 -->
-        <button type="button" @click="goToMcpSettings"
-          class="bg-surface border border-border hover:border-primary text-text px-3 py-2 rounded-lg transition-theme text-sm flex items-center gap-1.5 flex-shrink-0">
-          <IconGlyph name="brain" :size="16" tint="current" /> MCP 设置
-        </button>
       </div>
 
       <!-- 设置项搜索：输入即匹配，结果以悬浮弹窗形式出现在搜索框下方 -->
@@ -23,7 +18,7 @@
           @keydown.down.prevent="moveSearchActive(1)"
           @keydown.up.prevent="moveSearchActive(-1)"
           @keydown.enter.prevent="confirmSearchActive"
-          class="block h-9 w-64 pl-[60px] pr-9 border border-border rounded-lg bg-bg text-sm text-text focus:outline-none focus:border-primary"
+          class="block h-9 w-64 pl-[60px] pr-9 border border-border rounded-lg bg-bg text-sm text-text transition-theme focus:outline-none focus:border-primary"
         />
         <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-text-muted pointer-events-none">搜索</span>
         <span class="absolute left-12 top-1/2 -translate-y-1/2 w-px h-4 bg-border pointer-events-none"></span>
@@ -34,26 +29,39 @@
            Teleport 到 body 且行内强制 position: fixed：毛玻璃主题下 .bg-surface 会把 position 设为
            relative 并附加 contain: paint，留在原位置会被裁切、退化为普通流内元素，无法悬浮。 -->
       <Teleport to="body">
-        <div
-          v-if="settingsSearchOpen"
-          ref="settingsSearchPopup"
-          class="settings-search-popup fixed z-[10002] bg-surface rounded-lg shadow-card"
-          :style="{ position: 'fixed', left: searchPopup.left + 'px', top: searchPopup.top + 'px', width: searchPopup.width + 'px', height: '320px', overflow: 'auto' }"
-        >
-          <template v-if="settingsSearchResults.length">
-            <div
-              v-for="(item, idx) in settingsSearchResults"
-              :key="item.id"
-              @mousedown.prevent="goToSettingsSection(item)"
-              @mouseenter="searchActiveIndex = idx"
-              class="settings-search-row px-3 py-2 text-sm text-text cursor-pointer truncate"
-              :class="idx === searchActiveIndex ? 'bg-info/20' : 'hover:bg-info/10'"
-              :style="{ animationDelay: Math.min(idx, 10) * 30 + 'ms' }"
-            >{{ item.label }}</div>
-          </template>
-          <!-- 无匹配时同样保留弹窗（只是内容为空提示），沿用同一套浮入动画 -->
-          <div v-else class="settings-search-row px-3 py-2 text-sm text-text-muted">无匹配的设置项</div>
-        </div>
+        <!-- 空态时把 overflow 锁成 hidden：否则空态块的入场位移会短暂撑出可滚动区域，
+             滚动条闪一下再消失，居中的内容跟着横向跳一下。 -->
+        <Transition name="settings-search-popup">
+          <div
+            v-if="settingsSearchOpen"
+            ref="settingsSearchPopup"
+            class="settings-search-popup fixed z-[10002] bg-surface rounded-lg shadow-card"
+            :style="{ position: 'fixed', left: searchPopup.left + 'px', top: searchPopup.top + 'px', width: searchPopup.width + 'px', height: '320px', overflow: settingsSearchResults.length ? 'auto' : 'hidden' }"
+          >
+            <template v-if="settingsSearchResults.length">
+              <div
+                v-for="(item, idx) in settingsSearchResults"
+                :key="item.id"
+                @mousedown.prevent="goToSettingsSection(item)"
+                @mouseenter="searchActiveIndex = idx"
+                class="settings-search-row px-3 py-2 text-sm text-text cursor-pointer truncate"
+                :class="idx === searchActiveIndex ? 'bg-info/20' : 'hover:bg-info/10'"
+                :style="{ animationDelay: Math.min(idx, 10) * 30 + 'ms' }"
+              >{{ item.label }}</div>
+            </template>
+            <!-- 无匹配：与全局搜索（SearchDialog）空态同款版式（图标 + 文案 + 清除搜索按钮）。
+                 搜不到时最该做的是换个词或清掉重来，给个一键清除的入口比让用户自己退格更快。 -->
+            <div v-else class="settings-search-empty">
+              <svg class="settings-search-empty-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+                <circle cx="21" cy="21" r="12" opacity="0.75" />
+                <path d="M30 30l10 10" stroke-linecap="round" opacity="0.85" />
+              </svg>
+              <p class="settings-search-empty-text">无匹配的设置项</p>
+              <!-- mousedown.prevent：避免按钮按下瞬间输入框先失焦、弹窗被收起，点击就落空了 -->
+              <button type="button" class="settings-search-empty-btn" @mousedown.prevent @click="clearSettingsSearch">清除搜索</button>
+            </div>
+          </div>
+        </Transition>
       </Teleport>
     </div>
 
@@ -72,8 +80,9 @@
                  单班账号只显示班名，没有可切的东西。 -->
             <div class="flex items-center gap-2 flex-wrap">
               <span><span class="text-text-muted">当前班级：</span>{{ currentClassName || '—' }}</span>
-              <button v-if="classList.length > 1" type="button" @click="openClassDialog"
-                class="glass-switch">切换</button>
+              <!-- 入口始终显示：单班时也用它打开目录（改名 / 新建班级） -->
+              <button type="button" @click="openClassDialog" @mouseenter="prefetch(loadClassInfoDialog)"
+                class="glass-switch">管理班级</button>
             </div>
           </div>
           <div class="flex gap-3">
@@ -100,7 +109,6 @@
             </div>
             <span class="text-xs text-text-muted">{{ securityLevelHint }}</span>
           </div>
-          <p class="text-xs text-text-muted mt-2 ml-44">明文不加密；无密码仅免登录但仍加密；普通密码用密码登录；超级隐私模式需密码或恢复词才能解锁库密钥。</p>
         </div>
 
         <!-- 登录保持：多久不用才需要重新登录（按账号存，同一账号下的多个班共用一套） -->
@@ -118,7 +126,6 @@
             </div>
             <span class="text-xs text-text-muted">{{ loginPolicyHint }}</span>
           </div>
-          <p class="text-xs text-text-muted mt-2 ml-44">持续使用会自动续期，连续这么久没用才需要重新登录。只影响当前账号，切换班级不改变这项设置。</p>
         </div>
       </div>
     </div>
@@ -167,12 +174,12 @@
     <!-- ========== 学期设置 ========== -->
     <div class="mb-6">
       <div class="flex items-center justify-between mb-4">
-        <h2 id="settings-section-semester" class="text-xl font-semibold text-text flex items-center gap-2"><IconGlyph name="calendar" :size="20" /> 学期设置</h2>
+        <h2 id="settings-section-semester" class="text-xl font-semibold text-text flex items-center gap-2"><IconGlyph name="calendar" :size="20" /> 学期设置<AppHelp text="座位快照按天补存与座位指数结算均以当前学期范围为准" aria-label="学期范围说明" /></h2>
         <button
           @click="openAddSemester"
           :disabled="busySemester"
           class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-40 disabled:cursor-not-allowed"
-        >增加学期</button>
+        >新建学期</button>
       </div>
 
       <div class="bg-surface rounded-lg border border-border p-6">
@@ -185,7 +192,7 @@
             @click="openRenameSemester"
             :disabled="!semesterId"
             class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme disabled:opacity-40 disabled:cursor-not-allowed"
-          >修改学期名</button>
+          >重命名学期</button>
           <button
             @click="requestDeleteSemester"
             :disabled="!semesterId || busySemester"
@@ -232,14 +239,13 @@
           >{{ busySemesterDate ? '保存中…' : '保存日期' }}</button>
           <span v-if="!semesterDatesDirty && !busySemesterDate" class="text-xs text-text-muted">日期未改动</span>
         </div>
-        <p class="text-xs text-text-muted mt-4">座位快照按天补存与座位指数结算均以当前学期范围为准</p>
       </div>
     </div>
 
     <!-- 增加学期（小弹窗：输入学期名；起止日期由后端按当前月份推算，之后可在上面调整） -->
     <DialogShell :visible="showAddSemester" :z-index="10003" overlay-class="bg-black/40" @overlay="showAddSemester = false">
           <div class="bg-surface p-6 rounded-xl w-[26rem] shadow-card dialog-card border border-border">
-            <h3 class="text-lg font-bold text-text mb-4">增加学期</h3>
+            <h3 class="text-lg font-bold text-text mb-4">新建学期</h3>
             <input
               v-model="newSemesterName"
               placeholder="请输入学期名，如：2026秋季学期"
@@ -247,7 +253,7 @@
               @keydown.enter="confirmAddSemester" aria-label="请输入学期名，如：2026秋季学期"/>
             <div class="flex justify-end gap-2">
               <button @click="showAddSemester = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-              <button @click="confirmAddSemester" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+              <button @click="confirmAddSemester" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
             </div>
           </div>
     </DialogShell>
@@ -255,7 +261,7 @@
     <!-- 修改学期名（小弹窗：输入新名字，确定后即时保存） -->
     <DialogShell :visible="showRenameSemester" :z-index="10003" overlay-class="bg-black/40" @overlay="showRenameSemester = false">
           <div class="bg-surface p-6 rounded-xl w-[26rem] shadow-card dialog-card border border-border">
-            <h3 class="text-lg font-bold text-text mb-4">修改学期名</h3>
+            <h3 class="text-lg font-bold text-text mb-4">重命名学期</h3>
             <input
               v-model="semesterNameDraft"
               placeholder="如：2026秋季学期"
@@ -263,7 +269,7 @@
               @keydown.enter="saveSemesterName" aria-label="如：2026秋季学期"/>
             <div class="flex justify-end gap-2">
               <button @click="showRenameSemester = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-              <button @click="saveSemesterName" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+              <button @click="saveSemesterName" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
             </div>
           </div>
     </DialogShell>
@@ -285,7 +291,7 @@
       <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
         <h2 id="settings-section-undo" class="text-xl font-semibold text-text flex items-center gap-2">
           <IconGlyph name="undo" :size="20" /> 更改审查
-          <AppHelp aria-label="更改审查说明" text="一行 = 一步改动；实心圆点表示这一步仍生效，空心表示已撤销。&#10;能单独撤：格子类（值日/座位单格）和行类记录只退这一条，不动其它步骤；这一格或这一行后来又被改过时会拒绝。&#10;只能连带撤：整块快照类（智能排表、从模板导入、编辑权重等）拆不开，会把这一步和它之后的所有改动一起退回（跨表格）；中途出错整批不生效。&#10;「已失效」= 这一步之后数据又被别的路径改过，此刻退不了；把那次改动撤回去，这条会自动恢复可用。Ctrl+Z 撞上失效先提示原因，再按一次才跳过它。&#10;记录跨重启保留。" />
+          <AppHelp aria-label="更改审查说明" text="实心 = 这一步仍生效，空心 = 已撤销；记录跨重启保留。&#10;&#10;格子 / 行类只撤这一条；整块快照（智能排表、模板导入、编辑权重）会连同它之后的所有改动一起退回。&#10;&#10;「已失效」= 之后又被别的路径改过，撤掉那次改动即可恢复；Ctrl+Z 先提示原因，再按一次跳过。" />
         </h2>
         <div class="flex items-center gap-3">
           <!-- 来源筛选：与其他下拉同一套组件（原生 select 的箭头/圆角/毛玻璃都对不齐，
@@ -304,6 +310,13 @@
       </div>
 
       <div class="bg-surface rounded-lg border border-border p-6 relative">
+        <!-- 文件补偿没收尾：只在自动重试也修不好时出现（文件不在原位多半是被手动删了/
+             回收站被清空）。一行事实 + 一个动作，不用弹窗打断撤销。 -->
+        <div v-if="undoPendingFile" class="flex items-center gap-2 mb-3 text-xs text-danger">
+          <span>{{ undoPendingFile }} 条文件操作未收尾</span>
+          <button class="btn-plain text-primary disabled:opacity-40" :disabled="busyUndo" @click="retryPendingFile">重试</button>
+          <AppHelp aria-label="文件补偿说明" text="撤销/重做照片时，文件已搬动但索引没写回。程序会自动重试；仍失败说明文件被移动或删除，放回原处后点「重试」。" />
+        </div>
         <div v-if="!hasUndoRecords" class="text-sm text-text-muted text-center py-8">
           <template v-if="undoLoading">正在读取记录…</template>
           <template v-else>暂无编辑记录。在表格中修改数据后，这里会记录该次操作，之后可一键退回、跨重启保留。</template>
@@ -554,8 +567,7 @@
         <div>
           <h3 class="text-lg font-semibold text-text">桌面小组件设置</h3>
           <p class="text-xs text-text-muted mt-1">
-            组件固定常驻所有窗口之下（桌面图标之上）：不会被其它应用窗口盖住，点击也不会把窗口抬到最前面，
-            仍可点击、可拖动；位置会记住，下次启动回到原处。
+            固定在桌面图标之上，不会被其它窗口遮住；位置会记住，下次启动回到原处。
           </p>
           <div class="flex items-center gap-4 mt-4">
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
@@ -569,27 +581,24 @@
         <!-- 悬浮工具箱：开关 + 点名器的取人范围 -->
         <div class="border-t border-border pt-6">
           <h3 class="text-lg font-semibold text-text">悬浮工具箱设置</h3>
-          <p class="text-xs text-text-muted mt-1">
-            桌面上的悬浮工具箱窗口，以及里面点名器的抽人范围。
-          </p>
           <div class="flex items-center gap-4 mt-4">
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
               <label class="text-sm font-medium text-text">是否启用工具箱</label>
-              <AppHelp text="关闭后立即隐藏工具箱并释放其窗口，下次启动也不再显示；开启立即显示" aria-label="是否启用工具箱说明" />
+              <AppHelp text="关闭后立即隐藏并释放窗口，下次启动也不再显示；开启立即显示。" aria-label="是否启用工具箱说明" />
             </div>
             <AppSwitch :model-value="toolboxEnabled" aria-label="是否启用工具箱" @change="onToolboxChange" />
           </div>
           <div class="flex items-center gap-4 mt-6">
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
               <label class="text-sm font-medium text-text">点名排除不在校同学</label>
-              <AppHelp text="开启后，工具箱点名器只从今天在校的同学里随机抽人；请假中且假期覆盖今天的学生会被排除。默认关闭，仍按全班名单点名。下次打开点名器生效。" aria-label="点名排除不在校同学说明" />
+              <AppHelp text="只从今天在校的同学里抽人，请假且覆盖今天的学生会被排除。下次打开点名器生效。" aria-label="点名排除不在校同学说明" />
             </div>
             <AppSwitch :model-value="rollcallExcludeAbsent" aria-label="点名排除不在校同学" @change="onRollcallExcludeAbsentChange" />
           </div>
           <div class="flex items-center gap-4 mt-6">
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
               <label class="text-sm font-medium text-text">点名包含临时学生</label>
-              <AppHelp text="默认关闭：点名器只从正式学生里抽人。开启后，值日/座位里直接填名字自动建的临时学生也会参与点名。下次打开点名器生效。" aria-label="点名包含临时学生说明" />
+              <AppHelp text="只从正式学生里抽人；开启后，值日/座位自动建的临时学生也参与。下次打开点名器生效。" aria-label="点名包含临时学生说明" />
             </div>
             <AppSwitch :model-value="rollcallIncludeProvisional" aria-label="点名包含临时学生" @change="onRollcallIncludeProvisionalChange" />
           </div>
@@ -605,15 +614,6 @@
             </div>
             <AppSwitch :model-value="usbAutoOpen" aria-label="新U盘插入自动打开" @change="onUsbAutoOpenChange" />
           </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ========== 性能 ========== -->
-    <div class="mb-6">
-      <h2 id="settings-section-perf" class="text-xl font-semibold text-text mb-4 flex items-center gap-2"><IconGlyph name="sliders" :size="20" /> 性能</h2>
-      <div class="bg-surface rounded-lg border border-border p-6">
-        <!-- 四列等宽：前端 / 后端 / 小组件 / 全局（名称 / 状态 / 按钮 纵向排列） -->
           <!-- 关闭窗口时的行为：与关闭菜单里的「下次不再提示」写同一个 key（utils/closeBehavior.js），
                这里是唯一的「改回来」入口 —— 勾选记住之后菜单不再弹出，没有它就只能清 localStorage。 -->
           <div class="flex items-center gap-4 mt-6">
@@ -629,6 +629,15 @@
               @update:model-value="onCloseActionChange"
             />
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== 性能 ========== -->
+    <div class="mb-6">
+      <h2 id="settings-section-perf" class="text-xl font-semibold text-text mb-4 flex items-center gap-2"><IconGlyph name="sliders" :size="20" /> 性能</h2>
+      <div class="bg-surface rounded-lg border border-border p-6">
+        <!-- 四列等宽：前端 / 后端 / 小组件 / 全局（名称 / 状态 / 按钮 纵向排列） -->
         <div class="grid grid-cols-4 gap-4">
           <div class="flex flex-col items-center gap-2 rounded-lg border border-border bg-bg p-4">
             <span class="text-sm text-text-muted">前端</span>
@@ -688,7 +697,7 @@
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
               <span class="text-sm font-medium text-text">快速启动</span>
               <AppHelp
-                text="开启：占位页在界面元素（路由与样式）就绪时立即让位，首页数据边加载边显示，各卡片先显示加载中；关闭：等首页数据全部返回后才显示首页，整窗会多被占位页多挡一段接口往返。改动在下次启动生效。"
+                text="开启：界面就绪即显示首页，数据边加载边显示；关闭：等数据全部返回再显示。下次启动生效。"
                 aria-label="快速启动说明"
               />
             </div>
@@ -698,7 +707,7 @@
           <div class="flex items-center gap-4">
             <div class="flex items-center gap-1.5">
               <span class="text-sm text-text-muted">上次启动耗时</span>
-              <AppHelp text="口径：进程启动到占位页移除（首屏内容真正绘制出来的那一刻），与 startup.log 同一口径" aria-label="启动耗时口径说明" :size="13" />
+              <AppHelp text="进程启动 → 首屏内容真正绘制完成；与 startup.log 同口径。" aria-label="启动耗时口径说明" :size="13" />
             </div>
             <span class="text-sm font-medium text-text" style="font-variant-numeric: tabular-nums;">{{ (perfStartupTotal / 1000).toFixed(3) }} s</span>
           </div>
@@ -716,7 +725,10 @@
         <!-- 数据目录：全部数据的唯一根，改动会整体搬迁 -->
         <div>
           <div class="flex items-center gap-4 mb-2">
-            <label class="text-sm font-medium text-text w-40 flex-shrink-0">数据目录</label>
+            <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
+              <label class="text-sm font-medium text-text">数据目录</label>
+              <AppHelp text="目录下按用途分四层：core（数据库与密钥）、content（上传图片、AI 技能、快照）、cache（相册缩略图等可再生缓存）、logs（运行日志）。" aria-label="数据目录分层说明" />
+            </div>
             <div class="flex-1 min-w-0">
               <div class="truncate text-sm text-text-secondary border border-border bg-bg px-3 py-2 rounded-lg" :title="dataDir">
                 {{ dataDir || '加载中…' }}
@@ -727,8 +739,7 @@
             </button>
             <button @click="openDir(dataDir)" :disabled="busyDataDir" class="bg-success hover:bg-success-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50 whitespace-nowrap">打开文件夹</button>
           </div>
-          <p class="text-xs text-text-muted ml-40">全部本机数据的唯一根目录，修改会整体搬迁并重启应用服务。目录下按用途分四层，无需单独设置。</p>
-          <p class="text-xs text-text-muted ml-40 mt-1">core（数据库与密钥）、content（上传图片、AI 技能、快照）、cache（相册缩略图等可再生缓存）、logs（运行日志）。</p>
+          <p class="text-xs text-text-muted ml-40">全部本机数据的唯一根目录，修改会整体搬迁并重启应用服务。</p>
         </div>
 
         <!-- 截图落点：留空则用默认目录，只影响截图，不动数据目录 -->
@@ -777,7 +788,7 @@
             <div class="flex items-center gap-1.5">
               <h3 class="text-base font-semibold text-text">空间管理</h3>
               <AppHelp
-                text="统计本身只读，不会删除任何文件。「图片微缩图」后面的两个按钮都是显式操作：「清理」删全部缓存（下次查看会重建），「回收」只删没有索引引用的孤儿、保留正在用的图，且会先报数再等确认。口径：软件本体＝程序安装目录（exe 与 resources）；该账号数据＝当前账号库文件（含 -wal/-shm）；其他账号数据＝其余账号库文件；图片微缩图＝缩略图目录（所有账号合计）；其他＝上传附件、相册回收站、快照与日志。"
+                text="统计只读，不会删除文件。「清理」删全部缩略图缓存（下次查看自动重建）；「回收」只删无索引引用的孤儿图，先报数再确认。&#10;&#10;口径：软件本体＝安装目录；账号数据＝库文件；图片微缩图＝缩略图目录；其他＝附件 / 回收站 / 快照 / 日志。"
                 aria-label="空间管理统计口径说明"
                 :size="13"
               />
@@ -909,7 +920,7 @@
         <div class="flex items-center justify-between flex-wrap gap-4">
           <div class="space-y-2 text-text-secondary">
             <p class="font-medium text-text">删除账号</p>
-            <p class="text-sm text-text-muted">删除当前账号及其全部数据，操作不可恢复。</p>
+            <p class="text-sm text-text-muted">删除当前账号及其全部数据，不可恢复。</p>
           </div>
           <button @click="openDeleteAccount" class="bg-danger hover:bg-danger-hover text-text-inverse px-4 py-2 rounded transition-theme">删除账号</button>
         </div>
@@ -922,7 +933,7 @@
           <div class="space-y-2 text-text-secondary">
             <p class="font-medium text-text">删除该班级</p>
             <p class="text-sm text-text-muted">
-              只删除当前班级的数据（学生、成绩、班费、相册……），其它班级不受影响，操作不可恢复。
+              只删当前班级的数据（学生、成绩、班费、相册等），其它班级不受影响，不可恢复。
             </p>
           </div>
           <button @click="openDeleteClass"
@@ -985,7 +996,7 @@
     <DialogShell :visible="modalType === 'export'" :z-index="10001" @overlay="closeModal">
         <div class="dialog-card bg-surface rounded-lg p-6 w-96 border border-border shadow-lg">
           <h3 class="text-lg font-bold text-text mb-4">导出账号备份</h3>
-          <p class="text-xs text-text-muted mb-3">导出当前账号名下所有班级（业务数据、账号与显示偏好、收据原件等文件）为 ZIP 备份包；主题与本机设置不进包，换机后用对应密码恢复。</p>
+          <p class="text-xs text-text-muted mb-3">导出当前账号所有班级的业务数据与收据原件为 ZIP 备份包；主题与本机设置不含在内。</p>
           <!-- 无密码账号（明文 / 免密）不设密码，摆一个密码框只会让人以为「必须填点什么」 -->
           <input v-pwd v-if="hasLoginPassword" v-model="exportPassword" type="password" placeholder="登录密码（只有本人能导出）" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="登录密码（只有本人能导出）"/>
           <!-- 明文库也能加密备份包：它没有库钥匙可包裹，改为整包加密。 -->
@@ -993,7 +1004,7 @@
             <label class="flex items-center gap-2 text-sm text-text mb-2 cursor-pointer select-none">
               <input type="checkbox" v-model="exportEncrypt" class="w-4 h-4 accent-warning" />
               加密导出备份包
-              <AppHelp text="数据库已加密时加密库钥匙与照片、收据原件、快照、技能文件；明文库则加密整个备份包（普通解压软件打不开）。导出密码单独设置，不能与登录密码相同；至少 12 位，或 8 位且含三类字符。请勿外发备份包。" aria-label="加密导出说明" :z-index="10002" />
+              <AppHelp text="已加密库：加密库钥匙与照片、收据、快照、技能、AI 记忆；明文库：整包加密（普通解压打不开）。&#10;&#10;导出密码至少 12 位（或 8 位含三类字符），不能与登录密码相同；请勿外发。" aria-label="加密导出说明" :z-index="10002" />
             </label>
             <!-- 勾选后两个密码框是「长出来」的：内层 max-height 过渡带动弹窗高度连续变化。
                  不能把过渡加在弹窗根上 —— 那里高度是 auto，CSS 过渡对 auto 无效。 -->
@@ -1047,8 +1058,10 @@
     />
 
     <!-- 班级切换弹窗：与首页齿轮打开的是同一个组件，但这里是「只做切换」——
-         口号/班风/学风是首页展示文案，从设置页点「切换」时摆出来是多余的。 -->
+         口号/班风/学风是首页展示文案，从设置页点「切换」时摆出来是多余的。
+         首次打开才加载，打开过之后保持挂载以保留关闭动画。 -->
     <ClassInfoDialog
+      v-if="classDialogEverOpened"
       :visible="classDialogVisible"
       :class-data="classInfo"
       :classes="classList"
@@ -1072,8 +1085,12 @@ import AppHelp from '../../components/base/AppHelp.vue'
 import DialogShell from '../../components/base/DialogShell.vue'
 import CustomScrollbar from '../../components/base/CustomScrollbar.vue'
 import AppSelect from '../../components/base/AppSelect.vue'
-import ClassInfoDialog from '../../components/dialogs/ClassInfoDialog.vue'
+// 班级切换弹窗不在设置页首屏：首次点开时再加载（与首页共用同一个异步 chunk）。
+// 悬停入口按钮时用 dialogPrefetch 预热一次，真正点击时几乎即时。
+const loadClassInfoDialog = () => import('../../components/dialogs/ClassInfoDialog.vue')
+const ClassInfoDialog = defineAsyncComponent(loadClassInfoDialog)
 import AppSwitch from '../../components/base/AppSwitch.vue'
+import { readCloseAction, writeCloseAction, clearCloseAction } from '../../utils/closeBehavior.js'
 import ViewSwitch from '../../components/base/ViewSwitch.vue'
 import DataExportPanel from '../../components/data-manage/DataExportPanel.vue'
 // 方向 B：MCP 服务端设置（令牌 / 外部写提案确认），独立面板，避免把逻辑塞进本文件
@@ -1087,10 +1104,10 @@ import { resourceUrl } from '../../utils/apiUrl'
 import { settingsClassDialogOpen } from '../../utils/classScope.js'
 import { readFastStartup } from '../../utils/fastStartup.js'
 import { useDisposables } from '../../utils/disposables.js'
+import { prefetch } from '../../utils/dialogPrefetch'
 import { pinyinHit } from '../../utils/pinyinSearch.js'
 import '../../styles/dialog-transition.css'
 import { useSettingsSearch } from './SettingsView.search.js'
-import { readCloseAction, writeCloseAction, clearCloseAction } from '../../utils/closeBehavior.js'
 import { useSettingsData } from './SettingsView.data.js'
 import { useSettingsAppearance } from './SettingsView.appearance.js'
 import { RECEIVE } from '../../electronChannels.js'
@@ -1126,12 +1143,6 @@ const bgImageInput = ref(null)
 function pickBgImage() {
   const el = bgImageInput.value
   if (el) el.click()
-}
-
-// 顶部「MCP 设置」快捷入口：复用搜索模块的跳转 + 闪动逻辑，滚到 MCP 分区。
-// 顶层函数（非 ctx 解构）在 Vapor 下模板可见，同 pickBgImage。
-function goToMcpSettings() {
-  goToSettingsSection({ key: 'mcp' })
 }
 
 // 设置项搜索：输入即匹配，结果以悬浮弹窗显示在搜索框下方，点击滚动到对应设置区
@@ -1265,7 +1276,12 @@ const currentClassName = computed(
 // 显隐同步到模块级状态：切班/建班会重建整个视图，新实例靠它恢复弹窗；
 // 与首页那份分开记，两边互不覆盖（见 utils/classScope.js 的说明）。
 const classDialogVisible = ref(false)
-watch(classDialogVisible, (v) => { settingsClassDialogOpen.value = v })
+// 首次打开后保持挂载：关闭动画需要组件还在 DOM 里，不能一关就卸载。
+const classDialogEverOpened = ref(false)
+watch(classDialogVisible, (v) => {
+  settingsClassDialogOpen.value = v
+  if (v) classDialogEverOpened.value = true
+})
 // 账号数据管理弹窗（空间管理区「管理」入口）
 const accountDataVisible = ref(false)
 // 「查看 AI 聊天记录」→ 已有的数据管理弹窗（首次打开才加载），与 AiAssistant 同款懒加载
@@ -1305,22 +1321,6 @@ const noteSavePath = ref('')
 const screenshotSavePath = ref('')
 const screenshotDir = ref('')
 const usbAutoOpen = ref(false)
-// 桌面小组件启用状态：localStorage 持久化，默认启用（主进程据此按需创建桌面小组件窗口）
-const desktopWidgetEnabled = ref((localStorage.getItem('desktopWidgetEnabled') ?? '0') !== '0')
-const loaded = ref(false)
-const _fromMainHandler = ref(null)
-// 数据目录（唯一可配置的目录）
-const dataDir = ref('')
-const busyDataDir = ref(false)
-// 安全等级（仅当前账号）：plain / nopass / password / privacy
-const securityLevel = ref('')
-const securityLevelLoading = ref(true)
-const busySecurityLevel = ref(false)
-// 登录保持天数（按账号）：后端是唯一判定方，这里只放展示值 + 可选项
-const loginPolicyDays = ref(30)
-const loginPolicyOptions = ref([])
-const loginPolicyLoading = ref(true)
-const busyLoginPolicy = ref(false)
 // 关闭窗口时的行为：'' = 每次询问，其余为记住的动作（与关闭菜单的勾选框共用同一个 key）。
 // 这里只做读写与展示，真正执行在 electron/main/main.tray.js 的 closeMainWith。
 const closeAction = ref(readCloseAction())
@@ -1338,6 +1338,22 @@ function onCloseActionChange(v) {
   if (next) writeCloseAction(next)
   else clearCloseAction()
 }
+// 桌面小组件启用状态：localStorage 持久化，默认启用（主进程据此按需创建桌面小组件窗口）
+const desktopWidgetEnabled = ref((localStorage.getItem('desktopWidgetEnabled') ?? '0') !== '0')
+const loaded = ref(false)
+const _fromMainHandler = ref(null)
+// 数据目录（唯一可配置的目录）
+const dataDir = ref('')
+const busyDataDir = ref(false)
+// 安全等级（仅当前账号）：plain / nopass / password / privacy
+const securityLevel = ref('')
+const securityLevelLoading = ref(true)
+const busySecurityLevel = ref(false)
+// 登录保持天数（按账号）：后端是唯一判定方，这里只放展示值 + 可选项
+const loginPolicyDays = ref(30)
+const loginPolicyOptions = ref([])
+const loginPolicyLoading = ref(true)
+const busyLoginPolicy = ref(false)
 const securityDialog = ref({ open: false, target: '', password: '', newPassword: '', confirmPassword: '', error: '' })
 const privacyPhrase = ref('')
 // 恢复词弹窗按需挂载：没切过超级隐私就不加载它的 chunk；一旦挂载则保留（关闭走 visible，留住退场动画）
@@ -1345,6 +1361,9 @@ const recoveryMounted = ref(false)
 watch(() => privacyPhrase.value, (v) => { if (v) recoveryMounted.value = true })
 // 撤销记录
 const undoGroups = ref([])
+// 还没收尾的文件补偿条数（撤销/重做照片时文件搬了、索引没写回）。
+// 后端在列表请求里已经自动扫过一遍，所以这里 >0 就是「自动修不掉，要人看一眼」。
+const undoPendingFile = ref(0)
 // 来源筛选：all / manual / ai_assistant / mcp。只过滤展示，不改回退的全局作用域。
 const undoSourceFilter = ref('all')
 // 下拉选项与 undoSourceFilter 的取值一一对应；标签文案和 sourceLabel() 保持一致
@@ -1676,7 +1695,7 @@ const ctx = {
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
   screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
-  securityDialog, privacyPhrase, undoGroups, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, selectedThemeId, mergeNotifications,
+  securityDialog, privacyPhrase, undoGroups, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, selectedThemeId, mergeNotifications,
   bgImageUrl, bgImageFileName, perfProcs, perfTopRatio, perfAlive, perfTotal, perfAvg, perfMax,
   perfFront, perfBackend, perfOther, perfStartupTotal, fastStartup, busyGc, busyRestartBackend, busyRestartWidget,
   busyRestartAll, _perfTimer, diskUsage, diskUsageError, busyDisk, busyPurgeThumbs, busySweepThumbs, busyVacuum, vacuumDialog, busyLogs, busyCache,
@@ -1708,7 +1727,7 @@ diskDisposables.listen(document, 'click', (ev) => ctx.onDiskOutsideClick(ev))
 // ===== 模板顶层绑定：由逻辑模块提供、模板用到的方法 =====
 const {
   barPct, changeDataDir, changePassword, changeUsername,
-  clearBgImage, clearUndo, closeModal, closeSecurityDialog,
+  clearBgImage, clearSettingsSearch, clearUndo, closeModal, closeSecurityDialog,
   confirmAddSemester, confirmDeleteSemester, confirmLogout, confirmSearchActive, confirmSecurityLevel,
   exportDb, fmtBytes, fmtMem, fmtTs, goToSettingsSection, groupLabel, hideDiskTip, loadDiskUsage, moveSearchActive,
   onAnimationsChange, onBgImageFileChange, onBgMaskOpacityChange, onDesktopWidgetChange,
@@ -1719,7 +1738,7 @@ const {
   purgeThumbs, sweepThumbs, vacuumDb, cancelVacuumWait, clearLogs, clearCache,
   recycleAll, redoEntry, requestDeleteSemester, restartAll, restartBackend, restartFrontend,
   restartWidget, renameClassFromSettings, saveClassInfoFromSettings, saveSemesterName, saveSemesterSettings, selectDiskSegment, selectFolder, showDiskTip,
-  sourceBadgeClass, sourceLabel, switchClassFromSettings, createClassFromSettings, undoableCount, undoMember, undoRow, undoActionLabel,
+  sourceBadgeClass, sourceLabel, switchClassFromSettings, createClassFromSettings, undoableCount, undoMember, undoRow, undoActionLabel, retryPendingFile,
 } = ctx
 
 // 「修改密码 → 忘记密码？」：已登录且账号已知，所以不列账号列表，直接拿当前账号的库文件验证。
@@ -1803,6 +1822,9 @@ onActivated(() => {
   ctx._startPerfPolling()
   // 从别的页面切回来时库文件可能已经变大，重扫一次（20s 节流在方法内）
   ctx.loadDiskUsage()
+  // 关闭菜单里的「下次不再提示」勾选框写的是同一个 key：切回来时重读一次，
+  // 否则下拉显示的还是上次进页面时的值（KeepAlive 不重建 setup）。
+  closeAction.value = readCloseAction()
   // KeepAlive 恢复时若恢复词仍在展示，重新开启屏幕捕获保护
   ctx.syncPrivacyPhraseGuard(!!privacyPhrase.value)
   // 首次进入（或被缓存的页被重新激活）时若 URL 带 focus，定位到目标设置
@@ -1846,9 +1868,9 @@ onBeforeUnmount(() => {
   opacity: 0;
   max-height: 0;
 }
-/* 「当前班级」旁边的「切换」：白色毛玻璃小胶囊。
-   配方与 ClassInfoDialog 的 .glass-cancel 同源（半透明白 + 背景模糊），
-   保证全应用所有毛玻璃按钮观感一致；字色跟随主题，夜间不会变成白底黑字的硬块。 */
+/* 「当前班级」旁边的「切换」：毛玻璃小胶囊。
+   配方与 ClassInfoDialog 的 .glass-cancel 同源（文字色低透明度遮罩 + 背景模糊），
+   保证全应用所有毛玻璃按钮观感一致；底色不写死白色，夜间才不会变成刺眼的白块。 */
 .glass-switch {
   padding: 2px 10px;
   border-radius: 999px;
@@ -1856,14 +1878,14 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   white-space: nowrap;
   color: var(--color-text);
-  background-color: rgba(255, 255, 255, 0.5);
+  background-color: color-mix(in srgb, var(--color-text) 10%, transparent);
   backdrop-filter: blur(12px) saturate(1.3);
   /* 只有玻璃自身的内高光，不投外阴影：外投影会让它从账号信息行里"浮起来" */
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
   transition: background-color 0.15s ease;
 }
 .glass-switch:hover {
-  background-color: rgba(255, 255, 255, 0.64);
+  background-color: color-mix(in srgb, var(--color-text) 16%, transparent);
 }
 
 /* 内存占用进度条：与开关同属「豁免 AAA 加深」的装饰性蓝色，走 vivid 档 */
@@ -2098,13 +2120,23 @@ onBeforeUnmount(() => {
   border-color: color-mix(in srgb, var(--color-warning, #f59e0b) 32%, transparent);
 }
 
-/* 搜索弹窗：整体自下而上浮入 */
-.settings-search-popup {
+/* 搜索弹窗：打开自下而上浮入，关闭向下淡出（div 由 <Transition> 包裹）。
+   过渡类挂在 .settings-search-popup 前缀上，与基类样式分开，避免入场动画在关闭时被重放。 */
+.settings-search-popup-enter-active {
   animation: settingsSearchPopupIn 0.18s ease-out both;
+}
+.settings-search-popup-leave-active {
+  animation: settingsSearchPopupOut 0.16s ease-in both;
+  /* 淡出途中不可点，避免误触已经「关闭」的弹窗 */
+  pointer-events: none;
 }
 @keyframes settingsSearchPopupIn {
   from { opacity: 0; transform: translateY(10px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes settingsSearchPopupOut {
+  from { opacity: 1; transform: translateY(0); }
+  to   { opacity: 0; transform: translateY(10px); }
 }
 
 /* 弹窗内每条记录：自下而上浮入，按顺序逐条错开（延迟由行内 animation-delay 控制） */
@@ -2114,6 +2146,60 @@ onBeforeUnmount(() => {
 @keyframes settingsSearchRowIn {
   from { opacity: 0; transform: translateY(8px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+/* 搜索无结果：与全局搜索（SearchDialog 的 .sd-empty）同款版式与入场动画
+   （0.3s 淡入 + 6px 上浮），撑满弹窗高度、内容垂直居中。
+   空态时弹窗的 overflow 已锁成 hidden，位移不会撑出滚动条，所以不会再抖。 */
+.settings-search-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  text-align: center;
+  animation: settingsSearchEmptyIn 0.3s ease both;
+}
+@keyframes settingsSearchEmptyIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+.settings-search-empty-icon {
+  width: 44px;
+  height: 44px;
+  color: var(--color-text-muted, #94a3b8);
+  opacity: 0.9;
+}
+.settings-search-empty-text {
+  margin: 0;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  color: var(--color-text-muted, #94a3b8);
+}
+/* 按钮配色与全局搜索空态 .sd-empty-btn / 表格空态 .dt-empty-btn 一致 */
+.settings-search-empty-btn {
+  min-width: 100px;
+  padding: 7px 18px;
+  font-size: 14px;
+  font-family: inherit;
+  line-height: 1.4;
+  color: #1e3a6b;
+  background: #d9e5f8;
+  border: 1px solid #c3d6f2;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(30, 58, 107, 0.10);
+  transition: transform 0.15s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+.settings-search-empty-btn:hover {
+  background: #c9d9f2;
+  border-color: #a9c3ea;
+}
+.settings-search-empty-btn:active { transform: scale(0.98); }
+.settings-search-empty-btn:focus-visible {
+  outline: 2px solid rgba(30, 58, 107, 0.55);
+  outline-offset: 2px;
 }
 
 /* 搜索跳转后：目标毛玻璃块做一次柔和的蓝色荧光呼吸（2 次）。

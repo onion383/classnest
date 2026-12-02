@@ -48,6 +48,11 @@ export function useSettingsSearch(ctx) {
       const item = ctx.settingsSearchResults.value[ctx.searchActiveIndex.value]
       if (item) ctx.goToSettingsSection(item)
     },
+    // 空态里的「清除搜索」：清空关键字并把焦点留在输入框，方便直接换个词再搜
+    clearSettingsSearch() {
+      ctx.settingsSearch.value = ''
+      nextTick(() => ctx.settingsSearchInput.value?.focus())
+    },
     // 点击 / 回车选中：清空关键字、收起悬浮弹窗，并按类型滚动到目标
     goToSettingsSection(item) {
       ctx.settingsSearch.value = ''

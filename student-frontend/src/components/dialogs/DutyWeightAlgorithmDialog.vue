@@ -119,6 +119,7 @@ import DialogShell from '../base/DialogShell.vue'
 import AppSelect from '../base/AppSelect.vue'
 import AppSwitch from '../base/AppSwitch.vue'
 import { ref, computed, watch } from 'vue'
+import { watchVisibleHydrate } from '../../composables/watchVisibleHydrate.js'
 
 defineOptions({ name: 'DutyWeightAlgorithmDialog' })
 
@@ -238,7 +239,8 @@ const previewRows = computed(() => {
 
 // immediate：弹窗由父组件按 mounted 标记懒挂载，首次挂载时 visible 已经是 true，
 // 没有 false→true 的变化，不 immediate 的话 resetDefaults 一次都不跑，首次打开是空表。
-watch(() => props.visible, (v) => { if (v) resetDefaults() }, { immediate: true })
+// immediate 由 composable 统一兜住（可在 Node 里真跑），见 composables/watchVisibleHydrate.js
+watchVisibleHydrate(() => props.visible, resetDefaults)
 
 function _rate(v) {
   const n = Number(v)

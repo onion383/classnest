@@ -241,6 +241,7 @@ import IconGlyph from '../base/IconGlyph.vue'
 import AppSwitch from '../base/AppSwitch.vue'
 import AppSelect from '../base/AppSelect.vue'
 import { useNotification } from '../../composables/useNotification.js'
+import { watchVisibleHydrate } from '../../composables/watchVisibleHydrate.js'
 import { resolveHeader, normalizeLoose } from '../../utils/importSheet.js'
 // 值日列名的前端唯一来源（内置列 / 周期选项 / 任务分组 / 派生规则）
 import { ALL_COLUMN, CYCLES, GROUP_TYPES, GROUP_TYPE_LABELS, MAX_GROUPS, bigColumnNames } from '../../utils/dutyColumns.js'
@@ -319,30 +320,29 @@ const isInList = computed(() => (name) => localItems.value.some(it => it.name ==
 // 同一个 flush 里置真的 —— 也就是**首次挂载时 props.visible 已经是 true**，没有 false→true
 // 的变化，不带 immediate 的 watch 一次都不会跑，本地副本一直是空数组：
 // 用户看到「重启后第一次打开设置，星期一个都没勾、劳动项目全没了」（真实故障 2026-11-11）。
-watch(() => props.visible, (val) => {
-  if (val) {
-    localDays.value = [...props.days]
-    localItems.value = props.items.map(it => ({ name: it.name, difficulty: it.difficulty == null ? 0.6 : it.difficulty, count: it.count || 1 }))
-    customPool.value = []
-    adding.value = false
-    newPoolName.value = ''
-    dragSource.value = null
-    overIndex.value = -1
-    slotWarningVisible.value = false
-    // 大扫除：本地副本 = 父组件传来的配置（周期 / 星期几 / 任务分组 / 数量）
-    const c = props.config || {}
-    localConfig.value = {
-      cycle: c.cycle || 'week',
-      weekday: c.weekday || '周三',
-      groupType: GROUP_TYPE_LABELS[c.groupType] ? c.groupType : 'big',
-      groupCount: Number(c.groupCount) || 0,
-    }
-    nextBigDate.value = ''
-    if (isBigMode.value) {
-      loadNextBigDate()
-    }
+// immediate 由 composable 统一兜住（并可在 Node 里真跑），见 composables/watchVisibleHydrate.js。
+watchVisibleHydrate(() => props.visible, () => {
+  localDays.value = [...props.days]
+  localItems.value = props.items.map(it => ({ name: it.name, difficulty: it.difficulty == null ? 0.6 : it.difficulty, count: it.count || 1 }))
+  customPool.value = []
+  adding.value = false
+  newPoolName.value = ''
+  dragSource.value = null
+  overIndex.value = -1
+  slotWarningVisible.value = false
+  // 大扫除：本地副本 = 父组件传来的配置（周期 / 星期几 / 任务分组 / 数量）
+  const c = props.config || {}
+  localConfig.value = {
+    cycle: c.cycle || 'week',
+    weekday: c.weekday || '周三',
+    groupType: GROUP_TYPE_LABELS[c.groupType] ? c.groupType : 'big',
+    groupCount: Number(c.groupCount) || 0,
   }
-}, { immediate: true })
+  nextBigDate.value = ''
+  if (isBigMode.value) {
+    loadNextBigDate()
+  }
+})
 
 // 下一次大扫除日期：由后端算（命中日计算必须单源，前端再算一份必然对不上）
 async function loadNextBigDate() {

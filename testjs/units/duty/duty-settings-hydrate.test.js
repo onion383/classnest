@@ -8,17 +8,28 @@
 // 的同一个 flush 里置真的 —— 首次挂载时 props.visible 已经是 true，没有 false→true 的变化，
 // 不带 immediate 的 watch 一次都不会跑，本地副本停在空数组。
 //
-// 判据读真实源码：去掉 immediate 即红。
+// 判据（v11 · H-08 改造）：**真跑** composables/watchVisibleHydrate.js —— Vue 的 watch
+// 不依赖 DOM，在 Node 里可以直接执行：
+//   ① 注册那一刻 visible 已为 true → hydrate 立刻跑（这就是 immediate 的全部意义）；
+//   ② visible 从 false 变 true 才再跑一次，变 false 不跑；
+//   ③ 两个弹窗都必须走这个 composable（源码旁证：接回原生 watch 就失去本文件的覆盖）。
+// 原来这些是正则匹配 .vue 里的 `{ immediate: true }`：immediate 被删但 watch 写法没变时照绿。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { abs, read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
-
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 
 const FE = 'student-frontend/src'
 const DUTY_VIEW = `${FE}/views/DutyView.vue`
 const SETTINGS_DIALOG = `${FE}/components/dialogs/DutySettingsDialog.vue`
 const WEIGHT_DIALOG = `${FE}/components/dialogs/DutyWeightAlgorithmDialog.vue`
+
+const HREF = pathToFileURL(path.join(abs('student-frontend'), 'src/composables/watchVisibleHydrate.js')).href
+const loadHydrate = () => import(HREF)
+// Vue 的运行时（reactivity + watch）不碰 DOM，Node 里可直接用
+const loadVue = () => import(pathToFileURL(path.join(abs('student-frontend'), 'node_modules/vue/index.mjs')).href)
 
 // 去掉注释再匹配：注释里也可能写到 `watch(...)`，会制造假绿
 function stripComments(src) {
@@ -28,30 +39,57 @@ function stripComments(src) {
     .replace(/\/\/[^\n]*/g, '')
 }
 
-test('父组件是「懒挂载」：settingsMounted 由 visible 变 true 触发', () => {
-  const s = stripComments(read(DUTY_VIEW))
-  // 前提断言：若哪天改成常驻挂载，本文件的 immediate 判据就失去意义，需要一起复核
-  assert.match(s, /v-if="settingsMounted"/, '值日设置弹窗应按 mounted 标记懒挂载')
-  assert.match(s, /watch\(\(\) => settingsVisible\.value, v => \{ if \(v\) settingsMounted\.value = true \}\)/)
+test('真跑：注册时 visible 已为 true，hydrate 必须立刻执行一次', async () => {
+  const { reactive } = await loadVue()
+  const { watchVisibleHydrate } = await loadHydrate()
+  const props = reactive({ visible: true })
+  let calls = 0
+  watchVisibleHydrate(() => props.visible, () => { calls++ })
+  assert.equal(calls, 1, '懒挂载首次打开（visible 已为 true）必须当场初始化，否则用户看到空设置')
 })
 
-test('值日设置弹窗：visible watch 必须 immediate（首次挂载时 visible 已为 true）', () => {
-  const s = stripComments(read(SETTINGS_DIALOG))
-  // watch 回调里是本地副本初始化（localDays / localItems / localConfig）
-  assert.match(s, /localDays\.value = \[\.\.\.props\.days\]/)
-  assert.match(s, /localItems\.value = props\.items\.map/)
-  // 关键判据：这个 watch 必须带 { immediate: true }，否则首次打开看到的全是空
-  assert.match(
-    s,
-    /watch\(\(\) => props\.visible,[\s\S]{0,2000}?\}, \{ immediate: true \}\)/,
-    'DutySettingsDialog 的 visible watch 缺少 immediate：懒挂载首次打开不会初始化'
-  )
+test('真跑：visible 变 false 不初始化，再变 true 才重新回显', async () => {
+  const { reactive, nextTick } = await loadVue()
+  const { watchVisibleHydrate } = await loadHydrate()
+  const props = reactive({ visible: false })
+  let calls = 0
+  watchVisibleHydrate(() => props.visible, () => { calls++ })
+  assert.equal(calls, 0, '初始 visible=false 不该初始化')
+
+  props.visible = true
+  await nextTick()
+  assert.equal(calls, 1, '打开时必须回显')
+
+  props.visible = false
+  await nextTick()
+  assert.equal(calls, 1, '关闭时不该再跑初始化')
+
+  props.visible = true
+  await nextTick()
+  assert.equal(calls, 2, '每次重新打开都要按最新 props 回显（父级数据可能变了）')
 })
 
-test('权重算法弹窗：visible watch 同样必须 immediate', () => {
-  const s = stripComments(read(WEIGHT_DIALOG))
-  assert.match(s, /watch\(\(\) => props\.visible, \(v\) => \{ if \(v\) resetDefaults\(\) \}, \{ immediate: true \}\)/)
-  // 父组件也是懒挂载，所以前提同值日设置弹窗
+test('两个弹窗都走同一个 composable（接回原生 watch 就失去上面两条覆盖）', () => {
+  const settings = stripComments(read(SETTINGS_DIALOG))
+  // @pin student-frontend/src/composables/watchVisibleHydrate.js#watchVisibleHydrate
+  assert.match(settings, /import \{ watchVisibleHydrate \} from '\.\.\/\.\.\/composables\/watchVisibleHydrate\.js'/)
+  // @pin student-frontend/src/composables/watchVisibleHydrate.js#watchVisibleHydrate
+  assert.match(settings, /watchVisibleHydrate\(\(\) => props\.visible, \(\) => \{/,
+    '值日设置弹窗必须用 watchVisibleHydrate 初始化')
+  // 回显内容仍在本组件里：星期与劳动项目都必须从 props 复制
+  assert.match(settings, /localDays\.value = \[\.\.\.props\.days\]/)
+  assert.match(settings, /localItems\.value = props\.items\.map/)
+
+  const weight = stripComments(read(WEIGHT_DIALOG))
+  // @pin student-frontend/src/composables/watchVisibleHydrate.js#watchVisibleHydrate
+  assert.match(weight, /import \{ watchVisibleHydrate \} from '\.\.\/\.\.\/composables\/watchVisibleHydrate\.js'/)
+  // @pin student-frontend/src/composables/watchVisibleHydrate.js#watchVisibleHydrate
+  assert.match(weight, /watchVisibleHydrate\(\(\) => props\.visible, resetDefaults\)/,
+    '权重算法弹窗必须用 watchVisibleHydrate 触发默认值重置')
+})
+
+test('父组件仍是懒挂载（前提变了本文件的判据要一起复核）', () => {
   const view = stripComments(read(DUTY_VIEW))
-  assert.match(view, /v-if="weightAlgoMounted"/)
+  assert.match(view, /v-if="settingsMounted"/, '值日设置弹窗应按 mounted 标记懒挂载')
+  assert.match(view, /v-if="weightAlgoMounted"/, '权重算法弹窗也是懒挂载')
 })

@@ -484,7 +484,7 @@ classnest/
 | [`duty-packing.test.js`](../../../testjs/units/duty/duty-packing.test.js) | 分组装箱 + 整天随机映射内核：`intactGroups` 必须能从 buckets 反推（不许「显示 100% 但组被拆」），已满足的组不再打乱 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`duty-save-transaction.test.js`](../../../testjs/units/duty/duty-save-transaction.test.js) | 建档副作用与写入同事务（N2-06）：`PUT /api/duty/save` 的 `validateRow` 挪进事务，避免「值日表回滚了、临时学生已提交」；另锁「名册外姓名照常建档」不被修死 | 内存库 + 真 router；3 条用例 |
 | [`duty-slot-warning.test.js`](../../../testjs/units/duty/duty-slot-warning.test.js) | 「值日位置不足，有 X 人排不进」确认框：X 必须来自 `shortageCount` 单源；「重复值日」那一支方向相反，不能被新文案吞掉 | 前端 ESM 动态 `import()`；3 条用例 |
-| [`duty-settings-hydrate.test.js`](../../../testjs/units/duty/duty-settings-hydrate.test.js) | 值日设置弹窗「首次打开即初始化」：父组件 `v-if="settingsMounted"` 懒挂载，首次挂载时 `visible` 已为 true，`watch` 不带 `immediate` 就一次都不跑 → 重启后首次打开星期与劳动项目全空（真实故障）；权重算法弹窗同理 | 读真实源码（去注释）；3 条用例 |
+| [`duty-settings-hydrate.test.js`](../../../testjs/units/duty/duty-settings-hydrate.test.js) | 值日设置弹窗「首次打开即初始化」：父组件 `v-if="settingsMounted"` 懒挂载，首次挂载时 `visible` 已为 true，`watch` 不带 `immediate` 就一次都不跑 → 重启后首次打开星期与劳动项目全空（真实故障）；权重算法弹窗同理。判据已升级为真跑 `watchVisibleHydrate`（v11 · H-08） | Node 里真跑 Vue `watch`（不依赖 DOM）；4 条用例 |
 | [`duty-weight-linkage.test.js`](../../../testjs/units/duty/duty-weight-linkage.test.js) | 权重表多子行联动：底层一个项目只有一个权重值，编辑任一子行必须同步到该项目所有天，一维表按均值口径比对 | 前端 ESM 动态 `import()`；4 条用例 |
 | [`group-dimension-delete.test.js`](../../../testjs/units/student/group-dimension-delete.test.js) | 分组维度删除的撤销（Q2-08）：维度 + 该维度全部小组 + 全部成员 + 剩余维度重排合成一条撤销，不许留下只能手工重建的状态 | 内存库 + 真 router；4 条用例 |
 | [`kill-tree.test.js`](../../../testjs/units/desktop/kill-tree.test.js) | 「杀进程树」端到端（V5-010/011/013）：真实三层进程树（父 → 子 → 孙），Windows 与 POSIX 分支都不许留孤儿 | 真子进程；3 条用例 |

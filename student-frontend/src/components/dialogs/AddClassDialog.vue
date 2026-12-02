@@ -66,7 +66,7 @@ watch(() => props.visible, (v) => {
   if (!v) return
   name.value = ''
   nextTick(() => { nameInput.value?.focus() })
-})
+}, { immediate: true })
 
 function submit() {
   const v = name.value.trim()

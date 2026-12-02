@@ -45,6 +45,7 @@ classnest/
         │   ├── useThumbBatch.js  # 缩略图批量预取
         │   ├── useTodoCenter.js  # 标题栏待办汇总：销假与临时学生两类数据按需刷新，换号即清空
         │   ├── useUndo.js  # 撤销/重做
+        │   ├── watchVisibleHydrate.js  # 懒挂载弹窗「首次打开即初始化」（immediate 兜住）
         │   ├── useViewerPan.js  # 查看器缩放后拖动平移
         │   └── useWeekDates.js  # 今天的响应式日期
         └── utils/
@@ -53,7 +54,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-36 个文件：根目录 30 个 + `ai/` 子目录 7 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
+37 个文件：根目录 30 个 + `ai/` 子目录 7 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
 
 ---
 
@@ -178,6 +179,14 @@ classnest/
 - **签名**：`ensureDashboardData(force)`；单次 `/api/dashboard` 聚合请求 + 模块级缓存 + pending 共享。
 - **数据形状（v6 · 2-1）**：`{ schedule, duty, countdowns, leaves, students:[{id,姓名}], activities, album, summary }`；`summary` 含 `studentCount / scoreCount / feeCount / topScores / feeBalance / monthIncome / monthExpense`。缺 `summary` 时按空班兜底（显示 0，不崩）。
 - **调用方**：`router/index.js`（进首页前）、`DashboardView`。
+
+#### [`watchVisibleHydrate.js`](../../../student-frontend/src/composables/watchVisibleHydrate.js) · 懒挂载弹窗的首次初始化
+
+- **签名**：`watchVisibleHydrate(source, hydrate)`
+- **行为**：`watch(source, v => { if (v) hydrate() }, { immediate: true })`。`source` 通常是 `() => props.visible`，`hydrate` 是把 props 复制到本地副本的初始化函数。
+- **immediate 的必要性**：父级用 `v-if="xxxMounted"` 懒挂载，而那个标记在 `visible` 变 true 的同一个 flush 里置真 —— 首次挂载时 `props.visible` 已经是 `true`，没有 false→true 的变化，不带 immediate 的 watch 一次都不跑，本地副本停在空数组（值日设置弹窗 2026-11-11 真实故障）。
+- **调用方**：`DutySettingsDialog.vue`、`DutyWeightAlgorithmDialog.vue`。
+- **抽成 composable 的理由**：`watch` 不依赖 DOM，可以在 Node 里真跑，「immediate 被删」能直接跑红（审查 v11 · H-08）；留在 `.vue` 里只能靠正则匹配 `{ immediate: true }`。
 
 #### [`useUndo.js`](../../../student-frontend/src/composables/useUndo.js) · 撤销/重做
 - **导出**：`warnUndoFailed(label)`、`cellText(v)`、`newUndoBatchId()`、`flushUndoStatus()`，以及 `recordCellUndo / recordGridCellUndo / recordGridSnapshotUndo / recordRowInsert / recordRowDelete / recordRowUpdate / useUndoShortcut`。

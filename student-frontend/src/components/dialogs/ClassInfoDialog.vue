@@ -234,7 +234,7 @@ watch(() => props.visible, (v) => {
   // 焦点给铅笔：班名已经没有独立输入框了，聚焦它才能「回车进编辑 → 输入 → 回车确认」。
   // 但「只做切换」那份不抢焦点 —— 那里的主操作是下拉，焦点落在铅笔上会让回车误进改名。
   if (!props.switchOnly) nextTick(() => { renameBtn.value?.focus() })
-})
+}, { immediate: true })
 
 // 回车确定：textarea 内回车用于换行、输入法合成态回车不上屏，均不触发保存
 function onKeydown(e) {

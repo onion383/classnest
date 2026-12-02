@@ -96,7 +96,7 @@ for (const c of calledChannels) {
 const MAIN_ONLY = [
   'set-data-dir', 'set-thumbs-dir', 'set-skills-dir', 'set-db-encryption',
   'copy-sensitive-text', 'set-content-protection',
-  'update-install', 'update-check', 'get-app-version',
+  'update-install', 'update-check', 'update-download', 'get-app-version',
   'shutdown-action', 'quit-app',
   'win-minimize', 'win-maximize-toggle', 'win-close',
   'restart-backend', 'backend-failure', 'probe-backend',

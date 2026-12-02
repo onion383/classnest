@@ -211,18 +211,9 @@ window.addEventListener('contextmenu', (e) => {
   const el = e.target
   const tag = el && el.tagName ? el.tagName.toLowerCase() : ''
   const isEditable = !!(el && (el.isContentEditable || tag === 'input' || tag === 'textarea'))
-  const sel = window.getSelection ? window.getSelection() : null
-  const hasSelection = !!(sel && sel.toString().trim())
-  const anchor = el && el.closest ? el.closest('a[href]') : null
-  const linkURL = anchor ? anchor.href : ''
-  if (!isEditable && !hasSelection && !linkURL) return
-  e.preventDefault()
-  window.electron?.send(SEND.SHOW_NATIVE_CONTEXT_MENU, {
-    isEditable,
-    readOnly: !!(el && (el.readOnly === true || el.disabled === true)),
-    hasSelection,
-    linkURL,
-  })
+  const readOnly = !!(el && (el.readOnly === true || el.disabled === true))
+  if (!isEditable || readOnly) return
+  window.electron?.send(SEND.SHOW_NATIVE_CONTEXT_MENU)
 })
 
 // 弹窗懒加载预取：已从 v-preload 指令全量迁到模板 @mouseenter="prefetch(loader)"，

@@ -126,3 +126,22 @@ test('接线：磁盘统计带 Electron 缓存，清理通道只授权主窗口'
   assert.match(app, /INVOKE\.PERF_CACHE_CLEAR/, '按钮要调用清理通道')
   assert.deepEqual(policy['perf-cache-clear'], ['main'], '只允许主窗口调用')
 })
+
+// ---------- native-context-menu-scope ----------
+// 2026-12-02 用户确认：右键只在「可编辑且非只读」的输入框上弹原生菜单（项与中文文案见
+// desktop/native-context-menu.test.js 真跑），选中文字 / 链接 / 只读框一律不弹。
+// 这里守前端的分流条件，防止有人图省事把全局右键又改成「处处都弹」。
+test('右键只对可编辑输入框发请求，其余区域一律不弹', () => {
+  const main = read('student-frontend/src/main.js')
+  // @pin student-frontend/src/main.js#contextmenu
+  assert.match(main, /addEventListener\('contextmenu',\s*\(e\)\s*=>\s*\{[\s\S]{0,400}?e\.preventDefault\(\)/,
+    '全局右键必须先阻止默认菜单')
+  // @pin student-frontend/src/main.js#contextmenu
+  assert.match(main, /if \(!isEditable \|\| readOnly\) return/, '非输入框 / 只读框不得继续发请求')
+  // @pin student-frontend/src/main.js#contextmenu
+  assert.match(main, /SEND\.SHOW_NATIVE_CONTEXT_MENU/, '输入框仍需请求主进程弹中文菜单')
+  const policy = JSON.parse(require('node:fs').readFileSync(
+    require('#testjs/paths').abs('electron/ipc-policy.json'), 'utf8',
+  ))
+  assert.deepEqual(policy['show-native-context-menu'], ['main'], '只允许主窗口调用')
+})

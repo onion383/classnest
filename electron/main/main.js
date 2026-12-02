@@ -87,6 +87,7 @@ const getDialogs = lazyModule('./main.dialogs')
 const getApps = lazyModule('./main.apps')
 const getPerf = lazyModule('./main.perf')
 const getMigration = lazyModule('./main.migration')
+const getContextMenu = lazyModule('./main.context-menu')
 const tray = _profReq('./main.tray')
 const backend = _profReq('./main.backend')
 const widget = _profReq('./main.widget')
@@ -490,34 +491,13 @@ IPC.on(CH.QUIT_APP, () => {
   app.quit()
 })
 
-// 原生右键菜单：渲染层在「页面未自行处理右键」时发来请求（见前端 main.js 的全局 contextmenu 监听）。
-// Electron 默认不提供右键菜单，此前输入框/文本区右键没有任何反应；这里按上下文弹出系统原生菜单
-// （用 role 让系统负责文案本地化与撤销/剪切等可用态），右键手感更接近桌面应用。
-IPC.on(CH.SHOW_NATIVE_CONTEXT_MENU, (event, opts = {}) => {
+// 输入框原生右键菜单：渲染层只在「可编辑且非只读」的输入框上发请求（见前端 main.js 的全局
+// contextmenu 监听）；选中文字、链接、只读框都不弹。文案与项集合在 main.context-menu.js，
+// 那里逐项给了中文 label —— 别再改回只有 role，Electron 的默认文案可能落到英文。
+IPC.on(CH.SHOW_NATIVE_CONTEXT_MENU, (event) => {
   const win = BrowserWindow.fromWebContents(event.sender)
   if (!win || win.isDestroyed()) return
-  const template = []
-  if (opts.isEditable && !opts.readOnly) {
-    template.push(
-      { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
-      { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { type: 'separator' },
-      { role: 'selectAll' },
-    )
-  } else if (opts.hasSelection) {
-    // 只读输入框 / 普通选中文本：只给复制
-    template.push({ role: 'copy' })
-  }
-  if (opts.linkURL) {
-    if (template.length) template.push({ type: 'separator' })
-    // 只有 http/https 才提供「在浏览器中打开」：file:/javascript:/ms-msdt: 等协议
-    // 交给系统会触发本地行为，不属于「链接」语义。其余情况只保留复制。
-    if (pathGuard.isHttpUrl(opts.linkURL)) {
-      template.push({ label: '在浏览器中打开', click: () => { shell.openExternal(opts.linkURL).catch(() => {}) } }) // best-effort: 外链打不开时保留复制地址即可
-    }
-    template.push({ label: '复制链接地址', click: () => clipboard.writeText(opts.linkURL) })
-  }
-  if (!template.length) return
-  Menu.buildFromTemplate(template).popup({ window: win })
+  Menu.buildFromTemplate(getContextMenu().buildNativeContextMenu()).popup({ window: win })
 })
 
 // AI 助手悬浮图标右键菜单：与工具箱一致，仅提供「本次退出」——

@@ -47,6 +47,7 @@
 <script setup vapor>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
+import { setScrollTop, clampThumbTop, thumbTopFromPointer, scrollTopFromThumb } from '../../utils/scrollTarget.js'
 
 /* 轨道宽度必须与 <style> 里的 .custom-scrollbar / .is-compact 保持一致：
    fixed 模式要靠它算 left（right - 轨道宽）。 */
@@ -293,7 +294,7 @@ function onWheel(e) {
   const unit = e.deltaMode === 1
     ? 16
     : (e.deltaMode === 2 ? (el.clientHeight || 100) : 1)
-  el.scrollTop += e.deltaY * unit
+  setScrollTop(el, el.scrollTop + e.deltaY * unit)
 }
 
 function onThumbPointerDown(e) {
@@ -316,13 +317,18 @@ function onThumbPointerMove(e) {
   const available = el.clientHeight - reserved
   const maxTop = available - thumbHeight.value
   if (maxTop <= 0) return
-  const nextTop = Math.min(
-    inset + maxTop,
-    Math.max(inset, dragState.top + (e.clientY - dragState.y)),
-  )
+  const nextTop = thumbTopFromPointer({
+    startTop: dragState.top,
+    startY: dragState.y,
+    clientY: e.clientY,
+    inset,
+    maxTop,
+  })
   const maxScroll = el.scrollHeight - el.clientHeight
-  const ratio = (nextTop - inset) / maxTop
-  el.scrollTop = ratio * maxScroll
+  // 滑块位置就地跟着鼠标走，不走「scroll 事件 → rAF → Vue 更新」那一圈：
+  // 那一圈至少晚一帧，加上 scroll 事件本身的异步投递，手上就是「拖不动、粘着鼠标」。
+  setIfChanged(thumbTop, nextTop)
+  setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
 }
 
 function onThumbPointerUp() {
@@ -344,7 +350,7 @@ function onTrackPointerDown(e) {
   const clickTop = e.clientY - root.getBoundingClientRect().top - inset - thumbHeight.value / 2
   const nextTop = Math.min(inset + maxTop, Math.max(inset, clickTop))
   const maxScroll = el.scrollHeight - el.clientHeight
-  el.scrollTop = ((nextTop - inset) / maxTop) * maxScroll
+  setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
 }
 
 onMounted(() => {

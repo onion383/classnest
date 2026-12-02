@@ -63,8 +63,11 @@
     <!-- 技术栈（毛玻璃卡片） -->
     <div class="mt-6 bg-surface shadow-md rounded-xl border border-border p-6 relative">
       <h2 class="font-semibold text-text mb-4 flex items-center gap-2"><IconGlyph name="wrench" :size="20" /> 使用的开源项目</h2>
-      <p class="text-xs text-text-muted mb-3 px-1 leading-relaxed">感谢所有开源提供者，本项目基于众多优秀开源项目构建，第三方组件遵循各自开源许可证；版本号为项目声明的依赖版本。点击每行右侧的许可证标签可阅读许可协议，默认显示英文原文，可切换中文说明。</p>
-      <div ref="libListRef" class="max-h-64 overflow-y-auto pr-1 scroll-smooth app-custom-scroll">
+      <p class="text-xs text-text-muted mb-3 px-1 leading-relaxed">感谢所有开源提供者；第三方组件遵循各自开源许可证，点击许可证标签可查看协议。</p>
+      <!-- 不要加 scroll-smooth：它会让 `el.scrollTop = x`（拖动滚动条滑块时每帧都在赋值）
+           变成一段平滑动画，滑块永远追不上鼠标。上下箭头的平滑滚动由
+           CustomScrollbar 里 scrollBy(..., behavior:'smooth') 显式指定，不依赖这个类。 -->
+      <div ref="libListRef" class="max-h-64 overflow-y-auto pr-1 app-custom-scroll">
         <div v-for="group in libGroups" :key="group.category" class="mb-3 last:mb-0">
           <div class="text-xs font-semibold text-text-muted uppercase tracking-wider mb-1.5 px-1">{{ group.category }}<span v-if="group.note" class="ml-2 font-normal normal-case tracking-normal text-text-muted/60">{{ group.note }}</span></div>
           <div class="space-y-0.5">

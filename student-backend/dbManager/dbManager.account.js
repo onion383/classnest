@@ -231,7 +231,11 @@ function backfillPasswordHash(accountId, passwordHash) {
   if (acc && !acc.password_hash) accountSetPassword(accountId, passwordHash);
 }
 
-// 当前账号是否开启超级隐私模式
+// 当前账号是否开启超级隐私模式（账号级聚合，V11-INCR-31/33）。
+// 多班账号可能出现首班与其余班 protect 不一致（备份恢复/历史数据），
+// 只看最早那一行会让 /db-encryption 闸门、新增班拦截、改密分支和等级显示
+// 各自按不同班判定。任一班开了隐私就按隐私处理：宁可多要一次密码/恢复词，
+// 也不能让一个隐私班被当成明文班去切档或改密。单班账号行为完全不变。
 function isProtected(username) {
   const rec = registryFindByUsername(username);
   return !!(rec && rec.protect === 1);
@@ -247,20 +251,28 @@ function enablePrivacy(username, { password, mnemonic }) {
   if (!password) throw new Error('该账号未设置登录密码，无法开启超级隐私模式');
   if (!mnemonic) throw new Error('缺少恢复词');
 
-  const key = unwrapKey(rec.wrapped_key);
-  const passwordSalt = newPrivacySalt();
-  const mnemonicSalt = newPrivacySalt();
-  const kdfParams = serializeScryptParams(SCRYPT_PARAMS);
-  registrySetPrivacy(rec.slug, {
-    passwordSalt,
-    mnemonicSalt,
-    kdfParamsPassword: kdfParams,
-    kdfParamsMnemonic: kdfParams,
-    wrappedByPassword: wrapKeyByPrivacySecret(key, password, passwordSalt, SCRYPT_PARAMS),
-    wrappedByMnemonic: wrapKeyByPrivacySecret(key, normalizePhrase(mnemonic), mnemonicSalt, SCRYPT_PARAMS),
-  });
-  setUnlockedKey(rec.slug, key);
-  return { enabled: true, slug: rec.slug };
+  // 账号级逐班开启（V11-INCR-33）：此前只包首班，其余班仍在用主密钥/旧包裹，
+  // 界面却按当前班显示「已加密」。明文库没有库钥匙可包裹，跳过（显示侧按 plain 警示）。
+  const slugs = [];
+  for (const rec of recs) {
+    if (rec.encrypted === 0 || rec.protect === 1) continue;
+    const key = unwrapKey(rec.wrapped_key);
+    const passwordSalt = newPrivacySalt();
+    const mnemonicSalt = newPrivacySalt();
+    const kdfParams = serializeScryptParams(SCRYPT_PARAMS);
+    registrySetPrivacy(rec.slug, {
+      passwordSalt,
+      mnemonicSalt,
+      kdfParamsPassword: kdfParams,
+      kdfParamsMnemonic: kdfParams,
+      wrappedByPassword: wrapKeyByPrivacySecret(key, password, passwordSalt, SCRYPT_PARAMS),
+      wrappedByMnemonic: wrapKeyByPrivacySecret(key, normalizePhrase(mnemonic), mnemonicSalt, SCRYPT_PARAMS),
+    });
+    setUnlockedKey(rec.slug, key);
+    slugs.push(rec.slug);
+  }
+  if (!slugs.length) return { enabled: true, already: true };
+  return { enabled: true, slugs };
 }
 
 // 关闭超级隐私模式：用密码解出库钥匙，改回主密钥包裹（恢复自动解锁）。
@@ -279,27 +291,39 @@ function disablePrivacy(username, { password }) {
 // useMemoryKey：本次会话就是用恢复词解锁的（用户已忘记旧密码），直接用内存里的库钥匙重包裹，
 // 不再要求旧密码；否则必须用旧密码解包验证。
 function rewrapPassword(username, { oldPassword, newPassword, useMemoryKey = false, slug = '' }) {
-  // 多班级：默认取第一个班（兼容原有改密调用）；显式传 slug 时可逐班重包，
-  // 用于备份恢复后的「待设密」账号给每个隐私班换上新密码包裹。
-  const rec = slug ? registryFindBySlug(slug) : registryFindByUsername(username);
-  if (!rec || rec.protect !== 1) return { changed: false };
-  let unlocked = oldPassword
-    ? unlockPrivacy(rec, { password: oldPassword })
-    : null;
-  if (!unlocked && useMemoryKey) {
-    const memKey = getUnlockedKey(rec.slug);
-    if (memKey) unlocked = { key: memKey };
+  // 多班级：显式 slug 时只重包该班（恢复链路逐班调用）；默认按账号遍历全部隐私班。
+  // 此前只包首班 → 改密后其余班的钥匙仍用旧密码包裹，新密码打不开、旧密码已失效，
+  // 整班被锁死（V11-INCR-03）。单班账号仍是一次循环，行为不变。
+  const recs = slug
+    ? [registryFindBySlug(slug)].filter(Boolean)
+    : registryFindAllByUsername(username).filter((rec) => rec && rec.protect === 1);
+  if (!recs.length) return { changed: false };
+
+  // 先把所有班都解开、再统一写：中途某班密码错误时不留下「首班已换、其余未换」的半状态。
+  const opened = [];
+  for (const rec of recs) {
+    if (rec.protect !== 1) continue;
+    let unlocked = oldPassword ? unlockPrivacy(rec, { password: oldPassword }) : null;
+    if (!unlocked && useMemoryKey) {
+      const memKey = getUnlockedKey(rec.slug);
+      if (memKey) unlocked = { key: memKey };
+    }
+    if (!unlocked) throw privacyError('密码错误');
+    opened.push({ slug: rec.slug, key: unlocked.key });
   }
-  if (!unlocked) throw privacyError('密码错误');
-  const salt = newPrivacySalt();
-  // 改密码时把这份包裹升级到当前 KDF 参数；恢复词包裹仍按它自己的参数解锁
-  registrySetPasswordWrap(
-    rec.slug, salt,
-    wrapKeyByPrivacySecret(unlocked.key, newPassword, salt, SCRYPT_PARAMS),
-    serializeScryptParams(SCRYPT_PARAMS)
-  );
-  setUnlockedKey(rec.slug, unlocked.key);
-  return { changed: true };
+  const slugs = [];
+  for (const { slug: s, key } of opened) {
+    const salt = newPrivacySalt();
+    // 改密码时把这份包裹升级到当前 KDF 参数；恢复词包裹仍按它自己的参数解锁
+    registrySetPasswordWrap(
+      s, salt,
+      wrapKeyByPrivacySecret(key, newPassword, salt, SCRYPT_PARAMS),
+      serializeScryptParams(SCRYPT_PARAMS)
+    );
+    setUnlockedKey(s, key);
+    slugs.push(s);
+  }
+  return { changed: slugs.length > 0, slugs };
 }
 
 // 「从数据库文件登录」：根据用户选中的库文件名（@xxxx.db）定位本机

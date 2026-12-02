@@ -196,6 +196,19 @@
       @cancel="switchMode('register')"
     />
 
+    <!-- 从备份恢复（超级隐私）：新恢复词只在这里出现一次，抄写确认后才落盘 -->
+    <RecoveryKeyDialog
+      v-if="mode === 'restore-phrase' && restoreRecovery"
+      :visible="true"
+      :phrase="restoreRecovery.formatted || restoreRecovery.phrase"
+      :username="restoreAccountName"
+      description="恢复后旧恢复词已失效，这是新机唯一的恢复词。请下载文本并抄写前 3 个词，确认后才会覆盖数据。"
+      confirm-text="确认已抄写，继续恢复"
+      cancel-text="返回"
+      @confirm="onRestorePhraseConfirm"
+      @cancel="mode = 'restore'"
+    />
+
     <!-- 确认弹窗（覆盖恢复 / 注册完成确认） -->
     <ConfirmDialog
       v-if="confirmMounted"
@@ -292,6 +305,11 @@ const draftId = ref('');             // 待确认注册草稿 id（抄写通过�
 const restoredUsername = ref('');
 const busy = ref(false);
 // 文件选择器唯一入口：选 .zip 后在本页切到 restore 形态。
+// 敏感 ref 的三组出口（v11 · I 类）：成功、失败、取消、换包都调同一个函数，
+// 不再逐个 catch 手写 `.value = ''` —— 漏一处就把明文留在内存里。
+const clearRestoreSecrets = () => clearRefs([restorePassword, restoreMnemonic, restoreNewPassword, restoreNewConfirm, restoreRecovery, restorePhraseConfirmed]);
+const clearRegistrationSecrets = () => clearRefs([recoveryPhrase, draftId]);
+const clearPhraseRecoverSecrets = () => clearRefs([recoverPhrase, password, confirm]);
 const fileInputRef = ref(null);
 // 备份包迁移：File 只留句柄不读内容（几百 MB 的包读进 JS 堆会顶爆渲染进程）。
 // 口令框由包内 bundle.json 探测决定显示哪些；解析失败一律显示，宁可多问一句。
@@ -304,6 +322,9 @@ const restoreNeedsPassword = ref(true);
 const restorePassword = ref('');
 const restoreMnemonic = ref('');
 // 新登录密码：与导出密码一起提交，服务端在临时目录验过才替换旧数据。
+// V11-INCR-10：隐私档预检返回的新恢复词草稿；抄写确认后才随恢复请求提交。
+const restoreRecovery = ref(null);
+const restorePhraseConfirmed = ref(false);
 const restoreNewPassword = ref('');
 const restoreNewConfirm = ref('');
 const restoreError = ref('');
@@ -524,6 +545,8 @@ async function nextRestoreStep() {
     restoreProgress.value = 100;
     ok = true;
   } catch (err) {
+    // 隐私档：新恢复词只在这里出现一次，抄写确认后随恢复请求提交；旧词换机后失效。
+    restoreRecovery.value = data.recovery || null;
     const data = (err.response && err.response.data) || {};
     restoreError.value = data.error || '备份包校验失败';
     if (!data.error) reportError(err, { action: '校验备份包' });
@@ -554,6 +577,12 @@ async function doRestore(confirmed) {
   restoreProgress.value = 10;
   restoreError.value = '';
   // 重试（含「确认覆盖」）时先收起上一次的确认提示，否则失败后界面同时挂着
+  // V11-INCR-10：隐私档必须先抄写新恢复词才落盘。标记未置时打开抄写弹窗，
+  // 确认回调置标记后重进本函数；旧数据在抄完前一根指头都不动。
+  if (restoreRecovery.value && !restorePhraseConfirmed.value) {
+    mode.value = 'restore-phrase';
+    return;
+  }
   // 「恢复失败」和「确认覆盖」两组按钮，看不出到底停在哪一步。
   restoreConfirmMessage.value = '';
   try {

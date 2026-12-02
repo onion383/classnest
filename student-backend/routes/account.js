@@ -19,7 +19,8 @@ const authPolicy = require('../services/authPolicy');
 // 随账号备份走的偏好白名单（主题 / 设备级设置刻意不进包）
 const { pickPrefs } = require('../services/accountPrefs');
 const secureChannel = require('../services/secureChannel');
-const { pickPhrase, formatPhrase } = require('../services/recoveryKey');
+const { pickPhrase, formatPhrase, deriveRestoreHash, normalizePhrase, verifyRestoreHash } = require('../services/recoveryKey');
+const pendingRegs = require('../services/pendingRegs');
 const { sendError, userError } = require('../utils/sendError');
 const { normalizeUsername, usernameError } = require('../services/usernameRules');
 const sessions = require('../services/sessions');
@@ -315,12 +316,26 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
     });
     dropTmp(recv.tmpDir, req.file.path);
     const account = recv.meta.account || {};
+    const level = String(account.level || '');
+    // V11-INCR-10：隐私档恢复要换一套新恢复词（旧词随包流转，换机后必须失效）。
+    // 先验包、再展示新词给用户抄写，抄写确认后才带 draftId 落盘。草稿只存哈希，
+    // 明文只在这一次响应里给前端展示；draftId 一次性取用，杜绝复用旧词绕过抄写。
+    let phrase = '', draftId = '';
+    if (level === 'privacy') {
+      phrase = pickPhrase();
+      draftId = pendingRegs.put({
+        username: String(checked.username || account.username || recv.meta.username || ''),
+        restoreHash: deriveRestoreHash(normalizePhrase(phrase)),
+        privacy: true,
+      });
+    }
     return res.json({
       ok: true,
       account: {
         username: String(checked.username || account.username || recv.meta.username || ''),
         level: String(account.level || ''),
       },
+      ...(phrase ? { recovery: { phrase, formatted: formatPhrase(phrase), draftId } } : {}),
     });
   } catch (err) {
     dropTmp(recv.tmpDir, req.file.path);
@@ -389,13 +404,32 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
   if (needsNewPassword && newPassword.length < 6) {
     return finish(400, { error: '请设置新登录密码（至少 6 位）' });
   }
+  // V11-INCR-10：隐私档必须先过预检、抄写新恢复词，再凭 draftId 落盘。
+  // 没有 draftId 就拒绝恢复 —— 否则用户跳过抄写、旧词继续有效，而新词再也看不到。
+  // 草稿绑定账号名，防止拿别的账号的 draftId 混进本次恢复。
+  const isPrivacyRestore = String((meta.account && meta.account.level) || '') === 'privacy';
+  let newMnemonic = '';
+  let restoreDraftId = '';
+  if (isPrivacyRestore) {
+    restoreDraftId = String((req.body && req.body.draftId) || '');
+    const draft = restoreDraftId && pendingRegs.get(restoreDraftId);
+    if (!draft || !draft.privacy || String(draft.username || '').toLowerCase() !== username.toLowerCase()) {
+      return finish(400, { error: '恢复词草稿已失效，请重新选择备份包并抄写新恢复词' });
+    }
+    // 草稿只存哈希、不存词明文；前端回传的词先用哈希核对抄写，通过后才作为重包输入。
+    // 核对通过 = 词就是预检时生成那套，攻击者没有原词只能靠碰撞（91.5 bit 熵）伪造。
+    newMnemonic = normalizePhrase(String((req.body && req.body.phrase) || ''));
+    if (!newMnemonic || !verifyRestoreHash(newMnemonic, draft.restoreHash)) {
+      return finish(400, { error: '恢复词抄写校验未通过，请重新抄写' });
+    }
+  }
   const acc0 = dbManager.accountFindByUsername(username);
   const userId = Number(acc0 && acc0.id) || 1;
 
   let out;
   try {
     const newHash = needsNewPassword ? await bcryptHash(newPassword, 10) : '';
-    out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body, newPassword, newHash });
+    out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body, newPassword, newHash, newMnemonic });
   } catch (err) {
     const body = { error: userError(err, '恢复失败，请检查备份文件或磁盘空间') };
     if (err.code === 'ENOSPC_PREFLIGHT') { body.code = err.code; return finish(507, body); }

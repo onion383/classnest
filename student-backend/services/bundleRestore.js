@@ -16,6 +16,7 @@ const dbManager = require('../dbManager/dbManager')
 // 跟着落盘一起做：拆给调用方去调，就等于又留了一个「谁忘了调」的坑。
 const aiHelpers = require('../routes/ai/ai.helpers')
 const { extractAndVerify, replaceDir } = require('./backupArchive')
+const { deriveRestoreHash, normalizePhrase } = require('./recoveryKey')
 const { assertEnoughSpace, requiredBytes } = require('./diskSpace')
 const authPolicy = require('./authPolicy')
 const { pickPrefs } = require('./accountPrefs')
@@ -23,6 +24,19 @@ const { extractFilesContainer, readContainerHeader, extractBundleContainer } = r
 const { bundleNeedsNewPassword } = require('../utils/securityLevel')
 
 const SLUG_RE = /^@[0-9a-f]{12}$/
+
+// V11-INCR-10：恢复隐私班时重包 mnemonic 侧 —— 换机后旧恢复词必须失效。
+// 纯函数（只吃 dbManager 注入的三个能力），便于真跑判据验证「新词不同 + 旧包裹被换掉」。
+// 只改 mnemonic 三个字段；password 侧由调用方用新登录密码另行重包，互不干扰。
+function rewrapMnemonicForRestore(registryRow, dbKey, phrase, deps) {
+  const salt = deps.newPrivacySalt()
+  const params = deps.SCRYPT_PARAMS
+  const next = { ...registryRow }
+  next.wrapped_by_mnemonic = deps.wrapKeyByPrivacySecret(dbKey, normalizePhrase(phrase), salt, params)
+  next.mnemonic_salt = salt
+  next.kdf_params_mnemonic = deps.serializeScryptParams(params)
+  return { registryRow: next, restoreHash: deriveRestoreHash(normalizePhrase(phrase)) }
+}
 
 // 上传落地的临时文件 → 解到数据目录下的 .restore-<时间戳> → 逐项校验清单。
 // **这一步不碰任何现有数据**：包坏、缺项、名字不安全全在这里失败，用户的库和文件还是原样。
@@ -168,6 +182,7 @@ function checkRestoreOwnership({ slugs, username, findBySlug }) {
  * @param {object} [p.body] 请求体：password / mnemonic（解库钥匙用）
  * @param {string} [p.newPassword] 新登录密码明文：阶段①在临时目录写进库、重包隐私钥匙；免密档不需要
  * @param {string} [p.newHash] 新登录密码的 bcrypt：写进 accounts 与各库 users；免密档不需要
+ * @param {string} [p.newMnemonic] 新恢复词（已由路由按草稿哈希核对）：隐私档重包 mnemonic 侧用；其余档忽略
  * @returns {{username:string, classes:Array, prefs:object}}
  *
  * 两阶段提交：① prepare 全部在临时目录做（解钥匙/写密码/重包/解文件容器），
@@ -178,7 +193,7 @@ function checkRestoreOwnership({ slugs, username, findBySlug }) {
  * verifyKeysOnly：预检专用 —— 只解库钥匙验证导出密码（几十字节的 scrypt + GCM），
  * 不解 files.bin、不开临时库、不写任何数据。大库最重的解密只会在真正恢复时跑一遍。
  */
-async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, newPassword, newHash, verifyKeysOnly = false }) {
+async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, newPassword, newHash, newMnemonic, verifyKeysOnly = false }) {
   const account = meta.account || {}
   const username = String(account.username || meta.username || '').trim()
   if (!username) throw new Error('备份包缺少账号名')
@@ -242,12 +257,20 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
 
     // 隐私班：包里带来的是源机器的「导出密码」包裹，这里改用新登录密码重新包裹。
     // 必须在临时目录里用明钥匙做 —— 落盘后再做就又回到「先替换后失败」的老问题。
+    let newRestoreHash = ''
     if (needsNewPassword && protect === 1 && dbKey) {
       const salt = dbManager.newPrivacySalt()
       const params = dbManager.SCRYPT_PARAMS
       registryRow.wrapped_by_password = dbManager.wrapKeyByPrivacySecret(dbKey, newPassword, salt, params)
       registryRow.kdf_salt = salt
       registryRow.kdf_params_password = dbManager.serializeScryptParams(params)
+
+      // V11-INCR-10：恢复词同样换新 —— 旧词随包流转，换机后必须失效。
+      // 路由已按草稿哈希核对过 newMnemonic；这里缺词就抛，绝不能静默留着旧包裹。
+      if (!newMnemonic) throw new Error('隐私班恢复缺少新恢复词，请重新预检备份包')
+      const rew = rewrapMnemonicForRestore(registryRow, dbKey, newMnemonic, dbManager)
+      Object.assign(registryRow, rew.registryRow)
+      newRestoreHash = rew.restoreHash
     }
 
     const dbDir = path.join(tmpDir, base, 'db')
@@ -263,6 +286,9 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       if (!u) throw new Error(`备份包里班级 ${slug} 没有账号记录`)
       // 免密档保留包内原样（users.password 本来就是空的），不在这里凭空造一个密码。
       if (needsNewPassword) tmpConn.prepare('UPDATE users SET password = ? WHERE id = ?').run(newHash, u.id)
+      // 隐私档的新恢复词哈希写进临时库：忘记密码时按词定位账号走的就是这一列。
+      // 与 mnemonic 包裹同在 prepare 阶段完成 —— 落盘前先验过，失败不动现有数据。
+      if (newRestoreHash) tmpConn.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(newRestoreHash, u.id)
       tmpConn.pragma('wal_checkpoint(TRUNCATE)')
     } finally {
       tmpConn.close()
@@ -348,4 +374,4 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   }
 }
 
-module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow, checkRestoreOwnership }
+module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow, checkRestoreOwnership, rewrapMnemonicForRestore }

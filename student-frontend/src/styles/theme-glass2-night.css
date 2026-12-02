@@ -456,6 +456,12 @@
 :root[data-mode="night"][data-theme="glass2"] .context-menu-popup {
   background-color: rgba(42, 50, 76, 0.86) !important;
 }
+/* AppSelect 下拉同族：日间那份是 --alpha-white-92，夜里换成深玻璃，
+   透明度与候选列表 / 右键菜单对齐（0.86）。太低会透出后面的页面文字，
+   下拉一旦看不清选项就没有意义了。 */
+:root[data-mode="night"][data-theme="glass2"] .av-select__menu {
+  background-color: rgba(42, 50, 76, 0.86) !important;
+}
 :root[data-mode="night"][data-theme="glass2"] .nt-title { color: #e7eaf6 !important; }
 :root[data-mode="night"][data-theme="glass2"] .nt-msg { color: #a9b1c9 !important; }
 :root[data-mode="night"][data-theme="glass2"] .nt-close { color: #96a0b9 !important; }

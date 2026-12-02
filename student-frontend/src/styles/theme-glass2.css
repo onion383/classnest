@@ -793,6 +793,16 @@
   padding: 5px;
   overflow: hidden;
 }
+/* AppSelect 下拉（Teleport 到 body）：与上面候选列表 / 右键菜单同一材质。
+   漏了这条时它只吃 --color-surface（= --g2-glass，随「组件透明玻璃层」滑到 0.55 以下），
+   而菜单是悬在页面内容之上的，背后没有已经模糊过的面板可借 —— 透出来就是一团糊住的字
+   （用户 2026-12-02 报的就是这个）。浮层可读性优先，不随 --glass-opacity 变透。 */
+:root[data-theme="glass2"] .av-select__menu {
+  background-color: var(--alpha-white-92) !important;
+  backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid var(--g2-line) !important;
+  box-shadow: var(--g2-shadow-2), var(--g2-hl), var(--g2-edge);
+}
 :root[data-theme="glass2"] .more-menu-popup .more-menu-item {
   border-radius: var(--radius-xs) !important;
   padding: 7px 11px !important;

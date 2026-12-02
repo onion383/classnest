@@ -178,6 +178,7 @@ import { useNotification } from '../composables/useNotification.js'
 import { INVOKE } from '../electronChannels.js'
 import { hitBand, hitRow, hitPieSlice, hitLegendRow } from '../utils/chartHit.js'
 import { classifySaveResult } from '../utils/saveResult.js'
+import { readChartColors, observeThemeChange } from '../utils/chartTheme.js'
 
 defineOptions({ name: 'AiChart' })
 const props = defineProps({
@@ -386,19 +387,17 @@ watch(() => tipState.value.i, () => {
   nextTick(() => measureTip())
 })
 
+// 把 CSS 变量读成图表调色板。读不到时保留上一次的值（见 utils/chartTheme.js）
+function refreshColors() {
+  c.value = readChartColors((name) => cssVar(name, ''), c.value)
+}
+
 onMounted(() => {
-  c.value = {
-    primary: cssVar('--color-primary', c.value.primary),
-    primaryHover: cssVar('--color-primary-hover', c.value.primaryHover),
-    surface: cssVar('--color-surface', c.value.surface),
-    text: cssVar('--color-text', c.value.text),
-    muted: cssVar('--color-text-muted', c.value.muted),
-    border: cssVar('--color-border', c.value.border),
-    info: cssVar('--color-info', c.value.info),
-    warning: cssVar('--color-warning', c.value.warning),
-    danger: cssVar('--color-danger', c.value.danger),
-    success: cssVar('--color-success', c.value.success),
-  }
+  refreshColors()
+  // 主题/日夜间切换发生在图表渲染之后也要跟着变（审查 v11 · A-01）：
+  // 图表用内联色值渲染，CSS 变量变了它自己不会重画。盯 <html> 的 data-theme/data-mode，
+  // 而不是 watch 主题 store —— 切主题走 View Transition，store 的状态先变、属性后落。
+  d.add(observeThemeChange(refreshColors))
   // 图表尺寸/位置变化（窗口缩放、聊天区滚动、布局变化）时让缓存矩形失效。
   // 监听与 observer 都登记进 disposables：配对释放不靠这里手写 remove。
   const _onViewportChange = () => { _rect = null }

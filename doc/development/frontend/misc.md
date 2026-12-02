@@ -49,6 +49,7 @@ classnest/
 │   │       ├── blobError.js  # 二进制下载的失败原因归一入口：parseBlobError / materializeBlo…
 │   │       ├── changelog.js  # parseChangelog(markdown)：把根目录 CHANGELOG.md 解析为…
 │   │       ├── chartHit.js  # 图表命中算法（柱/横条/饼扇区/图例）
+│   │       ├── chartTheme.js  # 图表配色的主题快照：readChartColors（CSS 变量→调色板，读不到保留旧值）+ observeThemeChange（盯 <html> 的 data-theme/data-mode）
 │   │       ├── classScope.js  # 切班的渲染代次：classScopeKey 与 bumpClassScope()，作废 Ke…
 │   │       ├── collator.js  # zhCollator、naturalCollator（复用 Intl.Collator）
 │   │       ├── contextMenuRegistry.js  # 右键菜单互斥：claimContextMenu(token, close)（新菜单登记时让上…
@@ -164,7 +165,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，76 个）
+### 4. 工具（`src/utils/`，77 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -195,6 +196,7 @@ classnest/
 | [`albumMedia.js`](../../../student-frontend/src/utils/albumMedia.js) | 媒体类型判定、缩略图版本拼接、`parseThumbBatch` 二进制解析 | `AlbumView`、`useThumbBatch` |
 | [`heatColor.js`](../../../student-frontend/src/utils/heatColor.js) | 热力配色（分数/密度映射） | `DashboardView`、`ScoreManagement` |
 | [`chartHit.js`](../../../student-frontend/src/utils/chartHit.js) | 图表命中算法（柱/横条/饼扇区/图例） | `AiChart` |
+| [`chartTheme.js`](../../../student-frontend/src/utils/chartTheme.js) | 图表配色的主题快照：`readChartColors` 把 CSS 变量摊成调色板（读不到保留旧值，内联 `fill=""` 会让图元变黑）；`observeThemeChange` 盯 `<html>` 的 `data-theme`/`data-mode` —— 不能 watch 主题 store，切主题走 View Transition，store 状态先变、属性后落 | `AiChart` |
 | [`aiMemoryGuard.js`](../../../student-frontend/src/utils/aiMemoryGuard.js) | AI 记忆「读取失败不能拿空内容覆盖」的纯守卫：`memorySaveGuard({ target, loadFailed, content })`，失败态禁写并给可读原因；技能文件走自己的读取路径，不受影响 | `DataManageDialog`（编辑/保存/导出三处） |
 | [`pdfFont.js`](../../../student-frontend/src/utils/pdfFont.js) | 中文 PDF 字体：全量缓存 + 按字符动态子集，失败回退全量 | `exportFormats` |
 | [`perfMark.js`](../../../student-frontend/src/utils/perfMark.js) | 启动/首屏**分段打点**（v6 · P1-01）：`perfNow`（epoch 毫秒，与主进程/后端同一时钟）、`createPhaseLog` / `markSince` / `phase`（挂在 axios config 的 `__perf` 上累积各段）、`logSummary`（汇总成一条，带 `@epoch` 兼容启动探针）。**没有 `__perf` 时全部空转**（普通请求零开销），打点抛错也静默、绝不影响请求 | `useDashboardData`、`secureAxios`、`httpClient`、`DashboardView` |

@@ -115,6 +115,72 @@ test('换目录：旧目录改名成 .bak，不删数据', () => {
   assert.equal(fs.existsSync(path.join(live, '旧收据.pdf')), false)
 })
 
+// V11-INCR-07：数据目录与解包临时目录可能不在同一个盘（uploads 指到别的盘 /
+// 系统 tmp 与 %APPDATA% 分盘），rename 会以 EXDEV 失败。裸 rename 的后果是
+// 「库已落位、目录搬不过去」，整次恢复停在中途。
+test('V11-INCR-07 跨卷（EXDEV）：rename 失败退化成复制 —— 新目录就位、源目录清掉', () => {
+  const live = mk('exdev-live/uploads')
+  fs.writeFileSync(path.join(live, '旧收据.pdf'), 'old')
+  const src = mk('exdev-src/uploads')
+  fs.writeFileSync(path.join(src, '新收据.pdf'), 'new')
+
+  const realRename = fs.renameSync
+  // 只让「src → dest」这一跳失败：旧目录改名成 .bak 是同一个父目录，不会跨卷
+  fs.renameSync = (a, b) => {
+    if (a === src) { const e = new Error('EXDEV: cross-device link not permitted'); e.code = 'EXDEV'; throw e }
+    return realRename(a, b)
+  }
+  try {
+    const bak = replaceDir(src, live, 222)
+    assert.equal(fs.readFileSync(path.join(live, '新收据.pdf'), 'utf8'), 'new', '跨卷也要把新内容搬到位')
+    assert.equal(fs.existsSync(src), false, '复制完成后源目录必须删掉（否则临时目录残留一整份）')
+    assert.ok(bak && fs.existsSync(path.join(bak, '旧收据.pdf')), '旧目录照样进 .bak 留底')
+  } finally { fs.renameSync = realRename }
+})
+
+// 同一条链路的另一半：旧目录已经改名成 .bak，之后任何一步失败，函数自己就得还原。
+// 调用方的 done 里还没有这一项 —— 它抛了以后外层逆序回滚扫不到，用户会永久少掉这个目录。
+test('V11-INCR-07 替换中途失败：旧目录自还原，不能只留在 .bak 里', () => {
+  const live = mk('fail-live/uploads')
+  fs.writeFileSync(path.join(live, '旧收据.pdf'), 'old')
+  const src = mk('fail-src/uploads')
+  fs.writeFileSync(path.join(src, '新收据.pdf'), 'new')
+
+  const realRename = fs.renameSync
+  fs.renameSync = (a, b) => {
+    if (a === src) { const e = new Error('EPERM: operation not permitted'); e.code = 'EPERM'; throw e }
+    return realRename(a, b)
+  }
+  try {
+    assert.throws(() => replaceDir(src, live, 333), /EPERM/)
+    // @pin student-backend/services/backupArchive.js#replaceDir
+    assert.equal(fs.readFileSync(path.join(live, '旧收据.pdf'), 'utf8'), 'old',
+      '失败后旧目录必须回到原位置，否则界面上照片/收据全没了')
+    const leftovers = fs.readdirSync(path.dirname(live)).filter((n) => n.includes('.bak-'))
+    assert.deepEqual(leftovers, [], '还不能留下一个 .bak 残骸把空间占住')
+  } finally { fs.renameSync = realRename }
+})
+
+test('[变异反证] 不认 EXDEV：跨卷 rename 直接抛 → 判据必须红', () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const REL = 'student-backend/services/backupArchive.js'
+  const anchor = 'if (!err || err.code !== \'EXDEV\') throw err'
+  assert.ok(fs.readFileSync(abs(REL), 'utf8').includes(anchor), 'EXDEV 退化锚点变了，同步改变异')
+  const mut = loadMutated(REL, (x) => x.replace(anchor, 'throw err'))
+  const live = mk('mut-exdev-live/uploads')
+  fs.writeFileSync(path.join(live, '旧收据.pdf'), 'old')
+  const src = mk('mut-exdev-src/uploads')
+  fs.writeFileSync(path.join(src, '新收据.pdf'), 'new')
+  const realRename = fs.renameSync
+  fs.renameSync = (a, b) => {
+    if (a === src) { const e = new Error('EXDEV'); e.code = 'EXDEV'; throw e }
+    return realRename(a, b)
+  }
+  try {
+    assert.throws(() => mut.replaceDir(src, live, 444), /EXDEV/, '变异体在跨卷时直接失败（正是这条要挡的行为）')
+  } finally { fs.renameSync = realRename }
+})
+
 test('接线：「先校验 → 再恢复库 → 最后换目录」的顺序不能反', () => {
   // 落盘逻辑已下沉到 services/bundleRestore.js（两个恢复入口共用），
   // 所以顺序要在两层分别看：路由里「先 receive 后 apply」，service 里「先写库后换目录」。

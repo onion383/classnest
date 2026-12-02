@@ -76,6 +76,31 @@ test('对照：replaceDir 会整体替换并留 .bak（失败可据此回滚）'
   assert.ok(bak, 'replaceDir 返回备份路径，供失败回滚（C-041）')
 })
 
+// V11-INCR-26：真跑两个班的目录替换，验证串班隔离不是只靠 AST 接线
+test('INCR-26 真跑：A 班恢复产物落 A 目录，不碰 B 班同名文件', () => {
+  const aSlug = '@classA', bSlug = '@classB'
+  const aDest = dirPlanOf(aSlug).find((p) => p.prefix === 'uploads').dest
+  const bDest = dirPlanOf(bSlug).find((p) => p.prefix === 'uploads').dest
+  assert.notEqual(aDest, bDest, '前置：两个班必须是不同目录')
+
+  // B 班先有一份自己的文件，A 班后恢复 —— 老实现用全局 uploads + merge 会把它冲掉
+  w(path.join(bDest, 'b-only.jpg'), 'B-BBB')
+  const aSrc = path.join(WORK, 'incoming-a')
+  w(path.join(aSrc, 'a-only.jpg'), 'A-AAA')
+  replaceDir(aSrc, aDest, 456)
+
+  assert.equal(fs.readFileSync(path.join(aDest, 'a-only.jpg'), 'utf8'), 'A-AAA')
+  assert.equal(fs.readFileSync(path.join(bDest, 'b-only.jpg'), 'utf8'), 'B-BBB',
+    '恢复 A 班不许覆盖 B 班同名目录里的文件')
+
+  // 变异：dirPlanOf 退回全局 uploads，真跑立刻串班
+  const mut = loadMutated('student-backend/services/bundleRestore.js', (s) =>
+    s.replace("{ prefix: name('uploads'), dest: dbManager.uploadsDirFor(slug) }",
+      "{ prefix: name('uploads'), dest: dbManager.uploadsDir }"))
+  const badDest = mut.dirPlanOf(aSlug).find((p) => p.prefix === 'uploads').dest
+  assert.equal(badDest, fakeDbManager.uploadsDir, '退回全局目录后 A/B 会写到同一处 → 原判据确实在防这件事')
+})
+
 // ————————————————————————— ② 接线层 —————————————————————————
 
 function wiringGuard(source) {
@@ -123,7 +148,7 @@ test('接线判据对格式化免疫：插注释、换行都不误红', () => {
 test('变异反证：恢复循环退回 mergeDir 后，接线判据必须红', () => {
   const src = fs.readFileSync(RESTORE_SRC, 'utf8')
   const mutated = src.replace(
-    'for (const it of p.dirs) replaced.push({ dir: it.prefix, backup: replaceDir(it.src, it.dest, stamp) })',
+    'for (const it of p.dirs) replaced.push({ dir: it.prefix, dest: it.dest, backup: replaceDir(it.src, it.dest, stamp) })',
     'for (const it of p.dirs) replaced.push({ dir: it.prefix, mergedFiles: mergeDir__(it.src, it.dest) })')
   assert.notEqual(mutated, src, '变异没匹配到恢复循环')
   const r = wiringGuard(mutated)

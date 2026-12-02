@@ -15,8 +15,8 @@
 //   3. 超级隐私模式登出会 lockDb，库钥匙不在时读不到库；策略只放库里的话，
 //      那一刻就没法判断该发多长的 token。
 //
-// 代价（已知并接受）：这个文件不进备份包，与 .jwt-secret / .sessions.json 一样属于
-// 本机凭据。换机器恢复备份后，登录保持天数会退回默认值，需要重新选一次。
+// 代价：策略文件本身不进备份包（与 .jwt-secret / .sessions.json 一样属于本机凭据），但登录保持天数会随
+// bundle.json 的 prefs.days 进包，恢复时回写；会话名单等其它本机状态不随包迁移。
 const fs = require('fs');
 const dbManager = require('../dbManager/dbManager');
 

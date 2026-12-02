@@ -8,7 +8,7 @@ const useJwt = () => (_jwt || (_jwt = require('jsonwebtoken')));
 const { db } = require('../db');
 const userStore = require('../services/userStore');
 const dbManager = require('../dbManager/dbManager');
-const { resolveSecurityLevel, securityLevelForBundle, bundleNeedsNewPassword } = require('../utils/securityLevel');
+const { resolveSecurityLevel, securityLevelForBundle, bundleNeedsNewPassword, restoreLevelOf } = require('../utils/securityLevel');
 // bcryptjs 只在改用户名/改密码/删除账号等「用户操作」里用到，不需要在后端就绪前加载：
 // 改为首次调用时才 require，避免把它的冷加载成本压在启动关键路径上（行为完全不变）。
 // 惰性加载逻辑已下沉到 services/bcryptAsync.js，本文件只引用它的异步接口。
@@ -20,6 +20,7 @@ const authPolicy = require('../services/authPolicy');
 const { pickPrefs } = require('../services/accountPrefs');
 const secureChannel = require('../services/secureChannel');
 const { pickPhrase, formatPhrase, deriveRestoreHash, normalizePhrase, verifyRestoreHash } = require('../services/recoveryKey');
+// 恢复隐私班时的新恢复词草稿：与注册同一套 TTL/容量治理，抄写确认后一次性取用（INCR-10）
 const pendingRegs = require('../services/pendingRegs');
 const { sendError, userError } = require('../utils/sendError');
 const { normalizeUsername, usernameError } = require('../services/usernameRules');
@@ -27,17 +28,17 @@ const sessions = require('../services/sessions');
 // 凭证变更（改密 / 删账号）后「全账号会话失效」的唯一动作层，规则不在路由里各写一遍
 const { revokeAccountSessions, rotateAccountSessions } = require('../services/credentialChange');
 const { renameUsernameWithCompensation } = require('../services/accountRename');
-// 备份包 v3（ZIP）：库 + 用户文件 + 清单，流式写 / 解包校验
+// 账号备份包 v5（ZIP）：库 + 用户文件 + 清单，流式写 / 解包校验
 const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
 const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
-const { finished, pipeline } = require('node:stream/promises');
-const { localDateStr } = require('../utils/date');
 // 导出 / 恢复互斥：两条链路都在换文件和逐班取快照，并发会让快照时点交错（INCR-06 / INCR-13）
 const backupMutex = require('../services/backupMutex');
-// v3 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
-const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, checkRestoreOwnership } = require('../services/bundleRestore');
+const { finished, pipeline } = require('node:stream/promises');
+const { localDateStr } = require('../utils/date');
+// v5 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
+const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, checkRestoreOwnership, pickRestoreUserId } = require('../services/bundleRestore');
 
-// v3 备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
+// v5 备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
 let _backupUpload = null;
 function backupUploadMw() {
   if (!_backupUpload) {
@@ -71,7 +72,7 @@ function exportPasswordError(pwd) {
   return classes >= 3 ? null : '导出密码至少 12 位，或至少 8 位且包含三类字符';
 }
 
-// 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（v2 JSON 包与 v3 ZIP 包共用）。
+// 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（旧 JSON 包与 v5 ZIP 包共用）。
 // 安全相关的东西不能有两个版本：任何一处放宽，另一处就是漏洞。
 // 返回 { error, status?, bundle, wantEncrypt, keyFields }
 async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }) {
@@ -135,8 +136,6 @@ async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }
 // 流式写、不驻留内存；密码校验与库钥匙逐班包裹沿用 resolveExportKeying。
 router.post('/export-zip', auth(), async (req, res) => {
   const username = String(req.user.username || '');
-  const classes = dbManager.listClasses(username);
-  if (!classes.length) return res.status(400).json({ error: '账号下没有可导出的班级' });
   // 导出与「另一个导出 / 恢复」互斥（V11-INCR-13 / INCR-06）：逐班 checkpoint 与逐班读文件
   // 之间没有事务，两次导出交错就会拼出「主库来自 A、WAL 来自 B」的包；恢复正在换文件时
   // 导出更是会读到半新半旧。拿不到就当场拒绝，不让用户在后台排一小时。
@@ -146,6 +145,8 @@ router.post('/export-zip', auth(), async (req, res) => {
   // finish 与 close 都挂上（release 幂等）：keep-alive 连接下两者触发时机不完全一致。
   res.on('close', () => lock.release());
   res.on('finish', () => lock.release());
+  const classes = dbManager.listClasses(username);
+  if (!classes.length) return res.status(400).json({ error: '账号下没有可导出的班级' });
   const { password, encrypt = '1', dbPassword } = req.body || {};
   const user = userStore.findById(req.user.userId);
   if (!user) return res.status(401).json({ error: '账号不存在' });
@@ -181,6 +182,9 @@ router.post('/export-zip', auth(), async (req, res) => {
       slug,
       className: String(rec.class_name || cls.className || ''),
       encrypted: !!bundle.encrypted,
+      // 文件模式按班记录（V11-INCR-32）：混合等级账号里加密班产 files.bin、
+      // 明文库班只产明文目录；包级 filesMode 保留给旧版恢复端，恢复端优先读这一项。
+      filesMode: keying.wrapPwd ? 'encrypted' : 'plain',
       // 隐私包裹原样带：恢复侧据此保住 protect 档，不再用主密钥重新包裹而降级。
       registry: {
         wrapped_key: String(rec.wrapped_key || ''),
@@ -198,7 +202,6 @@ router.post('/export-zip', auth(), async (req, res) => {
     });
 
     const memory = dbManager.readMemory(slug) || '';
-    if (memory) texts.push({ name: `${base}/memory.md`, data: memory });
     const userDirs = [
       { prefix: `${base}/uploads`, dir: dbManager.uploadsDirFor(slug) },
       { prefix: `${base}/ai-skills`, dir: dbManager.skillsDir(slug) },
@@ -210,11 +213,18 @@ router.post('/export-zip', auth(), async (req, res) => {
       // X-07 B：加密导出时用户文件不裸奔。先打内层 zip 再用导出密码加密，
       // 外层清单里只出现 classes/<slug>/files.bin 一个条目。
       filesMode = 'encrypted';
-      const container = await createFilesContainer(userDirs, keying.wrapPwd);
+      // AI 长期记忆也进容器（V11-Q-07）：它不是目录，原先作为文本条目明文入包，
+      // 里面却有学生姓名与班级要点。只加密 ai-skills 目录、把 memory.md 落在外层，
+      // 等于给「加密覆盖…技能文件」这句承诺留了个后门。
+      const containerFiles = memory
+        ? [{ name: `${base}/memory.md`, data: memory }]
+        : [];
+      const container = await createFilesContainer(userDirs, keying.wrapPwd, containerFiles);
       files.push({ name: `${base}/files.bin`, path: container.file });
       tempContainers.push(container.cleanup);
     } else {
-      // 明文导出：保持原样逐目录入包（用户已明确选择不加密）。
+      // 明文导出：保持原样逐目录（含 memory.md 文本条目）入包，用户已明确选择不加密。
+      if (memory) texts.push({ name: `${base}/memory.md`, data: memory });
       dirs.push(...userDirs);
     }
   }
@@ -305,7 +315,7 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
     recv = await receiveAndVerify(req.file, req.body);
   } catch (err) {
     dropTmp(null, req.file.path);
-    return res.status(400).json({ error: err.message || '备份包无法读取' });
+    return res.status(400).json({ error: userError(err, '备份包无法读取，请确认文件完整') });
   }
   // 只验库钥匙：它与 files.bin 用同一导出口令派生，钥匙解开就说明口令对。
   // files.bin 的解密是大库最重的一步，留到真正恢复时只跑一遍；这里不解、不开库、不落盘。
@@ -316,7 +326,8 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
     });
     dropTmp(recv.tmpDir, req.file.path);
     const account = recv.meta.account || {};
-    const level = String(account.level || '');
+    const classes = Array.isArray(recv.meta.classes) ? recv.meta.classes : [];
+    const level = restoreLevelOf(account, classes);
     // V11-INCR-10：隐私档恢复要换一套新恢复词（旧词随包流转，换机后必须失效）。
     // 先验包、再展示新词给用户抄写，抄写确认后才带 draftId 落盘。草稿只存哈希，
     // 明文只在这一次响应里给前端展示；draftId 一次性取用，杜绝复用旧词绕过抄写。
@@ -339,7 +350,7 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
     });
   } catch (err) {
     dropTmp(recv.tmpDir, req.file.path);
-    return res.status(400).json({ error: err.message || '备份包校验失败' });
+    return res.status(400).json({ error: userError(err, '备份包校验失败，请重新导出后再试') });
   }
 });
 
@@ -362,7 +373,7 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     recv = await receiveAndVerify(req.file, req.body);
   } catch (err) {
     dropTmp(null, req.file.path);
-    return res.status(400).json({ error: err.message || '备份包无法读取' });
+    return res.status(400).json({ error: userError(err, '备份包无法读取，请确认文件完整') });
   }
 
   const { tmpDir, meta, manifest } = recv;
@@ -399,15 +410,17 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
   // 新密码是这次恢复的一部分：先在临时目录用它把库和钥匙写好、验证通过，
   // 全部成功才替换旧数据 —— 中途退出/失败，旧账号照常可用。
   // 明文/免密档包里本来就没有登录密码，恢复后仍保持免密；只有 password/privacy 才设新密码。
-  const needsNewPassword = bundleNeedsNewPassword(meta.account && meta.account.level);
+  // 档位只往严里纠：level 走白名单（未知按 password），classes 证明是隐私班时不认 level（V11-Q-03）。
+  const needsNewPassword = bundleNeedsNewPassword(restoreLevelOf(meta.account, classes));
   const newPassword = needsNewPassword ? String((req.body && req.body.newPassword) || '') : '';
   if (needsNewPassword && newPassword.length < 6) {
     return finish(400, { error: '请设置新登录密码（至少 6 位）' });
   }
+
   // V11-INCR-10：隐私档必须先过预检、抄写新恢复词，再凭 draftId 落盘。
   // 没有 draftId 就拒绝恢复 —— 否则用户跳过抄写、旧词继续有效，而新词再也看不到。
   // 草稿绑定账号名，防止拿别的账号的 draftId 混进本次恢复。
-  const isPrivacyRestore = String((meta.account && meta.account.level) || '') === 'privacy';
+  const isPrivacyRestore = restoreLevelOf(meta.account, classes) === 'privacy';
   let newMnemonic = '';
   let restoreDraftId = '';
   if (isPrivacyRestore) {
@@ -423,20 +436,29 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
       return finish(400, { error: '恢复词抄写校验未通过，请重新抄写' });
     }
   }
+  // 恢复前查不到这个账号时**不能先假设 id=1**：新机器上 accounts 表里可能已经有
+  // 别的账号行，恢复后 linkAccount 新建的那一行未必是 1，拿 1 签 token 就把会话
+  // 绑到别人身上（V11-INCR-09）。这里只留恢复前的 id 作兜底，落库后再回查。
   const acc0 = dbManager.accountFindByUsername(username);
-  const userId = Number(acc0 && acc0.id) || 1;
 
   let out;
   try {
     const newHash = needsNewPassword ? await bcryptHash(newPassword, 10) : '';
     out = await applyVerifiedAccountBundle({ tmpDir, meta, manifest, body: req.body, newPassword, newHash, newMnemonic });
   } catch (err) {
+    // 部分结果明细（V11-Q-06）：多班恢复中途失败时要说清「卡在哪个班、哪几个班已撤回」。
+    // 前端目前只读 error（Login.vue），partial 先随响应体给出去，展示留前端批次接。
+    // ENOSPC 与「包坏了」分开：前者用户腾空间就能重试，后者只能重新导出（INCR-11）。
     const body = { error: userError(err, '恢复失败，请检查备份文件或磁盘空间') };
+    if (err.partial) body.partial = err.partial;
     if (err.code === 'ENOSPC_PREFLIGHT') { body.code = err.code; return finish(507, body); }
     return finish(400, body);
   }
 
   // 恢复 + 设密一次完成，直接签发登录态进首页。默认班取包内第一个班。
+  // 账号 id 以落库后的行为准（INCR-09）：恢复前那个 id 只在「账号本来就存在」时有意义。
+  const userId = pickRestoreUserId(dbManager.accountFindByUsername(out.username || username), acc0);
+  if (!userId) return finish(500, { error: '恢复后没有找到账号记录，请重试或导出诊断信息' });
   const defaultSlug = out.classes[0].slug;
   const sid = sessions.create(userId, defaultSlug);
   const payload = { userId, username: out.username, role: 'teacher', dbSlug: defaultSlug, sid };
@@ -451,6 +473,8 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     mediaToken,
     user: { id: userId, username: out.username, role: 'teacher', dbSlug: defaultSlug },
   });
+  // 草稿一次性取用：成功后立刻作废，杜绝同一 draftId 重放恢复（INCR-10）
+  if (restoreDraftId) pendingRegs.remove(restoreDraftId);
 });
 
 // 就地切换当前登录账号数据库的加密方式（加密 <-> 明文）。
@@ -582,7 +606,9 @@ router.put('/username', auth(), async (req, res) => {
   //
   // 登录保持天数按**账号名**存，改名后必须把配置搬到新名下 ——
   // 否则用户改一次用户名，「180 天」会在没有任何提示的情况下退回 30 天。
-  authPolicy.renameKey(user.username, newName);
+  // 返回值必须上抛：目标名下若残留着已删账号的登录保持设置，这次改名把它覆盖了。
+  // 覆盖是显式决策（见 authPolicy.renameKey），但用户有权知道「旧设置被清掉了」（V11-Q-04）。
+  const policyMove = authPolicy.renameKey(user.username, newName);
   const payload = {
     userId: req.user.userId, username: newName, role: req.user.role,
     dbSlug: req.user.dbSlug, sid: req.user.sid,
@@ -592,7 +618,10 @@ router.put('/username', auth(), async (req, res) => {
   res.cookie('token', token, {
     httpOnly: true, sameSite: 'lax', path: '/', maxAge: TOKEN_COOKIE_MAX_AGE,
   });
-  res.json({ message: '用户名修改成功', username: newName, token, mediaToken: signMediaToken(payload) });
+  res.json({
+    message: '用户名修改成功', username: newName, token, mediaToken: signMediaToken(payload),
+    overwrittenPolicyReset: !!(policyMove && policyMove.overwrittenResidual),
+  });
 });
 
 // 多班级：吊销范围要覆盖该账号名下**所有**班级，而不只是当前这个。
@@ -818,7 +847,7 @@ router.put('/password', auth(), async (req, res) => {
     res.json({ message: '密码修改成功' });
   } catch (err) {
     if (err && err.code === 'PRIVACY_UNLOCK') {
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
     }
     return sendError(res, err, req);
   }
@@ -981,6 +1010,10 @@ router.post('/security-level', auth(), async (req, res) => {
 
     const { password = '', newPassword = '' } = req.body || {};
     const username = req.user.username;
+    // 账号级逐班切档（V11-INCR-33）：此前只转当前登录班，其余班保持原档位，
+    // 界面却按当前班显示「已加密」。convertDbEncryption 自身按 slug 独占并带单库
+    // 备份回滚，逐班调用互不干扰；已是目标档位的班内部直接 no-op。
+    const classSlugs = dbManager.registryFindAllByUsername(username).map((r) => r.slug);
     const user = userStore.findCredentials(req.user.userId);
     if (!user) return res.status(401).json({ error: '账号不存在' });
 
@@ -1041,11 +1074,11 @@ router.post('/security-level', auth(), async (req, res) => {
 
       // 加密 -> 明文：转换会驱逐本次请求的连接，必须放在所有库读写之后
       if (target === 'plain') {
-        await dbManager.convertDbEncryption(req.user.dbSlug, false);
+        for (const s of classSlugs) await dbManager.convertDbEncryption(s, false);
       }
       // 明文 -> 加密：先转成加密库，下面开启隐私才有库钥匙可包裹
       if (from === 'plain') {
-        await dbManager.convertDbEncryption(req.user.dbSlug, true);
+        for (const s of classSlugs) await dbManager.convertDbEncryption(s, true);
       }
 
       // 开启隐私：库钥匙只由登录密码 + 恢复词包裹
@@ -1057,9 +1090,9 @@ router.post('/security-level', auth(), async (req, res) => {
       // 反向转换库加密态：只在 from/target 的加密态确实不同时做
       try {
         if (target === 'plain' && from !== 'plain') {
-          await dbManager.convertDbEncryption(req.user.dbSlug, true);
+          for (const s of classSlugs) await dbManager.convertDbEncryption(s, true);
         } else if (from === 'plain' && target !== 'plain') {
-          await dbManager.convertDbEncryption(req.user.dbSlug, false);
+          for (const s of classSlugs) await dbManager.convertDbEncryption(s, false);
         }
       } catch (rbErr) {
         console.error('[account] 切换安全等级失败后回滚库加密态失败:', rbErr.message);
@@ -1092,7 +1125,7 @@ router.post('/security-level', auth(), async (req, res) => {
     });
   } catch (err) {
     if (err && err.code === 'PRIVACY_UNLOCK') {
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
     }
     return sendError(res, err, req);
   }

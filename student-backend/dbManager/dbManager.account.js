@@ -237,17 +237,14 @@ function backfillPasswordHash(accountId, passwordHash) {
 // 各自按不同班判定。任一班开了隐私就按隐私处理：宁可多要一次密码/恢复词，
 // 也不能让一个隐私班被当成明文班去切档或改密。单班账号行为完全不变。
 function isProtected(username) {
-  const rec = registryFindByUsername(username);
-  return !!(rec && rec.protect === 1);
+  return registryFindAllByUsername(username).some((rec) => rec && rec.protect === 1);
 }
 
 // 开启超级隐私模式：把现有库钥匙改用「登录密码 + 恢复词」各包裹一份，抹掉主密钥包裹。
 // 调用方（路由）负责校验登录密码、生成恢复词；这里只做密钥层。
 function enablePrivacy(username, { password, mnemonic }) {
-  const rec = registryFindByUsername(username);
-  if (!rec) throw new Error('账号不存在');
-  if (rec.encrypted === 0) throw new Error('明文库无法开启超级隐私模式');
-  if (rec.protect === 1) return { enabled: true, already: true };
+  const recs = registryFindAllByUsername(username);
+  if (!recs.length) throw new Error('账号不存在');
   if (!password) throw new Error('该账号未设置登录密码，无法开启超级隐私模式');
   if (!mnemonic) throw new Error('缺少恢复词');
 
@@ -277,14 +274,20 @@ function enablePrivacy(username, { password, mnemonic }) {
 
 // 关闭超级隐私模式：用密码解出库钥匙，改回主密钥包裹（恢复自动解锁）。
 function disablePrivacy(username, { password }) {
-  const rec = registryFindByUsername(username);
-  if (!rec) throw new Error('账号不存在');
-  if (rec.protect !== 1) return { enabled: false };
-  const unlocked = unlockPrivacy(rec, { password });
-  if (!unlocked) throw privacyError('密码错误');
-  registryClearPrivacy(rec.slug, wrapKey(unlocked.key));
-  setUnlockedKey(rec.slug, unlocked.key);
-  return { enabled: false };
+  const recs = registryFindAllByUsername(username).filter((rec) => rec && rec.protect === 1);
+  if (!recs.length) return { enabled: false };
+  // 先全部解锁验密码，再统一写入：任何一个班密码不对都不留下半开半关的隐私态。
+  const opened = [];
+  for (const rec of recs) {
+    const unlocked = unlockPrivacy(rec, { password });
+    if (!unlocked) throw privacyError('密码错误');
+    opened.push({ slug: rec.slug, key: unlocked.key });
+  }
+  for (const { slug: s, key } of opened) {
+    registryClearPrivacy(s, wrapKey(key));
+    setUnlockedKey(s, key);
+  }
+  return { enabled: false, slugs: opened.map((o) => o.slug) };
 }
 
 // 改登录密码时同步换掉「密码包裹」（恢复词包裹不受影响）。

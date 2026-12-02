@@ -45,6 +45,8 @@ module.exports = {
   registryImportRow: base.registryImportRow,
   accountImportRow: base.accountImportRow,
   accountFindByUsername: base.accountFindByUsername,
+  // 恢复失败补偿：账号行已建但后续步骤失败时要能删掉（V11-Q-06）
+  accountDelete: base.accountDelete,
   // 多班级：改密/改账号名要同步账号表（各库 users 表不再作为校验依据）
   accountSetPassword: base.accountSetPassword,
   accountRename: base.accountRename,

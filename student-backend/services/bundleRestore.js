@@ -15,13 +15,13 @@ const dbManager = require('../dbManager/dbManager')
 // service 反向引用 route 层唯一的一处，是为了让「整库被换掉 → 列缓存必须失效」
 // 跟着落盘一起做：拆给调用方去调，就等于又留了一个「谁忘了调」的坑。
 const aiHelpers = require('../routes/ai/ai.helpers')
-const { extractAndVerify, replaceDir } = require('./backupArchive')
-const { deriveRestoreHash, normalizePhrase } = require('./recoveryKey')
+const { extractAndVerify, replaceDir, restoreDirFromBackup, listFiles } = require('./backupArchive')
 const { assertEnoughSpace, requiredBytes } = require('./diskSpace')
 const authPolicy = require('./authPolicy')
 const { pickPrefs } = require('./accountPrefs')
 const { extractFilesContainer, readContainerHeader, extractBundleContainer } = require('./filesContainer')
-const { bundleNeedsNewPassword } = require('../utils/securityLevel')
+const { bundleNeedsNewPassword, restoreLevelOf } = require('../utils/securityLevel')
+const { deriveRestoreHash, normalizePhrase } = require('../services/recoveryKey')
 
 const SLUG_RE = /^@[0-9a-f]{12}$/
 
@@ -109,29 +109,22 @@ function rollbackDbAfterFailedRestore(slug, result) {
   }
 }
 
-
-/**
- * 目录内所有文件的字节数（磁盘预检的输入）。best-effort：单个 stat 失败按 0 计，
- * 预检的固定余量兜住误差，不因为一个读不到的文件让整次恢复中止。
- * @param {string} dir 目录绝对路径
- * @returns {number} 字节数
- */
-function dirSizeBytes(dir) {
-  let total = 0
-  const walk = (p) => {
-    let entries = []
-    try { entries = fs.readdirSync(p, { withFileTypes: true }) } catch (_) { return }
-    for (const e of entries) {
-      const abs = path.join(p, e.name)
-      if (e.isDirectory()) walk(abs)
-      else { try { total += fs.statSync(abs).size } catch (_) { /* 见函数注释 */ } }
-    }
-  }
-  walk(dir)
-  return total
-}
 function isEncryptedClass(c) {
   return !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')
+}
+
+// 包内班名不可信：落库前去掉控制字符，并按前端班名输入框同样的 50 字上限截断
+// （V11-Q-03：原先 String(...) 直接落，包可塞超长串/换行把界面撑坏）。
+function cleanClassName(raw) {
+  return String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 50)
+}
+
+// 恢复端只认这个角色白名单。取值来自包内 account.role，未知值退回 teacher ——
+// 不能把一个乱填的角色名直接写进 accounts 并签进 token（V11-Q-03）。
+const RESTORE_ROLES = new Set(['teacher'])
+function normalizeRestoreRole(raw) {
+  const role = String(raw == null ? '' : raw).trim()
+  return RESTORE_ROLES.has(role) ? role : 'teacher'
 }
 
 // 从包内班级元信息构造 registry 整行。抽成纯函数是为了真跑判据：
@@ -153,7 +146,7 @@ function buildRegistryRow(c, username, dbKey, encrypted) {
     kdf_params_password: String(rec.kdf_params_password || ''),
     kdf_params_mnemonic: String(rec.kdf_params_mnemonic || ''),
     account_id: Number(rec.account_id) || 0,
-    class_name: String(rec.class_name || c.className || ''),
+    class_name: cleanClassName(rec.class_name || c.className || ''),
   }
 }
 
@@ -209,7 +202,10 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   }
   // 新流程不再有「待设密」中间态：设密档必须同时拿到新密码与已算好的哈希；
   // 明文/免密档按包内档位保持免密，不写任何密码。
-  const needsNewPassword = bundleNeedsNewPassword(account.level)
+  // 档位只能「往严里纠」：level 走白名单（未知按 password），classes 能证明是隐私班时
+  // level 说 plain 也不认。直接信 level 会被改包提成免密，完全扔掉它又会把普通密码
+  // 账号恢复成免密（包里不带哈希，password/nopass 只有 level 能区分）—— V11-Q-03 / INCR-05。
+  const needsNewPassword = bundleNeedsNewPassword(restoreLevelOf(account, classes))
   if (needsNewPassword && !verifyKeysOnly && (!newPassword || !newHash)) throw new Error('恢复需要同时设置新的登录密码')
 
   // 预检只验导出密码。库钥匙和 files.bin 用同一口令派生，钥匙解开就说明口令对；
@@ -295,8 +291,11 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
     }
 
     // 加密导出的文件容器也在这里解：口令错 / tag 被改 → 落盘前就失败。
+    // 按班取 filesMode（V11-INCR-32）：混合等级账号的加密班有 files.bin、
+    // 明文库班根本没有，不能拿包级单值逐班强求。旧包没有班级级标记时回退包级值。
     let filesRoot = tmpDir
-    if (meta.filesMode === 'encrypted') {
+    const classFilesMode = c.filesMode || meta.filesMode
+    if (classFilesMode === 'encrypted') {
       const container = path.join(tmpDir, base, 'files.bin')
       if (!fs.existsSync(container)) throw new Error(`备份包缺少照片加密容器：${slug}`)
       filesRoot = path.join(tmpDir, `.files-${slug}`)
@@ -310,19 +309,33 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       try { has = fs.statSync(src).isDirectory() && fs.readdirSync(src).length > 0 } catch (_) { has = false }
       if (has) dirs.push({ prefix: it.prefix, dest: it.dest, src })
     }
-    // 落盘要占多少字节（INCR-11 磁盘预检的输入）：库 + 每个目录里的文件。
-    // 只统计本次要写进去的新内容；同卷 rename 不额外占空间，但这些字节数是保守上界
-    // （跨卷退化成复制时的实际用量）。
+    // 落盘要占多少字节（INCR-11 磁盘预检的输入）：库 + WAL + 每个目录里的文件。
+    // 只统计「本次要写进去的新内容」；同卷 rename 不额外占空间，但这几个字节数
+    // 是保守上界（跨卷退化复制时的实际用量）。
     let sizeBytes = 0
     try { sizeBytes += fs.statSync(srcPath).size } catch (_) { sizeBytes = 0 }
-    for (const d of dirs) sizeBytes += dirSizeBytes(d.src)
+    for (const d of dirs) for (const f of listFiles(d.src)) {
+      // best-effort: 单个文件 stat 失败按 0 计（预检的固定余量兜住），不能因此让恢复中止
+      try { sizeBytes += fs.statSync(f.abs).size } catch (_) { /* 见上 */ }
+    }
     prepared.push({
       slug, username, encrypted, dbKey, srcPath,
       srcWal: path.join(dbDir, `${dbFile}-wal`),
       registryRow, protect, dirs, sizeBytes,
+      // 恢复前的记忆原文（INCR-08）：memory.md 不在库文件里、也不在文件目录里，
+      // 逆序回滚原本扫不到它 —— 一旦后续步骤失败就是「库回到旧版、记忆是新包的」，
+      // AI 会拿旧班记忆回答新班问题。写回空串等价于「本来就没有」（writeMemory 会删文件）。
+      prevMemory: dbManager.readMemory(slug),
       memory: (() => {
-        const p = path.join(tmpDir, base, 'memory.md')
-        return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null
+        // 明文包（不勾选加密）与旧版加密包：memory.md 在外层包 <base>/memory.md。
+        // 新版加密包把它并进了 files.bin（V11-Q-07），解出来落在 <filesRoot>/<base>/memory.md。
+        // 两处都看：先看解密出来的那份，再退回明文位置（旧包兼容）。
+        // 未加密时 filesRoot === tmpDir，两个根一样，多查一次无副作用。
+        for (const root of [filesRoot, tmpDir]) {
+          const p = path.join(root, base, 'memory.md')
+          if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8')
+        }
+        return null
       })(),
     })
   }
@@ -331,10 +344,17 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   // 动现有数据之前先问一次「盘够不够」（INCR-11）。以前只在写到一半时以 ENOSPC 暴露，
   // 那时旧目录已改名 .bak、旧库已 evict，用户看到的是「恢复失败 + 照片全没了」。
   assertEnoughSpace(dbManager.dataDir, requiredBytes(prepared.map((p) => p.sizeBytes)))
+
   const stamp = Date.now()
   const done = []
+  // 当前正在落盘的班：失败时要能说出「卡在哪个班」，而不是只给一句通用错误（Q-06）。
+  let current = null
+  // 账号行快照：commit 里的 accountImportRow 是 upsert，失败回滚必须靠它把原行写回（Q-06）。
+  const accBefore = dbManager.accountFindByUsername(username)
+  let accountTouched = false
   try {
     for (const p of prepared) {
+      current = p
       const dbResult = await dbManager.restoreBundle({
         slug: p.slug, username: p.username,
         srcPath: p.srcPath, srcWal: p.srcWal,
@@ -343,15 +363,21 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       aiHelpers.clearTableColumnsCache()
 
       const replaced = []
-      for (const it of p.dirs) replaced.push({ dir: it.prefix, backup: replaceDir(it.src, it.dest, stamp) })
-      if (p.memory !== null) dbManager.writeMemory(p.slug, p.memory)
+      for (const it of p.dirs) replaced.push({ dir: it.prefix, dest: it.dest, backup: replaceDir(it.src, it.dest, stamp) })
+      let memoryWritten = false
+      if (p.memory !== null) { dbManager.writeMemory(p.slug, p.memory); memoryWritten = true }
 
-      done.push({ slug: p.slug, className: p.registryRow.class_name, protect: !!p.protect, dbResult, dirs: replaced })
+      done.push({
+        slug: p.slug, className: p.registryRow.class_name, protect: !!p.protect,
+        dbResult, dirs: replaced, memoryWritten, prevMemory: p.prevMemory,
+      })
     }
+    current = null
 
     // 账号凭证最后写：库都落位后才建 accounts 行，中途失败由上面的反向回滚兜底。
     // 直接写真哈希 —— 新密码已在临时库写好，账号立即可用，没有「待设密」中间态。
-    dbManager.accountImportRow({ username, password_hash: needsNewPassword ? newHash : '', role: String(account.role || 'teacher') })
+    accountTouched = true
+    dbManager.accountImportRow({ username, password_hash: needsNewPassword ? newHash : '', role: normalizeRestoreRole(account.role) })
     const accountId = dbManager.linkAccount(username, needsNewPassword ? newHash : '')
     dbManager.backfillPasswordHash(accountId, newHash)
 
@@ -369,9 +395,63 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       prefs,
     }
   } catch (err) {
-    for (const d of done.slice().reverse()) rollbackDbAfterFailedRestore(d.slug, d.dbResult)
+    // 部分结果明细（Q-06）：多班恢复中途失败时，前端要能说清「卡在哪个班、
+    // 哪几个班已经撤回」，否则用户只看到一句「恢复失败」，以为数据全没了。
+    const partial = {
+      failedSlug: current ? current.slug : null,
+      failedClassName: current ? current.registryRow.class_name : '',
+      rolledBack: [],
+      rollbackProblems: [],
+    }
+    // 账号行先撤（逆序的最末端）：它毁不了库，但留着就是「库回到旧版、
+    // accounts 却是新包的哈希」，用户拿旧密码登不进去，也看不出为什么。
+    if (accountTouched) {
+      try {
+        if (accBefore) dbManager.accountImportRow(accBefore)
+        else {
+          const accNow = dbManager.accountFindByUsername(username)
+          if (accNow) dbManager.accountDelete(accNow.id)
+        }
+      } catch (e) {
+        partial.rollbackProblems.push(`账号行还原失败：${e.message}`)
+        console.error('[restore] 账号行回滚失败:', e.message)
+      }
+    }
+    // 逆序回滚：目录 / 记忆 / 库都要回到替换前，不能「库回到旧版、文件却是新版」
+    // （V11-E-01）。单步失败只记日志，不挡住其余回滚。
+    for (const d of done.slice().reverse()) {
+      for (const item of (d.dirs || []).slice().reverse()) {
+        try { restoreDirFromBackup(item.dest, item.backup) }
+        catch (rbErr) {
+          partial.rollbackProblems.push(`目录 ${item.dir}：${rbErr.message}`)
+          console.error('[restore] 目录回滚失败:', item.dest, rbErr.message)
+        }
+      }
+      // 记忆文档同样回到恢复前（INCR-08）：它不在这两族里，漏掉就是库旧、记忆新。
+      if (d.memoryWritten) {
+        try { dbManager.writeMemory(d.slug, d.prevMemory) }
+        catch (memErr) {
+          partial.rollbackProblems.push(`记忆 ${d.slug}：${memErr.message}`)
+          console.error('[restore] 记忆回滚失败:', d.slug, memErr.message)
+        }
+      }
+      rollbackDbAfterFailedRestore(d.slug, d.dbResult)
+      partial.rolledBack.push({ slug: d.slug, className: d.className })
+    }
+    err.partial = partial
     throw err
   }
 }
 
-module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow, checkRestoreOwnership, rewrapMnemonicForRestore }
+// 恢复后签发登录态用哪个账号 id（V11-INCR-09）：以落库后的账户行为准，
+// 恢复前的快照只在「账号本来就存在」时有意义；都拿不到返回 0，让调用方报错。
+// 绝不能用字面量 1 兜底 —— 本机已有别的账号时，恢复出来的行不是 1，会话就绑到别人身上。
+function pickRestoreUserId(accAfter, accBefore) {
+  return Number(accAfter && accAfter.id) || Number(accBefore && accBefore.id) || 0
+}
+
+module.exports = {
+  receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore,
+  buildRegistryRow, checkRestoreOwnership, cleanClassName, normalizeRestoreRole, pickRestoreUserId,
+  rewrapMnemonicForRestore,
+}

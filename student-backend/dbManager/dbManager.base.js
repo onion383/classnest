@@ -108,12 +108,17 @@ function normalizeScryptParams(raw) {
   const N = Number(parsed.N);
   const r = Number(parsed.r);
   const p = Number(parsed.p);
-  // 上限防止被改坏的登记行把内存拉爆（宁可解锁失败，也不要 OOM）
+  // 上限防止被改坏的登记行/恢复包把内存拉爆（宁可解锁失败，也不要 OOM）。
+  // 默认参数 {N:1<<17, r:8, p:1} 在范围内；比默认高一档仍可用，再高一律退回默认。
+  const MAX_N = 1 << 18;
+  const MAX_R = 16;
+  const MAX_P = 4;
+  const MAX_MEM = 512 * 1024 * 1024;
   if (!Number.isInteger(N) || !Number.isInteger(r) || !Number.isInteger(p)
-    || N < 1024 || N > (1 << 19) || r < 1 || r > 32 || p < 1 || p > 16) {
+    || N < 1024 || N > MAX_N || r < 1 || r > MAX_R || p < 1 || p > MAX_P) {
     return fallback();
   }
-  return { N, r, p, maxmem: Math.max(32 * 1024 * 1024, 128 * N * r * 2) };
+  return { N, r, p, maxmem: Math.min(MAX_MEM, Math.max(32 * 1024 * 1024, 128 * N * r * 2)) };
 }
 
 function serializeScryptParams(params) {

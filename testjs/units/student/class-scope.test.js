@@ -1,3 +1,4 @@
+// 行为归属：本文件的 [行为] 用例（抽 applyClassSwitch 函数体真跑，验「先清模块缓存再作废实例、提示在清理之后」）；KeepAlive 的 key 变化是否真作废缓存实例由 testjs/probe/keepalive-key-probe.mjs 覆盖；其余是弹窗层级与入口形态。
 // =========================================================================
 // class-scope.test.js —— 「切班不重启」接线判据
 //
@@ -126,7 +127,7 @@ test('新增班级：二级弹窗层级必须高于班级信息弹窗', () => {
   assert.ok(zSub > zMain,
     `二级弹窗 z-index(${zSub}) 不高于主弹窗(${zMain})：会被压在下面，点了「新建班级」看起来没反应`)
 
-  assert.match(sub, /新增班级/, '二级弹窗标题丢了')
+  assert.match(sub, /新建班级/, '二级弹窗标题丢了')
   assert.match(sub, /班级名称/, '二级弹窗缺少「班级名称」字段')
 })
 
@@ -232,7 +233,8 @@ test('设置页账号信息区：当前班级可切换，收尾与首页一致',
   assert.match(vue, /当前班级：/, '账号信息区没有显示当前班级')
   assert.match(vue, /@click="openClassDialog"/, '没有「切换」入口')
   assert.match(vue, /class="glass-switch"/, '「切换」不是白色毛玻璃按钮')
-  assert.match(vue, /v-if="classList\.length > 1"/, '单班账号不该出现切换入口')
+  assert.match(vue, /class="glass-switch">管理班级</,
+    '入口应始终可见：文案为「管理班级」，单班也能从这里改名/建班')
   // 切换走的是与首页同一个弹窗，而不是就地展开下拉：两处各做一套迟早行为分叉
   assert.match(vue, /<ClassInfoDialog/, '「切换」没有打开班级弹窗')
   assert.match(vue, /@switch-class="switchClassFromSettings"/, '弹窗的切班事件没接上')
@@ -295,7 +297,8 @@ test('设置页弹窗只做切换：藏掉下方文案栏，改名当场落库',
   assert.match(dlg, /switchOnly: \{ type: Boolean, default: false \}/, '弹窗没有 switchOnly 开关')
   assert.match(dlg, /v-if="!switchOnly"/,
     'switchOnly 下没藏掉口号/班风/学风：设置页里这三栏是多余的')
-  assert.match(dlg, /switchOnly \? '班级切换' : '班级信息设置'/, '标题没跟着模式变')
+  assert.match(dlg, /if \(!props\.switchOnly\) return '班级信息设置'[\s\S]{0,120}isSingleClass\.value \? '班级管理' : '班级切换'/,
+    '标题没跟着模式变：设置页单班是「班级管理」，多班才是「班级切换」')
   assert.match(dlg, /<template v-if="switchOnly">/, 'switchOnly 下没有单独的页脚')
   assert.match(dlg, /<template v-if="switchOnly">[\s\S]{0,400}>关闭</,
     'switchOnly 下缺少「关闭」按钮')

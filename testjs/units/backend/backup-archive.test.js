@@ -1,5 +1,5 @@
 // =========================================================================
-// backup-archive.test.js —— 备份包 v3 的「带全了什么」（v6 · N2-02）
+// backup-archive.test.js —— v5 账号包的写包器「带全了什么」（清单格式仍为 v3；v6 · N2-02）
 //
 // 事故：v2 的整库备份只带库文件 + AI 长期记忆，收据原件/AI 技能/回收站/快照全不在包里。
 // 换机恢复出来是个「收据打不开」的库，而且界面不会告诉用户少了什么。
@@ -10,7 +10,7 @@
 //       ④ 条目名仍过 sanitizeEntryName（恶意名字写不出包）
 // =========================================================================
 const fs = require('node:fs')
-const { abs } = require('#testjs/paths')
+const { abs, read } = require('#testjs/paths')
 const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
@@ -106,6 +106,40 @@ test('包里带全了库 + 用户目录 + 记忆，manifest 逐项可校验', as
     assert.equal(rec.size, buf.length, `${rec.path} 字节数不符`)
     assert.equal(rec.sha256, crypto.createHash('sha256').update(buf).digest('hex'), `${rec.path} sha256 不符`)
   }
+})
+
+test('包版本 v5 与清单格式版本 v3 各管各的：写 v5 包时 manifest.version 仍是 3', async () => {
+  const f = path.join(tmp, 'v5.txt')
+  fs.writeFileSync(f, 'x')
+  const zipPath = path.join(tmp, 'v5.zip')
+  const ws = fs.createWriteStream(zipPath)
+  await writeBundle({ meta: { version: 5, username: 'tester', classes: [] }, files: [{ name: 'v5.txt', path: f }] }, ws)
+  ws.end()
+  await new Promise((r) => ws.on('close', r))
+  const byName = new Map((await readZip(zipPath)).map((e) => [e.name, e.data]))
+  assert.equal(JSON.parse(byName.get('bundle.json').toString('utf8')).version, 5)
+  // @pin student-backend/services/backupArchive.js#manifest
+  assert.equal(JSON.parse(byName.get('manifest.json').toString('utf8')).version, 3)
+})
+
+test('[变异反证] 把清单格式版本改成包版本：同一写包流程 manifest.version=5，判据红', async () => {
+  const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+  const anchor = '    version: 3,'
+  const src = read('student-backend/services/backupArchive.js').replace(/\r\n/g, '\n')
+  // @pin student-backend/services/backupArchive.js#manifest
+  assert.ok(src.includes(anchor), '清单版本锚点变了，同步改变异')
+  const mut = loadMutated('student-backend/services/backupArchive.js',
+    (s) => s.replace(anchor, '    version: 5,'))
+  const f = path.join(tmp, 'v5-mut.txt')
+  fs.writeFileSync(f, 'x')
+  const zipPath = path.join(tmp, 'v5-mut.zip')
+  const ws = fs.createWriteStream(zipPath)
+  await mut.writeBundle({ meta: { version: 5 }, files: [{ name: 'v5-mut.txt', path: f }] }, ws)
+  ws.end()
+  await new Promise((r) => ws.on('close', r))
+  const byName = new Map((await readZip(zipPath)).map((e) => [e.name, e.data]))
+  assert.equal(JSON.parse(byName.get('manifest.json').toString('utf8')).version, 5,
+    '变异体把两个版本混成一个 —— 判据必须抓到')
 })
 
 test('恶意文件名写不出包：条目名仍被净化', async () => {

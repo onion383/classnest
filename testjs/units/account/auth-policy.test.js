@@ -251,3 +251,27 @@ test('V10-K04-01：策略文件原子写——失败时原文件不动，不整�
 test.after(() => {
   try { fs.rmSync(DATA_DIR, { recursive: true, force: true }) } catch (_) {}
 })
+
+// V11-Q-04：覆盖事件必须传达到前端。
+// renameKey 自己已经返回 overwrittenResidual，但返回值没人接就等于没发生 ——
+// 用户改个名字，凭空少了「登录保持 180 天」，界面上一点交代都没有。
+test('V11-Q-04 接线：改名路由把 overwrittenResidual 放进响应', () => {
+  const src = require('#testjs/paths').read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
+  // 这两串在全文件各只出现一次（改名路由内），不必再切片段 —— 切片起点一旦偏移，
+  // 断言会「因为没找到前缀」而不是「因为逻辑坏了」红，那种失败误导人。
+  // @pin student-backend/services/authPolicy.js#renameKey
+  assert.match(src, /const policyMove = authPolicy\.renameKey\(user\.username, newName\);/, '返回值必须接住')
+  // @pin student-backend/services/authPolicy.js#renameKey
+  assert.match(src, /overwrittenPolicyReset: !!\(policyMove && policyMove\.overwrittenResidual\)/,
+    '覆盖标记必须随响应回传，否则前端无从提示')
+})
+
+test('[变异反证] 把返回值丢掉（直接调 renameKey 不接），接线判据必须红', () => {
+  const { read } = require('#testjs/paths')
+  const src = read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
+  const mutated = src.replace('const policyMove = authPolicy.renameKey(user.username, newName);',
+    'authPolicy.renameKey(user.username, newName);')
+  assert.notEqual(mutated, src, '变异没匹配到')
+  assert.equal(/const policyMove = authPolicy\.renameKey\(/.test(mutated), false,
+    '把返回值丢掉后，这条判据必须找不到「接住」的写法')
+})

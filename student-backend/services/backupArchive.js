@@ -1,14 +1,14 @@
 // =========================================================================
-// backupArchive.js —— 整库备份包 v3（ZIP：库 + 用户文件 + 清单）
+// backupArchive.js —— 账号备份包 v5 的写包器（ZIP：库 + 用户文件 + 清单）
 //
-// 为什么要有 v3：v2 备份包（`/api/account/backup-export`）只带「库文件 + AI 长期记忆」。
+// 为什么要带文件：旧的单班备份包只带「库文件 + AI 长期记忆」。
 // 收据原件（uploads/）、AI 技能、相册/收据回收站、整库快照全都不在包里 ——
 // 换台机器恢复出来的是一个「收据全都打不开」的库，而界面不会告诉用户少了什么
-// （审查 v6 · N2-02）。v3 把用户文件全部带上，并在 manifest 里逐项记字节数与 sha256，
+// （审查 v6 · N2-02）。v3 起把用户文件全部带上，v5 扩成账号级（一个账号的全部班级），并在 manifest 里逐项记字节数与 sha256，
 // 还原时可以逐项核对「到底恢复了几个文件」。
 //
 // 这个模块只做「写包」，不碰还原（还原要覆盖当前库，是另一条更危险的路径）。
-// 包里三个固定文件：
+// 包里固定文件：
 //   bundle.json   包身份（slug / 用户名 / 是否加密 / 库钥匙或包裹后的钥匙）
 //   <各目录>       真实用户文件，路径已过 sanitizeEntryName
 //   manifest.json 最后写：每项 {path,size,sha256} + totalBytes + omitted
@@ -29,7 +29,7 @@ const { BACKEND_ROOT } = require('../utils/backendRoot')
 const ROOT = BACKEND_ROOT
 const yauzl = createRequire(path.join(ROOT, 'package.json'))('yauzl')
 
-// 包里这三个文件由 v3 固定写入 / 读取
+// 包里这几个文件由写包器固定写入 / 读取
 const META_ENTRY = 'bundle.json'
 const MANIFEST_ENTRY = 'manifest.json'
 
@@ -54,7 +54,7 @@ function listFiles(root) {
 }
 
 /**
- * 写一个 v3 备份包。
+ * 写一个账号备份包（v5 的 ZIP 体；manifest 格式版本另计）。
  * @param {{
  *   meta: object,
  *   files?: Array<{name: string, path: string}>,
@@ -92,6 +92,7 @@ async function writeBundle(plan, writable) {
   }
 
   const manifest = {
+    // 清单自身的格式版本，与 bundle.json 的包版本（v5）无关，恢复只按 meta.version 判版本。
     version: 3,
     generatedAt: new Date().toISOString(),
     // 排序让两次备份的清单可 diff（文件遍历顺序依赖文件系统）
@@ -279,17 +280,62 @@ function pruneDirBackups(destDir) {
   } catch (_) { /* best-effort: 目录不可读时不阻断恢复 */ }
 }
 
+// 目录搬移：同卷 rename 最快且原子；跨卷（EXDEV）时 rename 直接失败，
+// 退化成复制 + 删源。会跨卷的真实场景：uploads 被指到另一块盘、系统 temp 与数据目录分盘
+// （V11-INCR-07）。复制不是原子的，所以 replaceDir 必须在外面自带回滚。
+function copyDirTree(src, dest) {
+  fs.mkdirSync(dest, { recursive: true })
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name)
+    const to = path.join(dest, entry.name)
+    if (entry.isDirectory()) copyDirTree(from, to)
+    else if (entry.isFile()) fs.copyFileSync(from, to)
+  }
+}
+
+function moveDir(srcDir, destDir) {
+  try {
+    fs.renameSync(srcDir, destDir)
+    return
+  } catch (err) {
+    if (!err || err.code !== 'EXDEV') throw err
+  }
+  copyDirTree(srcDir, destDir)
+  fs.rmSync(srcDir, { recursive: true, force: true })
+}
+
 function replaceDir(srcDir, destDir, stamp) {
   let bak = null
   if (fs.existsSync(destDir)) {
     bak = `${destDir}.bak-${stamp}`
     fs.renameSync(destDir, bak)
   }
-  fs.mkdirSync(path.dirname(destDir), { recursive: true })
-  if (fs.existsSync(srcDir)) fs.renameSync(srcDir, destDir)
-  else fs.mkdirSync(destDir, { recursive: true })
+  try {
+    fs.mkdirSync(path.dirname(destDir), { recursive: true })
+    if (fs.existsSync(srcDir)) moveDir(srcDir, destDir)
+    else fs.mkdirSync(destDir, { recursive: true })
+  } catch (err) {
+    // 自带回滚（V11-INCR-07）：旧目录改名成 .bak 之后任何一步失败，本函数就抛了，
+    // 调用方的 done 里还没有这一项 —— 外层逆序回滚扫不到它，用户会永久少掉这个目录
+    // （旧数据还在 .bak 里，但界面上照片/收据全没了）。这里就地还原。
+    try {
+      fs.rmSync(destDir, { recursive: true, force: true })
+      if (bak && fs.existsSync(bak)) fs.renameSync(bak, destDir)
+    } catch (rbErr) {
+      console.error('[restore] 目录替换失败后还原失败:', destDir, rbErr.message)
+    }
+    throw err
+  }
   if (bak) pruneDirBackups(destDir)
   return bak
+}
+
+// replaceDir 的逆操作（V11-E-01）：恢复中途失败时把目录还原到替换前。
+// 旧目录本来就不存在（bak=null）时只删掉本次落位的新目录。
+// 单步 best-effort：某一步被占用也不能阻断其它目录/库的回滚，由调用方汇总。
+function restoreDirFromBackup(destDir, bak) {
+  fs.rmSync(destDir, { recursive: true, force: true })
+  if (bak && fs.existsSync(bak)) fs.renameSync(bak, destDir)
 }
 
 /**
@@ -317,4 +363,4 @@ function mergeDir(srcDir, destDir) {
   return count
 }
 
-module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS }
+module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, restoreDirFromBackup, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS }

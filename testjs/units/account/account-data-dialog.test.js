@@ -93,7 +93,7 @@ test('⑨ 历史快照行只留一个对齐的「管理」，三域选项移到�
   assert.ok(!src.includes('管理（'), '不能在行下方平铺三个域按钮')
   assert.ok(!src.includes('SNAPSHOT_DOMAINS'), '旧的三域常量应移除')
   const picker = read('components/dialogs/SnapshotPickerDialog.vue')
-  assert.match(picker, /管理快照/, '选择弹窗标题必须是「管理快照」')
+  assert.match(picker, /快照管理/, '选择弹窗标题必须是「快照管理」')
   assert.match(picker, />管理（\{\{ d\.label \}\}快照）<\/button>/, '三域按钮文案也用「管理」')
   for (const label of ['座位', '值日', '课表']) {
     assert.match(picker, new RegExp("label: '" + label + "'"), `选择弹窗缺少${label}项`)
@@ -143,7 +143,7 @@ test('⑪ 回收站两行同款：档位进 draft、删除全部走确认，且�
   assert.match(src, /ALL_KINDS\.some\(k => draft\[k\] !== policy\[k\]\)/, 'dirty 必须覆盖全部类型')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#ALL_KINDS
   assert.match(src, /ALL_KINDS\.reduce\(\(sum, k\) => sum \+ \(willDelete\[k\] \|\| 0\), 0\)/, '预览确认必须累计全部类型')
-  assert.match(src, /清空回收站后，对应删除不能再撤销还原/, '帮助文案必须提示撤销影响')
+  assert.match(src, /清空回收站后不能再撤销还原/, '帮助文案必须提示撤销影响')
   assert.match(src, /对应的删除记录也不能再撤销还原/, '清空确认框必须提示撤销影响')
 })
 
@@ -206,7 +206,7 @@ test('⑮ 回收站复刻收据弹窗的列表形态，且没有上传区', () =
   // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#restore
   assert.match(src, /@click="restore\(it\)"/, '收据行保留「恢复」按钮（相册没有）')
   // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#close
-  assert.match(src, /@click="close">完成<\/button>/, '底部与管理收据一样用「完成」收尾')
+  assert.match(src, /@click="close">关闭<\/button>/, '底部与管理收据一样用「关闭」收尾')
   assert.ok(src.includes('共 ${items.length} 个文件'), '底部要显示文件数')
   for (const s of ['dropzone', 'upload-receipt', '点击选择文件']) {
     assert.ok(!src.includes(s), `回收站不该出现上传区：${s}`)

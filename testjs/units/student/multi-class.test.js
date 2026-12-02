@@ -1,3 +1,4 @@
+// 行为归属：本文件末尾「真跑」五条（挂真 express 路由，stub dbManager / sessions / credentialChange）：越权切班 404、会话同步、改密跨班吊销、删班顺序、唯一班级拦截；其余是后端源码接线事实（登录取 accounts、改名同步等），端到端行为归 smoke / GUI 联调。
 // =========================================================================
 // multi-class.test.js —— 「一个账号多个班级」接线判据
 //
@@ -26,19 +27,6 @@ function handlerBody(src, marker) {
   return extractBlockByAnchor(src, marker)
 }
 
-test('多班级：切班必须校验归属、确认能打开、重签 token', () => {
-  const src = read('student-backend/routes/account.js')
-  const body = handlerBody(src, "router.post('/switch-class'")
-
-  assert.match(body, /rec\.username !== u\.username/,
-    '必须校验目标班属于当前账号 —— 否则拿到别人的 slug 就能读到别人的库')
-  assert.match(body, /resolveClass\(/,
-    '换 token 前必须先确认目标库真能打开，否则切过去每个请求都 500')
-  assert.match(body, /useJwt\(\)\.sign\(/,
-    '必须重签 token：dbSlug 写在 JWT 里，只改服务端状态前端不知道，看起来就是「点了没反应」')
-  assert.match(body, /sessions\.setSlug\(/,
-    '会话里的 dbSlug 要同步，否则改密按 (userId, dbSlug) 吊销时会漏掉这个 sid')
-})
 
 test('多班级：登录返回班级列表，并把老账号懒迁移到 accounts', () => {
   const src = read('student-backend/routes/auth.js')
@@ -59,6 +47,7 @@ test('多班级：改密必须同步 accounts.password_hash', () => {
     '改密不写 accounts，另一个班登录时用的还是旧哈希 —— 用户会以为密码没改成')
 })
 
+// 真跑版见 multi-class-registry-real.test.js（真建库 + 真 index.db）；本处只钉「调用点还在」。
 test('多班级：建库必须写班名并归属到账号', () => {
   const src = read('student-backend/dbManager/dbManager.account.js')
   const start = src.indexOf('function createTeacher')
@@ -70,6 +59,7 @@ test('多班级：建库必须写班名并归属到账号', () => {
     '新库要归属到账号，否则切班列表里看不到它')
 })
 
+// 真跑版见 multi-class-registry-real.test.js（registrySetClassName → listClasses 立刻改名）；本处只钉「路由确实调了它」。
 test('多班级：改班名同步到登记表（否则登录列表显示旧名）', () => {
   const src = read('student-backend/routes/widgetSettings.js')
   const body = handlerBody(src, "router.put('/class-info'")
@@ -77,6 +67,7 @@ test('多班级：改班名同步到登记表（否则登录列表显示旧名�
     '库内 class_info 是真相，但登录时读不到库；不同步 registry 会一直显示旧班名')
 })
 
+// 真跑版见 multi-class-registry-real.test.js（registryRename 覆盖全部班 + accountRename）；本处只钉「路由用的是这一对 API」。
 test('多班级：改用户名要同步所有班级与 accounts', () => {
   const src = read('student-backend/routes/account.js')
   const body = handlerBody(src, "router.put('/username'")
@@ -86,15 +77,6 @@ test('多班级：改用户名要同步所有班级与 accounts', () => {
     'accounts.username 是注册查重与登录定位的依据，不跟着改会造出一个「新名字的重复账号」')
 })
 
-test('多班级：吊销会话要覆盖该账号全部班级', () => {
-  const src = read('student-backend/routes/account.js')
-  // @pin student-backend/routes/account.js#accountSlugsForRevoke
-  assert.match(src, /function accountSlugsForRevoke\(user\)[\s\S]{0,600}dbManager\.listClasses\(/,
-    '只吊销当前班会让另一个班窗口的旧 token 在改密后继续有效')
-  const svc = read('student-backend/services/credentialChange.js')
-  assert.match(svc, /Array\.isArray\(dbSlug\)/,
-    'revokeAccountSessions 必须支持 slug 数组（多班级账号）')
-})
 
 // 登录签发的 username 必须是「账号维度」的名字，不能取库内 users.username。
 // 为什么立这条（13:05 冒烟实测 404）：改名只同步 registry / accounts，各库内 users 表
@@ -121,21 +103,6 @@ test('多班级：登录 token 的 username 取自 accounts，不取库内 users
 // 先吊销再迁移，会把当前窗口自己的 sid 一起删掉 —— 表现是删完班立刻被踢回登录页；
 // 迁移放在删库之前，则 token 会短暂指向一个已经不存在的库。
 // 唯一班级必须拒绝：删完这个账号就没有任何库可用，而那件事的入口叫「删除账号」。
-test('多班级：删除班级只删一个库，会话迁移必须在吊销之前', () => {
-  const src = read('student-backend/routes/account.js')
-  const body = handlerBody(src, "router.delete('/class'")
-
-  assert.match(body, /classes\.length <= 1/, '唯一班级必须拒绝，不能顺手把账号也删了')
-  assert.match(body, /dbManager\.deleteTeacher\(current\)/, '没有真正删库')
-  assert.match(body, /X-Renewed-Token/, '新 token 必须随响应头下发，否则前端拿不到切班后的凭据')
-
-  const iSetSlug = body.indexOf('sessions.setSlug(u.sid, target.slug)')
-  const iRevoke = body.indexOf('revokeAccountSessions(u.userId, current)')
-  assert.ok(iSetSlug > 0, '缺少 sessions.setSlug：会话会一直指着已删的库')
-  assert.ok(iRevoke > 0, '缺少对旧班的会话吊销：同班其它窗口会持续请求一个不存在的库')
-  assert.ok(iSetSlug < iRevoke,
-    '顺序反了：setSlug 必须在吊销之前，否则当前窗口自己也一并被吊销，删完班立刻被踢回登录')
-})
 
 // 设置页危险区的「删除该班级」。
 // 立这条的两个点都是静默失效型：倒计时删掉不会有任何报错（只是少了一道防误删）；
@@ -183,4 +150,134 @@ test('危险区：两个删除按钮样式一致', () => {
   assert.match(seg, /bg-danger/, '删除该班级没跟删除账号用同一套样式（应为实心红底）')
   assert.ok(!/border-danger/.test(seg),
     '删除该班级又变回描边样式：和删除账号不一致，看起来像"没那么严重"')
+})
+
+// ==================== 真跑：越权 / 跨班吊销 / 删班顺序（v11 · I-05）====================
+// 上面那些是「接线形态」判据（改了会静默坏掉），但通不通只有真跑才知道：
+// 归属校验被绕过、吊销漏掉另一个班、删班时先吊销后迁移（把自己踢回登录页）——
+// 这三种都可能在片段写法不变的情况下发生。这里挂真 express 路由，stub 掉 dbManager /
+// sessions / credentialChange 这三个外界，断言路由实际做了什么。
+const Module = require('node:module')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+
+const state = {
+  registryBySlug: {},
+  classesByName: {},
+  protected: false,
+  user: { username: 'teacher', userId: 1, dbSlug: '@a', sid: 'sid-1', role: 'teacher' },
+  log: [], // 按发生顺序记：delete:slug / setSlug:sid>slug / revoke:userId>slug / rotate:slugs
+}
+
+function resetState(over = {}) {
+  state.registryBySlug = {}
+  state.classesByName = {}
+  state.protected = false
+  state.user = { username: 'teacher', userId: 1, dbSlug: '@a', sid: 'sid-1', role: 'teacher' }
+  state.log = []
+  Object.assign(state, over)
+}
+
+const fx = createBackendDb({ label: 'multi-class-runtime' })
+test.after(() => fx.close())
+
+function loadAccountRouter() {
+  const dbm = new Proxy({
+    registryFindBySlug: (slug) => state.registryBySlug[slug] || null,
+    registryFindAllByUsername: () => [],
+    listClasses: (username) => state.classesByName[username] || [],
+    resolveClass: () => {},
+    deleteTeacher: (slug) => { state.log.push('delete:' + slug) },
+    isProtected: () => state.protected,
+    getUnlockSource: () => '',
+    accountFindByUsername: () => ({ id: 1 }),
+    accountSetPassword: () => {},
+    rewrapPassword: () => {},
+  }, { get: (t, p) => (p in t ? t[p] : () => undefined) })
+
+  const authMw = () => (req, _res, next) => { req.user = state.user; next() }
+  const sessions = {
+    setSlug: (sid, slug) => { state.log.push('setSlug:' + sid + '>' + slug); return true },
+  }
+  const cred = {
+    revokeAccountSessions: (userId, slug) => { state.log.push('revoke:' + userId + '>' + slug) },
+    rotateAccountSessions: (userId, slugs) => {
+      state.log.push('rotate:' + (Array.isArray(slugs) ? slugs.join('|') : slugs))
+      return { sid: 'sid-2' }
+    },
+  }
+  const userStore = {
+    findById: () => ({ password: 'old-hash' }),
+    updatePassword: () => {},
+  }
+  const bcrypt = { hash: async () => 'new-hash', compare: async () => true }
+
+  const orig = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (parent && /routes[\\/]account\.js$/.test(parent.filename || '')) {
+      if (req === '../middleware/auth') {
+        return { auth: authMw, SECRET: 'test-secret', TOKEN_COOKIE_MAX_AGE: 1, signMediaToken: () => 'media' }
+      }
+      if (req === '../dbManager/dbManager') return dbm
+      if (req === '../services/sessions') return sessions
+      if (req === '../services/credentialChange') return cred
+      if (req === '../services/userStore') return userStore
+      if (req === '../services/bcryptAsync') return bcrypt
+      if (req === '../services/authPolicy') return { signOptsFor: () => ({}), daysFor: () => 30 }
+      if (req === '../services/secureChannel') return { bindAuth: () => {} }
+    }
+    return orig.call(this, req, parent, isMain)
+  }
+  const file = require.resolve('../../../student-backend/routes/account.js')
+  delete require.cache[file]
+  try { return require('../../../student-backend/routes/account.js') } finally { Module._load = orig }
+}
+
+test.before(async () => { await fx.mount('/api/account', loadAccountRouter()) })
+
+test('真跑：切到别人名下的班级一律 404，既不签 token 也不动会话', async () => {
+  resetState({ registryBySlug: { '@theirs': { slug: '@theirs', username: 'other' } } })
+  const r = await fx.call('POST', '/switch-class', { slug: '@theirs' })
+  assert.equal(r.status, 404, JSON.stringify(r.json))
+  assert.equal(r.json.error, '班级不存在', '不能区分「不存在」与「不是你的」，否则能探测别人的 slug')
+  assert.deepEqual(state.log, [], '拒绝时不该动会话、也不该重签 token')
+})
+
+test('真跑：切自己名下的班级成功，会话跟着挪、并下发新 token', async () => {
+  resetState({ registryBySlug: { '@b': { slug: '@b', username: 'teacher' } } })
+  const r = await fx.call('POST', '/switch-class', { slug: '@b' })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.deepEqual(state.log, ['setSlug:sid-1>@b'], '会话 dbSlug 必须同步，否则改密吊销会漏掉这个 sid')
+  assert.equal(r.json.user.dbSlug, '@b', '响应里的当前班必须是目标班（前端据此切换视图）')
+})
+
+test('真跑：改密吊销覆盖账号下所有班（不只当前班）', async () => {
+  resetState({ classesByName: { teacher: [{ slug: '@a' }, { slug: '@b' }] } })
+  const r = await fx.call('PUT', '/password', { oldPassword: 'old', newPassword: 'newpass123' })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  const rotate = state.log.filter((x) => x.startsWith('rotate:'))
+  assert.deepEqual(rotate, ['rotate:@a|@b'],
+    '吊销必须覆盖全部班级，否则另一个班窗口的旧 token 改密后仍有效')
+})
+
+test('真跑：删班先迁移会话再吊销旧班，当前窗口不被踢', async () => {
+  resetState({
+    classesByName: { teacher: [{ slug: '@a' }, { slug: '@b' }] },
+    registryBySlug: { '@a': { slug: '@a', username: 'teacher', class_name: '一班' } },
+  })
+  const r = await fx.call('DELETE', '/class')
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.deepEqual(state.log, ['delete:@a', 'setSlug:sid-1>@b', 'revoke:1>@a'],
+    '顺序必须是「删库 → 迁移本窗口 → 吊销旧班」；先吊销会把当前窗口自己一起注销')
+  assert.equal(r.json.current, '@b')
+})
+
+test('真跑：唯一班级拒绝删除，不碰库也不动会话', async () => {
+  resetState({
+    classesByName: { teacher: [{ slug: '@a' }] },
+    registryBySlug: { '@a': { slug: '@a', username: 'teacher', class_name: '一班' } },
+  })
+  const r = await fx.call('DELETE', '/class')
+  assert.equal(r.status, 400, JSON.stringify(r.json))
+  assert.match(r.json.error, /唯一的班级/)
+  assert.deepEqual(state.log, [], '被拒时不该删库，也不该动会话')
 })

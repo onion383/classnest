@@ -169,8 +169,16 @@ test('aggregate 查 students：结果提示含临时学生、正式统计要 whe
 })
 
 test('students 表描述告诉模型 is_provisional 的含义与过滤方法', () => {
-  const src = read('student-backend/routes/ai/ai.constants.js')
-  assert.match(src, /students: '[^']*is_provisional[^']*1=在值日\/座位里填名字自动建的临时学生[^']*where:\{is_provisional:0\}/)
+  // 读运行时导出而不是源码字面量：可读表的说明现在由 READ_TABLE_SPECS 派生
+  // （v11 · V9-I-75 合并了 READ_TABLES / READ_TABLE_LABELS 两份手抄），
+  // 「写成 students: '…' 还是 students: { model: '…' }」不该成为判据。
+  const { READ_TABLES } = require('../../../student-backend/routes/ai/ai.constants')
+  assert.match(READ_TABLES.students, /is_provisional/,
+    'students 说明必须提到 is_provisional —— 否则模型会把临时学生当正式名单')
+  assert.match(READ_TABLES.students, /1=在值日\/座位里填名字自动建的临时学生/,
+    '必须说明 1 是「填名字自动建的临时学生」')
+  assert.match(READ_TABLES.students, /where:\{is_provisional:0\}/,
+    '必须给出只算正式学生的过滤写法，否则模型不会过滤')
 })
 
 // ---------------- 变异反证：判据必须能抓到改坏的版本 ----------------

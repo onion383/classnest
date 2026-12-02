@@ -56,9 +56,13 @@ test('② 选包后立刻 peek 包元信息 → 口令框按需显示（用户�
     target: { files: [{ name: 'backup.zip' }], value: 'backup.zip' },
   }
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     fileInputRef: { value: null },
     restoreZip: { value: null }, restoreZipName: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreAccountName: { value: '' }, restoreFields: { value: { password: false, mnemonic: false } },
     restoreNeedsPassword: { value: true },
     restoreProgress: { value: 0 },
@@ -87,9 +91,13 @@ test('[变异反证] 抹掉 peek 调用：口令框永远不显示 → 判据必
   assert.notEqual(mutant, original, '变异没匹配到 peekBundleMeta 调用，需同步改测试')
   const body = extractFunctionInner(mutant, 'onPickFile')
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     fileInputRef: { value: null },
     restoreZip: { value: null }, restoreZipName: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreAccountName: { value: '' }, restoreFields: { value: {} },
     restoreNeedsPassword: { value: true },
     restoreProgress: { value: 0 },
@@ -130,6 +138,9 @@ test('[变异反证] 抹掉 /login 的清 token 分支：旧 token 存活 → �
   const body = guardBlock.slice(at + marker.length, guardBlock.lastIndexOf('}'))
   const calls = []
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     mark: () => {}, getToken: () => 'old-token',
     clearAuth: () => calls.push('clearAuth'), clearMediaToken: () => {},
     axios: { get: async () => {} }, ensureDashboardData: () => {}, isTokenExpired: () => false,
@@ -145,14 +156,15 @@ test('⑤ 首屏 /api/me 探测带 __skipAuth：best-effort 探测失败不弹�
     '首屏身份探测是 best-effort，401 不能走全局 onAuthExpired 弹提示')
 })
 
-test('⑥ 401 白名单含 set-initial-password：恢复流程的设密收尾不被误判「登录已过期」', () => {
-  const main = read(MAIN)
+test('⑥ 401 白名单不含已删除端点 set-initial-password', () => {
+  const main = read(MAIN).replace(/\r\n/g, '\n')
   const line = main.split('\n').find((l) => l.includes('isAuthReq ='))
   assert.ok(line, 'main.js 的 isAuthReq 判据变了，需同步改测试')
-  assert.match(line, /set-initial-password/, '恢复设密接口必须豁免')
-  const mutant = line.replace('set-initial-password', '')
-  assert.equal(/(login|register|restore|recover)/i.test(mutant), true)
-  assert.equal(/set-initial-password/i.test(mutant), false, '变异后白名单不含设密接口 —— 判据必须抓到')
+  assert.doesNotMatch(line, /set-initial-password/, '已删除端点不能再留在 401 白名单')
+  assert.match(line, /(login|register|restore|recover)/i, '恢复/登录入口仍须豁免')
+  const mutant = line.replace('recover', 'recover|set-initial-password')
+  // @pin student-frontend/src/main.js#isAuthReq
+  assert.match(mutant, /set-initial-password/, '变异体重新引入旧端点 —— 判据必须抓到')
 })
 
 test('⑦ doRestore 成功后才清旧 token（上传前清会动到 multipart 握手）', () => {
@@ -193,6 +205,9 @@ test('[变异反证] 无 token 分支改成无条件 return /login：自我重�
   const at = mutant.indexOf(marker)
   const body = mutant.slice(at + marker.length, mutant.lastIndexOf('}'))
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     mark: () => {}, getToken: () => null, clearAuth: () => {}, clearMediaToken: () => {},
     axios: { get: async () => {} }, ensureDashboardData: () => {}, isTokenExpired: () => false,
   }
@@ -215,11 +230,15 @@ test('⑨ 确认覆盖重试成功：不抛 TypeError，确认提示收起，直
     restoreFields: { value: { password: true, mnemonic: false } },
     restoreNeedsPassword: { value: true },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '本机已存在…是否确认覆盖？' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     password: { value: '' }, confirm: { value: '' },
     mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
   }
   const pushed = []
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     ...refs,
     useNotification: () => ({ warning: () => {}, success: () => {}, info: () => {} }),
     applyAccountPrefs: () => {}, clearAuth: () => {}, clearMediaToken: () => {},
@@ -245,12 +264,16 @@ test('⑨b 新登录密码两遍不一致时拦截，不发恢复请求', async 
   const notes = []
   let sent = false
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
     restorePassword: { value: '' }, restoreMnemonic: { value: '' },
     restoreNewPassword: { value: 'first-pass' }, restoreNewConfirm: { value: 'typo-pass' },
     restoreFields: { value: { password: false, mnemonic: false } },
     restoreNeedsPassword: { value: true },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: (m) => notes.push(m) }),
     axios: { post: async () => { sent = true; return { data: {} } } },
@@ -282,10 +305,14 @@ test('⑪b nextRestoreStep：先让后端预检包/口令，错了停在第一�
   const posts = []
   let fail = false
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
     restoreFields: { value: { password: true, mnemonic: false } },
     restorePassword: { value: '' }, restoreMnemonic: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '旧提示' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreNeedsPassword: { value: true }, restoreAccountName: { value: '' },
     restoreStep: { value: 'package' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: (m) => notes.push(m) }),
@@ -317,10 +344,14 @@ test('⑪b nextRestoreStep：先让后端预检包/口令，错了停在第一�
 test('⑪b2 预检口令错误：停在第一步、就地显示错误、busy 复位', async () => {
   const body = extractFunctionInner(loginSrc(), 'nextRestoreStep')
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
     restoreFields: { value: { password: true, mnemonic: false } },
     restorePassword: { value: 'wrong' }, restoreMnemonic: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreNeedsPassword: { value: true }, restoreAccountName: { value: '' },
     restoreStep: { value: 'package' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: () => {} }),
@@ -343,10 +374,14 @@ test('[变异反证] 摘掉预检直接进第二步：错口令也要走到底 �
   assert.notEqual(mutant, original, '变异没匹配到预检调用，需同步改测试')
   const body = extractFunctionInner(mutant, 'nextRestoreStep')
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
     restoreFields: { value: { password: true, mnemonic: false } },
     restorePassword: { value: 'wrong' }, restoreMnemonic: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreNeedsPassword: { value: true }, restoreAccountName: { value: '' },
     restoreStep: { value: 'package' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: () => {} }),
@@ -362,6 +397,9 @@ test('⑪c 第一步按 Enter 只前进一步，不发恢复请求', () => {
   const body = extractFunctionInner(loginSrc(), 'onPageSubmit')
   const calls = []
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     mode: { value: 'restore' }, restoreStep: { value: 'package' },
     login: () => calls.push('login'), register: () => calls.push('register'),
     onRecoverSubmit: () => calls.push('recover'),
@@ -392,11 +430,15 @@ test('⑫b nextRestoreStep：免密档直接 doRestore，不进 password 步', a
   const body = extractFunctionInner(loginSrc(), 'nextRestoreStep')
   const calls = []
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
     restoreFields: { value: { password: false, mnemonic: false } },
     restorePassword: { value: '' }, restoreMnemonic: { value: '' },
     restoreNeedsPassword: { value: false },
     restoreError: { value: '旧错误' }, restoreConfirmMessage: { value: '旧提示' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreStep: { value: 'package' },
     useNotification: () => ({ warning: () => {} }),
     doRestore: (c) => calls.push(c),
@@ -413,12 +455,16 @@ test('⑫c doRestore：免密档不校验新密码也不发 newPassword', async 
   const notes = []
   let posted = null
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
     restorePassword: { value: '' }, restoreMnemonic: { value: '' },
     restoreFields: { value: { password: false, mnemonic: false } },
     restoreNeedsPassword: { value: false },
     restoreNewPassword: { value: '' }, restoreNewConfirm: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: (m) => notes.push(m), success: () => {}, info: () => {} }),
     applyAccountPrefs: () => {}, clearAuth: () => {}, clearMediaToken: () => {},
@@ -463,10 +509,14 @@ test('⑮ 预检/恢复都上报上传进度，回调真的写进 restoreProgres
   let cb = null
   let atStart = null
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'big.zip' } },
     restoreFields: { value: { password: true, mnemonic: false } },
     restorePassword: { value: 'export-pass' }, restoreMnemonic: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     restoreNeedsPassword: { value: true }, restoreAccountName: { value: '' },
     restoreProgress: { value: 0 }, restoreStep: { value: 'package' }, busy: { value: false },
     useNotification: () => ({ warning: () => {} }),
@@ -564,12 +614,16 @@ test('[变异反证] 免密档也发 newPassword：会被后端写成有密码�
   const body = extractFunctionInner(mutant, 'doRestore')
   let posted = 'not-posted'
   const deps = {
+    clearRestoreSecrets: () => {},
+    clearRegistrationSecrets: () => {},
+    clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
     restorePassword: { value: '' }, restoreMnemonic: { value: '' },
     restoreFields: { value: { password: false, mnemonic: false } },
     restoreNeedsPassword: { value: false },
     restoreNewPassword: { value: '' }, restoreNewConfirm: { value: '' },
     restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: null }, restorePhraseConfirmed: { value: false },
     mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
     useNotification: () => ({ warning: () => {}, success: () => {}, info: () => {} }),
     applyAccountPrefs: () => {}, clearAuth: () => {}, clearMediaToken: () => {},
@@ -580,4 +634,54 @@ test('[变异反证] 免密档也发 newPassword：会被后端写成有密码�
   }
   await new Function(...Object.keys(deps), `return async function doRestore(confirmed) {\n${body}\n};`)(...Object.values(deps))()
   assert.equal(posted, '', '摘掉守卫后空新密码会被发出 —— 判据必须抓到')
+})
+
+// V11-INCR-10：隐私档恢复必须先抄写新恢复词，且草稿号随请求提交
+test('INCR-10 真跑：隐私档带 draftId/phrase，抄写确认前不发恢复请求', async () => {
+  const body = extractFunctionInner(loginSrc(), 'doRestore')
+  const posts = []
+  const refs = {
+    restoreZip: { value: { name: 'privacy.zip' } },
+    restorePassword: { value: 'exportpass' }, restoreMnemonic: { value: '' },
+    restoreNewPassword: { value: 'new-login-pass' }, restoreNewConfirm: { value: 'new-login-pass' },
+    restoreFields: { value: { password: true, mnemonic: false } },
+    restoreNeedsPassword: { value: true },
+    restoreError: { value: '' }, restoreConfirmMessage: { value: '' },
+    restoreRecovery: { value: { draftId: 'd1', phrase: '山水日月风雨雷电云霞雪霜' } },
+    restorePhraseConfirmed: { value: false },
+    password: { value: '' }, confirm: { value: '' },
+    mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
+  }
+  const deps = {
+    clearRestoreSecrets: () => {}, clearRegistrationSecrets: () => {}, clearPhraseRecoverSecrets: () => {},
+    ...refs,
+    useNotification: () => ({ warning: () => {}, success: () => {}, info: () => {} }),
+    applyAccountPrefs: () => {}, clearAuth: () => {}, clearMediaToken: () => {},
+    setToken: () => {}, storeMediaToken: () => {}, setCurrentUser: () => {},
+    router: { push: () => {} }, reportError: () => {},
+    axios: { post: async (url, fd) => {
+      posts.push({ draftId: fd.get('draftId'), phrase: fd.get('phrase') })
+      return { data: { token: 't', mediaToken: 'm', user: {}, prefs: {} } }
+    } },
+  }
+  const run = new Function(...Object.keys(deps), `return async function doRestore(confirmed) {\n${body}\n};`)(...Object.values(deps))
+
+  await run(false)
+  assert.equal(posts.length, 0, '未抄写确认前不许落盘')
+  assert.equal(refs.mode.value, 'restore-phrase', '应切到抄写弹窗')
+
+  refs.restorePhraseConfirmed.value = true
+  refs.mode.value = 'restore'
+  await run(false)
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].draftId, 'd1', '草稿号必须提交，后端据此取回权威哈希')
+  assert.equal(posts[0].phrase, '山水日月风雨雷电云霞雪霜', '新词要提交供后端抄写核对')
+
+  // 变异：摘掉「未确认不发请求」守卫，真跑必须红
+  const mutant = body.replace(/if \(restoreRecovery\.value && !restorePhraseConfirmed\.value\) \{[\s\S]*?\n  \}/, '')
+  assert.notEqual(mutant, body, '变异锚点没命中')
+  refs.restorePhraseConfirmed.value = false
+  posts.length = 0
+  await new Function(...Object.keys(deps), `return async function doRestore(confirmed) {\n${mutant}\n};`)(...Object.values(deps))(false)
+  assert.equal(posts.length, 1, '摘掉抄写守卫后未确认也发请求 → 原判据确实在防这件事')
 })

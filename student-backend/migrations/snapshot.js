@@ -294,6 +294,18 @@ const EXPECTED = {
       "data_type": "TEXT DEFAULT '文字'",
       "sort_order": "INTEGER DEFAULT 0"
     },
+    "undo_file_pending": {
+      "id": "INTEGER",
+      "record_id": "INTEGER NOT NULL DEFAULT 0",
+      "type": "TEXT NOT NULL DEFAULT ''",
+      "mode": "TEXT NOT NULL DEFAULT ''",
+      "op": "TEXT NOT NULL DEFAULT ''",
+      "payload": "TEXT NOT NULL DEFAULT '{}'",
+      "attempts": "INTEGER NOT NULL DEFAULT 0",
+      "last_error": "TEXT NOT NULL DEFAULT ''",
+      "state": "TEXT NOT NULL DEFAULT 'pending'",
+      "ts": "TEXT NOT NULL DEFAULT ''"
+    },
     "undo_history": {
       "id": "INTEGER",
       "key": "TEXT NOT NULL",
@@ -345,6 +357,8 @@ const EXPECTED = {
     "idx_score_time": "CREATE INDEX idx_score_time ON score_records (加分时间 DESC, id DESC)",
     "idx_students_name": "CREATE INDEX idx_students_name ON students (姓名)",
     "idx_undo_dir_origin": "CREATE INDEX idx_undo_dir_origin ON undo_history (dir, origin)",
+    "idx_undo_file_pending_state": "CREATE INDEX idx_undo_file_pending_state ON undo_file_pending (state, id)",
+    "idx_undo_file_pending_uniq": "CREATE UNIQUE INDEX idx_undo_file_pending_uniq ON undo_file_pending (record_id, op)",
     "idx_undo_key": "CREATE INDEX idx_undo_key ON undo_history (key, id)",
     "ux_students_provisional_name": "CREATE UNIQUE INDEX ux_students_provisional_name\n             ON students (姓名) WHERE is_provisional = 1"
   },

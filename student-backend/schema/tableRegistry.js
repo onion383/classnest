@@ -32,7 +32,7 @@ const PHYSICAL = {
   activity: ['activities', 'countdowns'],
   album: ['albums', 'album_photos', 'album_scan_tasks'],
   ai: ['ai_settings', 'ai_models', 'ai_conversations', 'ai_messages'],
-  undo: ['undo_history'],
+  undo: ['undo_history', 'undo_file_pending'],
   widget: ['widget_settings'],
   // 方向 B：外部 MCP 客户端提交的待确认写提案（schema.mcp.js）
   // mcp_tokens 是令牌明文副本（班级库加密，主密钥保护），漏登记过一次 ——

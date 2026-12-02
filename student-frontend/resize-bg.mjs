@@ -3,6 +3,13 @@
 // 用法：确保原图在 origin/ 下，然后 node resize-bg.mjs
 import { createRequire } from 'node:module'
 import { existsSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// 任务表路径必须相对脚本所在目录：从仓库根或别处 `node student-frontend/resize-bg.mjs`
+// 时 cwd 不是前端目录，原来的相对路径会全部「找不到源图」而静默跳过。
+const FRONTEND_DIR = dirname(fileURLToPath(import.meta.url))
+const fromFrontend = (p) => join(FRONTEND_DIR, p)
 
 // sharp 是后端已有依赖，前端未装：优先用本地，找不到再回退到 student-backend/node_modules。
 const require = createRequire(import.meta.url)
@@ -26,20 +33,20 @@ const jobs = [
   { src: 'origin/alipay.jpg', dst: 'public/alipay.webp', quality: 90 },
 ]
 
-const kb = (p) => (statSync(p).size / 1024).toFixed(1) + 'KB'
+const kb = (p) => (statSync(fromFrontend(p)).size / 1024).toFixed(1) + 'KB'
 
 for (const { src, dst, long, quality } of jobs) {
-  if (!existsSync(src)) {
+  if (!existsSync(fromFrontend(src))) {
     console.warn(`跳过：找不到源图 ${src}`)
     continue
   }
-  const meta = await sharp(src).metadata()
-  let pipe = sharp(src)
+  const meta = await sharp(fromFrontend(src)).metadata()
+  let pipe = sharp(fromFrontend(src))
   if (long && Math.max(meta.width, meta.height) > long) {
     pipe = pipe.resize(long, long, { fit: 'inside', withoutEnlargement: true })
   }
-  await pipe.webp({ quality, alphaQuality: 100, effort: 6 }).toFile(dst)
-  const out = await sharp(dst).metadata()
+  await pipe.webp({ quality, alphaQuality: 100, effort: 6 }).toFile(fromFrontend(dst))
+  const out = await sharp(fromFrontend(dst)).metadata()
   console.log(
     `${src} (${meta.width}×${meta.height}, ${kb(src)}) → ${dst} (${out.width}×${out.height}, ${kb(dst)})`
   )

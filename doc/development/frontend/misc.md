@@ -173,7 +173,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，79 个）
+### 4. 工具（`src/utils/`，81 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -287,7 +287,7 @@ classnest/
 | --- | --- |
 | `NotoSansSC-6.ttf` / `.ttf.gz` | PDF 中文字体源；`.ttf` 不进安装包，`.gz` 随包 |
 | `logo.png` / `logo-icon.png` | 应用 Logo / 图标版 |
-| `favicon.svg` / `icons.svg` | 站点图标与图标雪碧图 |
+| `favicon.svg` | 站点图标 |
 | `glass-bg.jpg` / `glass-bg-opt.jpg` | 毛玻璃背景原图与压缩版（长边 2560） |
 | `alipay.jpg` / `wechatpay.png` | 关于页收款码 |
 

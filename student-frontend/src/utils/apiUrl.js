@@ -4,6 +4,7 @@ import { absorbRenewalTokens } from './tokenRenewal.js'
 import { safe, applyAuthHeader, encryptBody, decryptBody, resetAuthBinding } from '../composables/secureChannel'
 import { decodeJwtPayload } from './jwt'
 import { AUTH_API } from './apiPaths.js'
+import { readStorage } from './safeStorage.js'
 import { apiBaseUrl, mediaBaseUrl } from './backendOrigin.js'
 
 // 生产模式打包后以 file:// 协议运行，/api/... 会被解析到磁盘根目录导致 404（ERR_FILE_NOT_FOUND）。
@@ -136,7 +137,7 @@ export function refreshMediaToken() {
 export async function ensureMediaToken() {
   const token = getToken()
   if (!token) return null
-  const cur = localStorage.getItem(MEDIA_KEY)
+  const cur = readStorage(MEDIA_KEY)
   if (cur && jwtExp(cur) > Date.now() + 60 * 1000) return cur
   return refreshMediaToken()
 }
@@ -158,7 +159,7 @@ export function resourceUrl(path) {
   if (path.startsWith('data:') || path.startsWith('blob:')) return path
   const url = apiUrl(path)
   if (!url) return ''
-  const token = localStorage.getItem(MEDIA_KEY)
+  const token = readStorage(MEDIA_KEY)
   if (!token) return url
   const sep = url.includes('?') ? '&' : '?'
   return `${url}${sep}token=${encodeURIComponent(token)}`

@@ -302,6 +302,9 @@ export default defineConfig({
   // 因为终端残留变量串味（dev-vite.js 会显式设置/清掉 VUE_CHANNEL）。
   define: {
     __VUE36__: JSON.stringify(!!vue36),
+    // 桌面正式版不带浏览器 devtools 调试插件；置 false 让打包器把 vue-router
+    // 的生产 devtools chunk（约 5KB）摇掉。dev 模式仍走 NODE_ENV 判断，调试不受影响。
+    __VUE_PROD_DEVTOOLS__: false,
   },
   plugins: [
     // 顺序无实质影响（该插件是 enforce:'pre'），放最前只为读起来直观
@@ -368,12 +371,12 @@ export default defineConfig({
         // 故一并预热，避免首屏/切主题时现编译。仅 dev 生效，对正式版无影响。
         './src/styles/theme-glass.css',
         './src/styles/theme-glass2.css',
-        // 夜间层已按主题拆成三份（见 styles/themeLoader.js）：旧 theme-night.css 已删除，
-        // 预热清单必须跟着拆，否则 Vite 启动就报 Failed to load url。
-        './src/styles/theme-base-night.css',
         // base 日间两份（theme-base.css + theme-base-accent.css）合并为一个按需入口，
         // 必须与 themeLoader 的动态 CSS 清单保持一致（单测 startup-path-guard 会对账）。
         './src/styles/theme-base-main.css',
+        // 夜间层已按主题拆成三份（见 styles/themeLoader.js）：旧 theme-night.css 已删除，
+        // 预热清单必须跟着拆，否则 Vite 启动就报 Failed to load url。
+        './src/styles/theme-base-night.css',
         './src/styles/theme-glass-night.css',
         './src/styles/theme-glass2-night.css',
         // 首屏落地页（未登录→Login，已登录→Dashboard）：提前编译，避免跳转后才逐模块编译

@@ -3,7 +3,10 @@
 
 // 蓝色热力：浅蓝(#EFF6FF) → 深蓝(#1E3A8A) 线性插值
 export function weightHeatRgb(t) {
-  const k = Math.max(0, Math.min(1, t))
+  // NaN / undefined 经 Math.min/max 会一路传成 NaN，Math.round(NaN) 得到 NaN 分量，
+  // 落进 CSS 就是无效颜色。非有限权重按 0 处理（最浅档）。
+  const n = Number(t)
+  const k = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0
   const from = [239, 246, 255], to = [30, 58, 138]
   return from.map((f, i) => Math.round(f + (to[i] - f) * k))
 }

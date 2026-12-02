@@ -19,5 +19,6 @@ export const parseNumSetting = (raw, fallback) => {
   return Number.isFinite(v) ? v : fallback
 }
 
-// 便捷包装：直接从 localStorage 读取（浏览器环境）
-export const readNumSetting = (key, fallback) => parseNumSetting(localStorage.getItem(key), fallback)
+// 便捷包装：从 localStorage 读取；存储被禁用时 readStorage 给 null，照常回落默认值
+import { readStorage } from './safeStorage.js'
+export const readNumSetting = (key, fallback) => parseNumSetting(readStorage(key, null), fallback)

@@ -1,5 +1,11 @@
-# Vue 3 + Vite
+# 班集 · 前端
 
-This template should help get you started developing with Vue 3 in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Vue 3 + Vite 应用。构建入口见 [`vite.config.js`](./vite.config.js)：`index.html`（主窗口）、`widget.html`（工具箱浮窗）、`desktop-widget.html`（桌面小组件）、`migration.html` / `setup.html`（迁移与引导）。
 
-Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
+## 启动
+
+- 装依赖：根目录 `npm install`、`student-backend` 依赖按根脚本准备。
+- 主线（Vue 3.5）：`npm run dev`；带 Electron：`npm run electron:dev`；打包：`npm run build`。
+- Vue 3.6 预览通道：先 `npm run setup:vue36`，再 `npm run dev:new`；构建 `npm run build:new`。
+
+目录职责与约定见 [`doc/development/frontend/README.md`](../doc/development/frontend/README.md)。

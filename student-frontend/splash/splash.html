@@ -6,31 +6,68 @@
   (function () {
     try {
       var root = document.documentElement
-      root.dataset.theme = localStorage.getItem('app-theme') || 'glass'
-      root.dataset.mode = localStorage.getItem('app-mode') === 'night' ? 'night' : 'day'
+      var theme = localStorage.getItem('app-theme') || 'glass'
+      var mode = localStorage.getItem('app-mode') === 'night' ? 'night' : 'day'
+      root.dataset.theme = theme
+      root.dataset.mode = mode
+      // 壁纸预取：
+      //   · 自定义壁纸（app-bg-image）是全局的，任何主题都可能用；data:/blob: 是本地内容，
+      //     在解析阶段读大字符串反而拖慢启动，交给 main.js；
+      //   · 后端 URL 形式需要媒体凭据，这里按 resourceUrl 的同一口径补 token 后预取；
+      //   · 没有自定义壁纸时，只有 glass 有内置图（日/夜各一张），base / glass2 不加载。
+      // fetchpriority=low 避免和入口 JS/CSS 抢首屏 IO。
+      var bg = localStorage.getItem('app-bg-image') || ''
+      var href = ''
+      if (bg) {
+        if (!/^(data|blob):/i.test(bg)) {
+          var mediaToken = localStorage.getItem('mediaToken') || ''
+          if (mediaToken) {
+            href = bg + (bg.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(mediaToken)
+          }
+        }
+      } else if (theme === 'glass') {
+        href = mode === 'night' ? './glass-bg-night.webp' : './glass-bg-opt.webp'
+      }
+      if (href) {
+        var link = document.createElement('link')
+        link.rel = 'preload'
+        link.as = 'image'
+        link.setAttribute('fetchpriority', 'low')
+        link.href = href
+        document.head.appendChild(link)
+      }
     } catch (_) { /* 读不到（隐私模式 / dev 的 data: 页面独立源）时保持默认日间 */ }
-  })()
+  })();
   // 常驻「取消启动」：点下去是退出整个应用（不是回到登录页）。preload 在页面脚本前注入
   // window.electron，正常首帧即可用；dev 的 data: 独立源若还没注入，短重试最多 2s。
-  (function () {
-    var btn = document.getElementById('cancel-boot')
-    if (!btn) return
-    btn.addEventListener('click', function () {
-      btn.disabled = true
-      btn.textContent = '正在退出…'
-      var tries = 0
-      var send = function () {
-        try {
-          if (window.electron && window.electron.send) {
-            window.electron.send('quit-app')
-            return
-          }
-        } catch (_) {}
-        if (++tries < 20) setTimeout(send, 100)
-      }
-      send()
-    })
-  })()
+  //
+  // ⚠️ 必须等 DOM 就绪再绑：这段脚本位于 splash 结构之前（脚本在前、按钮在后），
+  // 直接 getElementById 会拿到 null 静默返回 —— 「取消启动点了没反应」就是这么来的
+  // （2026-12-02 用户报）。另外两个 IIFE 之间必须有分号，否则下一行开头的 ( 会被当成
+  // 上一行的调用参数，抛 "(intermediate value)(...) is not a function"，整段脚本中断。
+  ;(function () {
+    var bind = function () {
+      var btn = document.getElementById('cancel-boot')
+      if (!btn) return
+      btn.addEventListener('click', function () {
+        btn.disabled = true
+        btn.textContent = '正在退出…'
+        var tries = 0
+        var send = function () {
+          try {
+            if (window.electron && window.electron.send) {
+              window.electron.send('quit-app')
+              return
+            }
+          } catch (_) {}
+          if (++tries < 20) setTimeout(send, 100)
+        }
+        send()
+      })
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind, { once: true })
+    else bind()
+  })();
 </script>
 <div class="app-splash">
   <svg class="ring" width="34" height="34" viewBox="0 0 22 22">

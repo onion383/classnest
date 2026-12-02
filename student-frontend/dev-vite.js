@@ -58,6 +58,15 @@ const child = spawn(process.execPath, [viteBin, ...viteArgs], {
   windowsHide: false,
 })
 
+// 依赖没装时 spawn 直接 ENOENT（没有子进程可 exit），不监听就是一句难懂的堆栈。
+child.on('error', (err) => {
+  const hint = err && err.code === 'ENOENT'
+    ? '找不到 Vite，请先在项目根目录执行 npm install'
+    : (err && err.message) || '未知错误'
+  console.error(`[dev-vite] 启动失败：${hint}`)
+  process.exit(1)
+})
+
 child.on('exit', (code, signal) => {
   // concurrently 的 --kill-others 会发信号；被信号杀掉时按 0 退出，避免刷一屏错误码
   process.exit(code ?? (signal ? 0 : 1))

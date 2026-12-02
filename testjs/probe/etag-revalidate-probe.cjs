@@ -19,6 +19,7 @@ const http = require('http')
 const path = require('path')
 // 关服务要强制断开存量 keep-alive 连接，否则事件循环仍有活 handle → 脚本永不退出
 const { closeServer } = require('../tools/closeServer.cjs')
+const { evaluate } = require('../tools/etag-check.cjs')
 const fs = require('fs')
 
 app.on('window-all-closed', () => { /* 保持进程活着，等探针跑完 */ })
@@ -117,6 +118,16 @@ async function runPage(url, times) {
   }
 }
 
+function reportChecks(input) {
+  const { checks, pass, total, allPass } = evaluate(input)
+  console.log('')
+  for (const c of checks) {
+    console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}${c.extra ? '  ' + c.extra : ''}`)
+  }
+  console.log(`\n结果：${pass}/${total}`)
+  return allPass
+}
+
 app.whenReady().then(async () => {
   await ensureSampleImages()
 
@@ -127,6 +138,7 @@ app.whenReady().then(async () => {
 
   let a = null
   let b = null
+  let fatal = null
   const hitsAfterA = []
   try {
     // ---------- 段 A：同页两次 ----------
@@ -146,25 +158,12 @@ app.whenReady().then(async () => {
       console.log(`  If-None-Match=${h.ifNoneMatch || '(无)'} → ${h.matched ? '304' : '200 全量'}`)
     })
   } catch (e) {
+    fatal = e
     console.error('执行失败：', e.message)
   } finally {
     await closeServer(server)
   }
 
-  let pass = 0
-  const check = (name, ok, extra = '') => {
-    console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`)
-    if (ok) pass++
-  }
-  console.log('')
-  // 段 A 第二次是 0ms（同一帧内命中内存缓存），所以用 >= 0 而不是 > 0
-  check('段 A 两次加载都成功显示', !!(a && a.times[0] > 0 && a.times[1] >= 0), a && `times=${a.times.join(',')}`)
-  check('段 A 只发了 1 次请求（内存缓存直接命中，ETag 未参与）', hitsAfterA.length === 1, `实际 ${hitsAfterA.length} 次`)
-  check('段 B 发了请求（内存缓存已失效）', hits.length >= 1, `实际 ${hits.length} 次`)
-  check('段 B 带上了 If-None-Match', !!(hits[0] && hits[0].ifNoneMatch), hits[0] && hits[0].ifNoneMatch)
-  check('段 B 命中 ETag → 服务端回 304', !!(hits[0] && hits[0].matched))
-  check('段 B 图片仍正常显示（304 后浏览器用磁盘副本）', !!(b && b.times[0] > 0), b && `${b.times[0]}ms`)
-
-  console.log(`\n结果：${pass}/6`)
-  app.exit(pass === 6 ? 0 : 1)
+  const allPass = reportChecks({ a, b, hitsAfterA, hits, fatal })
+  app.exit(allPass ? 0 : 1)
 })

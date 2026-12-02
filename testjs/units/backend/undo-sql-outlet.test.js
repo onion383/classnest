@@ -11,6 +11,7 @@ const test = require('node:test')
 const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const path = require('node:path')
 const { ROOT } = require('#testjs/units/_db-express-fixture.cjs')
 const {
   analyze, walk, memberPath, findFunction,
@@ -43,6 +44,71 @@ test('SQL 出口：undo 的 5 个文件不留裸 SQL', () => {
     assert.ok(!/\.prepare\s*\(/.test(code), `${f} 不许再有裸 SQL（应走 services/undoStore；显式 conn 也不行）`)
     assert.ok(!/const\s*\{\s*db\s*\}\s*=\s*require/.test(code), `${f} 不许再持有 db`)
   }
+})
+
+// V9-U01-08：真 sqlite 回放 undoStore 的 SQL 语义（列顺序 / 方向 CAS / 每 key 上限）
+const { Database, backendRequire } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
+
+function freshUndoStore() {
+  const conn = new Database(':memory:')
+  conn.exec(`CREATE TABLE undo_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT, type TEXT, label TEXT, payload TEXT,
+    dir INTEGER, origin TEXT, source TEXT, ts TEXT
+  )`)
+  const dbPath = require.resolve(abs('student-backend/db.js'))
+  require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { db: conn } }
+  const Module = require('node:module')
+  const full = abs('student-backend/services/undoStore.js')
+  const mod = new Module(full, null)
+  mod.filename = full
+  mod.paths = Module._nodeModulePaths(path.dirname(full))
+  mod._compile(fs.readFileSync(full, 'utf8'), full)
+  return mod.exports
+}
+
+test('V9-U01-08 真跑：push 写 8 列 / source 分类正确 / claimDir 只认正在的方向', () => {
+  const store = freshUndoStore()
+  const id1 = store.push({ key: 'score', type: 'cell', label: '改分', payload: { a: 1 }, origin: 'ai-123-x' })
+  const id2 = store.push({ key: 'score', type: 'cell', label: '改分2', payload: {}, source: 'manual' })
+
+  const row = store.findById(id1)
+  assert.equal(row.key, 'score')
+  assert.equal(row.type, 'cell')
+  assert.equal(row.label, '改分')
+  assert.equal(row.dir, 1, '新记录必须处于可撤销方向')
+  assert.equal(row.origin, 'ai-123-x')
+  assert.equal(row.source, 'ai_assistant', 'ai- 前缀必须归到 ai_assistant')
+  assert.equal(store.findById(id2).source, 'manual', '显式 source 优先于 origin 推断')
+
+  assert.equal(store.claimDir(id1, 0, 1).changes, 1, '可撤销 → 已撤销 的 CAS 必须成功')
+  assert.equal(store.claimDir(id1, 0, 1).changes, 0, '已撤销的记录不能被同向 CAS 再改（防重放）')
+  assert.equal(store.claimDir(id1, 1, 0).changes, 1, '反向 CAS（重做）应成功')
+
+  // 变异：把列清单里的 source 挪成 ts（列顺序漂移），真跑必须红
+  const broken = loadMutated('student-backend/services/undoStore.js', (s) => s.replace(
+    'INSERT INTO undo_history (key, type, label, payload, dir, origin, source, ts)',
+    'INSERT INTO undo_history (key, type, label, payload, dir, origin, ts, source)'
+  ))
+  const badStore = broken
+  const badId = badStore.push({ key: 'k', type: 't', label: 'l', payload: {}, origin: '' })
+  const bad = badStore.findById(badId)
+  assert.notEqual(bad.source, 'manual', '列顺序写反后 source 存进 ts 列 → 原判据确实在防这件事')
+})
+
+test('V9-U01-08 变异反证：每 key 上限被摘掉后记录无限增长', () => {
+  const normal = freshUndoStore()
+  for (let i = 0; i < 55; i++) normal.push({ key: 'many', type: 't', label: 'l', payload: {}, origin: '' })
+  const normalCount = normal.listAll().filter((r) => r.key === 'many').length
+  assert.equal(normalCount, 50, '每 key 上限必须 50')
+
+  const broken = loadMutated('student-backend/services/undoStore.js', (s) => s.replace(
+    "const over = db.prepare('SELECT id FROM undo_history WHERE key = ? ORDER BY id DESC LIMIT -1 OFFSET ?').all(key, MAX_KEYS)",
+    'const over = []'
+  ))
+  for (let i = 0; i < 55; i++) broken.push({ key: 'many', type: 't', label: 'l', payload: {}, origin: '' })
+  assert.ok(broken.listAll().filter((r) => r.key === 'many').length > 50,
+    '摘掉淘汰后记录无限增长 → 原判据确实在防这件事')
 })
 
 test('undoStore 承担记录表与执行器动作的语句', () => {

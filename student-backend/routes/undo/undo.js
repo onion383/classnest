@@ -6,7 +6,7 @@
 // =========================================================================
 
 const express = require('express')
-const { sendError } = require('../../utils/sendError')
+const { sendError, userError } = require('../../utils/sendError')
 const undoStore = require('../../services/undoStore')
 const { executors } = require('./undo.executors')
 const { withGridCache } = require('./undo.helpers')
@@ -14,6 +14,7 @@ const {
   pushRecord, flip, rewindTo, undoCellOnly, undoOriginBatch, redoOriginBatch, undoAiChange, undoAiChanges, listAiChanges,
   staleReason, getRecord,
 } = require('./undo.records')
+const { sweepPendingFileCompensation, filePending } = require('./undo.recovery')
 
 const router = express.Router()
 
@@ -26,7 +27,11 @@ function batchLabel(b) {
 // 按 key 分组返回（含每组计数与记录）
 // 这里**不算失效**：列表要快、要能立刻开面板；失效判定要读数据表逐条比对，
 // 拆到 GET /stale（面板一次只看一张表，也就只算那一张）。
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
+  // 开面板时顺手收敛上次失败的文件补偿（V9-I-30）：待办就在当前库，
+  // 比启动时更准（启动只能猜「上次用过的那个库」，隐私库那时还解不开）。
+  // 收敛失败不影响列表：面板照常打开，只是这次没修好，计数会体现在 pendingFile 里。
+  try { await sweepPendingFileCompensation() } catch (_) { /* best-effort: 收敛失败不影响列表 */ }
   const rows = undoStore.listAll()
   const groups = []
   const map = new Map()
@@ -51,7 +56,29 @@ router.get('/', (req, res) => {
       // 需要具体前后值时按 id 取单条（getRecord），不在列表里传。
     })
   }
-  res.json({ groups })
+  // pendingFile：还没收敛完的文件补偿条数（pending + dead）。>0 时面板提示一行，
+  // 用户点「重试」走 POST /pending/retry。0 是常态，不占界面。
+  let pendingFile = 0
+  try { pendingFile = filePending.countOpen() } catch (_) { /* best-effort: 计数读不到就不提示，不影响列表 */ }
+  res.json({ groups, pendingFile })
+})
+
+// 手动重试文件补偿待办（V9-I-30）：dead 的重新放回 pending 再扫一遍。
+// 用户看到提示后「修好磁盘/权限再点一下」就是走这里 —— 不重启也能收敛。
+router.post('/pending/retry', async (req, res) => {
+  try {
+    filePending.rearmAll()
+    const r = await sweepPendingFileCompensation()
+    const remaining = filePending.countOpen()
+    if (remaining) {
+      const first = filePending.listOpen(1)[0]
+      const why = first && first.last_error ? `：${first.last_error}` : ''
+      return res.status(400).json({ error: `仍有 ${remaining} 条文件补偿未完成${why}`, pendingFile: remaining })
+    }
+    res.json({ ok: true, fixed: r.done, pendingFile: 0 })
+  } catch (err) {
+    sendError(res, err)
+  }
 })
 
 // 某张表里「现在还撤得动吗」：只返回**失效的那几条**（id → 原因），可撤的不占字节。
@@ -138,9 +165,7 @@ router.post('/table/:key/undo', async (req, res) => {
       return res.json({ ok: true, label: batchLabel(b), change: { type: 'full_reload' }, batch: b.count })
     }
 
-    const r = await flip(rec.id, 1, 0, 'undo')
-    if (r.error) return res.status(400).json({ error: r.error })
-    return res.json({ ok: true, label: r.label, change: r.change })
+    return runFlipAction(res, () => flip(rec.id, 1, 0, 'undo'))
   }
   return res.json({ ok: false, error: '当前表没有可撤销的记录' })
 })
@@ -155,9 +180,7 @@ router.post('/table/:key/redo', async (req, res) => {
     if (!b.ok) return res.status(400).json({ error: b.error })
     return res.json({ ok: true, label: batchLabel(b), change: { type: 'full_reload' }, batch: b.count })
   }
-  const r = await flip(rec.id, 0, 1, 'redo')
-  if (r.error) return res.status(400).json({ error: r.error })
-  res.json({ ok: true, label: r.label, change: r.change })
+  return runFlipAction(res, () => flip(rec.id, 0, 1, 'redo'))
 })
 
 // 按批次（origin）撤销整批：供设置页对「一次改动」整批操作。
@@ -187,17 +210,23 @@ function parseUndoId(raw) {
   return id;
 }
 
-// 单条撤销/重做：执行器抛错时把 leftover 标记透传给前端（A-002）。
-// 批量入口不能这么做——它们要拿异常回滚 SAVEPOINT，标记只给单条接口的用户提示用。
-async function flipSingle(res, id, fromDir, toDir, mode) {
+// 所有会执行 flip / undoCellOnly 的入口共用同一错误信封（V11-P-02）：
+// 执行器抛出的 fileLeftover（含 leftover）在任何入口都要回给前端，
+// 不能只有 /:id 单条接口有——相册实际走 /table，此前抛异常直接丢标记。
+// 批量入口（origin / rewind）另有 SAVEPOINT 回滚语义，不走这里。
+async function runFlipAction(res, action) {
   let r
   try {
-    r = await flip(id, fromDir, toDir, mode)
+    r = await action()
   } catch (err) {
-    return res.status(400).json({ error: err.message, leftover: !!err.leftover })
+    return res.status(400).json({ error: userError(err, '撤销失败，详情见应用日志'), leftover: !!err.leftover })
   }
-  if (r.error) return res.status(400).json({ error: r.error })
+  if (r.error) return res.status(400).json({ error: r.error, leftover: !!r.leftover })
   return res.json({ ok: true, label: r.label, change: r.change })
+}
+
+function flipSingle(res, id, fromDir, toDir, mode) {
+  return runFlipAction(res, () => flip(id, fromDir, toDir, mode))
 }
 
 // 撤销某条（dir 1 -> 0）
@@ -213,9 +242,7 @@ router.post('/:id/undo', async (req, res) => {
 router.post('/:id/only', async (req, res) => {
   const id = parseUndoId(req.params.id)
   if (id == null) return res.status(400).json({ error: '记录 id 无效' })
-  const r = await undoCellOnly(id)
-  if (r.error) return res.status(400).json({ error: r.error })
-  res.json({ ok: true, label: r.label, change: r.change })
+  return runFlipAction(res, () => undoCellOnly(id))
 })
 
 // 重做某条（dir 0 -> 1）

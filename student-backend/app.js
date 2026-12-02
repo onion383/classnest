@@ -361,6 +361,15 @@ function startServer(port, attempt = 0) {
         if (n) console.log(`[tmp] 已清理 ${n} 个过期临时条目`);
       } catch (_) { /* best-effort: 临时文件清理失败不影响启动 */ }
     });
+    // 上次撤销/重做里「文件补偿失败」的收尾（V9-I-30）：照片搬回收站后索引没写回，
+    // 只留了一句 400 文案，进程一重启就再没人知道。这里在启动空窗（首屏之后）扫一遍
+    // 上次用过的班级库并重试；隐私库此刻没有钥匙，跳过 —— 登录后打开更改审查面板时
+    // 的 GET /api/undo 还会再收敛一次。全程静默，绝不影响启动。
+    setTimeout(() => {
+      require('./routes/undo/undo.recovery').sweepRememberedDb()
+        .catch(() => { /* best-effort: 收敛失败留给面板入口，不影响启动 */ });
+    }, 6000).unref?.();
+
 
     // MCP 令牌跨库两写崩溃会留下「DB 有明文、core 索引无」的孤儿（B-006）。
     // 延迟 4 秒异步清理：首屏加载完成后再做，不拖慢启动；每次库写入 only 读索引，

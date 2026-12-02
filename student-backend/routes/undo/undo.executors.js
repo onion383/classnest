@@ -6,7 +6,7 @@
 
 const undoStore = require('../../services/undoStore')
 const dbManager = require('../../dbManager/dbManager')
-const { moveToTrash, restoreToOriginal, deleteThumb } = require('../../albumOps')
+const { moveToTrash, restoreToOriginal, originalFileExists, deleteThumb } = require('../../albumOps')
 const { SEAT_MAX_ROWS, SEAT_MAX_GRID_COLS } = require('../../services/sanitize')
 const { renameStudentRefs } = require('../../services/studentRename')
 const {
@@ -24,9 +24,13 @@ const dutyConfig = require('../../services/dutyConfig')
 
 // 文件补偿失败的统一信号：消息给用户看，leftover=true 让路由在 400 响应里带标记，
 // 前端据此提示「文件还在原位置」，不会让用户以为照片丢了。
-function fileLeftover(message) {
+// compensation 描述「还差哪一步才收敛」（op + 动作自身需要的参数），由 flip 落成
+// undo_file_pending 待办：没有它，这次不一致只活在这一条 HTTP 响应的生命周期里，
+// 用户关掉窗口就再也无人知晓（V9-I-30）。执行器只声明「差什么」，不碰队列。
+function fileLeftover(message, compensation) {
   const err = new Error(message)
   err.leftover = true
+  if (compensation) err.compensation = compensation
   return err
 }
 
@@ -612,6 +616,14 @@ const executors = {
       // 这时插索引等于造一条指向不存在文件的记录（点开会坏），
       // 所以按「恢复失败」处理，抛错让 flip 把 dir 改回去（记录仍可重试）。
       if (!restored) {
+        // 上次撤销的文件搬移成功、索引回插失败，补偿搬回回收站也失败 →
+        // 现在文件已回到原位、索引却缺失。重试时直接补索引，让这一步自愈，
+        // 否则每次都报「文件不在回收站」永远撤不动（V11-P-02）。
+        // 文件既不在回收站也不在原位（被手动删/回收站清空）才真是恢复不了。
+        if (originalFileExists(photo)) {
+          undoStore.reconcilePhotoIndex(photo)
+          return
+        }
         throw new Error('照片文件不在回收站，无法恢复');
       }
       try {
@@ -623,7 +635,10 @@ const executors = {
             // 补偿也失败时文件已经归位、索引却没写回：不能只打日志让用户以为撤销失败且文件没了。
             // leftover 标记随 400 回给前端，界面提示「文件仍在原位置，可稍后重试」（A-002）。
             console.error('[undo] 照片索引插入失败后回退文件失败:', rollbackErr.message);
-            throw fileLeftover('照片已恢复，但索引写入失败；文件仍在原位置，可稍后重试')
+            // 收敛方向：文件已回原位 → 补索引就够了（与 redo 侧失败同一个归宿，
+            // 所以 op 只有 restore_index 一种）；待办带上 photo，重启后能独立重试。
+            throw fileLeftover('照片已恢复，但索引写入失败；文件仍在原位置，可稍后重试',
+              { op: 'restore_index', payload: { photo } })
           }
         }
         throw err;
@@ -639,10 +654,11 @@ const executors = {
         try {
           undoStore.insertPhotoIndex(photo)
         } catch (rollbackErr) {
-          // 两次写都失败：文件没进回收站、索引也没了。标 leftover 让界面说清文件还在原位置，
+          // 两次写都失败：文件没进回收站，索引在第一步已删。标 leftover 让界面说清文件还在原位置，
           // 否则用户以为照片丢了（A-002）。
           console.error('[undo] 照片移入回收站失败后回退索引失败:', rollbackErr.message);
-          throw fileLeftover('照片未移入回收站，索引也未更新；文件仍在原位置，可稍后重试')
+          throw fileLeftover('照片未移入回收站，索引已清除；文件仍在原位置，可稍后重试',
+            { op: 'restore_index', payload: { photo } })
         }
         throw err;
       }

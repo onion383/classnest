@@ -525,6 +525,16 @@ function deletePhotoIndex(photoId) {
   db.prepare('DELETE FROM album_photos WHERE id = ?').run(photoId)
 }
 
+// 撤销补偿失败的自愈（V11-P-02）：文件已回到原位、索引没插上时，
+// 重试不再要求从回收站搬文件，直接幂等补索引。索引已在就什么都不做
+// （两次撤销之间可能有别的路径补过），避免 INSERT 撞唯一约束把自愈变成新报错。
+function reconcilePhotoIndex(photo) {
+  if (!photo || photo.id == null) return false
+  if (db.prepare('SELECT 1 FROM album_photos WHERE id = ?').get(photo.id)) return false
+  insertPhotoIndex(photo)
+  return true
+}
+
 // 相册 + 全部照片索引一起插回（要么都回、要么都不回）
 function insertAlbumWithPhotos(album, photos) {
   db.transaction(() => {
@@ -650,6 +660,7 @@ module.exports = {
   deleteStudentRow,
   insertPhotoIndex,
   deletePhotoIndex,
+  reconcilePhotoIndex,
   insertAlbumWithPhotos,
   deleteAlbumWithPhotos,
   albumPhotosBrief,

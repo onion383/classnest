@@ -5,6 +5,7 @@
 // =========================================================================
 
 const undoStore = require('../../services/undoStore')
+const filePending = require('../../services/undoFilePendingStore')
 const { executors } = require('./undo.executors')
 const { publicToolError } = require('../../utils/publicToolError')
 const expected = require('./undo.expected')
@@ -60,6 +61,20 @@ async function flip(id, fromDir, toDir, mode) {
     } catch (rollbackErr) {
       // 回滚失败只可能是库不可写；保留日志，至少不要掩盖原始执行错误
       console.error('[undo] 执行失败后回滚 dir 失败:', rollbackErr.message)
+    }
+    // 文件补偿也失败了（执行器带 compensation）：把「还差哪一步才收敛」落成待办。
+    // 只回 400 文案的话，这次不一致的生命周期就等于这条响应 —— 用户关掉窗口
+    // 再打开时，文件在原位而索引缺失，界面看不出任何异常（V9-I-30）。
+    // 入队失败绝不能掩盖原始错误（用户至少还要看到那句 leftover 文案）。
+    if (err.leftover && err.compensation) {
+      try {
+        filePending.enqueue({
+          recordId: id, type: rec.type, mode,
+          op: err.compensation.op, payload: err.compensation.payload,
+        })
+      } catch (queueErr) {
+        console.error('[undo] 文件补偿待办入队失败:', queueErr.message)
+      }
     }
     throw err
   }

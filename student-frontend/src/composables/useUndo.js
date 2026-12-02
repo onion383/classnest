@@ -1,6 +1,6 @@
 import { onMounted, onActivated, onDeactivated, reactive, watch } from 'vue'
 import { useDisposables } from '../utils/disposables.js'
-import { pushUndo, undoStatus, applyUndo } from '../api/undo'
+import { pushUndo, undoStatus, applyUndo } from '../api/undo.js'
 import { reportError } from '../utils/reportError.js'
 import { useNotification } from './useNotification.js'
 import { registerUserScopedReset } from '../utils/userScopedCache.js'
@@ -319,7 +319,15 @@ export function performUndo(redo = false) {
       return false
     })
     .catch((err) => {
-      // 网络错误同理：静默吞掉就等于「点了没反应」
+      // 400 走 axios 的 throw 分支：文件补偿失败时后端在 body 带 leftover。
+      // 「本次操作未生效」在这里是误导——文件已归位、只是索引没恢复；
+      // 重试现在会自动对账补索引，明确告诉用户再按一次（V11-P-02）。
+      const body = err && err.response && err.response.data
+      if (body && body.leftover) {
+        useNotification().warning('文件仍在原位置，索引未恢复；再按一次可自动对账')
+        refreshUndoStatus(true)
+        return false
+      }
       reportError(err, { action: redo ? '重做' : '撤销', hint: '本次操作未生效' })
       return false
     })

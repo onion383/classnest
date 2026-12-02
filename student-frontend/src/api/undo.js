@@ -77,3 +77,10 @@ export function applyUndo(key, redo = false, skip = null) {
     : undefined
   return axios.post(`/api/undo/table/${encodeURIComponent(key)}/${redo ? 'redo' : 'undo'}`, body)
 }
+
+// 重试「文件补偿未完成」的待办（撤销/重做照片时文件搬了、索引没写回）。
+// 程序启动与打开本面板时都会自动重试；这条给用户一个「我修好了，再来一次」的动作。
+// 仍收不了时后端回 400，body 里带 pendingFile（剩余条数）与原因。
+export function retryPendingFile() {
+  return axios.post('/api/undo/pending/retry')
+}

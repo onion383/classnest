@@ -81,6 +81,12 @@ async function restoreToOriginal(photo) {
   return true;
 }
 
+// 文件是否已回到原位。撤销补偿失败会留下「文件已归位、索引没插上」的半状态，
+// 执行器重试时要能认出它并直接补索引，而不是报「文件不在回收站」（V11-P-02）。
+function originalFileExists(photo) {
+  return !!(photo && photo.file_path && fs.existsSync(photo.file_path));
+}
+
 // 删除某照片的缩略图缓存（路径由 {slug}/{photoId}.jpg 确定）。文件不存在则忽略。
 // 传入 slug 时（当前请求上下文可取）按库定位；不传则退化为清内存缓存，
 // 磁盘文件由调用方在拿到 slug 后处理。
@@ -94,4 +100,4 @@ async function deleteThumb(photo, slug) {
   await fsp.unlink(tp).catch(() => {}); // best-effort: 索引已忘，缩略图清理失败可忽略
 }
 
-module.exports = { THUMB_DIR, TRASH_DIR, trashPathFor, legacyTrashPathFor, moveToTrash, restoreToOriginal, deleteThumb };
+module.exports = { THUMB_DIR, TRASH_DIR, trashPathFor, legacyTrashPathFor, moveToTrash, restoreToOriginal, originalFileExists, deleteThumb };

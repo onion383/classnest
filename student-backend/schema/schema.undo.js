@@ -27,6 +27,33 @@ function migrateUndo(conn) {
   //   原来的 idx_undo_key 是 (key, id)，**不覆盖**这两个条件 → 每次查批次都全表扫。
   //   undo_history 的写入不频繁（只在用户编辑/AI 改动时插），多这一个索引很划算。
   conn.exec(`CREATE INDEX IF NOT EXISTS idx_undo_dir_origin ON undo_history (dir, origin);`);
+
+  // ======================== 文件补偿待办 ========================
+  // 带文件操作的撤销/重做（照片搬回收站）跨 async，补偿失败时只留一句 400 文案，
+  // 进程一重启就再没人知道 → 磁盘与索引的不一致永久留着（V9-I-30）。
+  // 一行 = 「还差哪一步才收敛」，启动时扫描重试，成功即删。
+  // record_id 指向 undo_history.id（原记录仍在，本表只描述未完成的收尾）；
+  // op + payload 是收敛动作本身，与执行器解耦，重启后不依赖任何内存状态。
+  conn.exec(`
+    CREATE TABLE IF NOT EXISTS undo_file_pending (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      record_id INTEGER NOT NULL DEFAULT 0,
+      type TEXT NOT NULL DEFAULT '',
+      mode TEXT NOT NULL DEFAULT '',
+      op TEXT NOT NULL DEFAULT '',
+      payload TEXT NOT NULL DEFAULT '{}',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      -- pending=等下一次启动重试；dead=重试到顶，等界面提示人工处理
+      state TEXT NOT NULL DEFAULT 'pending',
+      ts TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  // 同一条记录的同一种补偿只排一条（入队用 ON CONFLICT 落在这条唯一索引上）：
+  // 用户反复点撤销会反复失败，要收敛的仍是同一件事。
+  conn.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_undo_file_pending_uniq ON undo_file_pending (record_id, op);`);
+  // 启动扫描只按 state 取 pending，走这条索引免得全表扫。
+  conn.exec(`CREATE INDEX IF NOT EXISTS idx_undo_file_pending_state ON undo_file_pending (state, id);`);
 }
 
 module.exports = { migrateUndo };

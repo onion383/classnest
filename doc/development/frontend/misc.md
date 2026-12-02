@@ -52,6 +52,7 @@ classnest/
 │   │       ├── chartTheme.js  # 图表配色的主题快照：readChartColors（CSS 变量→调色板，读不到保留旧值）+ observeThemeChange（盯 <html> 的 data-theme/data-mode）
 │   │       ├── classScope.js  # 切班的渲染代次：classScopeKey 与 bumpClassScope()，作废 Ke…
 │   │       ├── scrollTarget.js  # 滚动定位：setScrollTop 用 scrollTo({behavior:"instant"}) 压过 CSS scroll-smooth；滑块位移 1:1 换算（clampThumbTop / thumbTopFromPointer / scrollTopFromThumb）
+│   │       ├── closeBehavior.js  # 「关闭窗口时」偏好的单一来源：CLOSE_ACTIONS 白名单（main/toolbox/desktop/all），非法值一律当「每次询问」
 │   │       ├── clearSensitive.js  # clearRefs(refs)：敏感 ref 统一清空（恢复词/导出口令/新登录密码）
 │   │       ├── safeStorage.js  # localStorage 的安全读写入口（隐私模式/配额耗尽不抛异常）
 │   │       ├── keyPairSlot.js  # 握手临时密钥对槽位：预生成一把，取用时补下一把
@@ -170,7 +171,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，78 个）
+### 4. 工具（`src/utils/`，79 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -205,6 +206,7 @@ classnest/
 | [`aiMemoryGuard.js`](../../../student-frontend/src/utils/aiMemoryGuard.js) | AI 记忆「读取失败不能拿空内容覆盖」的纯守卫：`memorySaveGuard({ target, loadFailed, content })`，失败态禁写并给可读原因；技能文件走自己的读取路径，不受影响 | `DataManageDialog`（编辑/保存/导出三处） |
 | [`pdfFont.js`](../../../student-frontend/src/utils/pdfFont.js) | 中文 PDF 字体：全量缓存 + 按字符动态子集，失败回退全量 | `exportFormats` |
 | [`scrollTarget.js`](../../../student-frontend/src/utils/scrollTarget.js) | 滚动条跟手的纯函数：`setScrollTop` 必须走 `scrollTo({ behavior: "instant" })` —— 容器上挂 `scroll-behavior: smooth` 时直接赋 `scrollTop` 会被接管成动画（实测拖 80px 内容只走 4px）；`thumbTopFromPointer` 把鼠标位移 1:1 写进滑块，`scrollTopFromThumb` 按比例换算（maxTop=0 时不除零） | `CustomScrollbar`、`AboutView` |
+| [`closeBehavior.js`](../../../student-frontend/src/utils/closeBehavior.js) | 「关闭窗口时」行为偏好的**单一来源**：两处写同一个 `localStorage` 键（关闭菜单里的「下次不再提示」勾选、设置页的下拉），必须共用这里的常量与读写函数。白名单外的值一律当「没记住」（= 每次询问），避免旧版本残留脏值把关闭行为变得不可预期；存储被禁时也回落到「每次询问」——那是最安全的一侧，不会静默关窗 | `App.vue`、`SettingsView` |
 | [`clearSensitive.js`](../../../student-frontend/src/utils/clearSensitive.js) | `clearRefs(refs)` 把一组 ref 统一置空，跳过空位并返回清空个数。登录/恢复/导出页的成功、失败、取消、换包出口都经它，新增敏感字段只改一处 | `Login.vue`、`SettingsView.data.js` |
 | [`safeStorage.js`](../../../student-frontend/src/utils/safeStorage.js) | localStorage 的安全读写入口：存储被禁用/配额耗尽时读回退默认值、写删返回 false，不打断业务流程 | `apiUrl.js`、`numSetting.js` |
 | [`keyPairSlot.js`](../../../student-frontend/src/utils/keyPairSlot.js) | 握手临时密钥对的槽位：`prewarm()` 幂等预热、`take()` 取走当前那把并立刻补下一把、`peek()` 诊断用。补的这把必须写回槽位，否则第二次握手退回现生成（22~37ms）还白算一把；失败只清自己那一把（按引用比对） | `secureChannel` / `key-pair-prewarm` |

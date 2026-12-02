@@ -198,6 +198,7 @@
 
 <script setup>
 import { getToken } from './utils/authStorage.js'
+import { readCloseAction, writeCloseAction, clearCloseAction } from './utils/closeBehavior.js'
 import Sidebar from './components/layout/Sidebar.vue'
 import NotificationToast from './components/base/NotificationToast.vue'
 import ConfirmDialog from './components/base/ConfirmDialog.vue'
@@ -751,10 +752,11 @@ function setupShutdownIpc() {
       return
     }
     if (data.type === 'shutdown-menu') {
-      // 若用户上次选了「下次不再提示」，则直接按上次的范围执行，不再弹窗
-      const remembered = getRememberedShutdown()
-      if (remembered && remembered.action) {
-        window.electron?.send(SEND.SHUTDOWN_ACTION, { action: remembered.action, remember: true })
+      // 若用户上次选了「下次不再提示」，则直接按上次的范围执行，不再弹窗。
+      // 记住的值只能由 closeBehavior 的白名单解释；设置页的「关闭窗口时」写的是同一个 key。
+      const rememberedAction = readCloseAction()
+      if (rememberedAction) {
+        window.electron?.send(SEND.SHUTDOWN_ACTION, { action: rememberedAction, remember: true })
         return
       }
       shutdownHasToolbox.value = !!data.hasToolbox
@@ -779,19 +781,6 @@ function onShutdownChoose(payload) {
 function onShutdownCancel() {
   shutdownMenuVisible.value = false
   window.electron?.send(SEND.SHUTDOWN_ACTION, { action: 'cancel' })
-}
-// 持久化「下次不再提示」的选择：仅前端 localStorage（同主窗口会话内有效）
-function getRememberedShutdown() {
-  try {
-    const raw = localStorage.getItem('shutdown-remember')
-    return raw ? JSON.parse(raw) : null
-  } catch (_) { return null }
-}
-function setRememberedShutdown(action) {
-  try { localStorage.setItem('shutdown-remember', JSON.stringify({ action })) } catch (_) {} // best-effort: 本地存储不可用时记不住关机动作，不影响本次
-}
-function clearRememberedShutdown() {
-  try { localStorage.removeItem('shutdown-remember') } catch (_) {} // best-effort: 本地存储不可用时清不掉标记，下次启动自愈
 }
 
 // created 等价：IPC 接管、待展示提示、后端就绪状态探测

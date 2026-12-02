@@ -560,7 +560,7 @@
           <div class="flex items-center gap-4 mt-4">
             <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
               <label class="text-sm font-medium text-text">启用桌面小组件</label>
-              <AppHelp text="关闭后启动不创建桌面小组件窗口（更省资源），并可立即关闭当前窗口；开启立即显示" aria-label="启用桌面小组件说明" />
+              <AppHelp text="关闭后立即关闭窗口，下次启动也不再创建；开启立即显示。" aria-label="启用桌面小组件说明" />
             </div>
             <AppSwitch :model-value="desktopWidgetEnabled" aria-label="启用桌面小组件" @change="onDesktopWidgetChange" />
           </div>
@@ -614,6 +614,21 @@
       <h2 id="settings-section-perf" class="text-xl font-semibold text-text mb-4 flex items-center gap-2"><IconGlyph name="sliders" :size="20" /> 性能</h2>
       <div class="bg-surface rounded-lg border border-border p-6">
         <!-- 四列等宽：前端 / 后端 / 小组件 / 全局（名称 / 状态 / 按钮 纵向排列） -->
+          <!-- 关闭窗口时的行为：与关闭菜单里的「下次不再提示」写同一个 key（utils/closeBehavior.js），
+               这里是唯一的「改回来」入口 —— 勾选记住之后菜单不再弹出，没有它就只能清 localStorage。 -->
+          <div class="flex items-center gap-4 mt-6">
+            <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
+              <label class="text-sm font-medium text-text">关闭窗口时</label>
+              <AppHelp text="选「每次询问」会弹出选择菜单；选其它项后点关闭直接按此处理，不再询问，可随时在这里改回。&#10;&#10;「连同工具箱 / 桌面组件一起关闭」需要先启用对应窗口，未启用时该项不可选。" aria-label="关闭窗口时说明" />
+            </div>
+            <AppSelect
+              :model-value="closeAction"
+              :options="closeActionOptions"
+              aria-label="关闭窗口时"
+              class="w-56"
+              @update:model-value="onCloseActionChange"
+            />
+          </div>
         <div class="grid grid-cols-4 gap-4">
           <div class="flex flex-col items-center gap-2 rounded-lg border border-border bg-bg p-4">
             <span class="text-sm text-text-muted">前端</span>
@@ -1075,6 +1090,7 @@ import { useDisposables } from '../../utils/disposables.js'
 import { pinyinHit } from '../../utils/pinyinSearch.js'
 import '../../styles/dialog-transition.css'
 import { useSettingsSearch } from './SettingsView.search.js'
+import { readCloseAction, writeCloseAction, clearCloseAction } from '../../utils/closeBehavior.js'
 import { useSettingsData } from './SettingsView.data.js'
 import { useSettingsAppearance } from './SettingsView.appearance.js'
 import { RECEIVE } from '../../electronChannels.js'
@@ -1305,6 +1321,23 @@ const loginPolicyDays = ref(30)
 const loginPolicyOptions = ref([])
 const loginPolicyLoading = ref(true)
 const busyLoginPolicy = ref(false)
+// 关闭窗口时的行为：'' = 每次询问，其余为记住的动作（与关闭菜单的勾选框共用同一个 key）。
+// 这里只做读写与展示，真正执行在 electron/main/main.tray.js 的 closeMainWith。
+const closeAction = ref(readCloseAction())
+// 未启用的窗口对应项置灰：与关闭菜单里的 disabled 保持一致，避免「选了却什么也没关」。
+const closeActionOptions = computed(() => [
+  { value: '', label: '每次询问' },
+  { value: 'main', label: '直接关闭主窗口' },
+  { value: 'toolbox', label: '连同工具箱一起关闭', disabled: !toolboxEnabled.value },
+  { value: 'desktop', label: '连同桌面组件一起关闭', disabled: !desktopWidgetEnabled.value },
+  { value: 'all', label: '完全退出' },
+])
+function onCloseActionChange(v) {
+  const next = String(v || '')
+  closeAction.value = next
+  if (next) writeCloseAction(next)
+  else clearCloseAction()
+}
 const securityDialog = ref({ open: false, target: '', password: '', newPassword: '', confirmPassword: '', error: '' })
 const privacyPhrase = ref('')
 // 恢复词弹窗按需挂载：没切过超级隐私就不加载它的 chunk；一旦挂载则保留（关闭走 visible，留住退场动画）

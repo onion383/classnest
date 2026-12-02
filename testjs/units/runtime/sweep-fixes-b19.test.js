@@ -51,7 +51,7 @@ const STATIC_CASES = [
     desc: '图片 URL 只能用受限媒体凭据（scope=media）；明文模式也不得把登录 JWT 拼进查询串（v5·V5-005 起两种模式统一走媒体凭据）',
     files: ['student-frontend/src/utils/apiUrl.js'],
     forbid: null,
-    mustHave: /localStorage\.getItem\(MEDIA_KEY\)/,
+    mustHave: /readStorage\(MEDIA_KEY\)/,
     mustHave2: /token=\$\{encodeURIComponent\(token\)\}/,
   },
   {

@@ -129,8 +129,9 @@ test('§5-3：本次修复的四个补录/记录弹窗 + 五个编辑弹窗都�
 
 test('§5-3：常驻弹窗不该被这条判据约束（无 v-if 时非 immediate 是正确写法）', () => {
   const lazy = lazyMountedComponents()
-  // 这几个是常驻挂载（ReceiptDialog 用 v-model:visible 但无 v-if，ClassInfoDialog / AddClassDialog 同理）
-  for (const name of ['ReceiptDialog', 'ClassInfoDialog', 'AddClassDialog']) {
+  // ReceiptDialog 仍是常驻挂载（用 v-model:visible 但宿主无 v-if），非 immediate 是正确写法。
+  // ClassInfoDialog / AddClassDialog 已改为 v-if 懒挂载（首开才加载），归主判据管，不再在此列。
+  for (const name of ['ReceiptDialog']) {
     assert.ok(!lazy.has(name), `${name} 没有 v-if 懒挂载，不该被要求 immediate`)
   }
 })

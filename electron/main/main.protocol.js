@@ -167,8 +167,30 @@ function setupAppProtocol() {
   _p('require stream 完成')
   // 等文件真正打开后再构造 Response：dist 缺文件 / 无权限时能回 404/500，
   // 而不是把错误流塞进 Response 让渲染层只看到无状态码的网络错误（E02-07）。
-  // 不在每个请求上额外 stat 一次 —— createReadStream 的 open/error 已经给了结果。
+  //
+  // 小文件（首屏的 JS/CSS/HTML、小图）直接 readFile 一次返回：省掉 createReadStream
+  // 的 open 等待与 Readable.toWeb 包装；大文件（视频等）仍走流，避免整份进内存。
+  // 因此这里会多一次 stat：它只读元数据，换来的是一次性读小文件的简单路径。
+  const SMALL_FILE_LIMIT = 256 * 1024
+  const textError = (status) => new Response(status === 404 ? 'Not Found' : 'Internal Server Error', {
+    status,
+    headers: { 'content-type': 'text/plain; charset=utf-8' },
+  })
   const serveFile = async (file, headers) => {
+    let st
+    try {
+      st = await fs.promises.stat(file)
+    } catch (err) {
+      const notFound = !err || err.code === 'ENOENT' || err.code === 'ENOTDIR'
+      return textError(notFound ? 404 : 500)
+    }
+    if (st.isFile() && st.size <= SMALL_FILE_LIMIT) {
+      try {
+        return new Response(await fs.promises.readFile(file), { headers })
+      } catch (_) {
+        return textError(500)
+      }
+    }
     const stream = fs.createReadStream(file)
     try {
       await new Promise((resolve, reject) => {
@@ -177,10 +199,7 @@ function setupAppProtocol() {
       })
     } catch (err) {
       const notFound = !err || err.code === 'ENOENT' || err.code === 'ENOTDIR'
-      return new Response(notFound ? 'Not Found' : 'Internal Server Error', {
-        status: notFound ? 404 : 500,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-      })
+      return textError(notFound ? 404 : 500)
     }
     // 打开后仍可能中断（盘读失败）：吞掉错误，避免未处理的 stream error 打崩主进程
     stream.on('error', () => { /* 已返回的响应无法改状态码，这里只做兜底 */ })
@@ -199,7 +218,8 @@ function setupAppProtocol() {
   //    不放行就会被拦下，4 个入口 CSS 永远停在 media=print —— 整页只剩运行时动态插入的组件 CSS，
   //    基础布局与工具类全部失效（2026-11-12 打包版「样式全乱」的根因，dev 走 Vite 所以看不出来）。
   // ② 首屏占位里的主题抢跑脚本（splash/splash.html），在 Vue 挂载前把 data-theme/data-mode
-  //    写到 <html> 上，不放行则深色模式启动先闪一下浅色。
+  //    写到 <html> 上，并按主题/自定义壁纸预加载；不放行则深色模式启动先闪一下浅色、
+  //    壁纸也会晚到。
   //
   // 不用 'unsafe-inline'：那等于允许任意内联脚本执行；只放行这两段固定内容的 sha256。
   // 事件处理器那条还需 'unsafe-hashes'（否则 hash 只匹配 <script> 块、不匹配 onload 属性）。
@@ -215,7 +235,7 @@ function setupAppProtocol() {
   //    就要重算对应 hash。忘了改不会有任何报错，只会让打包版静默失去基础样式 / 深色防闪白
   //    （单测 packaged-csp 会把两个 hash 与源内容对账，改漏一处就红）。
   const CSS_ONLOAD_HASH = 'sha256-MhtPZXr7+LpJUY5qtMutB+qWfQtMaPccfe7QXtCcEYc='
-  const SPLASH_SCRIPT_HASH = 'sha256-rVHzHsM5DtQmvpEA7PBBkwvJUz0kFUVxVIzF5Zu/1bg='
+  const SPLASH_SCRIPT_HASH = 'sha256-tO2l4vrC5gSs8Mlxir5SEeutHPRZs3jpAFuNVulvQZM='
   const SCRIPT_SRC = `script-src 'self' 'unsafe-hashes' 'wasm-unsafe-eval' '${CSS_ONLOAD_HASH}' '${SPLASH_SCRIPT_HASH}'`
   // frame-src 必须显式写出：CSP 没写 frame-src 时由 default-src 回落，而 default-src 'self'
   // 只认同源 app://，会把 <iframe> 一律拦掉。全库唯一在应用内使用 iframe 的地方是

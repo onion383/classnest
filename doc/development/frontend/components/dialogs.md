@@ -60,14 +60,14 @@ classnest/
 
 通用 props / emits（如 `visible`、`editingRecord`、`confirm`、`cancel`）的含义见 [components/README.md](./README.md) 的「通用对外接口标准」；本节只补充组件特有接口。
 
-31 个弹窗。统一标准：`DialogShell`（弹窗外壳）+ `visible`（显隐属性）控制（少数由 `v-if`（条件渲染）挂载，无 `visible`）+ 异步加载（页面用 `v-preload`（悬停预取指令）预取）。
+31 个弹窗。统一标准：`DialogShell`（弹窗外壳）+ `visible`（显隐属性）控制（少数由 `v-if`（条件渲染）挂载，无 `visible`）+ 异步加载（页面用 `@mouseenter="prefetch(loader)"`预取）。
 
 ---
 
 ## 综合概述
 
 - **定位**：业务弹窗层（`components/dialogs/`），31 个弹窗按记录类、设置与编排类、相册类分组。
-- **公共逻辑**：统一用 `DialogShell`（弹窗外壳组件）+ `visible`（显隐属性）控制显隐（少数由 `v-if`（条件渲染指令）挂载），页面用 `v-preload`（悬停预取指令）预取 `chunk`（代码分包）；通用 `props` / `emits`（组件属性 / 事件）见 README。
+- **公共逻辑**：统一用 `DialogShell`（弹窗外壳组件）+ `visible`（显隐属性）控制显隐（少数由 `v-if`（条件渲染指令）挂载），页面用 `@mouseenter="prefetch(loader)"`预取 `chunk`（代码分包）；通用 `props` / `emits`（组件属性 / 事件）见 README。
 - **局限**：不展开每个弹窗的字段校验规则（在各自小节），也不展开页面如何调用（见 [views.md](../views.md)）。
 
 ---
@@ -285,6 +285,6 @@ classnest/
 - **两种挂载方式不要混**：有 `visible`（显隐属性）的走属性控制，`v-if`（条件渲染指令）挂载的不要改成 `visible`，预取时机与卸载行为都会变。
 - **新增 / 编辑复用一份**：同一弹窗用 `mode`（新增 / 编辑模式）+ `initialValues`（初始值）区分，不要复制第二个组件。
 - **写库与撤销归父级**：弹窗只发 `save`（保存）/ `confirm`（确认）事件，撤销登记由页面或组合式函数负责（见 [composables.md](../composables.md)）。
-- **保持懒加载**：弹窗按 `chunk`（代码分包）懒加载、页面按钮用 `v-preload`（悬停预取指令）预取，不要在首屏静态 `import`（导入语句）。
+- **保持懒加载**：弹窗按 `chunk`（代码分包）懒加载、页面按钮用 `@mouseenter="prefetch(loader)"`预取，不要在首屏静态 `import`（导入语句）。
 
 ---

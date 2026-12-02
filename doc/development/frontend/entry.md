@@ -44,7 +44,7 @@ classnest/
 | `widget.html` | `#widget-app` | [`src/subwindows/widget/main.js`](../../../student-frontend/src/subwindows/widget/main.js) | [`WidgetApp.vue`](../../../student-frontend/src/subwindows/widget/WidgetApp.vue) | 工具箱浮窗 |
 | `desktop-widget.html` | `#desktop-widget-app` | [`src/subwindows/desktop-widget/main.js`](../../../student-frontend/src/subwindows/desktop-widget/main.js) | [`DesktopWidget.vue`](../../../student-frontend/src/subwindows/desktop-widget/DesktopWidget.vue) | 桌面小组件 |
 
-[`src/main.js`](../../../student-frontend/src/main.js) 的关键动作：设置 `axios`（HTTP 客户端）`baseURL`（基础地址）、注入 `Bearer`（请求头认证方案）`token`（登录令牌）、`401`（未认证）去重并跳登录、网络错误配合 `waitForBackendReady`（等待后端就绪）重试（写请求不自动重发）、`setupSecureAxios`（装配安全通道）装配安全通道、Vue 初始化前写入主题变量防闪、全局注册 `IconGlyph`（图标组件）、注册 `v-preload`（悬停预取指令）、`splash`（启动占位页）保活至「后端就绪 + 路由就绪 + 样式就绪」、失败时提供「重启后端 / 退出」兜底。
+[`src/main.js`](../../../student-frontend/src/main.js) 的关键动作：设置 `axios`（HTTP 客户端）`baseURL`（基础地址）、注入 `Bearer`（请求头认证方案）`token`（登录令牌）、`401`（未认证）去重并跳登录、网络错误配合 `waitForBackendReady`（等待后端就绪）重试（写请求不自动重发）、`setupSecureAxios`（装配安全通道）装配安全通道、Vue 初始化前写入主题变量防闪、全局注册 `IconGlyph`（图标组件）、提供 `prefetch(loader)` 供模板 `@mouseenter` 预取弹窗（32ms 防抖，不再注册指令）、`splash`（启动占位页）保活至「后端就绪 + 路由就绪 + 样式就绪」、失败时提供「重启后端 / 退出」兜底。
 
 [`src/App.vue`](../../../student-frontend/src/App.vue)：自绘标题栏（最小化/最大化/关闭）、登录页无侧边栏、`<KeepAlive :max="16">`（页面缓存，最多 16 个实例）、`NotificationToast`（通知吐司）、后端异常全屏遮罩、AI 悬浮入口、`ShutdownMenuDialog`（关闭选择弹窗）；`mounted`（挂载完成）里 `requestIdleCallback`（浏览器空闲回调）双重空闲后上报小组件就绪并预取路由。
 

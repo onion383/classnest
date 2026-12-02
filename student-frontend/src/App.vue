@@ -206,7 +206,8 @@ import { useThemeStore } from './stores/theme'
 import { useNotification } from './composables/useNotification'
 import { useSeatDraft } from './composables/useSeatDraft'
 import { useAlbumTaskResume } from './composables/useAlbumTaskResume'
-import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent, h } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeMount, onBeforeUnmount, defineAsyncComponent, h } from 'vue'
+import { mark } from './utils/perfMark'
 import { useDisposables } from './utils/disposables.js'
 import { useRoute, useRouter } from 'vue-router'
 import { prefetchRoutes } from './router'
@@ -321,6 +322,10 @@ const backendDead = ref(false)
 // 启动阶段的失败提示归首屏占位页负责，避免两层全屏遮罩叠在一起
 const backendEverReady = ref(false)
 const reconnectRetrying = ref(false)
+// 启动期的非关键请求（排表草稿 / AI 开关 / 工具箱设置）不跟首屏抢资源：
+// 等占位页移除（app-visible）且后端就绪后，再等浏览器空闲时才发。
+let appVisible = false
+let startupTasksRan = false
 // 智能排表草稿：启动查到草稿时弹一次提示；draftChecked 保证只查一次（避免后端就绪事件重复触发）
 const seatDraftPromptVisible = ref(false)
 const seatDraftChecked = ref(false)
@@ -679,6 +684,23 @@ async function applyToolboxPreference() {
     const on = !!(data && data.success && data.data && data.data.toolboxEnabled)
     window.electron?.send(SEND.WIDGET_SET_SESSION_VISIBLE, on)
   } catch (_) {} // best-effort: 工具箱显隐广播失败无副作用
+}
+
+// 首屏稳定后再补三项非关键请求：它们和 /api/dashboard、安全握手并发会抢后端与主线程，
+// 但都不影响首屏内容，延后到 app-visible 之后、浏览器空闲时发。
+// 条件三者同时满足才跑：首屏可见 + 后端就绪 + 已有登录态（登录页不发，避免 401）。
+function runStartupTasks() {
+  if (startupTasksRan) return
+  startupTasksRan = true
+  checkSeatDraft()
+  loadAiEnabled()
+  applyToolboxPreference()
+}
+function maybeRunStartupTasks() {
+  if (startupTasksRan || !appVisible || !backendEverReady.value || !getToken()) return
+  const run = () => runStartupTasks()
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run, { timeout: 2000 })
+  else setTimeout(run, 0)
 }
 
 // ---- 关闭选择弹窗（复用现有弹窗动画，替代主进程原生菜单） ----

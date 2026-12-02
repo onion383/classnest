@@ -2,8 +2,8 @@
 // measure-startup.mjs —— 启动耗时测量脚本
 //
 // 目的：量化启动各阶段耗时，回答「后端慢还是前端慢」——
-//   应用「总耗时」口径 = ready-to-show（窗口首次显示，由 main.js revealWindow 定锚点，
-//   即 startup.log 的「总耗时」与性能面板「上次启动耗时」）；
+//   应用「总耗时」口径 = 进程创建 → 占位页移除（界面可见），与 startup.log 的「总耗时」
+//   和性能面板「上次启动耗时」是同一个锚点；ready-to-show 只是候选锚点，不参与定稿。
 //   诊断口径 = max(后端就绪, 占位页移除（界面可见）)，谁更晚谁就是瓶颈。
 //
 // 用法：
@@ -66,14 +66,21 @@ const npmCmdFor = (platform) => (platform === 'win32' ? 'npm.cmd' : 'npm')
 const NPM_CMD = npmCmdFor(process.platform)
 const ELECTRON_EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', electronBinaryName(process.platform))
 const DEV_PORT = require('../../config/ports.cjs').frontendPort
-// 应用自身落盘的时间线（saveLog 写 userData/data/startup.log）。
+// 应用自身落盘的时间线：v2 目录布局是 `<数据根>/logs/startup.log`，
+// 老的 `<数据根>/startup.log` 只作为旧布局兜底 —— 只写前者会让 file 源永远是 0 条，
+// 打包版 stdout 抓不到时就彻底没有数据（2026-12-02 实测踩到）。
 // 隔离模式读隔离目录；--real（真实数据）读 %APPDATA% 下的真实 userData。
 function appLogCandidates() {
   if (opt.real) {
     const roaming = process.env.APPDATA || ''
-    return ['班集', 'classnest'].map((n) => path.join(roaming, n, 'data', 'startup.log'))
+    return ['班集', 'classnest'].flatMap((n) => [
+      path.join(roaming, n, 'data', 'logs', 'startup.log'),
+      path.join(roaming, n, 'data', 'startup.log'),
+    ])
   }
   return [
+    path.join(ISO_USER_DATA, 'data', 'logs', 'startup.log'),
+    path.join(ISO_DATA, 'logs', 'startup.log'),
     path.join(ISO_USER_DATA, 'data', 'startup.log'),
     path.join(ISO_DATA, 'startup.log'),
   ]
@@ -177,8 +184,18 @@ function readNewLogMarks(fromSize) {
       if (inDump) continue
       const m = line.match(/^\s*\+\s*(\d+)ms\s+(.+?)\s+\(间隔\s+\d+ms\)\s*$/)
       if (m) { marks.push({ name: m[2].trim(), at: Number(m[1]), src: 'file' }); continue }
-      const t = line.match(/^\s*总耗时:\s*([\d.]+)ms\s*$/)
-      if (t) marks.push({ name: '__total__', at: Math.round(Number(t[1])), src: 'file' })
+      // 行尾可能带锚点说明：`总耗时: 407.7ms（锚点：占位页移除（界面可见））`。
+      // 旧正则要求行尾紧跟单位，带括号时整行匹配不上 → 读文件路径一直是 0 条总耗时，
+      // 只能退回 stdout（打包版常常抓不到）。锚点一并取出，兜底锚点的数字不可用。
+      const t = line.match(/^\s*总耗时:\s*([\d.]+)ms(?:（锚点：(.*?)）)?\s*$/)
+      if (t) {
+        marks.push({
+          name: '__total__',
+          at: Math.round(Number(t[1])),
+          src: 'file',
+          anchor: (t[2] || '').trim(),
+        })
+      }
     }
     return marks
   } catch (_) { return [] }
@@ -457,9 +474,16 @@ async function runApp() {
       const visible = pick(merged, '占位页移除', '引导界面挂载完成')
       const done = pick(merged, '启动完成') ?? (totalFromLog ? totalFromLog.at : null)
       rows.push({ backendReady, visible, done, reason: r.reason, srcCount: { file: fileMarks.length, stdout: r.marks.length }, marks: merged })
+      // 兜底锚点 = 占位页始终没被移除，用的是 12s 超时那一刻的候选值，数字不能当启动耗时。
+      // 实测最常见的成因是隔离目录里的 db-master.key 解密失败 → 后端 fork 失败 → 占位页常驻；
+      // 这种目录是坏的，换一个 CLASSNEST_ISO 才是正解，别在坏目录上反复测。
+      if (totalFromLog && /兜底/.test(totalFromLog.anchor || '')) {
+        console.log('  ⚠ 本轮是兜底锚点（占位页未正常移除），数字不可用。'
+          + '多半是隔离目录的主密钥解密失败，换 CLASSNEST_ISO 重试。')
+      }
       console.log(
         ` ${r.reason}  后端就绪=${fmt(backendReady)}  界面可见=${fmt(visible)}  启动完成=${fmt(done)}` +
-        `  [来源 file=${fileMarks.filter((m) => m.name !== '__total__').length} stdout=${r.marks.length}]`,
+        `  [来源 file=${fileMarks.length} stdout=${r.marks.length}]`,
       )
       await new Promise((res) => setTimeout(res, 1500))
     }

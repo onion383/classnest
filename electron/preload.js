@@ -1,5 +1,18 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
+// ===== 启动归因（默认组，随 startup.log 落盘）=====
+// document-start 是「渲染进程已创建、导航已开始、HTML 头部已解析」的最早可观测点。
+// performance.timeOrigin 为 navigationStart 的 epoch 毫秒，与主进程 Date.now() 同一把钟：
+//   主进程「loadURL 已发起」→ 本条 = 渲染进程创建 + 导航排队
+//   本条 → 渲染层入口的「背景图 URL」 = HTML 剩余解析 + 模块图加载 / V8 求值
+// 刻意不走 Resource Timing：它在 Electron 下 fetchStart / responseStart / responseEnd
+// 恒为 0（2026-12-02 实测，与 v6 0-1 的结论一致），拿不到任何分段。
+// 尾巴必须带 @<epoch>：主进程按它打点，否则会把跨进程投递延迟算进来（startup-io 判据会拦）。
+try {
+  const used = performance.now()
+  console.log(`[startup] preload 就绪 导航已用 ${Math.round(used)}ms @${Math.round(performance.timeOrigin + used)}`)
+} catch (_) { /* best-effort: 打点失败绝不能影响 preload 注入 */ }
+
 // 阻止把页面内的链接/图片拖出窗口（拖到桌面/浏览器会生成快捷方式或交给外部程序打开）。
 // 仅在拖拽源为 <a> 或 <img>（含其子元素）时取消 dragstart；不影响表格排序等
 // 由 mousedown/mousemove 自实现的拖拽交互。

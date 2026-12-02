@@ -47,6 +47,10 @@ const result = await build({
   external: EXTERNAL,
   // 内联源码文字使用 UTF-8：日志里有大量中文，避免转义后体积膨胀
   charset: 'utf8',
+  // 只删空白与做等价语法压缩，不改标识符：日志/堆栈里的函数名保持可读。
+  // 目的是减少 3.8MB bundle 的读盘与解析量，不为了极致体积牺牲可调试性。
+  minifyWhitespace: true,
+  minifySyntax: true,
   legalComments: 'none',
   logLevel: 'warning',
   metafile: true,

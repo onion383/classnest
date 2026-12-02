@@ -144,6 +144,36 @@ document.documentElement.classList.toggle(
   !customBg && savedTheme === 'glass' && savedMode === 'night'
 )
 // 同样必须带 @epoch：这条一直被当作「渲染层开始执行」的锚点，不带的时候按送达时刻打点，
+// ===== 导航分段（默认组，写 startup.log）=====
+// 口径：主进程「建窗完成 → 背景图 URL」稳定 120~147ms，是启动链上最大的单段，
+// 但中间发生什么一直没有归属（v6 性能专题只标成「渲染层冷启动」）。
+// Resource Timing 的 fetchStart / responseStart / responseEnd 在 Electron 下恒为 0
+// （2026-12-02 实测，与 v6 0-1 结论一致），唯一可靠的只剩 domInteractive ——
+// 它给出「导航开始 → HTML 解析完成」的真实耗时。配合 preload 的「导航已用 Nms」
+// 与主进程「loadURL 已发起」，三段即可拆完那 120ms：
+//   loadURL → preload（渲染进程创建 + 导航排队）
+//   preload → domInteractive（HTML 请求 + asar 读 + 解析）
+//   domInteractive → 本行（模块图加载 + 静态 import 求值）
+try {
+  const nav = performance.getEntriesByType('navigation')[0]
+  if (nav && nav.domInteractive > 0) {
+    console.log(`[startup] HTML 解析完成 domInteractive ${Math.round(nav.domInteractive)}ms @${Math.round(performance.timeOrigin + performance.now())}`)
+  }
+} catch (_) { /* best-effort: 导航计时不可用则跳过，不影响启动 */ }
+
+// 首帧打点（默认组）：占位页移除只说明 DOM 变了，真正画到屏幕上还要过一次合成。
+// paint 条目只能用 PerformanceObserver 取（getEntriesByType 拿不到 paint 类型），
+// buffered 让它补到注册之前已经发生的 paint，所以放在这里不算晚。
+// @epoch 由 startTime 换算（不是 now）：这两条要回答的是「事件何时发生」。
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) {
+      if (e.name !== 'first-paint' && e.name !== 'first-contentful-paint') continue
+      console.log(`[startup] ${e.name} ${Math.round(e.startTime)}ms @${Math.round(performance.timeOrigin + e.startTime)}`)
+    }
+  }).observe({ type: 'paint', buffered: true })
+} catch (_) { /* best-effort: 不支持 paint 观察器时跳过，不影响启动 */ }
+
 // 会凭空多出几十毫秒（2026-11-14 由 startup-io 判据抓出）。
 console.log(`[startup] 背景图 URL: ${startupBg} @${Math.round(performance.timeOrigin + performance.now())}`)
 if (startupBg) {
@@ -183,6 +213,10 @@ mark('路由安装完成')
 import IconGlyph from './components/base/IconGlyph.vue'
 app.component('IconGlyph', IconGlyph)
 
+// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
+import { vPwd } from './directives/passwordReveal.js'
+app.directive('pwd', vPwd)
+
 // 用 Pinia 的 themeStore 与 localStorage 同步（仅覆盖变量，不重复设置背景图）
 const themeStore = useThemeStore()
 themeStore.applyTheme()
@@ -195,7 +229,17 @@ themeStore.applyTheme()
 
 // 弹窗遮罩点击脉冲（事件委托）：点遮罩本尊时卡片轻放大收回提示，点卡片内部不触发
 import { initDialogOverlayPulse } from './utils/dialogOverlayPulse'
-initDialogOverlayPulse()
+// 遮罩点击提示延后到「占位页移除」之后：首屏一个弹窗都没有，提前注册纯属占启动时间。
+// app-visible 由 splash 逻辑在移除占位页时广播（没有占位页的窗口也会广播），
+// 再挂一个 1.5s 兜底防异常路径；两条都幂等，用户点不到一个还没出现的遮罩。
+let dialogPulseInited = false
+const installDialogPulse = () => {
+  if (dialogPulseInited) return
+  dialogPulseInited = true
+  initDialogOverlayPulse()
+}
+window.addEventListener('app-visible', installDialogPulse, { once: true })
+setTimeout(installDialogPulse, 1500)
 
 // INP 归因探针：仅开发模式安装。`import.meta.env.DEV` 在打包版被静态替换为 false，
 // 该调用连同上方 import 一起被摇树删除——正式版既无探针代码也无可观察开销。
@@ -213,9 +257,6 @@ window.addEventListener('contextmenu', (e) => {
   const isEditable = !!(el && (el.isContentEditable || tag === 'input' || tag === 'textarea'))
   const readOnly = !!(el && (el.readOnly === true || el.disabled === true))
   if (!isEditable || readOnly) return
-// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
-import { vPwd } from './directives/passwordReveal.js'
-app.directive('pwd', vPwd)
   window.electron?.send(SEND.SHOW_NATIVE_CONTEXT_MENU)
 })
 

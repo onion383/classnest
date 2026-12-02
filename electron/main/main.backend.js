@@ -186,6 +186,34 @@ let readyBuffer = ''
 // 项目根目录（含 node_modules 里的 electron 等）：本模块位于 electron/main/，向上两级
 const appRootDir = path.join(__dirname, '..', '..')
 
+// 启动期历史残留清扫：以「占位页移除（首屏可见）」为锚点，而不是固定等 4 秒。
+//   · 占位页移除 = startupTimer 的 final 锚点，此时启动关键路径已结束；
+//   · 再等 8 秒，避开首屏数据请求、桌面小组件建窗与启动后的首批交互；
+//   · 冷启动后端慢时，不会出现「用户还盯着占位页、主进程已经在扫盘」；
+//   · 热启动后端快时，也不会过早和首屏抢 IO。
+// 清扫内容：数据根目录下上一轮强杀/断电遗留的 `.write-probe-<pid>`（0 字节），
+// 以及系统临时目录里超过 2 小时的 `export_<时间戳>_<pid>.zip`。
+// 注意：数据目录的 mkdir 与「写一个探针再删」仍留在 fork 前（那是可写性前置检查，
+// 失败必须尽早报「数据目录不可写」），这里只挪走「扫历史残留」。
+const CLEANUP_DELAY_AFTER_VISIBLE = 8000
+let deferredCleanupScheduled = false
+let deferredCleanupTimer = null
+
+function scheduleDeferredCleanup(dataDir) {
+  if (deferredCleanupScheduled) return
+  deferredCleanupScheduled = true
+  // onFinal 在锚点已定稿时会立即执行；后端重启等晚到场景同样能得到一次清扫。
+  startupTimer.onFinal(() => {
+    deferredCleanupTimer = setTimeout(() => {
+      deferredCleanupTimer = null
+      if (app.isQuitting) return
+      try { sweepStaleWriteProbes(dataDir) } catch (_) { /* best-effort: 清扫失败不影响运行 */ }
+      try { sweepExportTmp() } catch (_) { /* best-effort: 清扫失败不影响运行 */ }
+    }, CLEANUP_DELAY_AFTER_VISIBLE)
+    if (deferredCleanupTimer.unref) deferredCleanupTimer.unref()
+  })
+}
+
 function getBackendPaths() {
   const backendDir = isDev
     ? path.join(appRootDir, 'student-backend')
@@ -237,16 +265,14 @@ async function compileBackendProcess() {
   // 让启动失败页直接告诉用户「数据目录不可写」，而不是笼统的「后端启动失败」（N4-04）。
   try {
     fs.mkdirSync(dataDir, { recursive: true })
-    sweepStaleWriteProbes(dataDir)
-    // 导出 ZIP 的临时目录不在 dataDir 下，强杀遗留的孤儿只能启动时清（V9-E01-01）。
-    // 失败不影响启动：清扫函数自身 best-effort，绝不抛。
-    sweepExportTmp()
     const probe = path.join(dataDir, `.write-probe-${process.pid}`)
     fs.writeFileSync(probe, '')
     fs.rmSync(probe, { force: true })
   } catch (err) {
     throw new Error(`数据目录不可写：${dataDir}\n请检查该路径是否存在、所在磁盘/网盘是否可用，或换一个有写权限的位置。（${err.message}）`)
   }
+  // 历史写探针残留的清扫挪到启动后 4 秒（见上方 scheduleDeferredCleanup）。
+  scheduleDeferredCleanup(dataDir)
   // 后端进程的 V8 编译缓存。为什么必须用环境变量而不是 enableCompileCache()：
   // 那是进程级 API，fork 出来的子进程不会继承主进程的设置（main.js 里那份只管主进程自己），
   // 所以后端一直没享受到，每次启动都要重新解析 163 个模块的源码（实测约 150ms）。
@@ -773,6 +799,7 @@ function waitForBackendReadySignal(timeout = 15000) {
 function shutdownBackend() {
   app.isQuitting = true
   clearTimeout(backendRestartTimer)
+  if (deferredCleanupTimer) { clearTimeout(deferredCleanupTimer); deferredCleanupTimer = null }
   if (backendProcess) {
     killBackendTree(backendProcess)
     backendProcess = null

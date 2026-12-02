@@ -15,6 +15,7 @@ const fs = require('node:fs')
 
 const { ROOT } = require('#testjs/units/_db-express-fixture.cjs')
 const { analyze, findFunction, scriptBlocks, walk } = require('#testjs/source-scan')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
 function callArgRange(ast, calleeName) {
   let found = null
@@ -85,4 +86,44 @@ test('课表页：首屏不拉历史周，切页签仍会拉', () => {
     }
   })
   assert.ok(watchHistory, '切到历史页签时必须仍触发 fetchHistoryWeeks')
+})
+
+// ---- V11-H-11：执行器真跑，AST 结构只作旁证 ----
+function loadDeferred(source) {
+  const body = extractFunctionInner(source, 'runDeferredLoads')
+  const scheduled = []
+  const runAfterFirstPaint = (fn) => scheduled.push(fn)
+  const run = new Function('runAfterFirstPaint', `return function runDeferredLoads(tasks) {${body}};`)(runAfterFirstPaint)
+  return { run, scheduled }
+}
+
+test('V11-H-11 延迟清单真跑：首屏同步不执行，逐条排期且失败不阻断', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/views/SettingsView/SettingsView.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const calls = []
+  const tasks = [
+    () => calls.push('a'),
+    () => { calls.push('b'); throw new Error('单项失败') },
+    () => calls.push('c'),
+  ]
+  const { run, scheduled } = loadDeferred(src)
+  run(tasks)
+  assert.deepEqual(calls, [], '首帧前一条都不许发')
+  assert.equal(scheduled.length, 1, '只排第一条，后续等它跑完再排')
+  scheduled.shift()()
+  assert.deepEqual(calls, ['a'], '一条排期只跑一项')
+  assert.equal(scheduled.length, 1, '跑完一项再排下一项')
+  scheduled.shift()()
+  assert.deepEqual(calls, ['a', 'b'], '失败项本身不往外抛')
+  assert.equal(scheduled.length, 1, '失败项之后仍要继续排期')
+  scheduled.shift()()
+  assert.deepEqual(calls, ['a', 'b', 'c'])
+  assert.equal(scheduled.length, 0, '清单跑完不再排期')
+
+  // 变异：把首条排期改成同步调用，真跑必须红
+  const mutant = src.replace('  runAfterFirstPaint(next)\n}', '  next()\n}')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const badCalls = []
+  const bad = loadDeferred(mutant)
+  bad.run([() => badCalls.push('sync')])
+  assert.deepEqual(badCalls, ['sync'], '摘掉首帧排期后任务在挂载同 tick 执行 → 原判据确实在防这件事')
 })

@@ -513,6 +513,10 @@ test('渲染层启动标记必须自报时刻（@epoch）', () => {
     'student-frontend/src/main.js',
     'student-frontend/src/composables/secureChannel.js',
     'student-frontend/src/composables/useDashboardData.js',
+    // preload 在 document-start 打的「导航已用」同属渲染层启动标记：
+    // 它带的是 navigationStart 的 epoch，主进程要按它反推渲染进程创建那一段。
+    // 不带 @epoch 会被按送达时刻打点，凭空多出一次 IPC 投递延迟。
+    'electron/preload.js',
   ]
   for (const rel of files) {
     const src = fs.readFileSync(abs(rel), 'utf8')
@@ -528,6 +532,42 @@ test('渲染层启动标记必须自报时刻（@epoch）', () => {
       )
     }
   }
+})
+
+// 新增渲染层启动日志必须同时登记到主进程的放行清单。
+// 为什么立这条（2026-12-02）：LATE_STARTUP_LABELS 是「did-finish-load 之后仍记录」的白名单。
+// 渲染层新加一条日志却忘了登记，它会被主进程**静默丢弃** —— 日志里没有、也不报错，
+// 只能靠人回忆「我当时加过」。0-1 就丢过一条（首屏资源计时），查了一轮才发现。
+// 只扫 mark('字面量') / splashMark('字面量')；动态拼接的参数无法静态判断，跳过。
+test('渲染层的 mark 字面量必须都在主进程放行清单里', () => {
+  const mainSrc = fs.readFileSync(abs('electron/main/main.js'), 'utf8')
+  const start = mainSrc.indexOf('const LATE_STARTUP_LABELS')
+  assert.ok(start > 0, '没找到 LATE_STARTUP_LABELS：清单被改名或删除')
+  const end = mainSrc.indexOf(']', start)
+  const allow = [...mainSrc.slice(start, end).matchAll(/'([^']+)'/g)].map((m) => m[1])
+  assert.ok(allow.length > 10, `放行清单解析失败，只认出 ${allow.length} 项`)
+
+  const files = [
+    'student-frontend/src/main.js',
+    'student-frontend/src/App.vue',
+    'student-frontend/src/composables/secureChannel.js',
+    'student-frontend/src/composables/useDashboardData.js',
+    'electron/preload.js',
+  ]
+  const missing = []
+  for (const rel of files) {
+    const src = fs.readFileSync(abs(rel), 'utf8')
+    // \b 避免把 perfMark( 之类当成 mark(
+    for (const m of src.matchAll(/\b(?:mark|splashMark)\('([^']+)'\)/g)) {
+      const label = m[1]
+      if (!allow.some((k) => label.startsWith(k))) missing.push(`${rel}: ${label}`)
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `这些启动日志没登记进 LATE_STARTUP_LABELS，晚于 did-finish-load 时会被静默丢弃：\n${missing.join('\n')}`,
+  )
 })
 
 // 占位页移除不能只依赖 rAF。

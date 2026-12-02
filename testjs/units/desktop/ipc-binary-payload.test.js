@@ -92,8 +92,7 @@ test('V9-E01-03：跨盘复制失败不留半截 zip——排他创建 + 失败�
   assert.doesNotMatch(brokenFail, /fsp\.unlink\(target\)/, '变异后不再清理，判据要能抓到')
 })
 
-test('V9-E01-01：导出孤儿清扫已接入后端导出前与主进程启动', () => {
-  const fs = require('node:fs')
+test('V9-E01-01：导出孤儿清扫已接入后端导出前与主进程首屏可见后清理', () => {
   const { read } = require('#testjs/paths')
   const exp = read('student-backend/routes/dataExport.js')
   const backend = read('electron/main/main.backend.js')
@@ -102,5 +101,5 @@ test('V9-E01-01：导出孤儿清扫已接入后端导出前与主进程启动',
   assert.match(exp, /sweepExportTmp\(\)/, '导出前仍要调用')
   // @pin electron/main/main.backend.js#sweepExportTmp
   assert.match(backend, /require\(['"]\.\.\/\.\.\/student-backend\/services\/exportCleanup['"]\)/, '主进程要引用（electron/main/ 到仓库根须上跳两级）')
-  assert.match(backend, /sweepExportTmp\(\)/, '启动时也要调用')
+  assert.match(backend, /sweepExportTmp\(\)/, '首屏可见后的延迟清理仍要调用')
 })

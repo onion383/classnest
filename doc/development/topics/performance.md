@@ -60,11 +60,12 @@ flowchart TD
 
 计时由 [`main.startup-timer.js`](../../../electron/main/main.startup-timer.js) 统一采集：
 
-- 起点为模块加载时刻；`mark(name)` 打印 `[startup] +Nms name`。
-- `end(name)` 定死「启动完成」锚点（幂等，只认第一次）：**进程启动 → 第一个窗口首次显示**，即 `revealWindow()` 里的 `startupTimer.end('窗口首次显示')`。
-- 后端就绪、首屏数据、小组件就绪等更晚事件只记时间线，**不再抬高总耗时**；用户在引导页停留也不计入。
-- 渲染层 `[startup]` 日志（Vue 挂载完成、占位页移除）由主进程 `console-message` 采集；只收首次加载，`did-finish-load` 后停收（「占位页移除」例外放行一次）。
-- 输出：`whenReady` 后 5 秒打印时间线，并追加写入 `<数据目录>/logs/startup.log`；性能面板经 `perf-startup` 读取。
+- 零点为「计时器被 require」的时刻；`process.getCreationTime()` 再把更早的「进程创建 → 计时器加载」量出来并入总耗时（取不到时退回旧口径）；`mark(name)` 打印 `[startup] +Nms name`。
+- 总耗时口径（2026-10-31 统一）是 **进程创建 → 占位页移除（界面可见）**，不是窗口首次显示——窗口出来了还盖着占位页，两者实证相差 369~461ms（后端快时），后端冷启动时可达 2~4.5 秒。
+- 锚点三级：主窗口 `ready-to-show` 只登记**候选**（`endProvisional`）；渲染层自报「占位页移除」的 epoch 定稿（`endAt`，覆盖候选，幂等）；占位页永不移除的异常路径由 12s 的 `settleProvisional` 用候选时刻收尾。引导窗口等没有占位页的路径直接 `end()` 定稿，保持「用户在引导页停留不计入」的语义。
+- 后端就绪、首屏数据、小组件就绪等更晚事件只记时间线，**不再抬高总耗时**。
+- 渲染层 `[startup]` 日志（Vue 挂载完成、占位页移除、首帧等）由主进程 `console-message` 采集；`did-finish-load` 之前全收，之后只放行 `LATE_STARTUP_LABELS` 里列出的标签（每条只认第一次），避免 reload 把时间线污染成两份。
+- 输出：锚点定稿后 800ms 打印时间线，并追加写入 `<数据目录>/logs/startup.log`；性能面板经 `perf-startup` 读取。
 
 关键打点：`app.whenReady 就绪`、`协议注册完成`、`createMainWindow/createSetupWindow 完成`、`startBackend 完成`、`ready-to-show`、`Vite 就绪`、`loading 页面加载完成`、`Vite 页面加载完成`、`后端就绪`、`Vue 挂载完成`、`占位页移除（界面可见）`。
 
@@ -97,7 +98,7 @@ flowchart TD
 | 非阻塞 CSS | `vite.config.js` 的 `nonBlockingCss` 把 CSS link 改 `media="print" onload` | 首屏不被样式阻塞 |
 | warmup | `server.warmup` 预编译首屏模块 | 减少首次请求编译时间 |
 | 路由预取 | `prefetchRoutes()` 空闲逐条预热 chunk；`Sidebar` 悬停 `prefetchRoute` | 点击无等待 |
-| 弹窗预取 | `v-preload`（悬停 80ms）+ `defineAsyncComponent` | 打开弹窗即用 |
+| 弹窗预取 | `@mouseenter="prefetch(loader)"`（32ms 防抖）+ `defineAsyncComponent` | 打开弹窗即用 |
 | KeepAlive | `<KeepAlive :max="16">` | 返回页面不再重建 |
 | 首屏数据聚合 | `ensureDashboardData()` 并行 9 个接口 + 模块级缓存 | 避免串行与重复请求 |
 | 表头先行 | 表格挂载先渲染表头，数据后填 | 空表不塌陷、无 skeleton 闪动 |
@@ -220,6 +221,37 @@ Node 的 `server.listen()` 要到 `nextTick` 才真正绑定端口（同步返�
 实际做过的 A/B：把 `createDynamicTableRouter` 与 `/api/students` 整块注册从顶层挪进让路链，同一探针各 12 轮（中位）：核心 require 完成 299 → 300ms、监听就绪 331 → 329ms、懒加载链完成 539 → **552ms**、从 fork 到握手返回 612 → 621ms；`students` 路由全程 401（已注册、鉴权生效）。总工作量只是搬家，`ready` 没有提前，链反而多一个 tick —— 已逐字回退（`app.js` 回到 455 行 / 27544 字节）。剩余优化优先级回到首屏约 100ms 黑洞。
 
 **别再提**：提前后端 listen / 拆顶层 require、骨架屏（产品取舍，用户已否）、回退主密钥预取、动 `waitForBackendReady` / 让路链 / warmup 位置、`GridView` 虚拟滚动、Vapor。
+
+### 8. 2026-12-02 复测：新基线
+
+**测量口径**：打包版、同一台机器（SSD），冷启动为重启电脑后的首次启动；总耗时仍为「进程创建 → 占位页移除（界面可见）」，由 `startup.log` 记录。样本量不大，看中位与范围，不要拿单次极值当基线。
+
+**结果**
+
+| 场景 | 总耗时 | 占位页移除 | 首屏数据就绪 |
+| --- | --- | --- | --- |
+| 热启动，快速启动开启（2 次） | 377.7 / 378.0ms | 303 / 308ms | 376 / 386ms |
+| 冷启动，重启电脑后首次 | 505.4ms | 382ms | 513ms |
+| 热启动，快速启动关闭（4 次） | 463 / 490 / 496 / 501ms | 390~431ms | 359~393ms |
+
+- 对比 11-09 的约 645ms 基线，热启动约 **-260ms（-40%）**，冷启动约 **-140ms**。
+- 快速启动开启比关闭快约 **100ms**：界面先出来，数据晚约 70ms 由骨架屏顶着；关闭则要等数据就绪才撤占位页。默认保持开启。
+- 冷启动比热启动慢约 100ms，主要花在进程创建（+40ms）、建窗（+50ms）和渲染层入口冷读（+20~45ms）；后端就绪在冷启动时到 375ms，但已被快速启动移出「界面可见」关键路径。
+
+**本轮改动（已进入上述数据）**
+
+- 后端就绪后立刻发的 `checkSeatDraft` / `loadAiEnabled` / `applyToolboxPreference` 延后到「首屏可见 + 空闲」；
+- `ClassInfoDialog` / `AddClassDialog` 改为懒加载，并在触发按钮悬停时用 `dialogPrefetch` 预热；
+- base 主题日间 CSS（`theme-base-main.css`）与 `media-viewer.css` 改为按需加载；入口 CSS 由 130.6KB 降到约 103.3KB，`styles-*.css` 由 107.7KB 降到 80.6KB；
+- glass 默认壁纸在 HTML 解析阶段按主题/日夜预加载；自定义壁纸为后端 URL 时按 `resourceUrl` 口径补媒体凭据预取；
+- 启动期历史残留清扫（导出临时包、写探针）移到「占位页移除 + 8s」；`tmpSweep` 改异步并在监听后 8s 执行；
+- 去掉 favicon 请求、生产 Vue Router devtools、`app://` 小文件改用 `readFile` 一次性返回（这三项收益小，需以新基线复测为准）。
+
+**不建议再做**
+
+- 首屏数据持久化快照：已有骨架屏，正常数据 100ms 级到达，旧数据反而可能误导；收益不足。
+- 继续拆 axios / Vue 运行时 / IconGlyph / useUndo：要么是框架，要么首屏在用，收益与风险不匹配。
+- 登录时静默预热 / 开机自启：可把冷启动再压约 100ms，但增加登录期资源占用与产品复杂度；作为可选产品项保留，不进默认基线。
 
 ---
 

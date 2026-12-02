@@ -63,7 +63,7 @@ classnest/
 │   │       ├── csvCell.js  # CSV 单元格转义（逗号/引号/换行）
 │   │       ├── dateTime.js  # pad2 / formatDate / formatDateTime / formatDat…
 │   │       ├── dialogOverlayPulse.js  # 遮罩点击提示的全局事件委托（捕获阶段拦截）
-│   │       ├── dialogPrefetch.js  # v-preload 指令：悬停 80ms 后加载弹窗 chunk
+│   │       ├── dialogPrefetch.js  # prefetch(loader)：模板 @mouseenter 预取，32ms 防抖（指令已删）
 │   │       ├── dialogStack.js  # 弹窗 / 弹层共用的层级栈：pushDialog / removeDialog / isTo…
 │   │       ├── disposables.js  # 「资源随作用域释放」登记表（createDisposables() / useDisposa…
 │   │       ├── dutyColumns.js  # 前端「值日列名」的唯一来源：ALL_COLUMN（内置「全部」列）、CYCLES、WEEKD…
@@ -217,7 +217,7 @@ classnest/
 | [`serialSaver.js`](../../../student-frontend/src/utils/serialSaver.js) | 串行保存器：并发合并、失败即停、每轮取最新状态 | 设置页写入 |
 | [`rowReuse.js`](../../../student-frontend/src/utils/rowReuse.js) | 表格行复用与 key 稳定（减少重渲染） | `DynamicTable` |
 | [`tablePaging.js`](../../../student-frontend/src/utils/tablePaging.js) | 首屏分页的纯决策：`buildListParams`（分页带 limit/offset、全量不带）与 `nextPageState`（hasMore / 全量游标） | `useTableCRUD` |
-| [`dialogPrefetch.js`](../../../student-frontend/src/utils/dialogPrefetch.js) | `v-preload` 指令：悬停 80ms 后加载弹窗 chunk | 各视图按钮 |
+| [`dialogPrefetch.js`](../../../student-frontend/src/utils/dialogPrefetch.js) | `prefetch(loader)`：模板 `@mouseenter` 预取弹窗 chunk（32ms 防抖、同一 loader 不重复）；Vapor 不用自定义指令 | 各视图按钮 |
 | [`dialogOverlayPulse.js`](../../../student-frontend/src/utils/dialogOverlayPulse.js) | 遮罩点击提示的全局事件委托（捕获阶段拦截） | `main.js` |
 | [`routePrefetch.js`](../../../student-frontend/src/utils/routePrefetch.js) | `prefetchRoute(router, path)`：悬停预取目标路由 chunk | `Sidebar` |
 | [`reportError.js`](../../../student-frontend/src/utils/reportError.js) | 统一错误上报/提示（含上下文） | 各 composable/视图 |

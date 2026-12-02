@@ -64,7 +64,7 @@ Electron 主进程层是整个桌面应用的「外壳与调度中心」，负�
 工具箱浮窗与桌面小组件（`main.widget.js`）：
 
 - 工具箱浮窗：`frame:false + transparent:true`、`alwaysOnTop`、`skipTaskbar`、不可缩放；窗口尺寸为「视觉内容 + 2×`WIDGET_SHADOW_MARGIN`(16px)」以便绘制阴影；会话级显隐采用「隐藏即 `destroy`」以释放渲染进程（重启用 `lastWidgetBounds` 恢复位置）；拖动/缩放/全屏/鼠标穿透等 IPC 见文件清单。
-- 桌面小组件：320 宽、高度约屏幕 95%，无边框 + 渲染层自绘磨砂（`transparent:false`、页面铺满不透明遮罩）、不置顶、不可缩放；由 `setDesktopEnabled`/`scheduleCreateDesktop` 按启用状态创建/关闭；`widgets-ready`（主窗口首帧空闲回报）时创建工具箱并按启用状态建关桌面组件。
+- 桌面小组件：320 宽、高度约屏幕 95%，无边框 + 渲染层自绘磨砂（`transparent:true`、逐像素透明，四角与底色由页面 CSS 绘制）、不置顶、不可缩放；由 `setDesktopEnabled`/`scheduleCreateDesktop` 按启用状态创建/关闭；`widgets-ready`（主窗口首帧空闲回报）时创建工具箱并按启用状态建关桌面组件。
 
 #### 2.4 后端子进程的 fork 与心跳/重连/看门狗
 

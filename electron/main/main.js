@@ -381,6 +381,9 @@ function createMainWindow() {
     // B1：页面仍用 app://local 源（origin 隔离不变），/api 由自定义协议代理到后端，
     // 页面与 API 同源 → 不发 CORS 预检。
     win.loadURL('app://local/index.html')
+    // 启动归因（默认组）：与渲染进程 preload 的「导航已用」相减 = 渲染进程创建 + 导航排队。
+    // 只在锚点定稿前记一次，切主题重建窗口时不再往时间线里补点。
+    if (!startupTimer.isFinal()) startupTimer.mark('loadURL 已发起')
     _mkPerf('loadURL 已发起')
   }
 
@@ -398,6 +401,9 @@ function createMainWindow() {
     '占位页移除', '路由就绪', '样式就绪', '主题样式就绪',
     '首页数据发起', '首页数据就绪', '首页数据失败', '首屏请求汇总',
     '首屏资源计时', '首屏发送开始',
+    // 首帧与 App 内外两段挂载：窗口 hidden 时 paint 与 patch 都可能被推到
+    // did-finish-load 之后，不放行就只剩「Vue 挂载完成」一个点，拆不开那 14~20ms。
+    'first-paint', 'first-contentful-paint', 'App setup 完成', 'App 挂载完成',
     '长任务', '派发后宏任务', '派发后帧',
     '握手开始', '握手完成', '握手失败', '握手请求发出', '握手响应到达',
     // 首屏路由组件（DashboardView）的加载/挂载两条：动态 import 的 chunk 是在
@@ -674,15 +680,28 @@ app.whenReady().then(() => {
       // 但这 5 个模块的同步 require 在高配机上同样零损失、且能挪出启动关键路径，
       // 故并入全局而不是保留一个「低配模式」。锚点是占位页移除（startupTimer 定稿）。
       // 安全性：这 5 组是 USB / 版本更新 / 文件对话框 / 常用软件 / 性能面板，全是用户交互
-      // 或定时触发；启动必需的 backend-status、backend-failure、widgets-ready 等通道在本文件
-      // 顶层已注册（见上方 backend.registerBackendIpc / widget.registerWidgetIpc），不在这批里。
+      // 或定时触发，晚可用不影响启动。
+      // ⚠️ backend-status / backend-failure / widgets-ready 等通道**也在这批延后注册里**
+      // （registerDeferredIpc 内的 backend.registerBackendIpc / widget.registerWidgetIpc），
+      // 不是顶层注册 —— 旧注释把这句写反了。
+      // 由此带出一个已知竞态：渲染层「占位页移除 → 同步广播 app-visible → 发 widgets-ready」
+      // 与主进程「收到同一条 console-message → onFinal → 注册通道」是两场比赛，
+      // 前者是同步 dispatch，后者要先跨进程投递几毫秒，所以 widgets-ready 可能落在通道注册之前。
+      // 桌面组件默认关闭、工具箱需手动开，目前未在实机暴露；启用小组件前必须先修这里
+      // （把 widgets-ready 单独提到顶层注册，或让渲染层等一个显式 ack）。
       // 最坏情况：占位页因后端失败永不移除时，12s 的 settleProvisional 也会触发 onFinal，
       // 只是这 5 组功能晚可用，不会永久失效。
       startupTimer.onFinal(() => { registerDeferredIpc() })
 
-      // 性能面板内存历史：自启动即开始定时采样「总计」，用于「平均（近一分钟）/ 最高（自启动起）」。
-      // 保持立即开始 —— 延后会改掉「自启动起」这个用户可见统计口径，不值得。
-      getPerf().startMemSampling()
+      // 性能面板内存历史：延后到「占位页移除」之后。
+      // 它首次调用会把 main.perf 连同 disk-usage / privateWorkingSet / logRotator / eventloop
+      // 五个模块一起读进来，而这一整串只有打开设置页的「性能」面板才用得到 ——
+      // 上面那批延迟 IPC 已经把 registerPerfIpc 推到 onFinal，这里必须跟着走，
+      // 否则 startMemSampling 又把它拉回关键路径（等于那 5 个模块白拆）。
+      // 口径影响：「自启动最高」的起点从 0ms 变成界面可见时刻，少约 300~400ms 早期样本；
+      // 事件循环窗口同步晚开始。两者都不参与启动归因（那看 startup.log），可接受。
+      // 最坏情况同上一批：12s 兜底也会触发 onFinal，采样最多晚 12s，不会永久失效。
+      startupTimer.onFinal(() => { getPerf().startMemSampling() })
     }
 
     // 低版本提示与首次引导合并到同一个启动窗口：命中任一项即在窗口内按「提示 → 引导」顺序展示，

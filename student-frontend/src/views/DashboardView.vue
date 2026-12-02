@@ -16,7 +16,7 @@
             <ClippedText v-if="classInfo.name" :text="classInfo.name" :max="18" title="班级名称" />
             <span v-else class="text-text-muted font-normal">请设置班级名称</span>
           </h1>
-          <button class="class-gear" title="设置班名/口号/班风/学风" @click="openClassModal">
+          <button class="class-gear" title="设置班名/口号/班风/学风" @click="openClassModal" @mouseenter="prefetch(loadClassInfoDialog)">
             <IconGlyph name="settings" :size="18" tint="current" />
             <span class="gear-text">设置</span>
           </button>
@@ -296,8 +296,9 @@
         </div>
     </div>
 
-    <!-- 班级信息设置弹窗 -->
+    <!-- 班级信息设置弹窗：首次打开才加载，打开过之后保持挂载以保留关闭动画 -->
     <ClassInfoDialog
+      v-if="classDialogEverOpened"
       :visible="showClassModal"
       :class-data="classInfo"
       :classes="classList"
@@ -312,7 +313,7 @@
 </template>
 
 <script setup vapor>
-import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 // 切班要作废两类状态：模块级缓存（这里）与 KeepAlive 里缓存的组件实例（classScope）。
@@ -325,10 +326,14 @@ import { mark, perfNow, perfSince } from '../utils/perfMark.js'
 import { reportError } from '../utils/reportError.js'
 import { createLatest } from '../utils/latestOnly.js'
 import { useDisposables } from '../utils/disposables.js'
+import { prefetch } from '../utils/dialogPrefetch'
 import IconGlyph from '../components/base/IconGlyph.vue'
 import AnimatedClock from '../components/AnimatedClock.vue'
 import ClippedText from '../components/ClippedText.vue'
-import ClassInfoDialog from '../components/dialogs/ClassInfoDialog.vue'
+// 班级信息弹窗不在首屏显示：首次点开时再加载，避免入口包多背约 6KB。
+// 悬停「设置」按钮时用项目统一的 dialogPrefetch 预热一次，真正点击时几乎即时。
+const loadClassInfoDialog = () => import('../components/dialogs/ClassInfoDialog.vue')
+const ClassInfoDialog = defineAsyncComponent(loadClassInfoDialog)
 import { useNotification } from '../composables/useNotification.js'
 import { pad2, formatDate } from '../utils/dateTime.js'
 import { leavesOn } from '../utils/leaveState.js'
@@ -399,9 +404,14 @@ const classInfo = ref({
 
 // 班级设置弹窗
 const showClassModal = ref(false)
+// 首次打开后保持挂载：关闭动画需要组件还在 DOM 里，不能一关就卸载。
+const classDialogEverOpened = ref(false)
 // 弹窗显隐同步到模块级状态：切班/建班会重建整个视图（见 applyClassSwitch），
 // 新实例靠这个标记判断「重建前弹窗是开着的」，从而原地恢复，而不是把用户踢出来。
-watch(showClassModal, (v) => { classDialogOpen.value = v })
+watch(showClassModal, (v) => {
+  classDialogOpen.value = v
+  if (v) classDialogEverOpened.value = true
+})
 // 多班级：该账号名下的班级列表与当前班。只在打开弹窗时拉一次 ——
 // 这是低频操作，没必要塞进首屏。
 const classList = ref([])

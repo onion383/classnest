@@ -117,7 +117,7 @@ classnest/
 - 注意：首屏不等待懒加载路由 `chunk`（代码分包），数据由路由守卫提前预热。
 
 ### ClassroomView
-- 结构：`Tabs`（标签页）切「学生信息 / 班干部管理」；学生表 = [`useTableCRUD`](../../../student-frontend/src/composables/useTableCRUD.js)（表格增删改查组合式函数）+ [`DynamicTable`](../../../student-frontend/src/components/tables/DynamicTable/DynamicTable.vue)（动态列表格），动态弹窗（新增、导入、去重、导出）用 `v-preload`（悬停预取指令）预取。
+- 结构：`Tabs`（标签页）切「学生信息 / 班干部管理」；学生表 = [`useTableCRUD`](../../../student-frontend/src/composables/useTableCRUD.js)（表格增删改查组合式函数）+ [`DynamicTable`](../../../student-frontend/src/components/tables/DynamicTable/DynamicTable.vue)（动态列表格），动态弹窗（新增、导入、去重、导出）用 `@mouseenter="prefetch(loader)"` 预取。
 - **接口**：`/api/students` 由后端 [`routes/dynamicTable.js`](../backend/routes.md) 的 `factory`（工厂函数）生成（含 `/add-column`、`/rename-column`、`/move-row`、`/reorder`、`/import`、`/columns/{name}`）。
 - 班干部 Tab 内嵌 [`CadreManage.vue`](../../../student-frontend/src/components/CadreManage.vue)，走 `/api/cadres`。
 
@@ -198,6 +198,6 @@ classnest/
 - **写操作必须登记撤销**：编辑页的写接口要同步 `POST /api/undo`（登记撤销的接口）（设置页的「撤销记录」与 `Ctrl+Z`（撤销快捷键）都依赖它）；新增写接口时连 `settle`（撤销落定处理）一起补，见 [composables.md](./composables.md) 的 `useUndo`（撤销 / 重做组合式函数）。
 - **表格统一用现成组件**：表头先行、空态、高度与滚动按上文「两类表格的共同标准」交给 `DynamicTable`（动态列表格）/ `GridView`（网格表），页面不要各写一套。
 - **页面文件必须被本页覆盖**：`docs-verify`（文档一致性校验脚本）会检查 `src/views/` 下每个 `.vue` / `.js` 是否在本页出现，新增或改名页面要同步「页面总表」，否则校验失败。
-- **懒加载与预取**：页面路由与弹窗都按 `chunk`（代码分包）懒加载，靠 `prefetchRoutes()`（路由预取函数）与 `v-preload`（悬停预取指令）预热；不要在首屏静态 `import`（导入语句）弹窗组件。
+- **懒加载与预取**：页面路由与弹窗都按 `chunk`（代码分包）懒加载，靠 `prefetchRoutes()`（路由预取函数）与 `@mouseenter` + `prefetch()` 预热；不要在首屏静态 `import`（导入语句）弹窗组件。
 
 ---

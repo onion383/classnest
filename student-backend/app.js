@@ -124,7 +124,15 @@ if (secureChannel.hasMaster()) {
   app.use(secureChannel.requestAuthProof);
   // 握手端点：前置公开，不要求认证
   const secureRouter = express.Router();
+  // 启动归因（默认组，只打第一次）：握手是首屏唯一的裸 fetch，前端「握手请求发出 → 响应到达」
+  // 那 60~75ms 里，后端处理只占 1~3ms，其余一直无归属。补「进入 / 返回」两个 epoch 后：
+  //   前端发出 → 本条进入 = TCP 建连 + 传输（含主进程代理）
+  //   进入 → 返回 = 后端 performHandshake
+  //   返回 → 前端收到 = 回程
+  // 只打第一次：握手成功后会话复用，重连时再打没有启动归因价值，只会刷日志。
+  let handshakeTimed = false;
   secureRouter.post('/handshake', (req, res) => {
+    const _hsEnter = Date.now();
     try {
       const { pub } = req.body;
       if (!pub || typeof pub !== 'string') {
@@ -132,9 +140,12 @@ if (secureChannel.hasMaster()) {
       }
       const _hsT0 = Date.now();
       const result = secureChannel.performHandshake(pub);
-      if (process.env.PERF_STARTUP === '1') {
-        const dt = Date.now() - _hsT0;
-        try { console.log(`[boot] 握手处理 ${dt}ms @${Date.now()}`); } catch (_) { /* best-effort: 握手打点失败不影响响应 */ }
+      if (!handshakeTimed) {
+        handshakeTimed = true;
+        const _hsDone = Date.now();
+        try {
+          console.log(`[boot] 握手 进入 @${_hsEnter} 处理 ${_hsDone - _hsT0}ms 返回 @${_hsDone}`);
+        } catch (_) { /* best-effort: 握手打点失败不影响响应 */ }
       }
       res.json(result);
     } catch (err) {
@@ -158,6 +169,7 @@ app.use('/uploads', authStatic(), (req, res, next) => {
   if (!guard.ok) return res.status(401).json({ error: '无权访问其它班级的文件' });
   // 去掉班级号前缀后交给 express.static：它负责 Range / 缓存 / 目录穿越防护。
   req.url = guard.rest || '/';
+
   return express.static(dbManager.uploadsDirFor(guard.slug))(req, res, next);
 });
 app.use('/api/background', authStatic(), express.static(dbManager.backgroundDir));

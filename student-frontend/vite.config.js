@@ -371,6 +371,9 @@ export default defineConfig({
         // 夜间层已按主题拆成三份（见 styles/themeLoader.js）：旧 theme-night.css 已删除，
         // 预热清单必须跟着拆，否则 Vite 启动就报 Failed to load url。
         './src/styles/theme-base-night.css',
+        // base 日间两份（theme-base.css + theme-base-accent.css）合并为一个按需入口，
+        // 必须与 themeLoader 的动态 CSS 清单保持一致（单测 startup-path-guard 会对账）。
+        './src/styles/theme-base-main.css',
         './src/styles/theme-glass-night.css',
         './src/styles/theme-glass2-night.css',
         // 首屏落地页（未登录→Login，已登录→Dashboard）：提前编译，避免跳转后才逐模块编译

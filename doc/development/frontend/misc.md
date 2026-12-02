@@ -18,6 +18,7 @@ classnest/
 │   │   │   ├── index.css  # 样式入口：导入 Tailwind 与主题、注册 @theme（主题变量声明）、全局 user…
 │   │   │   ├── select.css  # AppSelect 的 .av-select 全局样式
 │   │   │   ├── theme-base-accent.css  # base 的 B 方案覆盖（深蓝主色 + 工具栏琥珀暖色）；夜间规则已拆到 theme-ba…
+│   │   │   ├── theme-base-main.css  # base 日间样式入口：按序导入 theme-base.css + theme-base-accent.css，按需加载
 │   │   │   ├── theme-base-night.css  # base 的夜间配色层：全部规则以 :root[data-theme="base"][dat…
 │   │   │   ├── theme-base.css  # 基础主题（默认）：:root 变量与半透明主区
 │   │   │   ├── theme-glass-night.css  # glass 的夜间配色层：共用块（.ai-glass-panel / .class-info…
@@ -158,8 +159,9 @@ classnest/
 | 文件 | 作用 |
 | --- | --- |
 | [`index.css`](../../../student-frontend/src/styles/index.css) | 样式入口：导入 Tailwind 与主题、注册 `@theme`（主题变量声明）、全局 `user-select:none`（禁止选中文本）、复选框动画、`no-animations`（关闭动画类）开关、number spinner（数字输入框上下箭头）淡入规则 |
-| [`theme-base.css`](../../../student-frontend/src/styles/theme-base.css) | 基础主题（默认）：`:root` 变量与半透明主区 |
-| [`theme-base-accent.css`](../../../student-frontend/src/styles/theme-base-accent.css) | base 的 B 方案覆盖（深蓝主色 + 工具栏琥珀暖色）；夜间规则已拆到 `theme-base-night.css`，仅在「base + 夜间」时按需加载 |
+| [`theme-base.css`](../../../student-frontend/src/styles/theme-base.css) | base 主题日间基础外观：`:root` 变量与半透明主区；由 `theme-base-main.css` 在「当前主题为 base」时按需加载 |
+| [`theme-base-accent.css`](../../../student-frontend/src/styles/theme-base-accent.css) | base 的 B 方案覆盖（深蓝主色 + 工具栏琥珀暖色）；与 `theme-base.css` 一起由 `theme-base-main.css` 按序加载，夜间规则已拆到 `theme-base-night.css` |
+| [`theme-base-main.css`](../../../student-frontend/src/styles/theme-base-main.css) | base 日间样式入口：按序 `@import` `theme-base.css` + `theme-base-accent.css`，由 `themeLoader.js` 作为一个动态 CSS chunk 按需加载 |
 | [`theme-glass.css`](../../../student-frontend/src/styles/theme-glass.css) | 毛玻璃：蓝灰底 + 薄白玻璃 + 荧光描边 + 光斑/内置背景图 |
 | [`theme-glass2.css`](../../../student-frontend/src/styles/theme-glass2.css) | 新毛玻璃：薰衣草冷雾、漂移柔光斑、分层阴影，透明度由 `--glass-opacity` 驱动 |
 | [`theme-base-night.css`](../../../student-frontend/src/styles/theme-base-night.css) | base 的夜间配色层：全部规则以 `:root[data-theme="base"][data-mode="night"]` 限定，日间与其它主题不生效；自包含（硬编码色值，无外部 var/url），加载顺序不影响结果 |

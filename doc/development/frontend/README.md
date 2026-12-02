@@ -37,7 +37,7 @@
 
 | id | 名称 | 变量文件 | 特征 |
 | --- | --- | --- | --- |
-| `base` | 彩色色块主题 | [`styles/theme-base.css`](../../../student-frontend/src/styles/theme-base.css) + [`styles/theme-base-accent.css`](../../../student-frontend/src/styles/theme-base-accent.css) | 无毛玻璃、纸白底、深蓝主色、工具栏琥珀暖色、深色侧边栏 |
+| `base` | 彩色色块主题 | [`styles/theme-base-main.css`](../../../student-frontend/src/styles/theme-base-main.css)（按序导入 [`theme-base.css`](../../../student-frontend/src/styles/theme-base.css) + [`theme-base-accent.css`](../../../student-frontend/src/styles/theme-base-accent.css)） | 无毛玻璃、纸白底、深蓝主色、工具栏琥珀暖色、深色侧边栏 |
 | `glass` | 毛玻璃主题 | [`styles/theme-glass.css`](../../../student-frontend/src/styles/theme-glass.css) | 蓝灰底 + 薄白玻璃 + 荧光描边按钮 |
 | `glass2` | 新毛玻璃主题 | [`styles/theme-glass2.css`](../../../student-frontend/src/styles/theme-glass2.css) | 薰衣草冷雾、柔光斑、厚高光玻璃、只在大面板做模糊 |
 | 自定义 | 用户主题 | 运行时写入 CSS 变量 | store 有增删改函数，但当前界面没有创建入口；仅当 localStorage 已有数据时才会出现在主题列表 |

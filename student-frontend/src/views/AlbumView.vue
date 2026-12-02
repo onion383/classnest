@@ -502,6 +502,7 @@
 
 <script setup vapor>
 import { prefetch } from '../utils/dialogPrefetch.js'
+import '../styles/media-viewer.css'
 import { isAddActionForRoute } from '../utils/addActionRoute.js'
 import { getToken } from '../utils/authStorage.js'
 import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'

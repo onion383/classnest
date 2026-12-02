@@ -195,3 +195,14 @@
 /* 带了透明度修饰的主色文字（如 text-primary/80）会因混合而降对比，
    这里钉回不透明的主色 ink，字号本身已承担弱化语义。 */
 .text-primary\/80 { color: var(--color-primary-ink, var(--color-primary)); }
+
+/* ===== 「系统亚克力」窗口 =====
+   桌面小组件用。该窗口的磨砂背景来自主进程的系统背景材质（backgroundMaterial:'acrylic'），
+   页面自身必须完全透明；否则各主题给 body 的底色会把亚克力盖住。
+   这条规则对所有主题生效，故留在常驻的 theme.css；base 主题的其余日间规则已改为按需加载。 */
+:root.system-acrylic body,
+:root.system-acrylic body::before,
+:root.system-acrylic body::after {
+  background: transparent !important;
+  background-image: none !important;
+}

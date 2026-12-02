@@ -9,8 +9,8 @@
 // 未使用的主题（如默认玻璃主题下的 glass2 / 夜间层）不会被打进首屏样式。
 
 // 每个主题日间需要的 CSS 文件（按加载顺序）。
-// 全站公共变量在 theme.css（常驻地基）；base 日间的专属规则在 theme-base.css
-// 与 theme-base-accent.css，都随 index.css 常驻，无需额外文件。
+// 全站公共变量在 theme.css（常驻地基）；base 日间的两份规则合并进
+// theme-base-main.css 作为一个动态 chunk，避免两份并发注入时顺序反转。
 const THEME_MODULES = {
   glass: ['theme-glass'],
   glass2: ['theme-glass2'],
@@ -31,6 +31,7 @@ const NIGHT_THEMES = Object.keys(NIGHT_MODULES)
 
 const LOADERS = {
   'theme-base-night': () => import('./theme-base-night.css'),
+  'theme-base': () => import('./theme-base-main.css'),
   'theme-glass': () => import('./theme-glass.css'),
   'theme-glass2': () => import('./theme-glass2.css'),
   'theme-glass-night': () => import('./theme-glass-night.css'),

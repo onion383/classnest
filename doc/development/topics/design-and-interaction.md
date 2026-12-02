@@ -49,6 +49,7 @@ classnest/
 │   │   │   ├── dialog-transition.css
 │   │   │   ├── index.css
 │   │   │   ├── theme-base-accent.css
+│   │   │   ├── theme-base-main.css  # base 日间入口：按序导入 theme-base.css + theme-base-accent.css
 │   │   │   ├── theme-base-night.css  # 全部规则以 :root[data-theme="base"][data-mode="nigh…
 │   │   │   ├── theme-base.css
 │   │   │   ├── theme-glass-night.css  # 共用块 + glass 专属块。重映射 --color-*，覆盖页面底色与弥散光斑、标题栏、…
@@ -170,8 +171,9 @@ index.css（入口，始终加载）
 └─ @import theme-base-accent.css   ← base 的 B 方案（常驻；夜间规则已独立到 theme-base-night.css）
 
 运行时按需（themeLoader.js）
-├─ theme-glass.css   ← 仅当前主题为 glass，或切换时
-├─ theme-glass2.css  ← 仅当前主题为 glass2
+├─ theme-base-main.css     ← 仅当前主题为 base（内部按序 @import theme-base.css + theme-base-accent.css）
+├─ theme-glass.css         ← 仅当前主题为 glass，或切换时
+├─ theme-glass2.css        ← 仅当前主题为 glass2
 ├─ theme-base-night.css    ← 仅 base 且 mode=night
 ├─ theme-glass-night.css   ← 仅 glass 且 mode=night
 └─ theme-glass2-night.css  ← 仅 glass2 且 mode=night
@@ -271,7 +273,7 @@ index.css（入口，始终加载）
 | `glass2` | [`theme-glass2-night.css`](../../../student-frontend/src/styles/theme-glass2-night.css) | 共用块 + glass2 专属块。重映射 `--g2-glass / strong / soft / line / hair / hl / edge / shadow / accent`，再覆盖页面底色、光斑、标题栏、侧栏、按钮、表单、卡片、表格、吐司、浮层、登录页、滚动条。 |
 | 共用块 | 两份 glass 夜间文件各有一份（内容相同） | `glass / glass2` 共用的硬编码浅色玻璃：`.ai-glass-panel`（AI 对话列表/聊天区）改深色玻璃；`.class-info-card`（首页班级信息大框）改深底 + 投影；`ShutdownMenuDialog` 等退出确认弹窗同步。 |
 
-三份夜间文件都只在「本主题 + mode=night」时按需加载（`loadThemeStyles()` 判断），各取所需、互不重叠；base 的夜间层原先合并在 `theme-base-accent.css` 里随入口常驻，现已独立成 `theme-base-night.css`。
+三份夜间文件都只在「本主题 + mode=night」时按需加载（`loadThemeStyles()` 判断），各取所需、互不重叠；base 的日间两份与夜间层也都已按需加载：日间统一走 `theme-base-main.css` 入口（保证 base → accent 的覆盖顺序），夜间独立成 `theme-base-night.css`。
 
 #### 4.4 切换时序（`stores/theme.js` + `themeTransition.js`）
 

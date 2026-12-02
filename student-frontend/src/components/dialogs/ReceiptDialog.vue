@@ -121,6 +121,7 @@ import { createLatest } from '../../utils/latestOnly.js'
 import { useModalFocus } from '../../composables/useModalFocus.js'
 import { INVOKE } from '../../electronChannels.js'
 import '../../styles/dialog-transition.css'
+import '../../styles/media-viewer.css'
 
 defineOptions({ name: 'ReceiptDialog' })
 

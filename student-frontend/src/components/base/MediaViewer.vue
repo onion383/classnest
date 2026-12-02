@@ -129,6 +129,7 @@
 
 <script setup vapor>
 import { ref, computed, watch, nextTick } from 'vue'
+import '../../styles/media-viewer.css'
 import AppSelect from '../base/AppSelect.vue'
 import { useViewerPan } from '../../composables/useViewerPan.js'
 import { trapTab } from '../../composables/useModalFocus.js'

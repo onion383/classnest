@@ -6,6 +6,7 @@
 //   classinfo-dialog-animation.test.js —— 班级设置弹窗必须走通用 dialog 动画
 //   splash-ring-shadow.test.js         —— 占位页圈圈不能被 Tailwind .ring 套黑框
 //   media-viewer-video-error.test.js   —— 视频加载失败不能停在骨架无限等
+//   about-libs-no-smooth-scroll        —— 关于页依赖列表不得挂 scroll-smooth（拖动滑块会脱节）
 //
 // 这里只放「源码接线形态」断言：不跑内存库、不改产物、不碰进程。
 // 带行为验证或变异反证的守卫继续留在各自独立文件里，别往这里塞。
@@ -115,4 +116,19 @@ test('图片的兜底保持原样（别在修视频时删掉）', () => {
 test('骨架类名只由 mediaReady 决定（失败置真后必能切到 media-in）', () => {
   const seg = mediaViewer.slice(mediaViewer.indexOf('<!-- 视频 -->'), mediaViewer.indexOf('<!-- 图片'))
   assert.match(seg, /mediaReady \? 'media-in' : 'media-waiting'/)
+})
+
+// ---------- about-libs-no-smooth-scroll ----------
+// 关于页「使用的开源项目」列表曾挂 scroll-smooth：自绘滚动条拖动时每一帧都在
+// `el.scrollTop = x`，而 scroll-behavior:smooth 会把它接管成一段平滑动画，
+// 内容几乎不跟手（Electron 45 端到端探针：拖 80px，内容只走 4px；去掉后 856px）。
+// 上下箭头的平滑滚动由 CustomScrollbar 里 scrollBy(..., behavior:'smooth') 显式指定，
+// 不依赖这个类，所以这里不需要它。
+const aboutView = read('student-frontend/src/views/AboutView.vue')
+
+test('依赖列表容器不得挂 scroll-smooth（会吃掉滚动条拖动的即时性）', () => {
+  const at = aboutView.indexOf('ref="libListRef"')
+  assert.ok(at > 0, '找不到依赖列表容器（ref 改名了？）')
+  const tag = aboutView.slice(aboutView.lastIndexOf('<div', at), aboutView.indexOf('>', at) + 1)
+  assert.ok(!/scroll-smooth/.test(tag), `依赖列表容器不要再加 scroll-smooth：${tag}`)
 })

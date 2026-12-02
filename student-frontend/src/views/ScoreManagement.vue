@@ -245,20 +245,25 @@ const exportRows = computed(() => {
     const col = statMode.value === 'add' ? '加分' : statMode.value === 'sub' ? '扣分' : '净分'
     return statRows.value.map(r => ({ [isGroup.value ? '小组' : '姓名']: r.name, [col]: r.value }))
   }
+  // today 今日记录 / records 加分记录（当前加分对象的全部记录）
+  const src = exportKind.value === 'records' ? allRecords.value : todayRecords.value
   const base = r => ({ id: r.id, 项目: r.项目, 分值: r.分值, 加分时间: r.加分时间, 原因: r.原因 })
-  if (isGroup.value) return todayRecords.value.map(r => ({ 小组: r.group_name, 成员数: r.成员数 ?? '', 类型: r.类型, ...base(r) }))
-  return todayRecords.value.map(r => ({ 姓名: r.姓名, 学号: r.学号, 类型: r.类型, ...base(r) }))
+  if (isGroup.value) return src.map(r => ({ 小组: r.group_name, 成员数: r.成员数 ?? '', 类型: r.类型, ...base(r) }))
+  return src.map(r => ({ 姓名: r.姓名, 学号: r.学号, 类型: r.类型, ...base(r) }))
 })
 const exportFields = computed(() => {
   if (exportKind.value === 'stats') {
     const col = statMode.value === 'add' ? '加分' : statMode.value === 'sub' ? '扣分' : '净分'
     return [{ name: isGroup.value ? '小组' : '姓名' }, { name: col }]
   }
+  // 记录导出与导入模板同列，方便导出后再导入
+  if (exportKind.value === 'records') return importFields.value
   if (isGroup.value) return [{ name: '小组' }, { name: '成员数' }, { name: '类型' }, { name: '项目' }, { name: '分值' }, { name: '加分时间' }, { name: '原因' }]
   return [{ name: '姓名' }, { name: '学号' }, { name: '类型' }, { name: '项目' }, { name: '分值' }, { name: '加分时间' }, { name: '原因' }]
 })
 const exportFilename = computed(() => {
   if (exportKind.value === 'stats') return isGroup.value ? '小组加分统计' : '个人加分统计'
+  if (exportKind.value === 'records') return isGroup.value ? '小组加分记录' : '个人加分记录'
   return isGroup.value ? '今日小组加分' : '今日个人加分'
 })
 // 加分记录表的列定义（列顺序可从表头拖拽调整）
@@ -471,6 +476,7 @@ watch(activeTab, async (tab) => {
 const tabCtx = reactive({
   prefetch, loadAddScoreDialog, loadImportExcel, loadExportExcel,
   openAdd, openImportDialog, refresh, refreshStats, openExport, openStatsExport,
+  refreshRecords, openRecordsExport,
   openEdit, askDelete, recordByKey, startEdit, saveCell, onDeleteRow,
   onSwapRows, onSwapColumns, loadMore, openEditRow,
   barWidth, barColor, valueColor, valueText,
@@ -535,6 +541,16 @@ function openExport() {
 function openStatsExport() {
   exportKind.value = 'stats'
   if (exportRows.value.length === 0) return useNotification().info('暂无加分统计可导出')
+  exportVisible.value = true
+}
+// 刷新加分记录：与统计共用一次全量加载，提示文案按记录口径
+async function refreshRecords() {
+  if (await loadAll()) useNotification().success(`已刷新${isGroup.value ? '小组' : '个人'}加分记录`)
+}
+// 导出加分记录（当前加分对象的全部记录，列与导入模板一致）
+function openRecordsExport() {
+  exportKind.value = 'records'
+  if (exportRows.value.length === 0) return useNotification().info('暂无加分记录可导出')
   exportVisible.value = true
 }
 // 记录行编辑：从原始记录中取完整对象交给弹窗

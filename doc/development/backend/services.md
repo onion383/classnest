@@ -319,10 +319,10 @@ classnest/
 
 #### [`services/backupArchive.js`](../../../student-backend/services/backupArchive.js) · 账号备份包 v5 写包器
 - **定位**：整库备份包（ZIP：库 + 用户文件 + 清单）的**写包**实现（v6 · N2-02）。只写包，不碰还原。
-- **导出**：`writeBundle`、`extractAndVerify`、`replaceDir`、`META_ENTRY` / `MANIFEST_ENTRY`、`ZIP64_LIMITS` 等。
+- **导出**：`writeBundle`、`extractAndVerify`、`replaceDir`、`restoreDirFromBackup`、`mergeDir`、`META_ENTRY` / `MANIFEST_ENTRY`、`ZIP64_LIMITS` 等。
 - **ZIP64（>4GB）**：写侧 `services/zipStream.js` 在条目/整包超 32 位时自动切 ZIP64（本地头 extra + 24 字节描述符 + EOCD64）；本模块的 `ZIP64_LIMITS` 统一解包闸（单条目 64GB / 总量 512GB）与上传上限（见 `routes/account.js` 的 multer），三处同源，避免「写得出来、恢复不了」。压缩炸弹防护靠「按实际写入字节算 + 超限中断」机制，不靠具体数字。
 - **包内结构**：`bundle.json`（包身份：slug / 用户名 / 是否加密 / 库钥匙）+ 各目录真实文件 + `manifest.json`（每项 `{path,size,sha256}` + `totalBytes` + `omitted`）。
-- **注意事项**：条目名一律过 `sanitizeEntryName`；`album-thumbs`（缩略图）是派生数据不入包，但**必须写进 `omitted`**，否则用户会以为备份漏了东西；`bundle.json` 放在第一个条目且 store 不压缩，前端 `zipPeek` 才能只读 64KB 判断要不要口令。
+- **注意事项**：条目名一律过 `sanitizeEntryName`；`album-thumbs`（缩略图）是派生数据不入包，但**必须写进 `omitted`**，否则用户会以为备份漏了东西；`bundle.json` 放在第一个条目且 store 不压缩，前端 `zipPeek` 才能只读 64KB 判断要不要口令；`replaceDir` 跨卷（`EXDEV`，uploads 指到别的盘 / 临时目录与数据目录分盘）时退化成递归复制再删源，并且**旧目录改名成 `.bak` 之后任何一步失败都自带还原** —— 它抛了以后调用方的回滚清单里还没有这一项，不自还原就等于用户永久少掉这个目录。
 
 #### [`services/bundleRestore.js`](../../../student-backend/services/bundleRestore.js) · 备份包落盘还原
 - **定位**：把「已校验通过的 v5 账号包」落到磁盘的**唯一实现**，登录页离线恢复走这里（v11 · 两阶段提交）。
@@ -366,7 +366,7 @@ classnest/
 | [`utils/json.js`](../../../student-backend/utils/json.js) | JSON 安全读写 | `safeJson`、`readDocJson` |
 | [`utils/sql.js`](../../../student-backend/utils/sql.js) | SQL 辅助 | `now`、`isDateStr`、`cleanUp`、`maxPosition`、`buildInsert`、`buildUpdate` |
 | [`utils/sendError.js`](../../../student-backend/utils/sendError.js) | 路由 catch 的统一错误响应（V9-K01-07）：500 通用文案 + 原文只进日志，与全局 errorResponse 同口径 | `sendError` |
-| [`services/exportCleanup.js`](../../../student-backend/services/exportCleanup.js) | 导出 ZIP 临时目录的孤儿清扫（V9-E01-01）：只删符合 `export_<时间戳>_<pid>.zip` 且超过 2 小时的残留；后端导出前与主进程启动共用，强杀后也能清 | `EXPORT_TMP_DIR`、`EXPORT_FILE_RE`、`DEFAULT_MAX_AGE_MS`、`sweepExportTmp` |
+| [`services/exportCleanup.js`](../../../student-backend/services/exportCleanup.js) | 导出 ZIP 临时目录的孤儿清扫（V9-E01-01）：只删符合 `export_<时间戳>_<pid>.zip` 且超过 2 小时的残留；后端导出前与主进程首屏可见后的延迟清理共用，强杀后也能清 | `EXPORT_TMP_DIR`、`EXPORT_FILE_RE`、`DEFAULT_MAX_AGE_MS`、`sweepExportTmp` |
 | [`utils/publicToolError.js`](../../../student-backend/utils/publicToolError.js) | MCP 外部错误文案脱敏（V9-K02-01）：server 与 stdio 转发器共用，避免两处正则漂移 | `publicToolError` |
 | [`utils/inputRules.js`](../../../student-backend/utils/inputRules.js) | 请求入口的单值/列表规则（v11 · F 类）：短名清洗与长度上限、整表排序 id 正整数/去重/上限、严格日期参数、导出条目数上限。收在一处，新增入口不必各写一份 | `shortName`、`positiveIds`、`dayParam`、`assertEntryLimit` |
 | [`utils/textHead.js`](../../../student-backend/utils/textHead.js) | 只读文件头部 N 个字符：按字节读够用就停，避免「为截断而整份读入」（20MB 的 txt 会先变成约 40MB 的 UTF-16 字符串）；读满时裁掉落在多字节序列中间的不完整尾字节，不产生 U+FFFD | `readTextHead`、`decodeHead`、`trimIncomplete` |
@@ -405,8 +405,8 @@ classnest/
 | [`services/albumStore.js`](../../../student-backend/services/albumStore.js) | 相册索引 `albums` / `album_photos`：列表与封面、照片分页、索引复制与删除、缩略图路径、日期计数 | `listAlbums`、`listPhotos`、`photoDateCountsPage`、`copyPhotoRow`、`updateThumbPath`、`randomPhotoId` |
 | [`services/exportQuery.js`](../../../student-backend/services/exportQuery.js) | 导出侧只读查询：单表读取失败返回空结果，不拖垮整份导出 | `all`、`get`、`countOf` |
 | [`services/undoStore.js`](../../../student-backend/services/undoStore.js) | `undo_history` + 撤销执行器：记录入栈与每 key 淘汰、方向 CAS、按批次取 id、各执行器的复合动作（删维度 / 合并相册 / 删职务 / 删学生 / 相册增删 / 照片移动）、动态表行级与网格列写 | `push`、`claimDir`、`idsByOrigin`、`restoreDimension`、`restoreMergedAlbum`、`restoreStudentCascade`、`applyRowPositions`、`writeGridSnapshot` |
-| [`services/writeWithUndo.js`](../../../student-backend/services/writeWithUndo.js) | 写与撤销登记同事务（V9-I-13）：`_undoSpec` 是保留字段、写前从 body 移除绝不落库；非法 spec 退化为直写不阻断业务；单事务里写 + `undoStore.push`，单条回 `undoId`、多条回 `undoIds`；`buildPayload` 可按写结果（新建 id / 结构快照）生成 payload，返回 `null` 表示不登记 | `takeUndoSpec`、`validSpec`、`writeWithUndo` |
 | [`services/undoFilePendingStore.js`](../../../student-backend/services/undoFilePendingStore.js) | 文件补偿待办（`undo_file_pending`）的 SQL 出口：同一记录同一动作只排一条（唯一索引 + 冲突更新）、按 `state` 取待收敛项、重试计数到顶上 `dead`、`rearm` 让用户显式重试 | `enqueue`、`listRetryable`、`listOpen`、`countOpen`、`markAttempt`、`rearmAll` |
+| [`services/writeWithUndo.js`](../../../student-backend/services/writeWithUndo.js) | 写与撤销登记同事务（V9-I-13）：`_undoSpec` 是保留字段、写前从 body 移除绝不落库；非法 spec 退化为直写不阻断业务；单事务里写 + `undoStore.push`，单条回 `undoId`、多条回 `undoIds`；`buildPayload` 可按写结果（新建 id / 结构快照）生成 payload，返回 `null` 表示不登记 | `takeUndoSpec`、`validSpec`、`writeWithUndo` |
 
 - **搬进 store 判据（三档）**：①单例槽位读 —— 直接用 `slotStore.getDoc(逻辑名)`，路由里不再抄列清单（那份清单是 `SPEC` 的手抄副本，加列时会静默漏读）；②单表语句 —— 进对应 `*Store`，路由只做参数归一与字段清洗；③「必须在一个事务里才一致」的复合操作 —— 整条进 service，事务边界跟着数据操作走，路由只收结果（`groupDim` 的改组数、删维度带快照、移动成员都属这一档）。
 - **例外：事务里夹着文件系统副作用时，事务留在路由**（`album`：先 `unlink` 缩略图再删索引、删完派发或停止 `scanWorker`）。搬进 service 会把「先删缓存再删库」的顺序藏起来，评审时看不见。

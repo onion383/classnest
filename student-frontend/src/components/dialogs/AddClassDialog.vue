@@ -4,7 +4,7 @@
        dialogStack 负责（只有最上层响应），这里不用自己处理。 -->
   <DialogShell :visible="visible" :z-index="10002" @overlay="$emit('cancel')">
     <div class="bg-surface p-5 rounded-xl w-[400px] max-w-full shadow-lg dialog-card" @keydown="onKeydown">
-      <h3 class="text-lg font-bold mb-4 text-text">新增班级</h3>
+      <h3 class="text-lg font-bold mb-4 text-text">新建班级</h3>
 
       <label class="block text-sm text-text-secondary mb-1">班级名称</label>
       <input
@@ -87,12 +87,13 @@ function onKeydown(e) {
 </script>
 
 <style scoped>
-/* 与 ClassInfoDialog 的取消按钮保持一致：半透明白遮罩 + 背景模糊 + 无边框 */
+/* 与 ClassInfoDialog 的取消按钮保持一致：文字色衍生的半透明遮罩 + 背景模糊 + 无边框。
+   底色取 --color-text 的低透明度（而非写死白色），夜间自动转为深色玻璃。 */
 .glass-cancel {
   border: none !important;
   border-width: 0 !important;
   box-shadow: none !important;
-  background-color: rgba(255, 255, 255, 0.5);
+  background-color: color-mix(in srgb, var(--color-text) 10%, transparent);
   backdrop-filter: blur(12px) saturate(1.3);
   color: var(--color-text);
   transition: background-color 0.15s ease;
@@ -101,6 +102,6 @@ function onKeydown(e) {
   display: none !important;
 }
 .glass-cancel:hover {
-  background-color: rgba(255, 255, 255, 0.56);
+  background-color: color-mix(in srgb, var(--color-text) 16%, transparent);
 }
 </style>

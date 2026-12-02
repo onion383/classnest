@@ -1,7 +1,7 @@
 <template>
   <div>
     <!-- 数据看板 -->
-    <div class="grid grid-cols-4 gap-4 mb-6">
+    <div class="grid grid-cols-4 gap-4 mb-6 score-stat-grid">
       <div class="bg-success/10 rounded-xl border border-border p-4">
         <div class="flex items-center gap-1.5 text-sm text-text-secondary">
           <span class="w-2 h-2 rounded-full bg-success inline-block"></span> {{ ctx.addPeopleLabel }}

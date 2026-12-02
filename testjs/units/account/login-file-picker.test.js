@@ -1,3 +1,4 @@
+// 行为归属：本文件的 [行为] 用例（抽 handlePickedFile 具名函数体，注入假 deps 真跑：.zip 切恢复形态并 peek、.db/.json 给可读提示、空选择不动，附变异反证）；「只有一个入口 / 按钮文案 / 旧通道不回潮」是渲染与文本事实，点击链路由 testjs/probe 的登录窗口探针覆盖。
 // =========================================================================
 // login-file-picker.test.js —— 「从备份包迁移」是唯一文件入口，只收 .zip
 //
@@ -42,6 +43,7 @@ function loadOnPickFile(appSrc = read(LOGIN)) {
     restoreProgress: { value: 80 },
   }
   const deps = {
+    clearRestoreSecrets: () => { calls.clearSecrets = (calls.clearSecrets || 0) + 1 },
     fileInputRef: { value: null },
     mode: calls.mode,
     restoreZip: calls.restoreZip, restoreZipName: calls.restoreZipName,

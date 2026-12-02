@@ -244,8 +244,7 @@
     <!-- ============ 添加组（新增分组）弹窗 ============ -->
     <DialogShell :visible="showAddDim" :z-index="10003" @overlay="showAddDim = false">
       <div class="bg-surface p-6 rounded-xl w-[26rem] shadow-card dialog-card border border-border">
-        <h3 class="text-lg font-bold text-text mb-4">添加组</h3>
-        <p class="text-xs text-text-muted mb-4">添加新的分组（如：宿舍管理、学习小组）</p>
+        <h3 class="text-lg font-bold text-text mb-4">新建分组</h3>
         <label class="block text-sm text-text-secondary mb-1">组名</label>
         <input v-model="addDimForm.name" placeholder="如：宿舍管理" class="border border-border bg-surface text-text px-3 py-2 rounded w-full mb-4" aria-label="如：宿舍管理"/>
         <label class="block text-sm text-text-secondary mb-1">组名排序</label>
@@ -266,7 +265,7 @@
         <input v-model="addDimForm.leader_title" placeholder="如：宿舍长 / 学习组长" class="border border-border bg-surface text-text px-3 py-2 rounded w-full mb-4" aria-label="如：宿舍长 / 学习组长"/>
         <div class="flex justify-end gap-2">
           <button @click="showAddDim = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-          <button @click="submitAddDim" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+          <button @click="submitAddDim" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
         </div>
       </div>
     </DialogShell>
@@ -333,7 +332,7 @@
           >删除当前分组</button>
           <div class="flex gap-2">
             <button @click="showSettings = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-            <button @click="submitSettings" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+            <button @click="submitSettings" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
           </div>
         </div>
       </div>
@@ -343,7 +342,7 @@
     <DialogShell :visible="showAddGroup" :z-index="10003" @overlay="showAddGroup = false">
       <div class="bg-surface p-6 rounded-xl w-96 shadow-card dialog-card border border-border">
         <div class="flex items-center justify-between gap-3 mb-4">
-          <h3 class="text-lg font-bold text-text">添加小组</h3>
+          <h3 class="text-lg font-bold text-text">新建小组</h3>
           <button
             type="button"
             @click="openImportFromAddGroup"
@@ -353,12 +352,11 @@
             <IconGlyph name="download" :size="14" tint="current" /> 从表格批量导入
           </button>
         </div>
-        <p class="text-xs text-text-muted mb-4">在「{{ activeDim?.name }}」分组类型下新增一个小组。</p>
         <label class="block text-sm text-text-secondary mb-1">小组名字</label>
         <input v-model="addGroupName" placeholder="如：302" class="border border-border bg-surface text-text px-3 py-2 rounded w-full mb-4" aria-label="如：302"/>
         <div class="flex justify-end gap-2">
           <button @click="showAddGroup = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-          <button @click="submitAddGroup" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+          <button @click="submitAddGroup" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
         </div>
       </div>
     </DialogShell>

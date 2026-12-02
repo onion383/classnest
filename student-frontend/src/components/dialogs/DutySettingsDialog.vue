@@ -148,7 +148,7 @@
               从下方拖动劳动项目到此处
             </div>
           </div>
-          <p class="text-xs text-text-muted mt-1">提示：可拖动下方项目放入上面，或拖动项目左侧 ⋮⋮ 调整顺序</p>
+          <p class="text-xs text-text-muted mt-1">拖动左侧 ⋮⋮ 可调整顺序。</p>
         </div>
 
         <!-- 可拖入的项目池 -->
@@ -191,7 +191,7 @@
 
         <div class="flex justify-end gap-2 pt-2 border-t border-border">
           <button class="bg-surface-hover px-4 py-2 rounded text-text" @click="cancel">取消</button>
-          <button class="bg-info text-text-inverse px-4 py-2 rounded" @click="save">保存设置</button>
+          <button class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme" @click="save">保存设置</button>
         </div>
 
         <!-- 从表格导入：只填充当前弹窗的劳动项目列表，仍需点「保存设置」才落库 -->

@@ -19,7 +19,7 @@
 | `index.js` | 运行器：版本闸门、备份、跑步骤、保底、终检。**`STEPS` 现在是空数组** | 将来的「打开库」入口 |
 | `ledger.js` | 账本表 `schema_migrations` 的读写、脚本指纹 `checksum` | `index.js` |
 | `converge.js` | 结构对账（`diffSchema`）、自愈（`converge`）、终检（`assertConverged`） | `index.js`、体检脚本 |
-| `snapshot.js` | 结构清单 `EXPECTED`：30 张表 / 244 列 / 22 索引 / 14 视图。**脚本生成，不要手改** | `index.js`、体检脚本 |
+| `snapshot.js` | 结构清单 `EXPECTED`：32 张表 / 258 列 / 24 索引 / 14 视图。**脚本生成，不要手改** | `index.js`、体检脚本 |
 | `README.md` | 本文 | — |
 
 目录外还有两个工具（放在 `testjs/tools/`，因为它们属于开发期，不属于运行时）：

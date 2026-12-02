@@ -47,7 +47,7 @@
       <div class="flex justify-end gap-2">
         <button v-if="isEdit" type="button" @click="$emit('delete', editingRecord)" class="mr-auto px-4 py-2 rounded-lg bg-danger text-text-inverse hover:bg-danger-hover transition-theme">删除</button>
         <button type="button" @click="$emit('cancel')" class="px-4 py-2 rounded-lg bg-text-muted text-text-inverse hover:bg-text-secondary transition-theme">取消</button>
-        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">确认保存</button>
+        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">保存</button>
       </div>
     </div>
   </DialogShell>
@@ -70,7 +70,7 @@ const emit = defineEmits(['cancel', 'delete', 'update', 'confirm', 'import'])
 const form = ref({ time: formatDateTimeLocal(new Date()), theme: '', location: '', participants: '', summary: '' })
 
 const isEdit = computed(() => !!(props.editingRecord && props.editingRecord.id != null))
-const title = computed(() => isEdit.value ? '编辑活动' : '新增活动')
+const title = computed(() => isEdit.value ? '编辑活动' : '新建活动')
 
 // immediate 不能省：宿主 v-if 懒挂载时 visible 已经是 true，非 immediate 的 watcher
 // 建立时已错过这次变化 —— 首次打开表单不会预置/重置（v7 §5-3）。

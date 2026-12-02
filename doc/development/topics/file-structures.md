@@ -29,7 +29,7 @@ classnest/
             │   └── DataExportPanel.vue          # 批量导出：选表、密码、收据开关
             └── import-export/
                 └── ExportExcel/
-                    └── ExportExcel.exporters.js  # 六种格式的写文件实现
+                    └── ExportExcel.exporters.js  # 八种格式的写文件实现
 ```
 <!-- doc-tree:end -->
 
@@ -212,7 +212,7 @@ flowchart TD
 - **空表也出文件**：只写表头的文件让用户能确认「这张表确实是空的」，否则包内缺少该文件，容易被误判为漏导。
 - **收据按收支编码分组**：编码为空落到「未编号」；文件名只取 `basename`，路径穿越被挡在打包之前。
 
-内存与落盘策略同样是结构问题：取数接口按表逐块序列化写响应（同一时刻只驻留一张表），打包接口把 ZIP 先写到 `os.tmpdir()/classnest-export/`，再由主进程搬到用户选定路径，避开 `SAVE_FILE` 通道 50MB 的上限。该临时目录由 [`exportCleanup.js`](../../../student-backend/services/exportCleanup.js) 在每次导出前与主进程启动时清扫，只删超过 2 小时、且严格匹配 `export_<数字>_<数字>.zip` 的孤儿。
+内存与落盘策略同样是结构问题：取数接口按表逐块序列化写响应（同一时刻只驻留一张表），打包接口把 ZIP 先写到 `os.tmpdir()/classnest-export/`，再由主进程搬到用户选定路径，避开 `SAVE_FILE` 通道 50MB 的上限。该临时目录由 [`exportCleanup.js`](../../../student-backend/services/exportCleanup.js) 在每次导出前与主进程首屏可见后的延迟清理中清扫，只删超过 2 小时、且严格匹配 `export_<数字>_<数字>.zip` 的孤儿。
 
 两者的定位差异决定了不能互相替代：
 

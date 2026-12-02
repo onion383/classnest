@@ -52,7 +52,7 @@ classnest/
             ├── LeaveManagement.vue  # /leaves
             ├── LeaveRecordsTab.vue  # LeaveManagement
             ├── LeaveTodayTab.vue  # LeaveManagement
-            ├── Login.vue  # /login（含恢复形态 restore / setPassword）
+            ├── Login.vue  # /login（含恢复形态 restore）
             ├── ScoreManagement.vue  # /scores
             ├── ScoreStatsTab.vue  # ScoreManagement
             ├── ScoreTodayTab.vue  # ScoreManagement

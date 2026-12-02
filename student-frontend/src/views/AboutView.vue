@@ -187,21 +187,16 @@
               <span class="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-semibold text-white bg-blue-600 leading-none">预览版</span>
               <button @click="checkUpdate" :disabled="updateBusy" class="px-3 py-1 rounded-full bg-primary/10 text-primary text-xs hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">检查更新</button>
             </div>
-            <div class="mt-3 text-xs text-text-muted">开源许可：MIT</div>
+            <!-- 更新状态紧跟版本号：先给结论，再展示许可与版权信息 -->
+            <div class="mt-3 text-xs font-medium" :class="statusClass">{{ statusText }}</div>
+            <div class="mt-1 text-xs text-text-muted">开源许可：MIT</div>
             <div class="mt-1 text-xs text-text-muted">Copyright &copy; 无聊的小洋葱 2026</div>
 
-            <!-- 更新状态与下载进度 -->
-            <div class="mt-3 text-xs font-medium" :class="statusClass">{{ statusText }}</div>
-            <div class="mt-1 text-[11px] text-text-muted">安装包未签名，请确认来源后安装</div>
-            <div v-if="digestWarnText" class="mt-1 text-[11px] text-amber-500">{{ digestWarnText }}</div>
+            <!-- 下载进度；下载/安装入口与安全提示统一放在二级弹窗里 -->
             <div v-if="updateStatus === 'downloading'" class="mt-2">
               <div class="h-1.5 rounded-full bg-bg border border-border overflow-hidden">
                 <div class="h-full rounded-full bg-primary transition-[width] duration-300" :style="{ width: updatePercent + '%' }"></div>
               </div>
-            </div>
-            <div v-if="updateStatus === 'downloaded'" class="mt-3 flex items-center justify-center gap-2">
-              <button @click="installUpdate" class="px-4 py-2 rounded-lg bg-primary text-text-inverse text-sm">打开安装包</button>
-              <button @click="openReleasesPage" class="px-3 py-2 rounded-lg bg-primary/10 text-primary text-sm">去发布页下载</button>
             </div>
           </div>
 
@@ -228,6 +223,55 @@
         </div>
     </DialogShell>
 
+    <!-- 发现新版本：二级弹窗。检查到更新才出现；下载仍由用户点「点击下载」触发。 -->
+    <DialogShell :visible="!!dialogUpdate" :z-index="10000" overlay-class="bg-black/40" @overlay="dialogUpdate = false">
+      <div class="dialog-card bg-surface rounded-xl shadow-2xl border border-border w-full max-w-md mx-4 relative flex flex-col max-h-[70vh]" @click.stop>
+        <button @click="dialogUpdate = false" class="dlg-close absolute! top-3 right-3">&times;</button>
+
+        <div class="px-6 pt-7 pb-3 shrink-0">
+          <h2 class="text-lg font-semibold text-text">更新检查</h2>
+          <div class="mt-2 text-sm text-text-secondary">
+            检查到新版本 <span class="font-semibold text-text">v{{ latestVersion }}</span>
+          </div>
+        </div>
+
+        <div class="px-6 pb-5 flex-1 min-h-0 flex flex-col">
+          <div class="text-sm font-semibold text-text mb-2">更新日志</div>
+          <div class="relative flex-1 min-h-0 flex flex-col">
+            <div ref="updateNotesRef" class="flex-1 min-h-0 overflow-y-auto rounded-lg border border-border bg-bg p-3 text-sm app-custom-scroll">
+              <ul v-if="updateNotes.length" class="pl-5 list-disc space-y-1 text-text-secondary">
+                <li v-for="(n, i) in updateNotes" :key="i">{{ n }}</li>
+              </ul>
+              <div v-else class="text-xs text-text-muted">该版本暂无更新日志</div>
+            </div>
+            <CustomScrollbar :target="updateNotesRef" compact :arrows="false" auto-hide :min-thumb="22" />
+          </div>
+
+          <!-- 下载进度 / 结果 -->
+          <div v-if="updateStatus === 'downloading'" class="mt-3">
+            <div class="h-1.5 rounded-full bg-bg border border-border overflow-hidden">
+              <div class="h-full rounded-full bg-primary transition-[width] duration-300" :style="{ width: updatePercent + '%' }"></div>
+            </div>
+            <div class="mt-1 text-xs text-primary">正在下载 {{ updatePercent }}%</div>
+          </div>
+          <div v-else-if="updateStatus === 'error'" class="mt-3 text-xs text-red-500">更新失败：{{ updateError || '请稍后重试' }}</div>
+          <div v-else-if="updateStatus === 'opened'" class="mt-3 text-xs text-emerald-500">已定位安装包，双击即可完成安装</div>
+
+          <div class="mt-3 text-[11px] text-text-muted">安装包未签名，请确认来源后安装</div>
+          <div v-if="digestWarnText" class="mt-1 text-[11px] text-amber-500">{{ digestWarnText }}</div>
+
+          <div class="mt-4 flex items-center justify-center gap-2">
+            <button v-if="updateStatus === 'downloaded' || updateStatus === 'opened'" @click="installUpdate" class="px-4 py-2 rounded-lg bg-primary text-text-inverse text-sm">定位安装包</button>
+            <button v-else @click="downloadUpdate" :disabled="updateStatus === 'downloading' || updateStatus === 'checking'"
+              class="px-4 py-2 rounded-lg bg-primary text-text-inverse text-sm disabled:opacity-50 disabled:cursor-not-allowed">
+              {{ updateStatus === 'checking' ? '检查中…' : (updateStatus === 'downloading' ? '下载中…' : (updateStatus === 'error' ? '重试下载' : '点击下载')) }}
+            </button>
+            <button @click="openReleasesPage" class="px-3 py-2 rounded-lg bg-primary/10 text-primary text-sm">去发布页下载</button>
+          </div>
+        </div>
+      </div>
+    </DialogShell>
+
     <!-- 打赏弹窗 -->
     <DialogShell :visible="!!dialogDonate" :z-index="9999" overlay-class="bg-black/40" @overlay="dialogDonate = false">
           <div class="dialog-card bg-surface rounded-xl shadow-2xl border border-border w-full max-w-md mx-4" @click.stop>
@@ -249,7 +293,7 @@
             </div>
           </div>
           <div class="px-6 py-4 border-t border-border flex justify-end">
-            <button @click="dialogDonate = false" class="px-4 py-2 rounded-lg bg-primary text-text-inverse text-sm">确定</button>
+            <button @click="dialogDonate = false" class="px-4 py-2 rounded-lg bg-surface-hover text-text border border-border text-sm transition-theme">关闭</button>
           </div>
         </div>
     </DialogShell>
@@ -291,11 +335,14 @@ function openExternal(event, url) {
 
 // 弹窗状态（软件自己的 MIT 协议已并入许可证弹窗，不再单独维护 dialogProtocol）
 const dialogVersion = ref(false)
+// 发现新版本时才弹出的二级窗口：检查阶段只打开它，下载仍要用户点「点击下载」
+const dialogUpdate = ref(false)
 const dialogDonate = ref(false)
 
 // 列表 / 弹窗的滚动容器（自定义滚动条的目标）
 const libListRef = ref(null)
 const changelogListRef = ref(null)
+const updateNotesRef = ref(null)
 const licenseDocRef = ref(null)
 
 // ---- 许可证弹窗（英文原文懒加载 + 中文要点按需切换）----
@@ -528,14 +575,16 @@ const digestWarnText = computed(() => {
   return ''
 })
 let updateListener = null
+// 本次检查是否由用户主动触发：决定发现新版本时要不要自动弹二级窗口
+let userCheckPending = false
 
 const statusText = computed(() => {
   switch (updateStatus.value) {
     case 'checking': return '正在检查…'
-    case 'available': return latestVersion.value ? `发现新版本 v${latestVersion.value}，正在下载…` : '发现新版本，正在下载…'
+    case 'available': return '有新版本，可点击检查更新按钮更新'
     case 'downloading': return `正在下载 ${updatePercent.value}%`
-    case 'downloaded': return '新版本已下载，打开安装包安装'
-    case 'opened': return '已打开安装包，按提示完成安装'
+    case 'downloaded': return '新版本已下载，可点击检查更新按钮继续安装'
+    case 'opened': return '已定位安装包，双击即可完成安装'
     case 'not-available': return '已经是最新版本'
     case 'error': return updateError.value ? `更新失败：${updateError.value}` : '更新失败'
     default: return '等待检查'
@@ -547,20 +596,37 @@ const statusClass = computed(() => {
   return 'text-primary'
 })
 // 检查/下载进行中：禁用「检查更新」按钮，避免重复触发
-const updateBusy = computed(() => ['checking', 'available', 'downloading'].includes(updateStatus.value))
+const updateBusy = computed(() => ['checking', 'downloading'].includes(updateStatus.value))
 
 // 更新历史：唯一来源是仓库根 CHANGELOG.md，发版时只改那一份文件。
 // 解析器按日期倒序输出，写文件时无需手动保证顺序。
 const changelog = parseChangelog(changelogSource)
 
+// 二级弹窗只展示「本次检查到的新版本」的更新日志；
+// 版本号比较前统一去 v，避免 CHANGELOG 写成 v0.1.0 时匹配不上。
+const updateNotes = computed(() => {
+  const target = String(latestVersion.value || '').replace(/^v/i, '')
+  if (!target) return []
+  const entry = changelog.find((c) => String(c.version).replace(/^v/i, '') === target)
+  return entry ? entry.notes : []
+})
+
 function applyUpdateState(s) {
   if (!s) return
+  const prevStatus = updateStatus.value
   updateStatus.value = s.status || 'idle'
   if (s.currentVersion) currentVersion.value = s.currentVersion
   if (s.latestVersion) latestVersion.value = s.latestVersion
   updatePercent.value = typeof s.percent === 'number' ? s.percent : 0
   updateError.value = s.error || ''
   updateDigestSource.value = s.digestSource || ''
+  // 只有用户主动触发检查（打开版本弹窗 / 点「检查更新」）才自动弹二级窗口；
+  // 启动期后台检查只更新状态，不会突然顶出一个窗口。
+  if (userCheckPending && ['available', 'downloaded'].includes(updateStatus.value) && prevStatus !== updateStatus.value) {
+    dialogUpdate.value = true
+    userCheckPending = false
+  }
+  if (['not-available', 'error'].includes(updateStatus.value)) userCheckPending = false
 }
 
 async function fetchAppVersion() {
@@ -571,6 +637,7 @@ async function fetchAppVersion() {
 }
 
 async function checkUpdate() {
+  userCheckPending = true
   try {
     const s = await window.electron?.invoke(INVOKE.UPDATE_CHECK)
     applyUpdateState(s)
@@ -579,6 +646,19 @@ async function checkUpdate() {
     // ⚠️ 必须同时置 updateStatus='error'：statusText 只在 status==='error' 分支里读 updateError，
     // 只设 updateError 而不改状态的话，那段文案永远不会显示（界面停在「等待检查」）。
     updateError.value = '检查更新失败，请检查网络后重试'
+    updateStatus.value = 'error'
+    userCheckPending = false
+    console.error(e)
+  }
+}
+
+// 只有用户点「点击下载」才真正开始下载；进度与完成态仍由主进程广播。
+async function downloadUpdate() {
+  try {
+    const s = await window.electron?.invoke(INVOKE.UPDATE_DOWNLOAD)
+    applyUpdateState(s)
+  } catch (e) {
+    updateError.value = '下载失败，请稍后重试'
     updateStatus.value = 'error'
     console.error(e)
   }

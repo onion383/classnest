@@ -254,6 +254,7 @@ import { useDisposables } from '../utils/disposables.js';
 import { createLatest } from '../utils/latestOnly.js';
 import { peekBundleMeta, bundleSecretFields, bundleNeedsNewPassword } from '../utils/zipPeek.js';
 import { applyAccountPrefs } from '../utils/accountPrefs.js';
+import { clearRefs } from '../utils/clearSensitive.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 // 悬停预取：ConfirmDialog 的 chunk 提前加载（供 @mouseenter → prefetch 使用）
@@ -276,7 +277,7 @@ const router = useRouter();
 const mode = ref('login');           // login | register | recovery | recover
 // 模板渲染用的形态：抄写密钥（recovery）阶段表单不卸载，继续按「注册」渲染留在弹窗背后。
 // 卸载会让背景里的卡片硬切一下；留着它 + 宽度收回 20rem，视觉上就是卡片自己缩了一下。
-const cardMode = computed(() => (mode.value === 'recovery' ? 'register' : mode.value));
+const cardMode = computed(() => (mode.value === 'recovery' ? 'register' : mode.value === 'restore-phrase' ? 'restore' : mode.value));
 // 卡片宽度：只有注册页要放得下最长的安全等级文案（24rem），其余 20rem —— 抄写密钥阶段也算「其余」，
 // 所以那一步是 24rem → 20rem 的连续收缩（宽度过渡见文件末尾样式），form 本身一律 w-full。
 const cardWidth = computed(() => (mode.value === 'register' ? '24rem' : '20rem'));
@@ -304,12 +305,12 @@ const recoveryPhrase = ref('');
 const draftId = ref('');             // 待确认注册草稿 id（抄写通过后真正建库）
 const restoredUsername = ref('');
 const busy = ref(false);
-// 文件选择器唯一入口：选 .zip 后在本页切到 restore 形态。
 // 敏感 ref 的三组出口（v11 · I 类）：成功、失败、取消、换包都调同一个函数，
 // 不再逐个 catch 手写 `.value = ''` —— 漏一处就把明文留在内存里。
 const clearRestoreSecrets = () => clearRefs([restorePassword, restoreMnemonic, restoreNewPassword, restoreNewConfirm, restoreRecovery, restorePhraseConfirmed]);
 const clearRegistrationSecrets = () => clearRefs([recoveryPhrase, draftId]);
 const clearPhraseRecoverSecrets = () => clearRefs([recoverPhrase, password, confirm]);
+// 文件选择器唯一入口：选 .zip 后在本页切到 restore 形态。
 const fileInputRef = ref(null);
 // 备份包迁移：File 只留句柄不读内容（几百 MB 的包读进 JS 堆会顶爆渲染进程）。
 // 口令框由包内 bundle.json 探测决定显示哪些；解析失败一律显示，宁可多问一句。
@@ -321,10 +322,10 @@ const restoreFields = ref({ password: false, mnemonic: false });
 const restoreNeedsPassword = ref(true);
 const restorePassword = ref('');
 const restoreMnemonic = ref('');
-// 新登录密码：与导出密码一起提交，服务端在临时目录验过才替换旧数据。
 // V11-INCR-10：隐私档预检返回的新恢复词草稿；抄写确认后才随恢复请求提交。
 const restoreRecovery = ref(null);
 const restorePhraseConfirmed = ref(false);
+// 新登录密码：与导出密码一起提交，服务端在临时目录验过才替换旧数据。
 const restoreNewPassword = ref('');
 const restoreNewConfirm = ref('');
 const restoreError = ref('');
@@ -375,15 +376,16 @@ function switchMode(m) {
   // 只有用户自己选到「普通密码 / 超级隐私」时由 watch(securityLevel) 弹一次说明。
   if (m === 'recover') {
     recoverStep.value = 'menu';
-    recoverPhrase.value = ''; recoverAccounts.value = []; recoverSlug.value = '';
+    clearPhraseRecoverSecrets();
+    recoverAccounts.value = []; recoverSlug.value = '';
     recoveredAccount.value = '';
-    recoveredUser.value = null; password.value = ''; confirm.value = '';
+    recoveredUser.value = null;
   }
   // 进出备份恢复都把这一路的口令与包句柄清干净，别带到下一次登录/恢复。
   if (m !== 'restore') {
     restoreZip.value = null; restoreZipName.value = ''; restoreAccountName.value = '';
-    restorePassword.value = ''; restoreMnemonic.value = ''; restoreError.value = '';
-    restoreNewPassword.value = ''; restoreNewConfirm.value = '';
+    clearRestoreSecrets();
+    restoreError.value = '';
     restoreConfirmMessage.value = '';
     restoreProgress.value = 0;
     restoreNeedsPassword.value = true;
@@ -492,6 +494,7 @@ async function onPickFile(e) {
   if (!/\.zip$/i.test(name)) {
     return useNotification().error('请选择 .zip 账号备份包；本机已有库请用「忘记密码 → 使用本机信息恢复」');
   }
+  clearRestoreSecrets(); // 换包时上一轮口令不能留到新包
   restoreZip.value = file;
   restoreZipName.value = name;
   restoreError.value = '';
@@ -542,13 +545,14 @@ async function nextRestoreStep() {
     if (data.account && data.account.level) {
       restoreNeedsPassword.value = bundleNeedsNewPassword({ account: data.account });
     }
+    // 隐私档：新恢复词只在这里出现一次，抄写确认后随恢复请求提交；旧词换机后失效。
+    restoreRecovery.value = data.recovery || null;
     restoreProgress.value = 100;
     ok = true;
   } catch (err) {
-    // 隐私档：新恢复词只在这里出现一次，抄写确认后随恢复请求提交；旧词换机后失效。
-    restoreRecovery.value = data.recovery || null;
     const data = (err.response && err.response.data) || {};
     restoreError.value = data.error || '备份包校验失败';
+    clearRestoreSecrets();
     if (!data.error) reportError(err, { action: '校验备份包' });
   } finally {
     busy.value = false;
@@ -573,16 +577,16 @@ async function doRestore(confirmed) {
       return useNotification().warning('两次输入的新登录密码不一致');
     }
   }
-  busy.value = true;
-  restoreProgress.value = 10;
-  restoreError.value = '';
-  // 重试（含「确认覆盖」）时先收起上一次的确认提示，否则失败后界面同时挂着
   // V11-INCR-10：隐私档必须先抄写新恢复词才落盘。标记未置时打开抄写弹窗，
   // 确认回调置标记后重进本函数；旧数据在抄完前一根指头都不动。
   if (restoreRecovery.value && !restorePhraseConfirmed.value) {
     mode.value = 'restore-phrase';
     return;
   }
+  busy.value = true;
+  restoreProgress.value = 10;
+  restoreError.value = '';
+  // 重试（含「确认覆盖」）时先收起上一次的确认提示，否则失败后界面同时挂着
   // 「恢复失败」和「确认覆盖」两组按钮，看不出到底停在哪一步。
   restoreConfirmMessage.value = '';
   try {
@@ -591,6 +595,10 @@ async function doRestore(confirmed) {
     if (restorePassword.value) fd.append('password', restorePassword.value);
     if (restoreMnemonic.value) fd.append('mnemonic', restoreMnemonic.value);
     if (restoreNeedsPassword.value) fd.append('newPassword', restoreNewPassword.value);
+    if (restoreRecovery.value) {
+      fd.append('draftId', restoreRecovery.value.draftId);
+      fd.append('phrase', restoreRecovery.value.phrase);
+    }
     if (confirmed) fd.append('confirm', 'true');
     const res = await axios.post('/api/account/restore-zip-offline', fd, {
       onUploadProgress: (e) => {
@@ -607,8 +615,7 @@ async function doRestore(confirmed) {
     setToken(res.data.token);
     storeMediaToken(res.data.mediaToken);
     setCurrentUser(res.data.user);
-    restorePassword.value = ''; restoreMnemonic.value = '';
-    restoreNewPassword.value = ''; restoreNewConfirm.value = '';
+    clearRestoreSecrets();
     useNotification().success(confirmed ? '已覆盖本机数据，恢复完成' : '恢复成功');
     router.push('/');
   } catch (err) {
@@ -618,6 +625,7 @@ async function doRestore(confirmed) {
       useNotification().info('该账号在本机已存在，请确认后覆盖恢复');
     } else {
       restoreError.value = data.error || '恢复失败';
+      clearRestoreSecrets();
       if (!data.error) reportError(err, { action: '恢复备份' });
     }
   } finally {
@@ -670,6 +678,7 @@ function register() {
       setToken(res.data.token);
       storeMediaToken(res.data.mediaToken);
       setCurrentUser(res.data.user);
+      clearRegistrationSecrets();
       clearPlainPassword();
       router.push('/');
     }
@@ -688,6 +697,14 @@ function onRecoveryConfirm() {
   confirmMessage.value = '恢复密钥是忘记密码后唯一的恢复凭证，在这里只会出现一次，请仔细检查恢复密钥是否已经保存到安全的地方，如果密码和恢复密钥同时丢失，将会无法访问该账号';
   confirmVisible.value = true;
 }
+// 隐私档恢复：抄写确认后标记已确认，重进 doRestore 才真正发请求落盘。
+// 弹窗内的下载 / 前 3 词校验由 RecoveryKeyDialog 完成，这里只接「已确认」信号。
+function onRestorePhraseConfirm() {
+  restorePhraseConfirmed.value = true;
+  mode.value = 'restore';
+  void doRestore(false);
+}
+
 async function confirmRecovery() {
   confirmVisible.value = false;
   busy.value = true;
@@ -701,11 +718,13 @@ async function confirmRecovery() {
       setToken(res.data.token);
       storeMediaToken(res.data.mediaToken);
       setCurrentUser(res.data.user);
+      clearRegistrationSecrets();
       clearPlainPassword();
       router.push('/');
     })
     .catch(err => {
       // 确认建库失败：恢复词弹窗已经关掉了，改用提示条，避免错误无处显示
+      clearRegistrationSecrets();
       reportError(err, { action: '确认注册' });
     })
     .finally(() => { busy.value = false; });
@@ -720,11 +739,9 @@ function cancelConfirm() {
 function recoverBack() {
   if (recoverStep.value === 'menu') return switchMode('login');
   recoverStep.value = 'menu';
-  recoverPhrase.value = '';
+  clearPhraseRecoverSecrets();
   recoverAccounts.value = [];
   recoverSlug.value = '';
-  password.value = '';
-  confirm.value = '';
 }
 // 本机恢复：列出本机已登记账号（隐私库除外），由用户按账号名点选
 // 请求层与「设置 → 修改密码 → 忘记密码」共用（utils/localRecover.js），别在这里另写一份
@@ -758,11 +775,10 @@ function resetByPhrase() {
     const name = res.data && res.data.username;
     if (name) username.value = name;
     useNotification().success(name ? '账号 ' + name + ' 的密码已重置，请用新密码登录' : '密码已重置，请使用新密码登录');
-    recoverPhrase.value = '';
-    password.value = '';
-    confirm.value = '';
+    clearPhraseRecoverSecrets();
     switchMode('login');
   }).catch(err => {
+    clearPhraseRecoverSecrets();
     reportError(err, { action: '重置' });
   }).finally(() => { busy.value = false; });
 }

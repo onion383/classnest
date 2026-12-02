@@ -24,10 +24,12 @@ classnest/
     │   ├── docs-verify.mjs  # 文档一致性校验：死链、源码覆盖（含构建配置与安装器素材）、路由、依赖版本/许可、关键计数、M…
     │   ├── electron-page-probe.cjs  # 用 Electron 打开指定页面并跑探针（供 secure-channel-retry 等…
     │   ├── error-boundary-check.cjs  # 错误边界检查
+    │   ├── etag-check.cjs  # ETag 再验证探针的唯一判据（纯函数，可单测与变异反证）
     │   ├── gdi-shot-bench.cjs  # GDI 截图性能基准
     │   ├── gen-channels.mjs  # 由 electron/ipc-channels.json 生成 electron/main/…
     │   ├── gen-icon-shapes.mjs  # 生成图标形状数据（IconGlyph.shapes.js）
     │   ├── guard-ledger.cjs  # 守卫台账：源码断言要写 // @pin 源码路径#符号名；锚点死了说明断言已无法失败 → 逼…
+    │   ├── inno-guard-check.cjs  # 安装器路径守卫结构对账：盘根/系统目录/Program Files 根目录 + 下一步拦截面顺序
     │   ├── inp-compare.mjs  # 两组配置的 INP 对比（如 3.5 / 3.6、VDOM / Vapor）
     │   ├── killTree.cjs  # 结束子进程及其后代（跨平台）：child.kill() 只杀直接子进程，而 Electron…
     │   ├── measure-startup.mjs  # 启动耗时；--backend-only / --dev / --json / --runs …
@@ -94,6 +96,7 @@ classnest/
 | [`code_stats.ps1`](../../../testjs/tools/code_stats.ps1) | 代码与文档量统计（生成 [code-stats.md](../code-stats.md)；文档统计 `doc/` + 仓库根目录 Markdown，根目录不含 `LICENSE.md`） | PowerShell 执行 |
 | [`doc-trees.mjs`](../../../testjs/tools/doc-trees.mjs) | 生成 / 刷新开发文档开头的「本篇涉及的文件」目录树 | `node testjs/tools/doc-trees.mjs`（`--dry-run` 只预览） |
 | [`error-boundary-check.cjs`](../../../testjs/tools/error-boundary-check.cjs) | 错误边界检查：扫未标注 `best-effort` 的空 catch；默认即闸门（有违规 exit 1），存量已清零 | `npm run check:boundaries`（拦）/ `check:boundaries:strict`（CI 别名，同默认）/ `--report-only`（只报告不拦） |
+| [`etag-check.cjs`](../../../testjs/tools/etag-check.cjs) | ETag 再验证探针的唯一判据：主流程异常、段 A 两次合法耗时、请求次数、If-None-Match / 304、段 B 显示全部计失败；旧 `times[1] >= 0` 恒真写法不再算判据 | `require('../tools/etag-check.cjs').evaluate(...)`；`units/album/etag-check.test.js` |
 | [`mock-update-server.cjs`](../../../testjs/tools/mock-update-server.cjs) | 本地 mock GitHub Releases：返回假 release JSON（正式包 + 预览包干扰项）与文本占位假包；只监听回环，打包环境不读 mock 配置 | `npm run dev:update-mock`；`--no-digest` / `--no-update` 切场景 |
 | [`dev-update-mock.cjs`](../../../testjs/tools/dev-update-mock.cjs) | 一条命令启动 mock + 开发版班集；`--electron-only` 供 Vite 已在跑的场景 | `npm run dev:update-mock`；进「关于软件 → 版本更新」触发 |
 | [`comment-audit.js`](../../../testjs/tools/comment-audit.js) | 注释保真审计：比对拆分前后注释，只读不改 | `AUDIT_BASE=<git ref>` |
@@ -117,6 +120,7 @@ classnest/
 | [`vapor-audit.mjs`](../../../testjs/tools/vapor-audit.mjs) | 组件 Vapor 迁移审计 | 直接运行 |
 | [`vapor-verify.mjs`](../../../testjs/tools/vapor-verify.mjs) | 校验产物里 `__vapor: true`（拼错标记只会静默失效） | 直接运行 |
 | [`guard-ledger.cjs`](../../../testjs/tools/guard-ledger.cjs) | 守卫台账：源码断言要写 `// @pin 源码路径#符号名`；锚点死了说明断言已无法失败 → 逼删；基线只降不升（`--update` 拒绝变差） | `npm run check:guards` |
+| [`inno-guard-check.cjs`](../../../testjs/tools/inno-guard-check.cjs) | 安装器供应链与路径守卫的结构检查器：`IsUnsafeInstallDir` 挡盘根 / Windows / ProgramData / Program Files 根目录，`NextButtonClick` 必须先拦再同步，卸载侧 `IsProtectedDir` 不得回退，权限声明与注释一致；CI 下载 Inno 安装器必须按官方 release digest 验 sha256 且先验后执行 | `node testjs/tools/inno-guard-check.cjs`；`units/desktop/installer-path-guard.test.js` |
 | [`pin-spread.cjs`](../../../testjs/tools/pin-spread.cjs) | 批量给存量源码断言补 `@pin` 锚点（只认声明符号，数据变量不收）；`--json` 输出候选 | 直接运行 / `--json` |
 | [`ci-staged.cjs`](../../../testjs/tools/ci-staged.cjs) | 提交前验证：建 detach worktree → 应用暂存 patch（= 提交后的 HEAD）→ junction 链接 node_modules → 跑 CI test job 全套闸门（版本号/lint/boundaries/ipc/channels/schema/docs/coverage/guards/快测，`--full` 加 build+冒烟）→ 清理；全绿才提交，避免「本地绿、CI 红」 | `npm run ci:staged` / `-- --full` / `-- --keep`（失败保留副本） |
 

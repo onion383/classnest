@@ -289,6 +289,7 @@ flowchart TD
 | POST | `/:id/redo` | 重做指定记录 |
 | DELETE | `/:id` | 删除单条记录 |
 | GET | `/stale` | 返回某 key 下已失效记录的 id 与原因（`staleReason`） |
+| POST | `/pending/retry` | 重试「文件补偿未完成」的待办（照片搬了、索引没写回）；仍收不掉时 400 带剩余条数与原因 |
 | POST | `/:id/only` | 只撤这一条格子级记录；这一格后来被改过就拒绝 |
 | POST | `/:id/rewind` | 回退到这条记录之前：撤销它及之后全部可撤销记录，整批原子 |
 | POST | `/:id/replay` | 重做到这条记录：重做它及之前全部可重做记录 |

@@ -88,3 +88,42 @@ test('前端把阶段名显示出来（否则进度条 100%→0% 看着像任务
   assert.match(dlg, /t\.phase === 'index'/, 'phaseLabel 必须识别 index 阶段')
   assert.match(dlg, /t\.phase === 'thumb'/, 'phaseLabel 必须识别 thumb 阶段')
 })
+
+// ---- V11-G-04：真跑 claimScanTask，验续扫不覆盖 phase / 从头扫重置 ----
+function loadClaim(source) {
+  const body = fnBody(source, 'claimScanTask')
+  const sql = []
+  const conn = {
+    prepare: (s) => ({ run: (...args) => sql.push({ sql: s.replace(/\s+/g, ' ').trim(), args }) }),
+  }
+  // 函数首参就是 conn，假连接必须随每次调用传入；now 从外层闭包注入。
+  const run = new Function('now',
+    `return function claimScanTask(conn, albumId, mode, token, resumeFrom) {${body}};`)(() => 1000)
+    .bind(null, conn)
+  return { run, sql }
+}
+
+test('V11-G-04 真跑：续扫不动 phase，从头扫重置成 collect', () => {
+  const src = read(SCAN)
+  const resume = loadClaim(src)
+  resume.run('a1', 'full', 't1', 'thumb')
+  assert.equal(resume.sql.length, 1)
+  assert.ok(!/phase\s*=/.test(resume.sql[0].sql), '续扫 UPDATE 不许写 phase，否则丢断点')
+  assert.match(resume.sql[0].sql, /state = 'running'/)
+
+  const fresh = loadClaim(src)
+  fresh.run('a1', 'full', 't1', '')
+  assert.equal(fresh.sql.length, 1)
+  assert.match(fresh.sql[0].sql, /phase = 'collect'/, '从头扫必须重置 phase')
+  assert.match(fresh.sql[0].sql, /INSERT INTO album_scan_tasks/)
+
+  // 变异：续扫分支里也写 phase，真跑必须红
+  const mutant = src.replace(
+    "      conn.prepare(`UPDATE album_scan_tasks SET mode = ?, state = 'running', token = ?, updated_at = ?",
+    "      conn.prepare(`UPDATE album_scan_tasks SET phase = 'collect', mode = ?, state = 'running', token = ?, updated_at = ?"
+  )
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const bad = loadClaim(mutant)
+  bad.run('a1', 'full', 't1', 'thumb')
+  assert.match(bad.sql[0].sql, /phase = 'collect'/, '摘掉续扫保 phase 后真跑必须红')
+})

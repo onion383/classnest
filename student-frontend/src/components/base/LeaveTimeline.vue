@@ -61,8 +61,10 @@
            （数据本来就在，加一条新的并不能解决「为什么看不见」）。
          请假页两个 prop 都不传，走默认值：文案与改造前完全一致，且不出现按钮。
          加载中单独一档：数据还没回来时 nodes 也是空的，不挡一下会先闪出「还没有人加分 + 去加分」
-         再变成列表 —— 那个按钮一闪而过，反而像故障。 -->
-    <div v-else-if="loading" class="tl-empty">
+         再变成列表 —— 那个按钮一闪而过，反而像故障。
+         只在「首次就绪前」挡：数据已经落过一次之后（哪怕是空态），刷新时再切到「加载中…」
+         会让卡片高度先缩后弹，看起来就是时间轴在闪动。 -->
+    <div v-else-if="loading && !settled" class="tl-empty">
       <p class="tl-empty-text">加载中…</p>
     </div>
     <div v-else class="tl-empty">
@@ -93,7 +95,7 @@
 <script setup vapor>
 import AppSelect from './AppSelect.vue'
 import { zhCollator } from '../../utils/collator.js'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 
 defineOptions({ name: 'LeaveTimeline' })
 
@@ -139,6 +141,13 @@ const props = defineProps({
 const keyword = ref('');
 const filterType = ref('');
 const filterNode = ref('');
+
+// 首屏加载是否已经落定（loading 第一次由真变假，或挂载时本来就不在加载）。
+// 只用来决定「加载中…」占位要不要出场：它只该挡首次空白，不该在每次刷新时
+// 把已经显示出来的空态/列表换掉 —— 那样卡片高度会先缩后弹（用户看到的闪动）。
+// 挂载时立即求值：挂载瞬间数据可能已经回来了（异步 tab chunk 加载慢于父级请求）。
+const settled = ref(!props.loading);
+watch(() => props.loading, (v) => { if (!v) settled.value = true; }, { immediate: true });
 
 // 空态引导按钮的点击：由页面决定打开哪个弹窗（时间轴本身不知道业务该怎么新增）
 const emit = defineEmits(['emptyAction', 'emptySecondaryAction'])

@@ -107,7 +107,8 @@ classnest/
 ### [CustomScrollbar.vue](../../../../student-frontend/src/components/base/CustomScrollbar.vue) · 自定义滚动条
 - **定位**：统一滚动条外观（细滑块、悬停淡入），支持普通容器与 `fixed` 浮层。
 - **对外接口**：`props: target(滚动容器 ref) / arrows(true) / compact(false) / autoHide(false) / fixed(false) / zIndex(0) / arrowHeight(14) / scrollStep(40) / minThumb(28)`。
-- **内部实现**：监听 `scroll`/`resize` 计算滑块位置与比例；拖动滑块反写 `target.scrollTop`；`autoHide` 用定时器淡出。
+- **内部实现**：监听 `scroll`/`resize` 计算滑块位置与比例；拖动滑块时把鼠标位移**直接写进滑块位置**（不走 scroll 事件回环，否则晚一帧、手上是"粘着鼠标"），滚动位置一律用 `scrollTo({ behavior: 'instant' })` 反写；`autoHide` 用定时器淡出。
+- **不要给容器加 `scroll-smooth`**：`scroll-behavior: smooth` 会让 `el.scrollTop = x` 变成一段平滑动画（Electron 45 实测：连续拖动 10 步、内容只走了 0），拖动滑块就完全跟不上鼠标。`behavior: 'instant'` 是唯一能压过它的写法，滚轮转发与点击轨道同理。
 - **使用方**：`AppSelect` 菜单、表格容器、AI 面板等。
 
 ### [DialogShell.vue](../../../../student-frontend/src/components/base/DialogShell.vue) · 弹窗外壳

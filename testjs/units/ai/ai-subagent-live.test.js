@@ -151,7 +151,7 @@ test('复制：只豁免 AI 回复与用户提问两种气泡，全局禁止选�
 
 test('复制：选中文本后原生右键菜单确实提供复制项', () => {
   const front = read('student-frontend/src/main.js')
-  const main = read('electron/main/main.js')
-  assert.match(front, /hasSelection/, '前端要按选中态触发原生菜单')
-  assert.match(main, /opts\.hasSelection\)[\s\S]{0,200}role: 'copy'/, '主进程要给出复制项')
+  const main = read('electron/main/main.context-menu.js')
+  assert.match(front, /isEditable[^\n]*readOnly/, '前端只给可编辑且非只读的输入框弹原生菜单')
+  assert.match(main, /role: 'copy'/, '主进程右键菜单要给出复制项')
 })

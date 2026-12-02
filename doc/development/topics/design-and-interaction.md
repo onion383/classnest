@@ -166,9 +166,8 @@ App
 ```
 index.css（入口，始终加载）
 ├─ @import tailwindcss
-├─ @import theme-base.css          ← 基础令牌 + 默认外观
-├─ @import utilities.css           ← 工具类（glass / transition-theme / dlg-close / btn-plain…）
-└─ @import theme-base-accent.css   ← base 的 B 方案（常驻；夜间规则已独立到 theme-base-night.css）
+├─ @import theme.css               ← 全站公共变量 + system-acrylic 全局规则
+└─ @import utilities.css           ← 工具类（glass / transition-theme / dlg-close / btn-plain…）
 
 运行时按需（themeLoader.js）
 ├─ theme-base-main.css     ← 仅当前主题为 base（内部按序 @import theme-base.css + theme-base-accent.css）

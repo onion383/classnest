@@ -47,12 +47,25 @@ function problemsOf(rel, src) {
   if (/require\(\s*path\.join\([^)\n]*'node_modules'/.test(src)) {
     bad.push(`${rel}: require(path.join(…, 'node_modules', …))`)
   }
-  // ② 变量直拼：变量定义必须自己含 'node_modules'，否则是产品代码路径（合法）
-  for (const m of src.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*path\.join\([^)\n]*'node_modules'[^)\n]*\)/g)) {
-    const v = m[1]
-    if (v === 'ELECTRON_EXE') continue // 定位二进制而非 require，见头注「例外」
-    const usesIt = new RegExp(`require\\(\\s*(?:path\\.join\\(\\s*)?${v}\\b`)
-    if (usesIt.test(src)) bad.push(`${rel}: ${v} = path.join(…, 'node_modules') 之后被 require`)
+  // ② 变量直拼：let / var / const + join / resolve 都算；
+  //    再沿 path.join(resolve)(NM, …) 传播一跳，挡住「先把 node_modules 路径存变量、再拼一层」的写法。
+  const nmVars = new Set()
+  for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*path\.(?:join|resolve)\([^)\n]*['"]node_modules['"][^)\n]*\)/g)) {
+    if (m[1] === 'ELECTRON_EXE') continue // 定位二进制而非 require，见头注「例外」
+    nmVars.add(m[1])
+  }
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const m of src.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*path\.(?:join|resolve)\(([^)\n]*)\)/g)) {
+      const [name, args] = [m[1], m[2]]
+      if (nmVars.has(name) || name === 'ELECTRON_EXE') continue
+      if ([...nmVars].some((v) => new RegExp(`\\b${v}\\b`).test(args))) { nmVars.add(name); grew = true }
+    }
+  }
+  for (const v of nmVars) {
+    const usesIt = new RegExp(`require\\(\\s*(?:path\\.(?:join|resolve)\\(\\s*)?${v}\\b`)
+    if (usesIt.test(src)) bad.push(`${rel}: ${v} 指向 node_modules 之后被 require`)
   }
   // ③ 模板串直拼
   if (/require\(\s*`\$\{[^}]+\}\//.test(src)) bad.push(`${rel}: require(\`\${…}/<pkg>\`)`)
@@ -80,7 +93,9 @@ test('自检：三类直拼写法都能报出，正解写法必须放过', () =>
     ['const e = require(`${BACKEND}/express`)', true],
     ["const { createRequire } = require('node:module')\nconst br = createRequire(path.join(BACKEND, 'package.json'))\nconst e = br('express')", false],
     ["const router = require(path.join(BACKEND, 'routes', 'album'))", false],
-    ["const ELECTRON_EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')", false],
+    ["const ELECTRON_EXE = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe')", false],    ["let NM = path.resolve(ROOT, 'node_modules')\nconst e = require(path.join(NM, 'express'))", true],
+    ["var NM = path.join(ROOT, 'node_modules')\nconst e = require(NM)", true],
+    ["const NM = path.join(ROOT, 'node_modules')\nconst DEEP = path.resolve(NM, 'express')\nconst e = require(DEEP)", true],
   ]
   for (const [src, shouldFlag] of cases) {
     const got = problemsOf('sample.cjs', src).length > 0

@@ -192,7 +192,7 @@ test('切班/建班后班级信息弹窗原地恢复', () => {
   const dash = codeOnly(read('student-frontend/src/views/DashboardView.vue'))
   assert.match(dash, /import \{ bumpClassScope, classDialogOpen \}/,
     'DashboardView 没有引入 classDialogOpen')
-  assert.match(dash, /watch\(showClassModal, \(v\) => \{ classDialogOpen\.value = v \}\)/,
+  assert.match(dash, /watch\(showClassModal[\s\S]{0,120}classDialogOpen\.value\s*=\s*v/,
     '没有把显隐同步到模块级状态：用户关掉之后切班还会弹出来（或反之）')
   assert.match(dash, /if \(classDialogOpen\.value\)/,
     'onMounted 没判断是否需要恢复：切一次班弹窗就被关掉')
@@ -259,7 +259,7 @@ test('设置页班级弹窗：切班/建班后原地恢复', () => {
   const vue = codeOnly(read('student-frontend/src/views/SettingsView/SettingsView.vue'))
   const js = codeOnly(read('student-frontend/src/views/SettingsView/SettingsView.data.js'))
 
-  assert.match(vue, /watch\(classDialogVisible, \(v\) => \{ settingsClassDialogOpen\.value = v \}\)/,
+  assert.match(vue, /watch\(classDialogVisible[\s\S]{0,120}settingsClassDialogOpen\.value\s*=\s*v/,
     '没有把弹窗显隐同步到模块级状态：重建后无从得知原来开着')
   assert.match(vue, /if \(settingsClassDialogOpen\.value\)/,
     'onMounted 没判断是否需要恢复：设置页切一次班弹窗就被关掉')

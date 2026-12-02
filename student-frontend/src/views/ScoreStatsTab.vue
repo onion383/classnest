@@ -31,6 +31,18 @@
     <div class="flex items-center justify-between mb-3">
       <h3 class="text-xl font-semibold text-text flex items-center gap-2 min-h-7"><IconGlyph name="clipboard" :size="20" /> {{ ctx.isGroup ? '小组' : '个人' }}加分记录</h3>
     </div>
+    <!-- 记录菜单栏：与其它页的记录区一致（刷新 / 从表格批量导入 / 导出 Excel） -->
+    <div class="mb-4 flex flex-wrap items-center gap-3 opbar">
+      <button @click="ctx.refreshRecords()" class="bg-text-muted hover:bg-text-secondary text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 btn-refresh transition-theme">
+        <IconGlyph name="refresh" :size="14" tint="current" /> 刷新
+      </button>
+      <button @click="ctx.importDialogVisible = true" @mouseenter="ctx.prefetch(ctx.loadImportExcel)" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 transition-theme">
+        <IconGlyph name="download" :size="14" tint="current" /> 从表格批量导入
+      </button>
+      <button @click="ctx.openRecordsExport()" @mouseenter="ctx.prefetch(ctx.loadExportExcel)" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 transition-theme">
+        <IconGlyph name="download" :size="14" tint="current" /> 导出 Excel
+      </button>
+    </div>
     <div class="bg-surface border border-border rounded-xl overflow-hidden">
       <DynamicTable
         :fields="ctx.scoreFields"

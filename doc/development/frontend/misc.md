@@ -20,7 +20,7 @@ classnest/
 │   │   │   ├── theme-base-accent.css  # base 的 B 方案覆盖（深蓝主色 + 工具栏琥珀暖色）；夜间规则已拆到 theme-ba…
 │   │   │   ├── theme-base-main.css  # base 日间样式入口：按序导入 theme-base.css + theme-base-accent.css，按需加载
 │   │   │   ├── theme-base-night.css  # base 的夜间配色层：全部规则以 :root[data-theme="base"][dat…
-│   │   │   ├── theme-base.css  # 基础主题（默认）：:root 变量与半透明主区
+│   │   │   ├── theme-base.css  # base 主题日间基础外观：:root 变量与半透明主区
 │   │   │   ├── theme-glass-night.css  # glass 的夜间配色层：共用块（.ai-glass-panel / .class-info…
 │   │   │   ├── theme-glass.css  # 毛玻璃：蓝灰底 + 薄白玻璃 + 荧光描边 + 光斑/内置背景图
 │   │   │   ├── theme-glass2-night.css  # glass2 的夜间配色层：共用块与 glass 那份相同 + glass2 专属块；gla…
@@ -51,13 +51,13 @@ classnest/
 │   │       ├── changelog.js  # parseChangelog(markdown)：把根目录 CHANGELOG.md 解析为…
 │   │       ├── chartHit.js  # 图表命中算法（柱/横条/饼扇区/图例）
 │   │       ├── chartTheme.js  # 图表配色的主题快照：readChartColors（CSS 变量→调色板，读不到保留旧值）+ observeThemeChange（盯 <html> 的 data-theme/data-mode）
-│   │       ├── classScope.js  # 切班的渲染代次：classScopeKey 与 bumpClassScope()，作废 Ke…
 │   │       ├── scrollTarget.js  # 滚动定位：setScrollTop 用 scrollTo({behavior:"instant"}) 压过 CSS scroll-smooth；滑块位移 1:1 换算（clampThumbTop / thumbTopFromPointer / scrollTopFromThumb）
 │   │       ├── closeBehavior.js  # 「关闭窗口时」偏好的单一来源：CLOSE_ACTIONS 白名单（main/toolbox/desktop/all），非法值一律当「每次询问」
 │   │       ├── clearSensitive.js  # clearRefs(refs)：敏感 ref 统一清空（恢复词/导出口令/新登录密码）
 │   │       ├── safeStorage.js  # localStorage 的安全读写入口（隐私模式/配额耗尽不抛异常）
 │   │       ├── keyPairSlot.js  # 握手临时密钥对槽位：预生成一把，取用时补下一把
 │   │       ├── receiptAttach.js  # 收据关联的提交/回滚（依赖全注入，可真跑）
+│   │       ├── classScope.js  # 切班的渲染代次：classScopeKey 与 bumpClassScope()，作废 Ke…
 │   │       ├── collator.js  # zhCollator、naturalCollator（复用 Intl.Collator）
 │   │       ├── contextMenuRegistry.js  # 右键菜单互斥：claimContextMenu(token, close)（新菜单登记时让上…
 │   │       ├── cryptoStat.js  # 安全通道加解密分段计时（v6 · 0-3）：startCryptoStat(log, nam…
@@ -205,14 +205,14 @@ classnest/
 | [`heatColor.js`](../../../student-frontend/src/utils/heatColor.js) | 热力配色（分数/密度映射） | `DashboardView`、`ScoreManagement` |
 | [`chartHit.js`](../../../student-frontend/src/utils/chartHit.js) | 图表命中算法（柱/横条/饼扇区/图例） | `AiChart` |
 | [`chartTheme.js`](../../../student-frontend/src/utils/chartTheme.js) | 图表配色的主题快照：`readChartColors` 把 CSS 变量摊成调色板（读不到保留旧值，内联 `fill=""` 会让图元变黑）；`observeThemeChange` 盯 `<html>` 的 `data-theme`/`data-mode` —— 不能 watch 主题 store，切主题走 View Transition，store 状态先变、属性后落 | `AiChart` |
-| [`aiMemoryGuard.js`](../../../student-frontend/src/utils/aiMemoryGuard.js) | AI 记忆「读取失败不能拿空内容覆盖」的纯守卫：`memorySaveGuard({ target, loadFailed, content })`，失败态禁写并给可读原因；技能文件走自己的读取路径，不受影响 | `DataManageDialog`（编辑/保存/导出三处） |
-| [`pdfFont.js`](../../../student-frontend/src/utils/pdfFont.js) | 中文 PDF 字体：全量缓存 + 按字符动态子集，失败回退全量 | `exportFormats` |
 | [`scrollTarget.js`](../../../student-frontend/src/utils/scrollTarget.js) | 滚动条跟手的纯函数：`setScrollTop` 必须走 `scrollTo({ behavior: "instant" })` —— 容器上挂 `scroll-behavior: smooth` 时直接赋 `scrollTop` 会被接管成动画（实测拖 80px 内容只走 4px）；`thumbTopFromPointer` 把鼠标位移 1:1 写进滑块，`scrollTopFromThumb` 按比例换算（maxTop=0 时不除零） | `CustomScrollbar`、`AboutView` |
 | [`closeBehavior.js`](../../../student-frontend/src/utils/closeBehavior.js) | 「关闭窗口时」行为偏好的**单一来源**：两处写同一个 `localStorage` 键（关闭菜单里的「下次不再提示」勾选、设置页的下拉），必须共用这里的常量与读写函数。白名单外的值一律当「没记住」（= 每次询问），避免旧版本残留脏值把关闭行为变得不可预期；存储被禁时也回落到「每次询问」——那是最安全的一侧，不会静默关窗 | `App.vue`、`SettingsView` |
 | [`clearSensitive.js`](../../../student-frontend/src/utils/clearSensitive.js) | `clearRefs(refs)` 把一组 ref 统一置空，跳过空位并返回清空个数。登录/恢复/导出页的成功、失败、取消、换包出口都经它，新增敏感字段只改一处 | `Login.vue`、`SettingsView.data.js` |
 | [`safeStorage.js`](../../../student-frontend/src/utils/safeStorage.js) | localStorage 的安全读写入口：存储被禁用/配额耗尽时读回退默认值、写删返回 false，不打断业务流程 | `apiUrl.js`、`numSetting.js` |
 | [`keyPairSlot.js`](../../../student-frontend/src/utils/keyPairSlot.js) | 握手临时密钥对的槽位：`prewarm()` 幂等预热、`take()` 取走当前那把并立刻补下一把、`peek()` 诊断用。补的这把必须写回槽位，否则第二次握手退回现生成（22~37ms）还白算一把；失败只清自己那一把（按引用比对） | `secureChannel` / `key-pair-prewarm` |
 | [`receiptAttach.js`](../../../student-frontend/src/utils/receiptAttach.js) | 收据关联的提交与回滚：只有成功分支才更新 `row["收据"]`，失败先还原列表再提示（顺序有意义），磁盘清理放在写库成功之后。依赖（put/trash/normalize/notifyError）全部注入，便于真跑 | `FeeManagement` |
+| [`aiMemoryGuard.js`](../../../student-frontend/src/utils/aiMemoryGuard.js) | AI 记忆「读取失败不能拿空内容覆盖」的纯守卫：`memorySaveGuard({ target, loadFailed, content })`，失败态禁写并给可读原因；技能文件走自己的读取路径，不受影响 | `DataManageDialog`（编辑/保存/导出三处） |
+| [`pdfFont.js`](../../../student-frontend/src/utils/pdfFont.js) | 中文 PDF 字体：全量缓存 + 按字符动态子集，失败回退全量 | `exportFormats` |
 | [`perfMark.js`](../../../student-frontend/src/utils/perfMark.js) | 启动/首屏**分段打点**（v6 · P1-01）：`perfNow`（epoch 毫秒，与主进程/后端同一时钟）、`createPhaseLog` / `markSince` / `phase`（挂在 axios config 的 `__perf` 上累积各段）、`logSummary`（汇总成一条，带 `@epoch` 兼容启动探针）。**没有 `__perf` 时全部空转**（普通请求零开销），打点抛错也静默、绝不影响请求 | `useDashboardData`、`secureAxios`、`httpClient`、`DashboardView` |
 | [`hbSubset.js`](../../../student-frontend/src/utils/hbSubset.js) | harfbuzz wasm 子集引擎（每次新建实例、用完即弃） | `pdfFont` |
 | [`semesterStart.js`](../../../student-frontend/src/utils/semesterStart.js) | 学期开始日/教学周推算 | `ScheduleView`、AI 工具 |

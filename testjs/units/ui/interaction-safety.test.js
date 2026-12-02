@@ -136,7 +136,7 @@ test('登录页每个成功跳转前都清掉明文口令 ref', () => {
   for (const m of pushes) {
     const before = login.slice(Math.max(0, m.index - 200), m.index)
     // 备份恢复那一处清的是 restorePassword/restoreMnemonic，其余走 clearPlainPassword
-    assert.match(before, /clearPlainPassword\(\)|restorePassword\.value\s*=\s*''/,
+    assert.match(before, /clearPlainPassword\(\)|clearRestoreSecrets\(\)|clearRegistrationSecrets\(\)|restorePassword\.value\s*=\s*''/,
       `跳转 ${m.index} 前必须先清明文口令`)
   }
 })

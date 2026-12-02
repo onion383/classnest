@@ -238,6 +238,53 @@ test('releasePreview 有几个给几个，不要求凑满等待者的 n', () => 
   assert.match(body, /clearTimeout\(w\.timer\)/, '唤醒时必须清掉该等待者的超时定时器，否则它会在 400ms 后二次 resolve')
 })
 
+// ---- V11-G-05：真跑额度计算与归还，源码判据只作旁证 ----
+function loadQuota(source) {
+  // 从同一份源码里抽两个函数，注入共享的模块级状态，保证额度口径来自产品代码。
+  const availBody = fnBody(stripComments(source), 'previewAvail')
+  const releaseBody = fnBody(stripComments(source), 'releasePreview')
+  let inflight = 0
+  const waiters = []
+  let cleared = 0
+  const api = {}
+  api.previewAvail = new Function('PREVIEW_LIMIT', 'getInflight',
+    `return function previewAvail() {${availBody.replace(/previewInflight/g, 'getInflight()')}};`)(48, () => inflight)
+  // releaseBody 里直接赋值 previewInflight，改成 setter 让它落到共享状态
+  const releaseSrc = releaseBody.replace(/previewInflight\s*=\s*Math\.max\(0, previewInflight - k\)/,
+    'setInflight(Math.max(0, getInflight() - k))')
+    .replace(/previewInflight \+= got/, 'setInflight(getInflight() + got)')
+  const runRelease = new Function('previewWaiters', 'previewAvail', 'clearTimeout',
+    'setInflight', 'getInflight',
+    `return function releasePreview(count) {${releaseSrc}};`
+  )(waiters, api.previewAvail, () => { cleared++ }, (v) => { inflight = v }, () => inflight)
+  return { api, waiters, runRelease, setInflight: (v) => { inflight = v }, cleared: () => cleared }
+}
+
+test('V11-G-05 真跑：额度恒 48，归还几个给几个且凑不满也唤醒', () => {
+  const src = read(ROUTE)
+  const q = loadQuota(src)
+  assert.equal(q.api.previewAvail(), 48)
+
+  q.setInflight(48)
+  let granted = -1
+  q.waiters.push({ n: 40, resolve: (v) => { granted = v }, timer: {} })
+  q.runRelease(1)   // 只腾出 1 个，远不够 40 —— 旧实现会永远等
+  assert.equal(granted, 1, '按当前可用量给，不等凑满 40')
+  assert.equal(q.waiters.length, 0, '等待者已被唤醒并出队')
+  assert.equal(q.cleared(), 1, '唤醒时必须清掉超时定时器')
+  assert.equal(q.api.previewAvail(), 0)
+
+  // 变异：去掉 min，整笔给等待者 → 超卖，真跑必须红
+  const mutant = src.replace('const got = Math.min(w.n, avail);', 'const got = w.n;')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const bad = loadQuota(mutant)
+  bad.setInflight(48)
+  let badGranted = -1
+  bad.waiters.push({ n: 40, resolve: (v) => { badGranted = v }, timer: {} })
+  bad.runRelease(1)
+  assert.equal(badGranted, 40, '摘掉 min 后一次超卖 40 张 → 原判据确实在防这件事')
+})
+
 test('客户端断开立刻归还「还没轮到」的额度（不等当前批跑完）', () => {
   const code = stripComments(read(ROUTE))
   assert.match(code, /const releaseUnstarted = \(\) => \{/, '必须有 releaseUnstarted')

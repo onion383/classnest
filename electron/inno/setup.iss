@@ -353,8 +353,8 @@ begin
 end;
 
 { 点「获取最新的 Windows」：用默认浏览器打开系统下载页，随后直接退出安装程序。
-  用 ShellExecAsOriginalUser：安装包已改为免提权运行，该函数此时等价于 ShellExec，
-  保留它没有副作用（万一以后又改回管理员模式也不用再动这里）。 }
+  安装包以管理员权限运行（PrivilegesRequired=admin），ShellExecAsOriginalUser
+  让浏览器回到原用户身份打开，避免以提权账户启动浏览器。 }
 procedure OsWarnGetWinClick(Sender: TObject; const Link: string; LinkType: TSysLinkType);
 var
   ErrorCode: Integer;
@@ -850,6 +850,23 @@ begin
     Confirm := False;
 end;
 
+{ 安装路径的手工输入守卫：与卸载侧 IsProtectedDir 同口径挡盘根 / Windows /
+  ProgramData；Program Files 只挡根目录本身，默认安装进 Program Files 下的 ClassNest 是合法的。
+  用户可以在输入框里手改路径，绕过「浏览...」的目录选择，所以必须在下一步拦。 }
+function IsUnsafeInstallDir(const Dir: String): Boolean;
+var
+  U: String;
+begin
+  U := Uppercase(Trim(Dir));
+  while (Length(U) > 3) and (U[Length(U)] = '\') do
+    Delete(U, Length(U), 1);
+  Result := (Length(U) <= 3) or
+            (Pos(':\WINDOWS', U) = 2) or
+            (Pos(':\PROGRAMDATA', U) = 2) or
+            (U = Uppercase(ExpandConstant('{pf}'))) or
+            (U = Uppercase(ExpandConstant('{pf32}')));
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -860,6 +877,13 @@ begin
       Failed to proceed to next wizard page; aborting），故静默时跳过校验。 }
     if (not WizardSilent) and (not LicenseCheck.Checked) then
     begin
+      Result := False;
+      Exit;
+    end;
+    { 手工键入盘根 / 系统目录时不放行，也不把危险路径同步给安装目录控件 }
+    if IsUnsafeInstallDir(PathEdit.Text) then
+    begin
+      MsgBox('安装目录不能是盘根、Windows、ProgramData 或 Program Files 根目录，请另选一个子目录。', mbError, MB_OK);
       Result := False;
       Exit;
     end;

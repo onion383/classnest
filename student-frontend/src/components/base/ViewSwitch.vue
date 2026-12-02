@@ -112,8 +112,10 @@ onUnmounted(() => {
 /* 视图切换：毛玻璃轨道 + 内嵌的暖色选中块（双层观感）
    外层尺寸与隔壁工具栏按钮同高；选中块嵌在轨道内、四周留出一圈细缝。 */
 .view-switch {
-  /* 选中块与轨道之间的缝隙（也是内嵌所需的内边距） */
-  --vs-pad: 4px;
+  /* 选中块与轨道之间的缝隙（也是内嵌所需的内边距）：
+     4px 时选中块四角贴着轨道的圆角裁切边，glass 下仍会看到一点点被切；
+     加到 5px 留出余量，同时把按钮纵向内边距减 1px，整体高度保持不变。 */
+  --vs-pad: 5px;
   position: relative;
   display: inline-flex;
   align-items: stretch;
@@ -126,10 +128,13 @@ onUnmounted(() => {
 }
 /* glass：轨道改用与自绘标题栏 .window-title-bar 相同的毛玻璃材质
    （同 blur/saturate 配方 + 同底色 + 同内高光），随 data-topbar-color 切深蓝/淡蓝。
-   注意：glass 下 12px 的轨道圆角由 theme-glass.css 统一给出（与隔壁玻璃按钮一致）。 */
+   注意：glass 下 12px 的轨道圆角由 theme-glass.css 统一给出（与隔壁玻璃按钮一致）。
+   第一层 inset 整圈描边必须保留：原先只有上下两条内高光，高光绕过圆角时会断在拐角处，
+   圆角看起来像被直角截断（用户反馈）；整圈 1px 让四个角的轮廓闭合。 */
 :root:is([data-theme="glass"]) .view-switch {
   backdrop-filter: blur(24px) saturate(1.4);
   box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     inset 0 -1px 0 rgba(255, 255, 255, 0.4);
 }
@@ -177,8 +182,9 @@ onUnmounted(() => {
   /* 各段等宽：内嵌块尺寸恒定，切换时不会忽大忽小；
      宽度即文字与边框之间的留白，加大一点让文字不贴边 */
   width: 4.5rem;
-  /* 与隔壁按钮同高：轨道内边距 4px×2 + 这里 4px×2 = 16px，等于隔壁的 py-2 */
-  padding: 4px 0;
+  /* 与隔壁按钮同高：轨道内边距 5px×2 + 这里 3px×2 = 16px，等于隔壁的 py-2
+     （内边距从 4 加到 5 后，这里相应减 1，整体高度不变） */
+  padding: 3px 0;
   white-space: nowrap;
   border: none;
   background: transparent;

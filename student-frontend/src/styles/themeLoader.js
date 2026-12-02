@@ -12,6 +12,7 @@
 // 全站公共变量在 theme.css（常驻地基）；base 日间的两份规则合并进
 // theme-base-main.css 作为一个动态 chunk，避免两份并发注入时顺序反转。
 const THEME_MODULES = {
+  base: ['theme-base'],
   glass: ['theme-glass'],
   glass2: ['theme-glass2'],
 }
@@ -30,8 +31,8 @@ const NIGHT_MODULES = {
 const NIGHT_THEMES = Object.keys(NIGHT_MODULES)
 
 const LOADERS = {
-  'theme-base-night': () => import('./theme-base-night.css'),
   'theme-base': () => import('./theme-base-main.css'),
+  'theme-base-night': () => import('./theme-base-night.css'),
   'theme-glass': () => import('./theme-glass.css'),
   'theme-glass2': () => import('./theme-glass2.css'),
   'theme-glass-night': () => import('./theme-glass-night.css'),

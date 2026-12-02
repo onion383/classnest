@@ -8,6 +8,7 @@
 // =========================================================================
 const path = require('node:path')
 const { abs } = require('#testjs/paths')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
 const test = require('node:test')
@@ -177,12 +178,26 @@ test('[变异反证] 容器不看 packageEncrypted：两个口令框都冒出来
     '摘掉守卫后两个框都显示 —— 判据必须抓到')
 })
 
-test('口径对账：前后端的「是否加密」判断必须是同一个表达式', () => {
+test('INCR-25 口径对账：前后端 isEncryptedClass 真跑结果必须逐样本一致', () => {
   const front = fs.readFileSync(abs('student-frontend/src/utils/zipPeek.js'), 'utf8')
   const back = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
-  const expr = "!(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')"
-  assert.ok(front.includes(expr), '前端 zipPeek 的 isEncryptedClass 缺少与后端一致的表达式')
-  assert.ok(back.includes(expr), '后端 bundleRestore 的 isEncryptedClass 改了却没同步前端 —— 会导致输入框藏了但后端要密码')
+  const compile = (src) => new Function(`return function isEncryptedClass(c) {${extractFunctionInner(src, 'isEncryptedClass')}};`)()
+  const f = compile(front)
+  const b = compile(back)
+  const samples = [
+    { encrypted: false }, { encrypted: 0 }, { encrypted: '0' },
+    { encrypted: true }, { encrypted: 1 }, { encrypted: '1' }, {},
+  ]
+  for (const s of samples) {
+    assert.strictEqual(f(s), b(s), `样本 ${JSON.stringify(s)} 前后端口径不同：输入框藏了但后端要密码`)
+  }
+
+  // 变异：只把后端那侧改歪，真跑必须出现分歧（字符串 includes 抓不到这种改写）
+  const mutant = back.replace("c.encrypted === '0'", "c.encrypted === '00'")
+  assert.notEqual(mutant, back, '变异锚点没命中')
+  const bm = compile(mutant)
+  assert.notStrictEqual(bm({ encrypted: '0' }), f({ encrypted: '0' }),
+    '后端口径改歪必须被真跑对账抓住')
 })
 
 test.after(() => {

@@ -85,7 +85,7 @@ test('关键模块接线：统一从 main.env 取值，更新入口用 isPackage
   }
   // 启动 8s 后的自动检查只允许在打包环境跑（否则开发机一直在打 GitHub）
   const mainSrc = stripComments(read('main.js'))
-  assert.match(mainSrc, /if \(isPackaged\) \{\s*setTimeout\(\(\) => \{ getUpdater\(\)\.checkForUpdate\(\) \}/)
+  assert.ok(!/getUpdater\(\)\.checkForUpdate\(\)/.test(mainSrc), '更新检查不自动跑，只由用户触发')
   // 后端入口选择必须走 main.env 的 isDev（这是本次 spawn ENOENT 的根因）
   const backendSrc = stripComments(read('main.backend.js'))
   assert.match(backendSrc, /const \{ isDev \} = require\('\.\/main\.env'\)/)

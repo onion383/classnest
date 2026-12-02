@@ -17,30 +17,93 @@ const os = require('node:os')
 const path = require('node:path')
 
 
-test('前端：resourceUrl 两种模式都追加媒体凭据，不再按 safe() 短路', () => {
-  const src = read('student-frontend/src/utils/apiUrl.js')
-  const fn = src.slice(src.indexOf('export function resourceUrl'))
-  assert.ok(!/if \(!safe\(\)\) return url/.test(fn), '不允许保留「明文模式返回裸 URL」的旧分支')
-  assert.ok(/localStorage\.getItem\(MEDIA_KEY\)/.test(fn), '必须读取媒体凭据')
-  assert.ok(/token=\$\{encodeURIComponent\(token\)\}/.test(fn), '必须把凭据拼进查询串')
+// 真跑前端模块：剥掉 import，用 stub 顶替依赖，再以 data: URL 每次加载新实例。
+// 源码形态只作接线旁证，行为由 resourceUrl / refreshMediaToken 的返回值决定。
+const API_URL_SRC = read('student-frontend/src/utils/apiUrl.js')
+const STUBS = `
+const mediaBaseUrl = () => 'http://127.0.0.1:3000';
+const apiBaseUrl = () => 'http://127.0.0.1:3000';
+const readStorage = (k) => localStorage.getItem(k);
+const getToken = () => localStorage.getItem('token');
+const setToken = (t) => localStorage.setItem('token', t);
+const registerUserScopedReset = (fn) => globalThis.__registeredResets.push(fn);
+const userScopedGeneration = () => 0;
+const absorbRenewalTokens = () => {};
+const decodeJwtPayload = () => ({ exp: Math.floor(Date.now() / 1000) + 3600 });
+const safe = () => false;
+const applyAuthHeader = async () => {};
+const encryptBody = async (x) => x;
+const decryptBody = async (x) => x;
+const resetAuthBinding = () => {};
+const AUTH_API = { mediaToken: '/api/auth/media-token' };
+`
+
+let loadSeq = 0
+async function loadApiUrl(mod = API_URL_SRC) {
+  // data: URL 相同会被 ESM 缓存，带上序号保证每次都是新模块实例
+  const stripped = `/* load ${++loadSeq} */\n` + mod.replace(/^import .*$/gm, '')
+  globalThis.__registeredResets = []
+  globalThis.localStorage = {
+    getItem: (k) => (globalThis.__store.has(k) ? globalThis.__store.get(k) : null),
+    setItem: (k, v) => globalThis.__store.set(k, String(v)),
+    removeItem: (k) => globalThis.__store.delete(k),
+  }
+  const url = 'data:text/javascript;base64,' + Buffer.from(STUBS + '\n' + stripped).toString('base64')
+  return import(url)
+}
+
+test('前端：resourceUrl 两种模式都追加媒体凭据，不再按 safe() 短路', async () => {
+  globalThis.__store = new Map([['mediaToken', 'a+b/c=']])
+  const m = await loadApiUrl()
+  assert.strictEqual(m.resourceUrl('/thumb.jpg'), 'http://127.0.0.1:3000/thumb.jpg?token=a%2Bb%2Fc%3D')
+  assert.strictEqual(m.resourceUrl('/t?x=1'), 'http://127.0.0.1:3000/t?x=1&token=a%2Bb%2Fc%3D')
+  assert.strictEqual(m.resourceUrl('data:image/png;base64,AA'), 'data:image/png;base64,AA')
+  globalThis.__store = new Map()
+  assert.strictEqual(m.resourceUrl('/thumb.jpg'), 'http://127.0.0.1:3000/thumb.jpg', '无凭据时才退回裸 URL')
+
+  // 变异：恢复「明文模式短路」旧分支，真跑必须变红
+  const broken = API_URL_SRC.replace(
+    '  const token = readStorage(MEDIA_KEY)',
+    '  if (!safe()) return url\n  const token = readStorage(MEDIA_KEY)'
+  )
+  assert.notEqual(broken, API_URL_SRC, '变异锚点没命中')
+  const bm = await loadApiUrl(broken)
+  assert.strictEqual(bm.resourceUrl('/thumb.jpg'), 'http://127.0.0.1:3000/thumb.jpg',
+    '旧分支把明文模式的图片 URL 变回裸 URL → 原判据确实在防这件事')
 })
 
-test('前端：明文模式也能刷新媒体凭据', () => {
-  const src = read('student-frontend/src/utils/apiUrl.js')
-  const fn = src.slice(src.indexOf('export function refreshMediaToken'), src.indexOf('export async function ensureMediaToken'))
-  assert.ok(!/\|\| !safe\(\)/.test(fn), '明文模式下媒体凭据过期也必须能续（否则图片永久 401）')
-  assert.ok(/getToken\(\)/.test(fn), '仍应以登录 token 作为刷新前提')
+test('前端：明文模式也能刷新媒体凭据', async () => {
+  globalThis.__store = new Map([['token', 'login-jwt']])
+  const calls = []
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url, opts })
+    return { ok: true, json: async () => ({ mediaToken: 'fresh-media' }) }
+  }
+  const m = await loadApiUrl()
+  const token = await m.refreshMediaToken()
+  assert.strictEqual(token, 'fresh-media')
+  assert.strictEqual(globalThis.__store.get('mediaToken'), 'fresh-media')
+  assert.strictEqual(calls.length, 1, '必须真发一次续期请求')
+
+  // 变异：把 safe() 短路加回去，明文模式不再续期 → 判据必须红
+  const broken = API_URL_SRC.replace('    if (!token) return null', '    if (!token || !safe()) return null')
+  assert.notEqual(broken, API_URL_SRC, '变异锚点没命中')
+  const bm = await loadApiUrl(broken)
+  assert.strictEqual(await bm.refreshMediaToken(), null, '旧短路让明文模式永久 401 → 原判据确实在防这件事')
 })
 
-test('前端：媒体凭据登记进用户级清理表，clearAuth 一条链必清（F05-01 / N3-14）', () => {
-  const src = read('student-frontend/src/utils/apiUrl.js')
-  // @pin student-frontend/src/utils/apiUrl.js#apiUrl
-  assert.ok(/import \{[^}]*registerUserScopedReset[^}]*\} from '\.\/userScopedCache\.js'/.test(src),
-    'apiUrl 必须引入 registerUserScopedReset')
-  // @pin student-frontend/src/utils/apiUrl.js#clearMediaToken
-  assert.ok(/registerUserScopedReset\(clearMediaToken\)/.test(src),
-    '媒体凭据必须登记到用户级清理表，否则路由守卫等新入口还会漏清')
+test('前端：媒体凭据登记进用户级清理表，clearAuth 一条链必清（F05-01 / N3-14）', async () => {
+  globalThis.__store = new Map()
+  const m = await loadApiUrl()
+  assert.strictEqual(globalThis.__registeredResets.length, 1, '必须登记一个用户级清理函数')
+  assert.strictEqual(globalThis.__registeredResets[0], m.clearMediaToken, '登记的必须是清媒体凭据本身')
+  m.storeMediaToken('to-be-cleared')
+  assert.strictEqual(globalThis.__store.get('mediaToken'), 'to-be-cleared')
+  globalThis.__registeredResets[0]()
+  assert.strictEqual(globalThis.__store.has('mediaToken'), false, '登记函数被触发时必须真清掉凭据')
+
   const auth = read('student-frontend/src/utils/authStorage.js')
+  // @pin student-frontend/src/utils/authStorage.js#clearAuth
   assert.ok(/function clearAuth\(\)[\s\S]*?resetUserScopedCaches\(\)/.test(auth),
     'clearAuth 必须调用 resetUserScopedCaches（登记表才会被触发）')
 })

@@ -113,7 +113,7 @@ test('判定模块与旧单测文件已删除', () => {
 // ==================== 回归防线 ====================
 test('更新检查 8s 与 U 盘 0ms 恢复原值（低配的 30s / 6000ms 已撤）', () => {
   const src = codeOf(MAIN)
-  assert.match(src, /checkForUpdate\(\)\s*\}\s*,\s*8000\)/)
+  assert.ok(!/checkForUpdate\(\)[\s\S]{0,40}8000/.test(src), '更新只手动检查，不自动下载')
   assert.match(src, /getUsb\(\)\.startUsbWatch\(\)[\s\S]{0,80}\}\s*,\s*0\)/)
   // 用单词边界：main.js 别处有 60000（ttl 上限），直接 includes('6000') 会误命中
   assert.ok(!/\b30000\b/.test(src) && !/\b6000\b/.test(src), '不许残留低配延迟常量')

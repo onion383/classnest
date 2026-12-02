@@ -28,7 +28,7 @@ Express 5 服务，由主进程 `child_process.fork`（创建 Node 子进程）�
 ### 3. 后端鉴权与安全
 
 - **`JWT`（JSON Web Token，登录令牌）**（[`middleware/auth.js`](../../../student-backend/middleware/auth.js)）：密钥优先 `JWT_SECRET`（JWT 签名密钥，≥16 字符），否则读 `DATA_DIR/.jwt-secret`（不存在则生成并持久化）；Token 解析顺序 `Authorization: Bearer`（请求头）→ `Cookie: token=`（Cookie）→ `?token=`（查询参数）；`auth(requiredRoles)`（鉴权中间件，校验角色）后 `dbManager.withDb(user.dbSlug || 'default', next)`（绑定当前库并继续）；业务接口普遍 `auth(['teacher'])`（只允许教师角色）；`authStatic()`（静态鉴权）只校验有效性。
-- **令牌载荷**：`{ userId, username, role, dbSlug }`（用户 ID / 用户名 / 角色 / 库标识），有效期 7 天；登录同时写 `token` `Cookie`（`httpOnly`（禁止脚本读取）、`sameSite=lax`（同站宽松策略））。
+- **令牌载荷**：`{ userId, username, role, dbSlug }`（用户 ID / 用户名 / 角色 / 库标识），有效期默认 30 天（按账号可在 1–365 天内配置，见 `authPolicy.js`）；登录同时写 `token` `Cookie`（`httpOnly`（禁止脚本读取）、`sameSite=lax`（同站宽松策略））。
 - **安全通道**（[`services/secureChannel.js`](../../../student-backend/services/secureChannel.js)）：仅当 `SECURE_MASTER`（安全通道主密钥）存在时启用；握手 `POST /api/secure/handshake`，`ECDH P-256`（椭圆曲线密钥交换）→ `HKDF-SHA256`（密钥派生，`campus-secure-v1` 为上下文）→ `AES-256-GCM`（对称加密与认证）；会话 `TTL`（有效期）15 分钟；请求体 `{ session, d }`（会话标识 + 密文数据），响应 `{ d }`；豁免 `/api/secure`、`/uploads`、`/api/background`；非密文请求明文放行。
 - **Host/CORS**（请求主机头 / 跨域资源共享）：只监听回环地址，Host 头非白名单一律 `403`（禁止访问）。
 - **列名/表名**：动态列走 `tableService`（表格服务）正则白名单；直接拼 `SQL`（结构化查询语言）的路由用固定集合或 `PRAGMA table_info`（读取表结构）校验。

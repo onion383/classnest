@@ -56,8 +56,9 @@ setupApiClient({
     // 不能再弹「登录已过期」——那会把用户主动的动作说成出错，也会把「已退出登录」盖掉。
     if (isLoggingOut()) return
     const url = (config?.url || '')
-    // set-initial-password 也是恢复流程的一部分（备份恢复后的设密收尾），不能当成「登录过期」。
-    const isAuthReq = /(login|register|restore|recover|set-initial-password)/i.test(url)
+    // 恢复流程自身的入口（login/register/restore/recover）都要豁免；
+    // 已删除的 set-initial-password 不能再留白名单，否则掩盖过期引用。
+    const isAuthReq = /(login|register|restore|recover)/i.test(url)
     if (!config?.__skipAuth && !isAuthReq && Date.now() - lastAuthPrompt > 2000) {
       lastAuthPrompt = Date.now()
       // 用 clearAuth 而不是只清 token：currentUser 与用户级缓存（开学日 / 仪表盘快照）
@@ -143,7 +144,6 @@ document.documentElement.classList.toggle(
   'bg-night-default',
   !customBg && savedTheme === 'glass' && savedMode === 'night'
 )
-// 同样必须带 @epoch：这条一直被当作「渲染层开始执行」的锚点，不带的时候按送达时刻打点，
 // ===== 导航分段（默认组，写 startup.log）=====
 // 口径：主进程「建窗完成 → 背景图 URL」稳定 120~147ms，是启动链上最大的单段，
 // 但中间发生什么一直没有归属（v6 性能专题只标成「渲染层冷启动」）。
@@ -174,6 +174,7 @@ try {
   }).observe({ type: 'paint', buffered: true })
 } catch (_) { /* best-effort: 不支持 paint 观察器时跳过，不影响启动 */ }
 
+// 同样必须带 @epoch：这条一直被当作「渲染层开始执行」的锚点，不带的时候按送达时刻打点，
 // 会凭空多出几十毫秒（2026-11-14 由 startup-io 判据抓出）。
 console.log(`[startup] 背景图 URL: ${startupBg} @${Math.round(performance.timeOrigin + performance.now())}`)
 if (startupBg) {
@@ -212,6 +213,9 @@ mark('路由安装完成')
 // 全局注册 IconGlyph：页面主标题图标跟随「图标样式」设置（彩色 lucide / emoji）
 import IconGlyph from './components/base/IconGlyph.vue'
 app.component('IconGlyph', IconGlyph)
+// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
+import { vPwd } from './directives/passwordReveal.js'
+app.directive('pwd', vPwd)
 
 // 用 Pinia 的 themeStore 与 localStorage 同步（仅覆盖变量，不重复设置背景图）
 const themeStore = useThemeStore()
@@ -243,19 +247,18 @@ if (import.meta.env.DEV) installInpProbe()
 // 打包版按需长任务采样：PERF_LONG_TASK=1 时 preload 注入开关；正常启动不安装观察器。
 if (typeof window !== 'undefined' && window.__PERF_LONG_TASK__) installLongTaskMarks()
 
-// 原生右键菜单：页面未自行处理右键（模板里没 .prevent）时，交给主进程弹系统菜单。
-// 用 defaultPrevented 判定——表格/课堂/收费等已有自定义右键菜单的区域是 .stop.prevent，
-// 事件已被拦截或标记为已处理，这里不会再弹一次。
+// 右键：只给输入框弹原生菜单（中文），其余区域一律不弹（2026-12-02 用户确认）。
+// 包含三件事：输入框的撤销/剪切/粘贴要可用且是中文；选中文字、链接不再有系统菜单
+// （链接项「在浏览器中打开 / 复制链接地址」已下线，外链统一走组件自己的 openExternal）；
+// 组件自定义右键（表格行、更多操作、AI 图标等）在元素上 .prevent 自行处理，先 return 不重复弹。
 window.addEventListener('contextmenu', (e) => {
   if (e.defaultPrevented) return
+  e.preventDefault()
   const el = e.target
   const tag = el && el.tagName ? el.tagName.toLowerCase() : ''
   const isEditable = !!(el && (el.isContentEditable || tag === 'input' || tag === 'textarea'))
   const readOnly = !!(el && (el.readOnly === true || el.disabled === true))
   if (!isEditable || readOnly) return
-// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
-import { vPwd } from './directives/passwordReveal.js'
-app.directive('pwd', vPwd)
   window.electron?.send(SEND.SHOW_NATIVE_CONTEXT_MENU)
 })
 

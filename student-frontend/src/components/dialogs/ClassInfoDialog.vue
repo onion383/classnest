@@ -1,14 +1,15 @@
 <template>
   <DialogShell :visible="visible" :z-index="10001" @overlay="$emit('cancel')">
     <div class="bg-surface p-5 rounded-xl w-[440px] max-w-full shadow-lg dialog-card" @keydown="onKeydown">
-      <h3 class="text-lg font-bold mb-4 text-text">{{ switchOnly ? '班级切换' : '班级信息设置' }}</h3>
+      <h3 class="text-lg font-bold mb-4 text-text">{{ dialogTitle }}</h3>
 
       <!-- 班级切换 + 重命名。切班换的是整个库（学生/座位/班费/相册全都不同），
-           所以单独放最上面，和下面的口号/班风分开，避免误以为只是改个名字。 -->
+           所以单独放最上面，和下面的口号/班风分开，避免误以为只是改个名字。
+           只有一个班时没有「切换」可言，标题与标签都退回中性的「班级」。 -->
       <div class="mb-5">
         <div class="flex items-center gap-2 mb-1.5">
-          <label class="text-sm text-text-secondary">班级切换</label>
-          <button type="button" :disabled="switching" @click="addClassVisible = true" class="add-class-btn">
+          <label class="text-sm text-text-secondary">{{ isSingleClass ? '当前班级' : '班级切换' }}</label>
+          <button type="button" :disabled="switching" @click="openAddClass" @mouseenter="prefetch(loadAddClassDialog)" class="add-class-btn">
             ＋ 新建班级
           </button>
         </div>
@@ -52,14 +53,14 @@
             <IconGlyph :name="renaming ? 'check' : 'edit'" tint="current" glyph :size="14" :stroke-width="1.8" />
           </button>
         </div>
-        <!-- 重名提示跟着这一个入口走：班名现在只有铅笔能改，提示放别处等于看不见 -->
+        <!-- 重名提示跟着这一个入口走：班名现在只有铅笔能改，提示放别处等于看不见。
+             多班只保留「会连带换数据」这个关键点（改名由铅笔的 tooltip 承担，不写第二遍）；
+             单班没有切换动作，改为提示铅笔可改名，避免留下空白。 -->
         <p v-if="nameDuplicate" class="mt-1.5 text-xs text-danger">已有同名班级，请换个名字</p>
-        <p v-else class="mt-1.5 text-xs text-text-muted">
-          <template v-if="renaming">输入新班名，按住回车确认，Esc 取消</template>
-          <template v-else-if="switching">切换中…</template>
-          <template v-else-if="classes.length > 1">切换后页面数据会换成该班的数据，点击旁边按钮可重命名该班级</template>
-          <template v-else>点右侧铅笔可修改班级名称</template>
-        </p>
+        <p v-else-if="renaming" class="mt-1.5 text-xs text-text-muted">输入新班名，按住回车确认，Esc 取消</p>
+        <p v-else-if="switching" class="mt-1.5 text-xs text-text-muted">切换中…</p>
+        <p v-else-if="!isSingleClass" class="mt-1.5 text-xs text-text-muted">切换班级会连带切换学生、座位、班费等全部数据</p>
+        <p v-else class="mt-1.5 text-xs text-text-muted">点右侧铅笔可修改班级名称</p>
       </div>
 
       <!-- 口号/班风/学风是首页展示用的文案，属于「班级信息设置」。
@@ -100,6 +101,7 @@
   <!-- 二级弹窗：放在 DialogShell 外面，自己再 Teleport 一层，层级才压得住。
        输入与提交都由它自己管，本组件只负责转成 create-class 事件给父级。 -->
   <AddClassDialog
+    v-if="addClassEverOpened"
     :visible="addClassVisible"
     :busy="switching"
     :existing-names="classNames"
@@ -110,11 +112,15 @@
 
 <script setup vapor>
 import '../../styles/dialog-transition.css'
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, defineAsyncComponent } from 'vue'
 import DialogShell from '../base/DialogShell.vue'
 import AppSelect from '../base/AppSelect.vue'
 import IconGlyph from '../base/IconGlyph.vue'
-import AddClassDialog from './AddClassDialog.vue'
+import { prefetch } from '../../utils/dialogPrefetch'
+// 新建班级是二级弹窗，只有点了「＋ 新建班级」才需要，首次打开时再加载。
+// 悬停按钮时先预热 chunk，点击时几乎即时。
+const loadAddClassDialog = () => import('./AddClassDialog.vue')
+const AddClassDialog = defineAsyncComponent(loadAddClassDialog)
 
 defineOptions({ name: 'ClassInfoDialog' })
 
@@ -139,6 +145,12 @@ const renameBtn = ref(null)
 // 「新增班级」二级弹窗的显隐。输入内容与提交都在 AddClassDialog 内部，
 // 这里只持有显隐 + 把确认转成 create-class 事件。
 const addClassVisible = ref(false)
+// 首次点「＋ 新建班级」后才挂载：关闭动画需要组件还在，挂载后不再卸载。
+const addClassEverOpened = ref(false)
+function openAddClass() {
+  addClassEverOpened.value = true
+  addClassVisible.value = true
+}
 // 传给二级弹窗判重名用。只取名字，不传整个 classes：子组件不需要 slug。
 const classNames = computed(() => (props.classes || []).map((c) => c.className))
 
@@ -155,6 +167,12 @@ const classOptions = computed(() => (props.classes || []).map((c) => ({
 const currentClassName = computed(
   () => (props.classes || []).find((x) => x.slug === props.currentSlug)?.className || ''
 )
+// 只有一个班时没有「切换」可言：标题/标签退回中性的「班级」，说明文案也不再出现。
+const isSingleClass = computed(() => (props.classes || []).length <= 1)
+const dialogTitle = computed(() => {
+  if (!props.switchOnly) return '班级信息设置'
+  return isSingleClass.value ? '班级管理' : '班级切换'
+})
 
 // 单班时切换器是一行只读班名（下拉只有一个选项没有意义）。
 // 跟随 form.name 而不是已保存的班名：铅笔改完还没保存时，这里就该显示新名字。
@@ -360,12 +378,14 @@ function submit() {
   background-color: color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
-/* 取消按钮毛玻璃适配：半透明白遮罩 + 背景模糊 + 无边框 */
+/* 取消按钮毛玻璃适配：文字色派生出的半透明遮罩 + 背景模糊 + 无边框。
+   底色不写死白色（夜间会变成刺眼的白块），而是取 --color-text 的低透明度：
+   日间是浅灰玻璃、夜间是比卡片略亮的深色玻璃，两种模式都能看出按钮边界。 */
 .glass-cancel {
   border: none !important;
   border-width: 0 !important;
   box-shadow: none !important;
-  background-color: rgba(255, 255, 255, 0.5);
+  background-color: color-mix(in srgb, var(--color-text) 10%, transparent);
   backdrop-filter: blur(12px) saturate(1.3);
   color: var(--color-text);
   transition: background-color 0.15s ease;
@@ -374,6 +394,6 @@ function submit() {
   display: none !important;
 }
 .glass-cancel:hover {
-  background-color: rgba(255, 255, 255, 0.56);
+  background-color: color-mix(in srgb, var(--color-text) 16%, transparent);
 }
 </style>

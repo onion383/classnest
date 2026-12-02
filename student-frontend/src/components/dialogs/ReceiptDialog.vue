@@ -5,7 +5,7 @@
   <DialogShell :visible="visible && !docItem" :z-index="10001" @overlay="close">
         <div class="receipt-card bg-surface rounded-lg border border-border shadow-card dialog-card flex flex-col p-5">
           <div class="flex items-center justify-between mb-3 flex-shrink-0">
-            <h3 class="text-lg font-bold">管理收据</h3>
+            <h3 class="text-lg font-bold">收据管理</h3>
             <button class="rc-close" title="关闭" @click="close">✕</button>
           </div>
 
@@ -51,8 +51,8 @@
 
           <div class="flex items-center justify-between mt-3 flex-shrink-0">
             <span class="text-xs text-text-muted">{{ localItems.length ? `共 ${localItems.length} 个文件` : '' }}</span>
-            <button class="bg-info hover:bg-info-hover text-text-inverse border border-transparent px-4 py-1.5 rounded" @click="close">
-              完成
+            <button class="bg-surface-hover hover:bg-border text-text border border-border px-4 py-1.5 rounded transition-theme" @click="close">
+              关闭
             </button>
           </div>
         </div>

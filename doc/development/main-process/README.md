@@ -103,7 +103,7 @@ Electron 主进程层是整个桌面应用的「外壳与调度中心」，负�
 
 - `preload.js` 定义三张白名单：
   - `validSendChannels`：单向发送（`ipcRenderer.send`），如 `to-widget`、`widget-*`、`win-minimize/maximize-toggle/close`、`shutdown-action`、`quit-app`、`show-native-context-menu`、`theme-chrome`、`desktop-widget-enabled`、`widgets-ready`、`migration-*`、`setup-*`、`update-install` 等；
-  - `validInvokeChannels`：请求-响应（对应 `ipcMain.handle`），如 `select-folder`/`save-file`/`save-file-from-path`/`open-file`/`open-folder`/`screenshot-capture`/`note-save`、`get-master-key`/`secure-handshake`、`apps-select-file`/`apps-resolve-paths`/`apps-launch`、`get-data-directories`/`set-data-dir`/`set-thumbs-dir`/`set-skills-dir`/`set-db-encryption`/`set-initial-data-dir`、`backend-status`/`boot-status`/`restart-backend`/`backend-failure`/`probe-backend`、`perf-*`、`get-app-version`/`update-check` 等；
+  - `validInvokeChannels`：请求-响应（对应 `ipcMain.handle`），如 `select-folder`/`save-file`/`save-file-from-path`/`open-file`/`open-folder`/`screenshot-capture`/`note-save`、`get-master-key`/`secure-handshake`、`apps-select-file`/`apps-resolve-paths`/`apps-launch`、`get-data-directories`/`set-data-dir`/`set-thumbs-dir`/`set-skills-dir`/`set-db-encryption`/`set-initial-data-dir`、`backend-status`/`boot-status`/`restart-backend`/`backend-failure`/`probe-backend`、`perf-*`、`get-app-version`/`update-check`/`update-download` 等；
   - `validReceiveChannels`：仅 `from-main`（主进程 → 渲染进程）。`from-widget` 已删除 —— 配套的 `to-main` 通道整条链路无生产者也无消费者。
 - 其余通道（按用途归类，均来自 `electron/ipc-channels.json`）：
   - 工具箱/桌面组件拖拽与交互：`widget-drag-move`、`widget-drag-end`、`widget-exit`、`desktop-widget-content-ready`、`desktop-widget-drag-start`、`desktop-widget-drag-move`、`desktop-widget-drag-end`、`desktop-widget-open-page`
@@ -177,6 +177,7 @@ preload 层区分不了「谁在调」；主进程只能逐 handler 手写 `even
 ```
 electron/
 ├── main/main.js                 主进程入口：生命周期编排、主窗口/引导窗口、迁移/加密流程
+├── main/channels.js             IPC 通道名常量：由 ipc-channels.json 生成（npm run channels:gen），不要手改
 ├── main/main.config.js          路径/配置/密钥（app-config.json、编译缓存目录、主密钥）
 ├── main/main.backend.js         后端子进程全生命周期（fork/心跳/重连/看门狗）
 ├── main/main.perf.js            性能面板 IPC 与内存采样
@@ -215,7 +216,7 @@ electron/
 | 覆盖范围 | 文档 | 主要内容 |
 | --- | --- | --- |
 | `electron/main/main.js` | [entry.md](./entry.md) | 入口编排：加载期顺序、主窗口、`whenReady`、引导/低版本提示、迁移与加密、入口 IPC、退出收尾 |
-| 32 个 `main.*.js` | [modules.md](./modules.md) | 逐模块职责、关键导出 / IPC 通道、依赖与被依赖 |
+| 33 个 `main.*.js` | [modules.md](./modules.md) | 逐模块职责、关键导出 / IPC 通道、依赖与被依赖 |
 | `electron/` 根文件与安装器资源 | [root-files.md](./root-files.md) | `preload.js`、`ipc-channels.json`、`ipc-policy.json`、`startup.html`、图标、`afterPack.js`、`inno/`、`installer-assets/` |
 
 ---
@@ -226,7 +227,7 @@ electron/
 - **sandbox 默认开启**：所有窗口 `sandbox:true`（沙箱开关）且 `contextIsolation:true`（上下文隔离）、`nodeIntegration:false`（关闭 Node 集成）；如遇 Electron 版本回退导致沙箱启动崩溃，才考虑临时置 `false`（软件层仍由 `contextIsolation`（上下文隔离）兜底）。
 - **IPC 结果必须三态互斥**：`ipcMain.handle`（Electron 请求-响应通道注册）的返回体统一走 `main.ipc-contract.js`（结果契约层）的 `ok()` / `fail()` / `canceled()`。**「用户取消」与「执行失败」必须能区分**：取消是用户的正常选择（前端安静吞掉），失败是要提示用户的错误（前端必须弹提示）。两者共用一个 `canceled:true`（取消标记）表达时，失败会被当成取消而静默 —— 这正是批 13 修掉的 B01-06。新增 handler 时用 `contract.safe()`（异常转成失败**返回值**）或 `contract.safeReject()`（保留 reject 语义但换成可读 message），二选一取决于前端现有代码是 `try/catch` 还是读返回值。
 - **`webSecurity`（网页安全策略开关）仅开发模式关闭**，生产必须开启，禁止在打包后关闭网页安全策略。
-- **主窗口系「不透明 + 系统材质」，桌面组件「渲染层自绘磨砂」**：亚克力 / 云母材质在透明窗口上会被禁用，主窗口 / 迁移窗口 / 进度窗口仍遵循 `transparent:false`（不透明窗口）+ `backgroundMaterial`（系统背景材质），浮窗（工具箱）是唯一使用 `transparent:true`（透明窗口）的窗口。桌面组件要的是稳定的「桌面被模糊」观感（`DWM`（Windows 桌面窗口管理器）材质只做壁纸亮度采样 + 强着色、观感随 build 变），改为「壁纸图 + CSS 全局模糊 + 奶白遮罩」自绘（见 [widgets.md](../widgets.md)），不依赖系统材质，挂桌面层（`WS_CHILD`（子窗口样式））时同样可用。
+- **主窗口系「不透明 + 系统材质」，桌面组件「渲染层自绘磨砂」**：亚克力 / 云母材质在透明窗口上会被禁用，主窗口 / 迁移窗口 / 进度窗口仍遵循 `transparent:false`（不透明窗口）+ `backgroundMaterial`（系统背景材质），工具箱浮窗与桌面组件都用 `transparent:true`（透明窗口），桌面组件另靠页面自绘磨砂与圆角。桌面组件要的是稳定的「桌面被模糊」观感（`DWM`（Windows 桌面窗口管理器）材质只做壁纸亮度采样 + 强着色、观感随 build 变），改为「壁纸图 + CSS 全局模糊 + 奶白遮罩」自绘（见 [widgets.md](../widgets.md)），不依赖系统材质，挂桌面层（`WS_CHILD`（子窗口样式））时同样可用。
 - **safeStorage 时序**：`DB_MASTER_KEY`（数据库主密钥）依赖 `safeStorage`（Electron 安全存储），只能在 `app ready`（应用就绪事件）之后生成 / `fork`（派生子进程），切勿提前到模块加载期。主密钥文件 `db-master.key` 与数据库同目录存放，会随数据目录一起迁移。Electron 45 起同步方法弃用、46 移除，现只用 `isAsyncEncryptionAvailable()` / `encryptStringAsync()` / `decryptStringAsync()`；官方保证旧 `encryptString()` 密文可被异步解密解开（已用真实 45.2.3 二进制对本机 `db-master.key` 验证），因此迁移不换钥匙、旧库照常打开。
 - **写配置必须抛错**：`config.saveAppConfig`（保存应用配置的函数）写失败会抛出，调用方（如目录搬迁）应据此中止，避免「数据在新目录、配置却指向已删除旧目录」的错位状态。
 - **主动停止后端与自动重启**：任何需要重启后端的操作（目录搬迁、缩略图目录变更、加密转换、重连）都应先 `backend.stopBackendProcess()`（停止后端子进程，其内部已摘除自动重启监听并停心跳），再 `backend.startBackend()`（启动后端子进程），避免 `fork`（派生子进程）出两个后端。

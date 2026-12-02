@@ -41,11 +41,9 @@
         <p class="welcome-hi">欢迎使用~</p>
         <!-- 仅 Vue 3.6 预览通道的产物显示：这个包只是给愿意尝鲜的人试用，不该被当成主力版本 -->
         <div v-if="IS_VUE36" class="welcome-vue36">
-          <p>该版本为Vue 3.6 新版本测试版本，可能会有不稳定性，仅供体验使用。</p>
-          <p>目前不推荐这个版本作为主力版本使用，如需主力使用，请下载其他版本</p>
+          <p>该版本为 Vue 3.6 测试版，可能不稳定，仅供体验，不建议作为主力版本。</p>
         </div>
-        <p class="welcome-tip">目前这个版本仍然在测试状态，可能会不稳定或者有破坏性改动，尽请谅解</p>
-        <p class="welcome-tip">首次使用前，我们需要进行一些初始化设置</p>
+        <p class="welcome-tip">当前为测试版本，可能不稳定或存在破坏性改动。</p>
         <button type="button" class="btn-primary welcome-btn" @click="screen = 'mode'">开始</button>
       </div>
     </div>
@@ -55,7 +53,7 @@
     <div v-else-if="screen === 'mode'" class="setup-card bg-surface">
       <div class="setup-head">
         <h1 class="setup-title">引导方式</h1>
-        <p class="setup-desc">两种方式引导的所有设置均可在进入软件后修改，请不用担心</p>
+        <p class="setup-desc">所有设置之后都能在软件里修改。</p>
         <button
           type="button"
           class="setup-x dlg-close absolute! top-3 right-3"
@@ -83,7 +81,7 @@
             <span class="mode-card-badge">推荐</span>
           </span>
           <span class="mode-card-steps">3 步骤</span>
-          <span class="mode-card-note">帮助您快速完成软件的基础设置，其余的可以进入软件后再调整。</span>
+          <span class="mode-card-note">只完成基础设置，其余可进入软件后调整。</span>
           <span class="mode-card-list">
             <span class="mode-card-list-title">包括</span>
             <span class="mode-card-tags">
@@ -114,7 +112,7 @@
             <span class="mode-card-name">全面引导</span>
           </span>
           <span class="mode-card-steps">6 步骤</span>
-          <span class="mode-card-note">帮助您较为完整地完成软件设置，适合想一次配好的情况。</span>
+          <span class="mode-card-note">完整配置全部设置，适合一次配好。</span>
           <span class="mode-card-list">
             <span class="mode-card-list-title">包括</span>
             <span class="mode-card-tags">
@@ -141,7 +139,6 @@
       <!-- 顶部标题（可拖拽移动窗口） -->
       <div class="setup-head">
         <h1 class="setup-title">首次安装引导</h1>
-        <p class="setup-desc">完成以下设置即可开始使用</p>
         <!-- 首次初始化进度：常驻右上角的小胶囊，任何一步都能看到后端在预热。
              放在标题栏里但 pointer-events:none —— 它只是状态展示，不该抢拖拽或点击；
              关闭按钮在它右侧（right-3），所以胶囊的 right 要留出关闭按钮的宽度。 -->
@@ -196,7 +193,7 @@
                 </div>
                 <div class="notice-item">
                   <div class="notice-title">密码提醒</div>
-                  <p class="notice-desc">如果您设置了账户的密码并开启了超级隐私模式，请牢牢记住账户密码和 12 词恢复词，一旦两者都丢失将无法恢复（开发者也没有办法哦）。如果您担心忘记密码，可以设置无密码账户。</p>
+                  <p class="notice-desc">如果您设置了账户的密码并开启了超级隐私模式，请牢牢记住账户密码和 12 词恢复词，一旦两者都丢失将无法恢复。如果担心忘记密码，可以设置无密码账户。</p>
                 </div>
               </div>
             </div>
@@ -219,7 +216,6 @@
                 <label class="f-label">安全等级</label>
                 <div class="f-static">{{ securityLevelLabel }}</div>
               </div>
-              <p class="f-hint">点击「修改」可以再次修改账户。</p>
             </div>
 
             <template v-else>
@@ -304,8 +300,8 @@
                 <input v-model="semester.end" type="date" class="f-input" aria-label="结束日期" />
               </div>
               <p v-if="errorMsg" class="f-error">{{ errorMsg }}</p>
-              <p class="f-hint">学期起止日期已按当前月份填好推荐值，可直接修改。</p>
-              <p class="f-hint">值日与座位的补存范围、座位指数结算都依赖它计算，之后也能在「设置 → 学期设置」里修改。</p>
+              <p class="f-hint">日期已按当前月份填好推荐值，可直接修改。</p>
+              <p class="f-hint">会影响值日 / 座位的历史补存与结算，之后可在「设置 → 学期设置」修改。</p>
             </div>
           </template>
 
@@ -341,11 +337,10 @@
               <div class="anim-toggle">
                 <span class="anim-toggle-text">
                   <span class="anim-toggle-label">启用动画效果</span>
-                  <span class="anim-toggle-desc">关闭后禁用全部过渡与动画（含窗口淡入淡出、弹窗与列表动效）</span>
+                  <span class="anim-toggle-desc">关闭后禁用全部过渡与动画。</span>
                 </span>
                 <AppSwitch :model-value="themeStore.animationsEnabled" aria-label="启用动画效果" @change="onAnimationsChange" />
               </div>
-              <p class="f-hint">默认使用毛玻璃主题，点击即可实时预览效果。</p>
             </div>
           </template>
 
@@ -360,8 +355,7 @@
                 </button>
                 <button type="button" class="btn-ghost" :disabled="busyDataDir" @click="openDir(dirs.dataDir)">打开</button>
               </div>
-              <p class="f-hint ind">全部本机数据的唯一根目录。目录下按用途分四层：core（数据库与密钥）、content（用户文件）、cache（缓存）、logs（日志）。</p>
-              <p class="f-hint ind">四层随根目录一起搬迁，无需单独设置。</p>
+              <p class="f-hint ind">全部本机数据的唯一根目录；修改会整体搬迁，内部目录无需单独设置。</p>
 
               <p v-if="errorMsg" class="f-error">{{ errorMsg }}</p>
               <p v-if="storageHint" class="f-ok">{{ storageHint }}</p>
@@ -396,7 +390,7 @@
                   <AppSwitch :model-value="features.usbAutoOpen" aria-label="插入新U盘时自动打开" @change="onFeatureChange('usbAutoOpen', $event)" />
                 </div>
                 <p v-if="errorMsg" class="f-error">{{ errorMsg }}</p>
-                <p class="f-hint">都不是必选项，全部不勾也能正常使用。之后可随时在「设置 → 工具设置」里改。</p>
+                <p class="f-hint">全部不勾也能正常使用；之后可在「设置 → 工具设置」修改。</p>
               </div>
             </div>
           </template>
@@ -424,8 +418,8 @@
   <ConfirmDialog
     v-if="quitWarnVisible"
     :visible="quitWarnVisible"
-    title="温馨提示"
-    message="确认关闭引导吗？如果本次关闭引导，下次启动的时候需要重新引导。"
+    title="关闭引导"
+    message="关闭后，下次启动需要重新引导。"
     :show-cancel="true"
     confirm-text="确认"
     cancel-text="取消"
@@ -436,8 +430,8 @@
   <ConfirmDialog
     v-if="perfWarnVisible"
     :visible="perfWarnVisible"
-    title="温馨提示"
-    message="首次性能优化还未完成，进入程序可能会卡顿，请不用担心。"
+    title="性能优化未完成"
+    message="首次性能优化还未完成，进入程序可能会卡顿。"
     :show-cancel="false"
     confirm-text="知道了"
     @confirm="onPerfWarnConfirm"
@@ -589,8 +583,8 @@ const isLastStep = computed(() => step.value === STEPS.value.length - 1)
 // 安全等级说明弹窗文案（与登录页注册保持一致）
 const levelTipMessage = computed(() => {
   return levelTipType.value === 'privacy'
-    ? '请您妥善保管好您的密钥，如果丢失，任何人将无法打开您的数据（包括开发者），若担心密码丢失，请使用其他模式'
-    : '普通密码模式只能保证其他 Windows 用户无法访问，并且能保证自己复制数据库到其他电脑无法打开。同一个 Windows 用户仍然可以通过数据恢复打开，如果需要严格的保护隐私，请使用超级隐私模式'
+    ? '密钥丢失后，任何人都无法打开数据（包括开发者）；担心丢失请改用其他模式。'
+    : '可防止其他 Windows 用户访问，复制到别的电脑也打不开；但同一 Windows 用户仍可通过数据恢复打开。需要更强隐私请用超级隐私模式。'
 })
 const activeNo = computed(() => step.value + 1)
 // 总能「上一步」：即使在第一步，也会回到最前面的欢迎页

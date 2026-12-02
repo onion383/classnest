@@ -731,11 +731,11 @@ function setupShutdownIpc() {
       }
       return
     }
-    // 版本更新：新版本下载完成后给一条常驻提示（可在「关于」页点「重启并安装」）
+    // 版本更新：新版本下载完成后给一条常驻提示（安装入口在「关于软件 → 版本更新」）
     if (data.type === 'update-state') {
       const s = data.state || {}
       if (s.status === 'downloaded') {
-        useNotification().success(`新版本 ${s.latestVersion ? 'v' + s.latestVersion : ''} 已下载，重启应用即可完成安装`, 0)
+        useNotification().success(`新版本 ${s.latestVersion ? 'v' + s.latestVersion : ''} 已下载，可在「关于软件 → 版本更新」定位安装包`, 0)
       }
       return
     }
@@ -760,9 +760,8 @@ function setupShutdownIpc() {
       backendEverReady.value = true
       backendDead.value = false
       reconnectRetrying.value = false
-      checkSeatDraft()
-      loadAiEnabled()
-      applyToolboxPreference()
+      // 非关键请求延后到首屏可见 + 空闲（见 maybeRunStartupTasks）
+      maybeRunStartupTasks()
       return
     }
     if (data.type === 'backend-failed') {
@@ -796,8 +795,8 @@ function teardownShutdownIpc() {
 function onShutdownChoose(payload) {
   const { action, remember } = payload || {}
   shutdownMenuVisible.value = false
-  if (remember) setRememberedShutdown(action)
-  else clearRememberedShutdown()
+  if (remember) writeCloseAction(action)
+  else clearCloseAction()
   window.electron?.send(SEND.SHUTDOWN_ACTION, { action })
 }
 function onShutdownCancel() {
@@ -810,7 +809,7 @@ setupShutdownIpc()
 fetchPendingNotification()
 // 兜住「就绪广播早于本组件创建」的竞态：查一次当前状态，确保之后运行期异常能接管提示。
 // 后端确认就绪后顺带查一次智能排表草稿（此时接口才可用，避免启动瞬间静默失败）。
-window.electron?.invoke(INVOKE.BACKEND_STATUS).then((ok) => { if (ok) { backendEverReady.value = true; checkSeatDraft(); loadAiEnabled(); applyToolboxPreference() } }).catch(() => {}) // best-effort: 启动状态查询失败，运行期异常监听仍会接管
+window.electron?.invoke(INVOKE.BACKEND_STATUS).then((ok) => { if (ok) { backendEverReady.value = true; maybeRunStartupTasks() } }).catch(() => {}) // best-effort: 启动状态查询失败，运行期异常监听仍会接管
 // AI 设置变更（启用/停用、换模型）后刷新图标显隐
 disposables.listen(window, 'ai-config-changed', onAiConfigChanged)
 
@@ -840,7 +839,14 @@ watch(() => route.path, (to, from) => {
   }
 })
 
+// 启动归因（默认组）：把「Vue 挂载 14~20ms」拆成两段 ——
+// onBeforeMount 是 setup 已执行完、DOM 还没建；onMounted 是整棵组件树 patch 完。
+// 这两条与 main.js 的「Vue 挂载完成: Nms」三点配对，能分开
+// 「组件树构造」「patch + 子组件挂载」「mount 返回后的收尾」各占多少。
+onBeforeMount(() => mark('App setup 完成'))
+
 onMounted(() => {
+  mark('App 挂载完成')
   disposables.listen(window, 'resize', onWindowResize)
   // 全局搜索快捷键：注册进 disposables，卸载自动摘
   disposables.listen(window, 'keydown', onGlobalSearchKeydown)
@@ -866,6 +872,9 @@ onMounted(() => {
     // 首屏已可见（或走 5s 兜底）：这时才挂载标题栏那几个异步弹窗，
     // 让它们的 chunk 下载/解析落在首屏之后。
     chromeReady.value = true
+    appVisible = true
+    // 首屏可见、后端就绪后，空闲时才补排表草稿 / AI 开关 / 工具箱设置
+    maybeRunStartupTasks()
     reportWidgetsReady()
     // 首屏可交互之后才起待办的 10 分钟检测，别压在启动关键路径上。
     // 登录页不启动：那时没凭据，请求只会白跑一趟并可能触发未登录提示；

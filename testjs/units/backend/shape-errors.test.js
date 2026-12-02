@@ -10,6 +10,7 @@ const test = require('node:test')
 const { read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const fs = require('node:fs')
 const { analyzeSfc, extractFunctionDecl, loadMutated, loadBundledEsm, fakeRes } = require('#testjs/units/_mechanism.cjs')
 
 // 真编译变异版 publicToolError（零依赖纯模块，Module._compile 真执行），
@@ -454,6 +455,52 @@ test('V10-SE-02/04 变异反证：sendError 改回裸抛 err.message → 判据�
   ))
   assert.throws(() => routeErrorGuard(broken.sendError), /业务校验错误必须回 400|内部细节不得外泄|业务文案必须原样保留/,
     '错误出口改回裸抛还判绿 = 分层判据是假绿')
+})
+
+// ---- V9-U01-10：错误信封形状不再只验选定端点，改为自动枚举全部路由 ----
+// 新增一个端点若写了裸 5xx/4xx + err.message，不需要改这个文件就会红。
+function collectRoutes(dir, out = []) {
+  for (const e of fs.readdirSync(abs(dir), { withFileTypes: true })) {
+    const rel = `${dir}/${e.name}`
+    if (e.isDirectory()) collectRoutes(rel, out)
+    else if (e.name.endsWith('.js') && !e.name.endsWith('.test.js')) out.push(rel)
+  }
+  return out
+}
+
+// 只盯「固定 status 数字 + error 里带 err.message」的裸泄漏；
+// `res.status(err.status)` 这种带业务 status 的（SeatWriteError）不算，
+// 经 publicToolError / sendError / clientError / userError 脱敏的也不算。
+const SAFE_ERROR_WRAP = /(publicToolError|sendError|clientError|userError)\s*\(/
+function nakedErrorEnvelopes(src) {
+  const re = /res\.status\(\s*[45]\d{2}\s*\)\s*\.json\(\s*\{[^}]*?\b(?:err|e|error)\.message\b/g
+  return [...src.matchAll(re)]
+    .map((m) => m[0].replace(/\s+/g, ' '))
+    .filter((hit) => !SAFE_ERROR_WRAP.test(hit))
+}
+
+test('V9-U01-10 全量路由：任何新增端点都不许裸抛内部错误文案', () => {
+  const files = collectRoutes('student-backend/routes')
+  assert.ok(files.length > 30, `路由文件枚举异常：只有 ${files.length} 个`)
+  const leaks = []
+  for (const rel of files) {
+    const src = read(rel)
+    for (const hit of nakedErrorEnvelopes(src)) leaks.push(`${rel}: ${hit}`)
+  }
+  assert.deepEqual(leaks, [], leaks.join('\n'))
+})
+
+test('V9-U01-10 变异反证：新增一个裸错误端点必须自动回红', () => {
+  const fake = `router.get('/new-endpoint', async (req, res) => {
+  try { await doThing() } catch (err) {
+    return res.status(500).json({ error: err.message })
+  }
+})`
+  assert.deepEqual(nakedErrorEnvelopes(fake).length, 1, '新增端点的裸错误出口必须被枚举判据抓到')
+  const ok = `router.get('/new-endpoint', async (req, res) => {
+  try { await doThing() } catch (err) { return sendError(res, err, req) }
+})`
+  assert.deepEqual(nakedErrorEnvelopes(ok), [], '走统一出口的端点不该被误报')
 })
 
 test('Q2-07 座位整块快照必须带 types（否则撤销无法回写几何）', () => {

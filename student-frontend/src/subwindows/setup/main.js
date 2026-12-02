@@ -56,6 +56,7 @@ Promise.all([stylesReady, resolveLaunch()]).then(async ([, launch]) => {
   const app = createApp(Setup, { initialScreen: launch.screen, plan: launch.plan })
   const pinia = createPinia()
   app.use(pinia)
+  app.directive('pwd', vPwd)
   // 套用当前主题：默认「毛玻璃（glass）」，用户在引导内切换后即时生效。
   // applyTheme 内的 theme-chrome 通知来自非主窗口，主进程会直接忽略（见 electron/main.js）。
   useThemeStore(pinia).applyTheme()
@@ -68,6 +69,7 @@ Promise.all([stylesReady, resolveLaunch()]).then(async ([, launch]) => {
   const app = createApp(Setup, { initialScreen: lastLaunch.screen, plan: lastLaunch.plan })
   const pinia = createPinia()
   app.use(pinia)
+  app.directive('pwd', vPwd)
   useThemeStore(pinia).applyTheme()
   app.mount('#setup-app')
 })

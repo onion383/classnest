@@ -183,6 +183,10 @@ function updateThumb() {
   setIfChanged(thumbHeight, thumbH)
   const maxTop = available - thumbH
   const maxScroll = content - view
+  /* 拖动中不反算滑块位置：pointermove 已经把「鼠标位移」直接映射成 thumbTop，
+     这里再按 scrollTop 反算一次，会因为取整差异和 rAF 延迟把滑块往回拽一像素
+     （手上就是「粘一下」）。松开后由 pointerup 里的 scheduleUpdate 校准。 */
+  if (dragging.value) return
   setIfChanged(thumbTop, maxScroll > 0
     ? inset + (scrollTop / maxScroll) * maxTop
     : inset)
@@ -336,6 +340,8 @@ function onThumbPointerUp() {
   dragging.value = false
   for (const c of cancelDrag) c()
   cancelDrag = []
+  // 松开后按真实 scrollTop 校准一次（拖动中的 thumbTop 是鼠标直接映射，可能与内容位置差 1px）
+  scheduleUpdate()
 }
 
 function onTrackPointerDown(e) {
@@ -348,7 +354,7 @@ function onTrackPointerDown(e) {
   const maxTop = available - thumbHeight.value
   if (maxTop <= 0) return
   const clickTop = e.clientY - root.getBoundingClientRect().top - inset - thumbHeight.value / 2
-  const nextTop = Math.min(inset + maxTop, Math.max(inset, clickTop))
+  const nextTop = clampThumbTop(clickTop, inset, maxTop)
   const maxScroll = el.scrollHeight - el.clientHeight
   setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
 }

@@ -1,4 +1,4 @@
-// // 行为归属：登出静默窗口的真状态回放见 logout-quiet-window.behavior.test.js（纯函数真跑 + 变异反证）；本文件钉两个登出入口的接线。
+// // 行为归属：登出静默窗口的真状态回放见 @oracle testjs/units/account/logout-quiet-window.behavior.test.js（真跑 authStorage + 两条变异反证）；本文件钉两个登出入口的接线。
 // =========================================================================
 // logout-toast.test.js —— 主动登出必须是「已退出登录」，不能变成红色「登录已过期」
 //
@@ -12,8 +12,9 @@
 //   ② 两个登出入口（账户弹窗 / 设置页）都要先标记再发请求，并给出「已退出登录」。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 
 
 test('authStorage：静默窗口存在，且登录成功会立即解除', () => {
@@ -64,4 +65,37 @@ test('两个登出入口：先标记再请求，并提示「已退出登录」',
     assert.ok(atClear >= 0, `${rel} 登出入口没有 clearAuth()，无法确认清登录态发生在提示之前`)
     assert.ok(src.indexOf('已退出登录') > atClear, `${rel} 提示应在清登录态之后`)
   }
+})
+
+// ---- V11-G-02：本文件也真跑一次 authStorage，不再只靠源码顺序 ----
+const AUTH_SRC = fs.readFileSync(abs('student-frontend/src/utils/authStorage.js'), 'utf8')
+const AUTH_STRIPPED = AUTH_SRC
+  .replace(/\r\n/g, '\n')
+  .replace(/^import .*$/gm, '')
+  .replace(/\bresetUserScopedCaches\(\)/g, '/* stub */')
+let authSeq = 0
+async function loadAuth(mod = AUTH_STRIPPED) {
+  globalThis.localStorage = {
+    getItem: (k) => null,
+    setItem: () => {},
+    removeItem: () => {},
+  }
+  const url = 'data:text/javascript;base64,' + Buffer.from(`/* ${++authSeq} */\n` + mod).toString('base64')
+  return import(url)
+}
+
+test('V11-G-02 真跑：markLoggingOut 开窗，setAuth 登录成功立即关窗', async () => {
+  const m = await loadAuth()
+  assert.strictEqual(m.isLoggingOut(), false)
+  m.markLoggingOut()
+  assert.strictEqual(m.isLoggingOut(), true)
+  m.setAuth('t', { name: 'u' })
+  assert.strictEqual(m.isLoggingOut(), false, 'setAuth 不清窗 → 新会话真实 401 被吞')
+
+  const broken = AUTH_STRIPPED.replace(/  clearLoggingOut\(\)\n\}/, '  /* mutated: 不清窗 */\n}')
+  assert.notEqual(broken, AUTH_STRIPPED, '变异锚点没命中')
+  const bm = await loadAuth(broken)
+  bm.markLoggingOut()
+  bm.setAuth('t', {})
+  assert.strictEqual(bm.isLoggingOut(), true, '摘掉 clearLoggingOut 后判据必须红')
 })

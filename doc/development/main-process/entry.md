@@ -19,7 +19,7 @@ classnest/
 
 - **定位**：Electron 主进程的唯一入口（[`main.js`](../../../electron/main/main.js)，`package.json` 的 `main` 指向它），负责启动编排、窗口创建、首次引导与数据迁移流程、退出收尾；不承担各模块内部实现。
 - **对外接口**：无 `module.exports`（被 Electron 直接加载）；对渲染层通过 `ipcMain.handle` / `ipcMain.on` 注册入口级通道，对系统通过 `app.whenReady` / `second-instance` / `window-all-closed` / `before-quit` / `activate` 驱动生命周期。
-- **依赖与调用方**：依赖 32 个 `main.*.js` 模块（逐步拆出）与 `electron`、`path`、`fs`、`os`；渲染层只能经 `preload.js` 的白名单通道间接触达。
+- **依赖与调用方**：依赖 33 个 `main.*.js` 模块（逐步拆出）与 `electron`、`path`、`fs`、`os`；渲染层只能经 `preload.js` 的白名单通道间接触达。
 
 ---
 
@@ -58,7 +58,7 @@ classnest/
    - **先建窗口，再 `backend.startBackend()`**（实测调换会让「界面可见」推迟约 143ms）；
    - 建窗与 `fork`（派生子进程）之后 `registerDeferredIpc()`（延迟注册 IPC），注册 U 盘、更新、对话框、常用软件、性能面板 5 组通道，与首屏加载并行；
    - `startMemSampling()`（启动内存采样）。
-4. 打包环境启动后 8 秒做一次版本更新检查（`runUpdateFlow()`，避开首屏）。
+4. 打包环境启动后 8 秒做一次版本更新检查（`checkForUpdate()`，只检查不下载，避开首屏）。
 5. 启动时间线在定稿后 800ms 落盘；12 秒兜底收尾。
 6. U 盘监听延后到 `setTimeout(..., 0)`（延时回调），避免同步读配置/枚举盘符阻塞建窗。
 

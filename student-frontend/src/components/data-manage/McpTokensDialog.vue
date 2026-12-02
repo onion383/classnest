@@ -52,7 +52,7 @@
       </div>
 
       <p class="text-xs text-text-muted mt-3 leading-relaxed flex-shrink-0">
-        「复制配置」生成可直接粘贴的 mcpServers 配置（exe 与转发器路径由软件自动填好）；「删除配置」让令牌立即失效、仍显示在列表；「去除记录」把失效令牌彻底移除。
+        「复制配置」生成可直接粘贴的 mcpServers 配置，路径由软件自动填好。
       </p>
     </div>
 
@@ -106,11 +106,10 @@ const launchSeq = createLatest()
 const launchInfo = ref(null)
 
 const tokenHelp = [
-  '「复制配置」会生成一段 mcpServers 配置，里面的令牌就是这一行自己的；exe 与转发器路径由软件自动填好，直接粘到 Claude Desktop / Cursor 即可。',
-  '安装版用自带运行时 ClassNest.exe（env 里带 ELECTRON_RUN_AS_NODE=1），源码调试时自动换成 node + 项目里的转发器，都不用手改。',
+  '「复制配置」生成 mcpServers 配置，令牌就是这一行自己的；直接粘到 Claude Desktop / Cursor 即可。',
   '转发器只携带 URL 与令牌，接触不到数据库密钥。',
-  '退出登录后令牌暂时失效（显示「已挂起」），重新登录自动恢复，不用重新配置客户端。',
-].join('\n')
+  '退出登录后令牌暂时失效（显示「已挂起」），重新登录自动恢复。',
+].join('\n\n')
 
 // 每次打开都重拉：令牌可能在另一个窗口或上一次会话里变过，别拿旧列表糊弄。
 watch(() => props.visible, (v) => {

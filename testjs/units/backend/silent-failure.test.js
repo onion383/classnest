@@ -36,7 +36,8 @@ function runFn(src, name, params, args) {
 // ---------------------------------------------------------------- E02-07
 test('E02-07 行为：app:// 缺文件回 404，不是 200 的错误流', async () => {
   const src = srcOf('electron/main/main.protocol.js')
-  const serveFile = runFn(src, 'serveFile', ['fs', 'Readable', 'Response'], [fsReal, Readable, Response])
+  const textError = (status) => new Response(status === 404 ? 'Not Found' : 'Internal Server Error', { status })
+  const serveFile = runFn(src, 'serveFile', ['fs', 'Readable', 'Response', 'textError', 'SMALL_FILE_LIMIT'], [fsReal, Readable, Response, textError, 64 * 1024])
 
   const dir = fsReal.mkdtempSync(path.join(os.tmpdir(), 'app-proto-'))
   const real = path.join(dir, 'index.html')
@@ -58,7 +59,7 @@ test('E02-07 行为：app:// 缺文件回 404，不是 200 的错误流', async 
         return s
       },
     }
-    const denied = await runFn(src, 'serveFile', ['fs', 'Readable', 'Response'], [fakeFs, Readable, Response])(real, {})
+    const denied = await runFn(src, 'serveFile', ['fs', 'Readable', 'Response', 'textError', 'SMALL_FILE_LIMIT'], [fakeFs, Readable, Response, () => new Response('', { status: 500 }), 64 * 1024])(real, {})
     assert.equal(denied.status, 500, '非 ENOENT/ENOTDIR 必须 500，不能一律当没文件')
   } finally {
     fsReal.rmSync(dir, { recursive: true, force: true })
@@ -68,11 +69,12 @@ test('E02-07 行为：app:// 缺文件回 404，不是 200 的错误流', async 
 test('变异反证：不预等文件打开（退回「错误流塞进 Response」）后，404 判据必须失败', async () => {
   const src = srcOf('electron/main/main.protocol.js')
   const mutated = src.replace(
-    /await new Promise\(\(resolve, reject\) => \{\n\s*stream\.once\('open', resolve\)\n\s*stream\.once\('error', reject\)\n\s*\}\)/,
-    '/* 变异：不等打开 */',
+    /const notFound = !err \|\| err\.code === 'ENOENT' \|\| err\.code === 'ENOTDIR'\n\s*return textError\(notFound \? 404 : 500\)/,
+    "return new Response('', { headers })",
   )
   assert.notEqual(mutated, src, '变异没匹配到「等文件真正打开」那段')
-  const serveFile = runFn(mutated, 'serveFile', ['fs', 'Readable', 'Response'], [fsReal, Readable, Response])
+  const textError = (status) => new Response(status === 404 ? 'Not Found' : 'Internal Server Error', { status })
+  const serveFile = runFn(mutated, 'serveFile', ['fs', 'Readable', 'Response', 'textError', 'SMALL_FILE_LIMIT'], [fsReal, Readable, Response, textError, 64 * 1024])
   const dir = fsReal.mkdtempSync(path.join(os.tmpdir(), 'app-proto-mut-'))
   try {
     const missing = await serveFile(path.join(dir, 'nope.js'), {})

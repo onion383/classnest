@@ -9,15 +9,14 @@
       <AppHelp aria-label="MCP 服务说明" :z-index="10007" :text="introHelp" />
     </div>
     <p class="text-xs text-text-muted leading-relaxed mb-1">
-      把本班数据暴露给 Claude Desktop / Cursor 等外部 AI 客户端。传输走本机回环地址，使用独立访问令牌鉴权；
-      外部 AI 只能读取预设数据，写入默认要你确认。
+      把本班数据提供给 Claude Desktop / Cursor 等外部 AI 客户端；它们默认只能读取你授权的数据，写入需你确认。
     </p>
 
     <!-- 启用开关：opt-in，默认关闭。安全提示必须留在这一行，不能跟着令牌一起收进弹窗 -->
     <div class="flex items-center justify-between gap-4 py-3">
       <div class="min-w-0">
         <span class="block text-sm font-medium text-text">启用 MCP 服务</span>
-        <span class="block text-xs text-text-muted mt-0.5">默认关闭。开启后，任何持有令牌的客户端都能读写本班数据。</span>
+        <span class="block text-xs text-text-muted mt-0.5">默认关闭；开启后，任何持有令牌的客户端都能读写本班数据。</span>
       </div>
       <AppSwitch :model-value="mcpEnabled" aria-label="启用 MCP 服务" @update:model-value="setMcpEnabled" />
     </div>
@@ -28,7 +27,7 @@
       <div class="min-w-0">
         <span class="block text-sm font-medium text-text">自动执行提案</span>
         <span class="block text-xs mt-0.5" :class="autoConfirm ? 'text-warning' : 'text-text-muted'">
-          {{ autoConfirm ? '已开启：外部 AI 的改动不再等确认，删除也直接执行。' : '关闭时，外部 AI 每次改动都要你点确认。' }}
+          {{ autoConfirm ? '已开启：改动不再等确认，删除也直接执行。' : '关闭：每次改动都需你确认。' }}
         </span>
       </div>
       <AppSwitch :model-value="autoConfirm" aria-label="自动执行提案" @update:model-value="onAutoSwitch" />
@@ -50,10 +49,6 @@
         @click="openDialog = row.key"
       >{{ row.action || '管理' }}<span class="text-text-muted">›</span></button>
     </div>
-
-    <p v-if="!mcpEnabled" class="text-xs text-text-muted mt-2 leading-relaxed">
-      服务当前未启用：令牌与权限可以先配好，但外部客户端连不进来，配置在开启后才生效。
-    </p>
 
     <McpTokensDialog :visible="openDialog === 'tokens'" @close="openDialog = ''" @changed="reloadAll" />
     <McpPermissionsDialog :visible="openDialog === 'perms'" @close="openDialog = ''" @changed="reloadPrivacy" />
@@ -106,9 +101,7 @@ const autoConfirmMessage = '开启后，持有令牌的外部 AI 改动本班数
 const introHelp = [
   '开关只影响外部客户端：本班自己用的 AI 助手不受影响。',
   '关着时，外部客户端即使带着有效令牌也连不进来。',
-  '「自动执行提案」默认关：关着时外部 AI 的每次改动都要你确认；打开后（含删除）立即执行。',
-  '令牌、按表权限、待确认提案分别点对应行的「管理」查看。',
-].join('\n')
+].join('\n\n')
 
 const tokenSummary = computed(() => {
   // 没有令牌时不再写一句「还没有令牌，点『管理』新增」——「管理」按钮就在右边，

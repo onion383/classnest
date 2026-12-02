@@ -219,6 +219,15 @@ export function useAiConversations(ctx) {
     async switchConversation(id) {
       if (id === ctx.conversationId.value || ctx.busy.value) return
       const my = convSeq.begin()   // 会话切换：作废所有在途的历史/补载请求
+      // 失败要能回到切之前的状态：原来先把 messages 清空再请求，一旦失败用户就对着
+      // 一个空会话壳，连刚才聊到哪都看不见（注释却写「保持现有列表」）。
+      const prev = {
+        id: ctx.conversationId.value,
+        messages: ctx.messages.value,
+        input: ctx.input.value,
+        hasEarlier: ctx.hasEarlier.value,
+        earliestMsgId: ctx.earliestMsgId.value,
+      }
       ctx.conversationId.value = id
       ctx.messages.value = []
       ctx.input.value = ''
@@ -235,7 +244,16 @@ export function useAiConversations(ctx) {
           ctx.stickBottom()
           ctx._fillEarlier()
         })
-      } catch (_) { /* best-effort: 加载更早消息失败时保持现有列表 */ }
+      } catch (_) {
+        // 只有本次切换仍是最新的才回滚：期间又切了会话时，别把旧会话消息盖回去
+        if (convSeq.isCurrent(my)) {
+          ctx.conversationId.value = prev.id
+          ctx.messages.value = prev.messages
+          ctx.input.value = prev.input
+          ctx.hasEarlier.value = prev.hasEarlier
+          ctx.earliestMsgId.value = prev.earliestMsgId
+        }
+      }
     },
     // 新建会话
     async newConversation() {

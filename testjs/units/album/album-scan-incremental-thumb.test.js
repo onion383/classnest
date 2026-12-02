@@ -77,3 +77,32 @@ test('全量阶段 2 保持无条件重建：不许搬进增量的 present 判�
   assert.ok(!/thumb_v/.test(seg), '全量不许按 thumb_v 跳过')
   assert.ok(!/existsSync|readdir/.test(seg), '全量不该去查文件在不在')
 })
+
+// ---- V11-G-03：真跑 presentThumbIds，源码判据只作旁证 ----
+function loadPresent(source, names, { fail = false } = {}) {
+  const body = fnBody(stripComments(source), 'presentThumbIds')
+  const fsp = { readdir: async () => { if (fail) throw new Error('ENOENT'); return names } }
+  const albumThumbs = { thumbsDirFor: (s) => `/thumbs/${s}` }
+  const run = new Function('fsp', 'albumThumbs',
+    `return async function presentThumbIds(slug) {${body}};`)(fsp, albumThumbs)
+  return run
+}
+
+test('V11-G-03 真跑：一次 readdir 只认合法 id.jpg，临时文件/非数字被排除', async () => {
+  const src = read()
+  const run = loadPresent(src, ['12.jpg', '7.jpg', '12.1699999999.jpg', 'abc.jpg', '0.jpg', '-3.jpg', '9.png', 'note.txt'])
+  const ids = await run('@slug')
+  assert.deepEqual([...ids].sort((a, b) => a - b), [7, 12],
+    '临时缩略图（{id}.{ts}.jpg）不能算已生成，否则补缺会漏')
+
+  // 目录不存在 = 一张都没有，全补，不能抛
+  const missing = await loadPresent(src, [], { fail: true })('@slug')
+  assert.equal(missing.size, 0, '目录不存在要静默返回空集合')
+
+  // 变异：把 .jpg 过滤改成「所有文件都算」，真跑必须红
+  const mutant = src.replace("if (!n.endsWith('.jpg')) continue;", '')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const bad = await loadPresent(mutant, ['9.png', 'note.txt'])('@slug')
+  assert.deepEqual([...bad], [9],
+    '摘掉 .jpg 过滤后 9.png 被算成已生成（note.txt 仍被 Number 排除）→ 原判据确实在防这件事')
+})

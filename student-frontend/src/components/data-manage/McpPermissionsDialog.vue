@@ -30,9 +30,6 @@
         <p v-if="error" class="text-sm text-danger">{{ error }}</p>
       </div>
 
-      <p class="text-xs text-text-muted mt-3 leading-relaxed flex-shrink-0">
-        改动即时保存。「关闭」的表外部客户端完全看不到；「只读」可查不可改；「读写」的写入仍会先生成提案，等你确认后才落库。
-      </p>
     </div>
   </DialogShell>
 </template>
@@ -54,16 +51,17 @@ const emit = defineEmits(['close', 'changed'])
 const { cfg, error, load, update, setLevel } = usePrivacyConfig('mcp')
 
 const permHelp = [
-  '外部客户端能读、能写哪些表，逐表一档。',
+  '改动即时保存；外部客户端能读、能写哪些表，逐表一档。',
+  '「关闭」的表外部客户端完全看不到；「只读」可查不可改。',
   '「读写」不是直接写：外部 AI 的每次修改都会先落成提案，等你在这里确认后才执行。',
   '这份配置只作用于外部客户端；AI 助手那边的「数据保护」是另一份，互不影响。',
-].join('\n')
+].join('\n\n')
 
 const switchHelp = [
   '开启后，发给外部 AI 的学生姓名与电话换成代号，它写回时自动还原成真名。',
   '只保护已入库的值：外部 AI 自己带进来的新名字、新号码原样透传。',
   '与 AI 助手的「数据保护」互不影响：那边关着，这边也可以单独开。',
-].join('\n')
+].join('\n\n')
 
 // 每次打开重拉：可能在 AI 助手那边改过，别拿旧配置糊弄。
 watch(() => props.visible, (v) => {

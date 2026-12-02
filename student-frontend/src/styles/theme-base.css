@@ -67,6 +67,7 @@
   --color-success-ink: #107937;
   --color-warning-ink: #9c5604;
   --color-danger-ink: #ca2323;
+  --color-info-ink: #1d4ed8;
   --color-info: #2563eb;
   --color-info-hover: #1d4ed8;
 
@@ -273,7 +274,7 @@
 }
 :root[data-theme="base"] .view-switch-thumb {
   background: #17211d !important;
-  border-radius: calc(var(--radius-control) - 4px) !important;
+  border-radius: calc(var(--radius-control) - var(--vs-pad, 5px)) !important;
   box-shadow: none !important;
 }
 :root[data-theme="base"] .view-switch-btn.on {

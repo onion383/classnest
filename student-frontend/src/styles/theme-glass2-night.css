@@ -142,6 +142,11 @@
   /* 灰底按钮仍要压得住白字：不能直接复用「夜间浅灰文字色」 */
   background-color: #4b5570 !important;
 }
+/* 悬浮同值：模板的 hover:bg-text-secondary 会把底色推到近白(#ebedf2)，
+   在夜里就是一次刺眼的闪白。夜间按钮约定悬浮不变色，这里钉回静止值。 */
+:root[data-mode="night"][data-theme="glass2"] button.bg-text-muted:hover {
+  background-color: #4b5570 !important;
+}
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) button.bg-text-secondary {
   background-color: var(--color-text-secondary) !important;
 }
@@ -247,7 +252,7 @@
   --color-success-ink: #bbf7d0;
   --color-warning-ink: #fde68a;
   --color-danger-ink: #fecaca;
-  --color-info-ink: #7c93ff;
+  --color-info-ink: #bfdbfe;
 
   /* 豁免档（通知条等装饰色块）：沿用夜间原有的高饱和色 */
   --color-primary-vivid: #7c93ff;

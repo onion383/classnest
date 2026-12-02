@@ -287,7 +287,7 @@
 :root[data-theme="base"] .view-switch-thumb {
   /* 豁免：分段切换的滑块保留原来的亮蓝 */
   background: var(--color-primary-vivid) !important;
-  border-radius: calc(var(--radius-control) - 4px) !important;
+  border-radius: calc(var(--radius-control) - var(--vs-pad, 5px)) !important;
   box-shadow: none !important;
 }
 :root[data-theme="base"] .view-switch-btn.on {
@@ -540,6 +540,14 @@
 :root[data-theme="base"] .bg-danger\/10 { background-color: #fee2e2 !important; }
 :root[data-theme="base"] .stat-bar-default {
   background-color: #fef3c7;
+}
+/* 统计横条（加分统计等）：日间用 --color-success(#16a34a) 填充在浅底上偏深，
+   条本身单独取浅一档；夜间相反，见 theme-base-night.css。只调条，不动语义色令牌。 */
+:root[data-theme="base"] .stat-bar.bg-success {
+  background-color: #22c55e;
+}
+:root[data-theme="base"] .stat-bar.bg-danger {
+  background-color: #ef4444;
 }
 
 /* 相册工具栏（未使用 .opbar 的那类工具条）：按按钮角色用毛玻璃暖色系。

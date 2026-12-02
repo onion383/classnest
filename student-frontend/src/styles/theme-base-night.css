@@ -283,6 +283,30 @@
   background: #264a75;
   color: #eff6ff;
 }
+/* ---------- 夜间：通用 success 按钮（弹窗「＋ 加分」、销假、打开文件夹等）----------
+   base 夜间 --color-success(#4ade80) 是亮绿实色 + 白字，深色界面上刺眼（用户反馈）。
+   与上面 info / primary 的夜间配方同一口径：深绿底 + 浅绿字，保留语义但压住亮度。 */
+:root[data-theme="base"][data-mode="night"] button.bg-success.text-text-inverse {
+  background: #14532d;
+  color: #bbf7d0;
+}
+:root[data-theme="base"][data-mode="night"] button.bg-success.text-text-inverse:hover {
+  background: #166534;
+  color: #dcfce7;
+}
+/* ---------- 夜间：中性灰按钮（弹窗「取消」、表格行内「取消」等）----------
+   模板用 bg-text-muted + text-text-inverse 表达「深灰底白字」的中性按钮；
+   夜间 --color-text-muted 变成浅灰(#abb4c1)，同一对类会翻成「浅灰底白字」——
+   又亮又几乎看不清（用户反馈取消按钮刺眼）。这里钉成深灰蓝底 + 浅色字。
+   排除 .btn-refresh：操作栏刷新按钮已被上面的暖色规则接管，别在这里被改成灰。 */
+:root[data-theme="base"][data-mode="night"] button.bg-text-muted.text-text-inverse:not(.btn-refresh) {
+  background: #334155;
+  color: #e2e8f0;
+}
+:root[data-theme="base"][data-mode="night"] button.bg-text-muted.text-text-inverse:not(.btn-refresh):hover {
+  background: #3f5069;
+  color: #f1f5f9;
+}
 
 /* ---------- 夜间：网状表格 ---------- */
 :root[data-theme="base"][data-mode="night"] .grid-view-container > div.overflow-auto {
@@ -458,6 +482,14 @@
 :root[data-theme="base"][data-mode="night"] .stat-bar-default {
   background-color: #fbbf24;
 }
+/* 统计横条：夜间 --color-success(#4ade80) / --color-danger(#f87171) 作实心条太亮，
+   压到低亮度档；日间规则见 theme-base-accent.css。只调条，不动语义色令牌。 */
+:root[data-theme="base"][data-mode="night"] .stat-bar.bg-success {
+  background-color: #2f9e63;
+}
+:root[data-theme="base"][data-mode="night"] .stat-bar.bg-danger {
+  background-color: #b05a5a;
+}
 
 /* ---------- 夜间：设置界面危险按钮 ---------- */
 :root[data-theme="base"][data-mode="night"] .settings-view button.bg-danger {
@@ -533,4 +565,14 @@
 :root[data-theme="base"][data-mode="night"] .class-info-card .cd-item-name,
 :root[data-theme="base"][data-mode="night"] .class-info-card .cd-num {
   color: #7fb7fb;
+}
+
+/* ---------- 夜间：硬编码白玻璃容器（AI 面板 / AI 数据保护 / 设置撤销列表）----------
+   .ai-glass-panel 标记的是与主题无关的 bg-white/55 + backdrop-blur 白玻璃块，
+   glass / glass2 的夜间文件各有一条翻转，base 夜间此前缺 → 深色界面里整块浅灰，
+   浅色正文压在上面几乎看不清（AI 数据保护 › AI 读取权限 最明显）。
+   这里换成比卡片再深一档的纯色底；行 hover 用的 bg-surface-hover(#1a2740)
+   比它亮，仍能看出反馈。 */
+:root[data-theme="base"][data-mode="night"] .ai-glass-panel {
+  background-color: #0f1a2c !important;
 }

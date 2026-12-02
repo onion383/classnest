@@ -24,6 +24,9 @@
   --color-success-ink: #157839;
   --color-warning-ink: #915d06;
   --color-danger-ink: #bf3636;
+  /* 语义四色都要有 ink 档：.text-* 一律优先 ink，缺了就回退基色，
+     而基色在白底只有 3.7:1（info #3b82f6）—— 等于「信息提示」比其它三种更淡（V10-CLR-01） */
+  --color-info-ink: #1d4ed8;
 
   /* 功能色 */
   --color-success: #22c55e;

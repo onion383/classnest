@@ -80,6 +80,9 @@
   --color-success-ink: #127842;
   --color-warning-ink: #975a08;
   --color-danger-ink: #c13434;
+  /* glass2 的 info 基色是靛蓝 #4a65e8（白底 4.86:1，刚过线）——
+     ink 取它的 hover 档，色相不变、对比度到 5.8:1，和另外三色同一档（V10-CLR-01） */
+  --color-info-ink: #4058d8;
   --color-info: #4a65e8;
   --color-info-hover: #4058d8;
 
@@ -560,8 +563,9 @@
   border: 1px solid var(--g2-line) !important;
   box-shadow: var(--g2-shadow-1), var(--g2-hl);
 }
-/* 班费统计卡片 */
-:root[data-theme="glass2"] .grid.grid-cols-3 > div {
+/* 班费 / 加分统计卡片（加分管理是四列，挂 .score-stat-grid） */
+:root[data-theme="glass2"] .grid.grid-cols-3 > div,
+:root[data-theme="glass2"] .score-stat-grid > div {
   background-color: var(--g2-glass) !important;
   backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-saturate));
   border: 1px solid var(--g2-line) !important;
@@ -812,8 +816,10 @@
   background-color: var(--color-primary-light) !important;
   box-shadow: var(--g2-hl);
 }
+/* 危险操作项走 ink 档：菜单底是 --alpha-white-92 的亮面，基色 --color-danger(#ef4444)
+   在它上面只有 3.2:1（审查 v11 · B-04）。悬停底色仍用基色混淡，那是背景不是文字。 */
 :root[data-theme="glass2"] .more-menu-popup .more-menu-item.text-danger {
-  color: var(--color-danger) !important;
+  color: var(--color-danger-ink, var(--color-danger)) !important;
 }
 :root[data-theme="glass2"] .more-menu-popup .more-menu-item.text-danger:hover:not(:disabled) {
   background-color: color-mix(in srgb, var(--color-danger) 12%, transparent) !important;

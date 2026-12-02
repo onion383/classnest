@@ -1130,8 +1130,11 @@
   backdrop-filter: blur(10px);
 }
 
-/* ========== 看板（FeeManagement 班费统计卡片）毛玻璃 ========== */
-:root:is([data-theme="glass"]) .grid.grid-cols-3 > div {
+/* ========== 看板（FeeManagement 班费 / ScoreManagement 加分统计卡片）毛玻璃 ==========
+   三列看板直接用 .grid-cols-3 命中；加分管理是四列（.score-stat-grid），单独挂类，
+   避免误伤 SettingsView 等其它四列网格。 */
+:root:is([data-theme="glass"]) .grid.grid-cols-3 > div,
+:root:is([data-theme="glass"]) .score-stat-grid > div {
   position: relative;
   background-color: var(--alpha-white-50) !important;
   backdrop-filter: blur(16px);
@@ -1142,7 +1145,8 @@
     0 0 16px var(--alpha-white-04),
     inset 0 1px 0 var(--alpha-white-15);
 }
-:root:is([data-theme="glass"]) .grid.grid-cols-3 > div::before {
+:root:is([data-theme="glass"]) .grid.grid-cols-3 > div::before,
+:root:is([data-theme="glass"]) .score-stat-grid > div::before {
   content: '';
   position: absolute;
   inset: -1px;
@@ -1164,16 +1168,27 @@
   mask-composite: exclude;
   pointer-events: none;
 }
-:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-success {
-  color: var(--color-success) !important;
+/* 看板三卡上的状态数字：卡底是 50% 白 + 背景图的半透明面，基色作文字只有 2.2–3.8:1。
+   必须走 ink 档（与夜间同名规则、theme.css 的 .text-* 同一口径，审查 v11 · B-03）。
+   info 目前还没有日间 ink（V10-CLR-01），显式写回退而不是省略，免得以后补上 ink 时漏改。 */
+:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-success,
+:root:is([data-theme="glass"]) .score-stat-grid .text-success {
+  color: var(--color-success-ink, var(--color-success)) !important;
 }
-:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-info {
-  color: var(--color-info) !important;
+:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-info,
+:root:is([data-theme="glass"]) .score-stat-grid .text-info {
+  color: var(--color-info-ink, var(--color-info)) !important;
 }
-:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-danger {
-  color: var(--color-danger) !important;
+:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-danger,
+:root:is([data-theme="glass"]) .score-stat-grid .text-danger {
+  color: var(--color-danger-ink, var(--color-danger)) !important;
 }
-:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-text-secondary {
+:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-warning,
+:root:is([data-theme="glass"]) .score-stat-grid .text-warning {
+  color: var(--color-warning-ink, var(--color-warning)) !important;
+}
+:root:is([data-theme="glass"]) .grid.grid-cols-3 .text-text-secondary,
+:root:is([data-theme="glass"]) .score-stat-grid .text-text-secondary {
   color: var(--color-text-secondary) !important;
 }
 

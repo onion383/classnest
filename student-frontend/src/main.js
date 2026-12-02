@@ -213,10 +213,6 @@ mark('路由安装完成')
 import IconGlyph from './components/base/IconGlyph.vue'
 app.component('IconGlyph', IconGlyph)
 
-// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
-import { vPwd } from './directives/passwordReveal.js'
-app.directive('pwd', vPwd)
-
 // 用 Pinia 的 themeStore 与 localStorage 同步（仅覆盖变量，不重复设置背景图）
 const themeStore = useThemeStore()
 themeStore.applyTheme()
@@ -257,6 +253,9 @@ window.addEventListener('contextmenu', (e) => {
   const isEditable = !!(el && (el.isContentEditable || tag === 'input' || tag === 'textarea'))
   const readOnly = !!(el && (el.readOnly === true || el.disabled === true))
   if (!isEditable || readOnly) return
+// 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
+import { vPwd } from './directives/passwordReveal.js'
+app.directive('pwd', vPwd)
   window.electron?.send(SEND.SHOW_NATIVE_CONTEXT_MENU)
 })
 

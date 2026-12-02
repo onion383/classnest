@@ -34,7 +34,7 @@ const { localDateStr } = require('../utils/date');
 // 导出 / 恢复互斥：两条链路都在换文件和逐班取快照，并发会让快照时点交错（INCR-06 / INCR-13）
 const backupMutex = require('../services/backupMutex');
 // v3 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
-const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp } = require('../services/bundleRestore');
+const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, checkRestoreOwnership } = require('../services/bundleRestore');
 
 // v3 备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
 let _backupUpload = null;
@@ -364,8 +364,16 @@ router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, re
     return finish(400, { error: '备份包里的班级标识无效，无法恢复' });
   }
 
+  // V11-Q-01：slug 命中还要核对归属。别人名下的班级不能靠「确认覆盖」拿走 ——
+  // 原确认文案只报包内账号名，用户根本看不出要覆盖的是另一个账号的数据。
+  const { existing, foreign } = checkRestoreOwnership({
+    slugs, username, findBySlug: (s) => dbManager.registryFindBySlug(s),
+  });
+  if (foreign.length) {
+    const owners = [...new Set(foreign.map((r) => r.username))].join('、');
+    return finish(409, { error: `备份包里的班级已属于本机其他账号「${owners}」，不能覆盖；请用原账号恢复或先改名` });
+  }
   // 本机已有这些 slug 中的任意一个 → 整次恢复需要确认一次；不是逐班问。
-  const existing = slugs.map((s) => dbManager.registryFindBySlug(s)).filter(Boolean);
   if (existing.length && !(req.body && req.body.confirm)) {
     return finish(409, {
       needConfirm: true,

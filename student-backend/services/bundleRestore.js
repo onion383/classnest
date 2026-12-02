@@ -149,6 +149,16 @@ function findDbFile(dir) {
   } catch (_) { return null }
 }
 
+// 恢复前的归属判重（V11-Q-01）：只按 slug 命中与「包内账号名」无关，
+// 包内账号可借相同 slug 覆盖本机别人名下的班级。这里把归属口径收成单源：
+// 命中但属于别的账号 → foreign，调用方必须拒绝；同账号命中才走「确认覆盖」。
+function checkRestoreOwnership({ slugs, username, findBySlug }) {
+  const existing = (slugs || []).map((s) => findBySlug(s)).filter(Boolean)
+  const norm = (v) => String(v || '').toLowerCase()
+  const foreign = existing.filter((r) => norm(r.username) !== norm(username))
+  return { existing, foreign }
+}
+
 /**
  * 把已校验的 v5 账号包落盘。
  * @param {object} p
@@ -338,4 +348,4 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   }
 }
 
-module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow }
+module.exports = { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore, buildRegistryRow, checkRestoreOwnership }

@@ -49,6 +49,8 @@ env:
   NODE_VERSION: '24'
   # 安装器编译器版本：Chocolatey/winget 目前只有 6.x，故在 CI 里装官方 7.x 安装包
   INNO_SETUP_VERSION: '7.1.1'
+  # jrsoftware/issrc release is-7_1_1 资产的 GitHub digest（sha256）
+  INNO_SETUP_SHA256: '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
 
 jobs:
   # ---------------------------------------------------------------- 1. 测试
@@ -204,6 +206,17 @@ jobs:
           $installer = Join-Path $env:RUNNER_TEMP "innosetup-$ver-x64.exe"
           Write-Host "下载 Inno Setup $ver：$url"
           Invoke-WebRequest -Uri $url -OutFile $installer -UseBasicParsing
+          # 下载物是即将执行的安装器，先验官方 sha256 再运行；版本改了必须同步换哈希，
+          # 不填或格式不对直接失败，避免「忘了更新」把供应链闸门悄悄跳过。
+          $expectedHash = $env:INNO_SETUP_SHA256
+          if (-not $expectedHash -or $expectedHash -notmatch '^[0-9a-f]{64}$') {
+            throw 'INNO_SETUP_SHA256 缺失或不是 64 位小写 sha256'
+          }
+          $actualHash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) {
+            throw "Inno Setup 下载校验失败：期望 $expectedHash，实际 $actualHash"
+          }
+          Write-Host "Inno Setup SHA256 校验通过：$actualHash"
           $proc = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Inno Setup 安装失败，退出码 $($proc.ExitCode)" }
 

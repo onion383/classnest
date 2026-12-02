@@ -39,6 +39,25 @@ function extractComments(src) {
   return out;
 }
 
+// 归一化后取字符二元组：中文按字切、英文按字符切，换行/标点不影响。
+function bigrams(text) {
+  const norm = String(text).replace(/[\s，。、；：（）()【】\[\]{}<>「」《》,.:;!?！？\-_=*\/\\|'"“”‘’]/g, '');
+  const out = new Set();
+  for (let i = 0; i < norm.length - 1; i++) out.add(norm.slice(i, i + 2));
+  return out;
+}
+
+// 一段旧注释是否仍以“改写/换行”的形式留在现状注释里（重合度 ≥ 0.6）。
+function isRewritten(comment, newGramSets) {
+  const grams = bigrams(comment);
+  if (!grams.size) return false;
+  for (const set of newGramSets) {
+    let hit = 0;
+    for (const g of grams) if (set.has(g)) hit++;
+    if (hit / grams.size >= 0.6) return true;
+  }
+  return false;
+}
 function filesUnder(dir) {
   const out = [];
   const walk = (d) => {
@@ -101,12 +120,13 @@ for (const u of units) {
   const newSet = new Set(newC);
   const lost = [...new Set(oldC.filter(c => !newSet.has(c)))];
 
-  // 全文（不看注释边界）里做片段搜索，判断是否只是换行/改写导致对不上
-  const allText = files.map(f => fs.readFileSync(f, 'utf8')).join('\n').replace(/\s+/g, ' ');
+  // 「只是换行/改写」只能拿**注释集合**做比对：原来拿前 12 字符在全文 includes，
+  // 命中代码/别处注释也算保留，真丢的注释会被少报。改成字符二元组重合度，
+  // 既容忍换行与措辞微调，又不会命中无关上下文。
+  const newGrams = newC.map(bigrams);
   const reallyLost = [], rewritten = [];
   for (const c of lost) {
-    const probe = c.replace(/^[-=*\s]+|[-=*\s]+$/g, '').slice(0, 12);
-    if (probe && allText.includes(probe)) rewritten.push(c);
+    if (isRewritten(c, newGrams)) rewritten.push(c);
     else reallyLost.push(c);
   }
   report.push({ name: u.name, files: files.length, oldCount: oldC.length, newCount: newC.length, reallyLost, rewritten });

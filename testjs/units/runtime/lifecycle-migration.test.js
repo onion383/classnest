@@ -141,13 +141,36 @@ function walk(dir, out = []) {
   return out
 }
 
-test('§5-17：文件里出现 setInterval 就必须有 clearInterval（否则必然漏清理）', () => {
+// 判定抽成纯函数：真源码与变异样本走同一条逻辑（V11-H-14）
+function intervalOffenders(files, allowed) {
   const offenders = []
-  for (const abs of walk(SRC)) {
-    const rel = path.relative(ROOT, abs).split(path.sep).join('/')
-    if (INTERVAL_ALLOWED.has(rel)) continue
-    const src = fs.readFileSync(abs, 'utf8')
+  for (const [rel, src] of files) {
+    if (allowed.has(rel)) continue
     if (/setInterval\(/.test(src) && !/clearInterval\(/.test(src)) offenders.push(rel)
   }
-  assert.deepEqual(offenders, [], '这些文件起了周期定时器却没有停法')
+  return offenders
+}
+const sourceFiles = () => walk(SRC).map((abs) => [
+  path.relative(ROOT, abs).split(path.sep).join('/'), fs.readFileSync(abs, 'utf8'),
+])
+
+test('§5-17：文件里出现 setInterval 就必须有 clearInterval（否则必然漏清理）', () => {
+  assert.deepEqual(intervalOffenders(sourceFiles(), INTERVAL_ALLOWED), [], '这些文件起了周期定时器却没有停法')
+})
+
+test('V11-H-14 真跑：新文件起 interval 不停、或白名单里换写法，判据必须红', () => {
+  const files = sourceFiles()
+  assert.deepEqual(intervalOffenders(files, INTERVAL_ALLOWED), [], '基线必须先过')
+
+  const added = [['student-frontend/src/new-feature.js', 'setInterval(tick, 1000)']]
+  assert.deepEqual(intervalOffenders(added, INTERVAL_ALLOWED), ['student-frontend/src/new-feature.js'],
+    '新增一个起 interval 不停的文件，自动扫描必须抓到')
+
+  // 变异：把已迁移文件里的 clearInterval 抹掉，判据必须红
+  const target = files.find(([rel, src]) => src.includes('setInterval(') && src.includes('clearInterval(') && !INTERVAL_ALLOWED.has(rel))
+  assert.ok(target, '找不到一个既有 setInterval 又有 clearInterval 的文件做变异')
+  const broken = target[1].replace(/clearInterval\s*\(/g, '/* 变异：没停 */')
+  assert.notEqual(broken, target[1], '变异锚点没命中')
+  assert.deepEqual(intervalOffenders([[target[0], broken]], INTERVAL_ALLOWED), [target[0]],
+    '摘掉 clearInterval 后判据仍绿 = 配对扫描是假绿')
 })

@@ -222,66 +222,47 @@ function collectAiToolEntries(ctx) {
   })
 }
 
+// 五类文件入口按「职责标记」从目录现扫，不写死文件名清单：
+// 新增同职责文件自动进矩阵；标记取自各类不变量真正会看的符号，
+// 不会把无关文件拉进来报一批假 GAP。
+function collectByRole(ctx, dirs, kind, include) {
+  const files = dirs.flatMap((d) => walk(path.join(ctx.root, d)))
+    .map((abs) => relOf(ctx.root, abs))
+    .filter((rel) => include(ctx.read(rel)))
+  return files.map((rel) => ({ id: `${kind}:${rel}`, kind, file: rel, line: 1 }))
+}
+
+const TARGET_MARKERS = [
+  /\bsignOptsFor\s*\(/, /\bpurgeStudentRelations\b/, /\bfileLeftover\b/,
+  /\bstartBackend\s*\(/, /\bhas\s*\(\s*sid/, /\bregistryListValid\b/,
+  /\bgetDbMasterKey\b/, /\bclassifySaveResult\b/,
+  // 几何回写与进程启动按文件名适用，但收集仍看职责标记。
+  /\boldCols\b|\bnewCols\b/, /\bspawn\s*\(/,
+]
+
 function collectBackupEntries(ctx) {
-  const files = [
-    'student-backend/services/backupArchive.js',
-    'student-backend/routes/account.js',
-  ]
-  return files.filter((rel) => ctx.exists(rel)).map((rel) => ({
-    id: `backup:${rel}`,
-    kind: 'backup',
-    file: rel,
-    line: 1,
-  }))
+  return collectByRole(ctx, ['student-backend/services', 'student-backend/routes'], 'backup',
+    (src) => /\bwriteBundle\s*\(|\bextractAndVerify\s*\(|zip\.on\(\s*['"]entry['"]/.test(src))
 }
 
 function collectUndoEntries(ctx) {
-  const rel = 'student-backend/services/undoStore.js'
-  if (!ctx.exists(rel)) return []
-  return [{ id: `undo:${rel}`, kind: 'undo-file', file: rel, line: 1 }]
+  return collectByRole(ctx, ['student-backend/services', 'student-backend/routes/undo'], 'undo-file',
+    (src) => /AND\s+dir\s*=\s*\?/.test(src))
 }
 
 function collectPrivacyEntries(ctx) {
-  const files = [
-    'student-backend/routes/ai/privacy.shared.js',
-    'student-backend/services/aiWriteScope.js',
-  ]
-  return files.filter((rel) => ctx.exists(rel)).map((rel) => ({
-    id: `privacy:${rel}`,
-    kind: 'privacy-file',
-    file: rel,
-    line: 1,
-  }))
+  return collectByRole(ctx, ['student-backend/routes/ai', 'student-backend/services'], 'privacy-file',
+    (src) => /\bclosed_tables\b/.test(src) && /\breadonly_tables\b/.test(src))
 }
 
 function collectElectronEntries(ctx) {
-  const files = [
-    'electron/main/main.dev-loader.js',
-    'electron/main/main.updater.js',
-  ]
-  return files.filter((rel) => ctx.exists(rel)).map((rel) => ({
-    id: `electron:${rel}`,
-    kind: 'electron-file',
-    file: rel,
-    line: 1,
-  }))
+  return collectByRole(ctx, ['electron/main'], 'electron-file',
+    (src) => /\bipcMain\b|\bnativeImage\b|\bshell\.openPath\b|\bloadURL\s*\(/.test(src))
 }
 
 function collectTargetFiles(ctx) {
-  const files = [
-    'student-backend/routes/auth.js',
-    'student-backend/routes/ai/ai.dataRoutes.js',
-    'student-backend/routes/undo/undo.executors.js',
-    'student-backend/dbManager/dbManager.account.js',
-    'student-backend/services/sessions.js',
-    'electron/main/main.backend.js',
-  ]
-  return files.filter((rel) => ctx.exists(rel)).map((rel) => ({
-    id: `target:${rel}`,
-    kind: 'target-file',
-    file: rel,
-    line: 1,
-  }))
+  return collectByRole(ctx, ['student-backend', 'electron/main'], 'target-file',
+    (src) => TARGET_MARKERS.some((re) => re.test(src)))
 }
 
 function collectEntries(ctx) {
@@ -336,16 +317,21 @@ function evidence(entry, line, note) {
 // 已人工复核、按设计不需要 404 的写入口（route.not_found_404 专用）。
 // 判据是「用户是否会被告知成功但其实没写」——不谎报成功即可，状态码不必是 404。
 // 加条目必须同时写理由；「改了更好」的不要加，去改代码。
+// 路由 entry id 形如 route:<file>:<line>:<method>:<path>；人工复核签字不能钉行号。
+function reviewKey(e) {
+  return e.kind === 'route' ? e.id.replace(/^(route:.+?):\d+(?=:(?:get|post|put|patch|delete):)/, '$1') : e.id
+}
+
 const NOT_FOUND_404_REVIEWED = Object.freeze({
-  'route:student-backend/routes/ai/ai.conversations.js:149:delete:/conversations/:id/messages/last-assistant':
+  'route:student-backend/routes/ai/ai.conversations.js:delete:/conversations/:id/messages/last-assistant':
     '幂等契约：返回 { success:true, removed:false }，removed 已如实表示没删到（重试前清理用）',
   // 行号随 V9-2-5 接入 writeWithUndo 下移（原 :54/:67 → :57/:74），语义未变：
   // updateRowWithRename / deleteRow 内部 throw「记录不存在」，路由回 400 —— 不谎报成功。
-  'route:student-backend/routes/dynamicTable.js:57:put:/:id':
+  'route:student-backend/routes/dynamicTable.js:put:/:id':
     'updateRow 内部 throw「记录不存在」，路由回 400 —— 不谎报成功，只是状态码口径不同',
-  'route:student-backend/routes/dynamicTable.js:74:delete:/:id':
+  'route:student-backend/routes/dynamicTable.js:delete:/:id':
     'deleteRow 内部 throw「记录不存在」，同上',
-  'route:student-backend/routes/undo/undo.js:232:delete:/:id':
+  'route:student-backend/routes/undo/undo.js:delete:/:id':
     '幂等删除：撤销记录只从列表里点，重复删除无副作用，前端也不提示「删除成功」',
 })
 
@@ -354,6 +340,7 @@ const NOT_FOUND_404_REVIEWED = Object.freeze({
 // 自身导出取消函数）。写不出释放者的就是真漏，去改代码，不要往这张表里加。
 // 键就是矩阵里的 entry（fe:<rel>），所以文件改名/移动会立刻失配、重新变红。
 const LIFECYCLE_REVIEWED = Object.freeze({
+
   'fe:student-frontend/src/components/base/NotificationToast.vue':
     '提示条实例的 timer 由 remove()/onHover/onLeave 三处显式清；组件只在 App 根挂一次，随窗口关闭结束',
   'fe:student-frontend/src/components/dialogs/DutyArrangementDialog/DutyArrangementDialog.options.js':
@@ -414,6 +401,8 @@ const LIFECYCLE_REVIEWED = Object.freeze({
     'deleteTimer 归 SettingsView.vue：卸载调 clearDeleteTimer',
   'fe:student-frontend/src/views/SettingsView/SettingsView.search.js':
     '搜索弹窗的 scroll/resize 监听由 _removeSearchPopupListeners 摘，SettingsView.vue 卸载时调用',
+  'fe:student-frontend/src/directives/passwordReveal.js':
+    'Vue 指令的资源释放走自身的 unmounted(el) 钩子：ro.disconnect() + 还原父级 position / 摘掉追加的按钮；指令不在组件生命周期里注册，扫描器识别不到这个钩子'
 })
 
 // 已人工复核、确认「await 之后没有需要守卫的状态写入」的前端文件（async.scope_guard 专用）。
@@ -451,7 +440,8 @@ const INVARIANTS = [
       // 已人工复核、按设计不需要 404 的入口。这里只收「语义上就该如此」的，
       // 凡是「改了更好」的一律改代码，不要往这张表里加（否则它会变成静默豁免）。
       // e.id 就是产出矩阵里的 entry 字段（如 route:...routes/undo/undo.js:232:delete:/:id）
-      const reviewed = NOT_FOUND_404_REVIEWED[e.id]
+      // 行号会随上游路由加 try/catch 漂移：复核签字只认「文件 + 方法 + 路径」。
+      const reviewed = NOT_FOUND_404_REVIEWED[reviewKey(e)]
       if (reviewed) return { status: STATUS.NA, ...evidence(e, e.line, reviewed) }
       const src = sliceCode(ctx, e)
       const line = ctx.findLine(e.file, /changes\s*===?\s*0|status\(404\)/)
@@ -908,9 +898,10 @@ const INVARIANTS = [
       return { status: STATUS.GAP, ...evidence(e, line, 'loadUrlWithRetry 只探测 HTTP 200，未校验页面身份') }
     },
   },
-  // updater.spawn_error 已移除：批次 52 把静默 spawn(/SILENT) 改为 shell.openPath 交给 Windows 安装向导，
-  // 这条针对 spawn 的不变量失去适用对象（恒 UNKNOWN）。openPath 失败的用户可见兜底由
-  // testjs/units/desktop/updater-manual-install.test.js「openPath 失败：报错但应用不退出」守着。
+  // updater.spawn_error 已移除：更新安装最终改为「只定位、不执行」——update-install 复核后
+  // 调用 shell.showItemInFolder 选中安装包，由用户自己双击；既不 spawn 也不 openPath。
+  // 这条针对「执行安装包」的不变量失去适用对象（恒 UNKNOWN），改由
+  // testjs/units/desktop/updater-manual-install.test.js「只定位安装包」系列判据守着。
   {
     id: 'undo.idempotency',
     title: '撤销方向回写必须 CAS',

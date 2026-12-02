@@ -53,7 +53,7 @@ export function countExpectations(routeCount) {
     // 导致「dry 0 处」是假绿——文档仍写 92/17/53/18，实测早已不是。
     { name: '概览-单元测试数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'testjs/units'), (p) => p.endsWith('.test.js')), re: /`testing\/units\.md`\]\([^)]*\) \| (\d+)\s*个单元测试/ },
     { name: '概览-冒烟脚本数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'testjs/smoke'), (p) => /\.(c|m)?js$/.test(p) && !path.basename(p).startsWith('_')), re: /`testing\/smoke\.md`\]\([^)]*\) \| (\d+)\s*个链路冒烟脚本/ },
-    { name: '概览-探针数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'testjs/probe'), () => true), re: /`testing\/probe\.md`\]\([^)]*\) \| (\d+)\s*个探针/ },
+    { name: '概览-探针数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'testjs/probe'), (p) => /\.(c|m)js$/.test(p) && !path.basename(p).startsWith('_') && !/-gen\.mjs$/.test(path.basename(p))), re: /`testing\/probe\.md`\]\([^)]*\) \| (\d+)\s*个探针/ },
     { name: '概览-工具脚本数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'testjs/tools'), () => true), re: /`testing\/tools\.md`\]\([^)]*\) \| (\d+)\s*个工具脚本/ },
     { name: '后端路由数', file: path.join(DOC_DIR, 'development/backend/routes.md'), actual: routeCount, re: /共\s*(\d+)\s*条(?:路由|接口)/ },
   ]

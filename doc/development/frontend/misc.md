@@ -173,7 +173,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，81 个）
+### 4. 工具（`src/utils/`，83 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |

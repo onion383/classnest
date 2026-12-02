@@ -95,17 +95,40 @@ const CASES = [
   },
 ]
 
+// 判定抽成纯函数：真实源码与变异样本走同一条逻辑，避免「判据对真源码恒绿」。
+function checkCase(c, src) {
+  const failures = []
+  for (const s of c.must || []) {
+    if (!src.includes(s)) failures.push(`${c.file} 应包含：${s}`)
+  }
+  for (const s of c.forbid || []) {
+    if (src.includes(s)) failures.push(`${c.file} 不该再出现：${s}`)
+  }
+  return failures
+}
+
 for (const c of CASES) {
   test(`[静态] ${c.id}`, () => {
-    const src = read(c.file)
-    for (const s of c.must || []) {
-      assert.ok(src.includes(s), `${c.file} 应包含：${s}`)
-    }
-    for (const s of c.forbid || []) {
-      assert.ok(!src.includes(s), `${c.file} 不该再出现：${s}`)
-    }
+    const failures = checkCase(c, read(c.file))
+    assert.deepEqual(failures, [], failures.join('；'))
   })
 }
+
+// V11-H-12：12 条资产判据逐条做变异反证——摘掉首个 must 片段后判定必须红。
+// 这是「判据真跑」的证据：写法变了它就红，而不是永远绿。
+test('[行为] V11-H-12 12 条资产判据全部可被变异反证', () => {
+  for (const c of CASES) {
+    const src = read(c.file)
+    assert.deepEqual(checkCase(c, src), [], `${c.id} 基线必须先过`)
+    const target = (c.must || [])[0]
+    assert.ok(target, `${c.id} 没有 must 片段，无法做变异反证`)
+    assert.ok(src.includes(target), `${c.id} 变异锚点没命中`)
+    // 全部替换：有些片段在注释和实现里各出现一次，只摘第一处判据仍绿会假绿
+    const mutant = src.split(target).join(' '.repeat(target.length))
+    const failures = checkCase(c, mutant)
+    assert.ok(failures.length > 0, `${c.id} 摘掉 ${target} 后判据仍绿 —— 这条守卫是假绿`)
+  }
+})
 
 // ---------------------------------------------------------------------------
 // B14-14：注释里的跑法路径必须真的存在（「路径漂移」的唯一硬判据）
@@ -219,6 +242,113 @@ test('[行为] N1-24 边界扫描器默认拦违规，--report-only 只报告不
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
+})
+
+// ---------------------------------------------------------------------------
+test('[变异反证] 两行连续空箭头 .catch 必须都报出（旧 /g 正则 lastIndex 漏第二条）', () => {
+  const { spawnSync } = require('node:child_process')
+  const os = require('node:os')
+  const toolSrc = read('testjs/tools/error-boundary-check.cjs')
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'err-boundary-arrows-'))
+  try {
+    fs.mkdirSync(path.join(tmp, 'electron'))
+    fs.writeFileSync(path.join(tmp, 'electron', 'sample.js'),
+      `p.catch(() => {})${' '.repeat(200)}\nq.catch(() => {})${' '.repeat(200)}\n`, 'utf8')
+    const patched = toolSrc.replace(
+      "const ROOT = path.join(__dirname, '..', '..')",
+      'const ROOT = __dirname')
+    assert.notStrictEqual(patched, toolSrc, '必须命中 ROOT 定义（锚点失效即假绿）')
+    const toolPath = path.join(tmp, 'error-boundary-check.cjs')
+    fs.writeFileSync(toolPath, patched, 'utf8')
+    const out = spawnSync(process.execPath, [toolPath], { encoding: 'utf8', timeout: 10000 })
+    // @pin testjs/tools/error-boundary-check.cjs#EMPTY_CATCH_ARROW
+    assert.match(out.stdout, /未标注的静默捕获：2/,
+      '连续两处空箭头都要算违规；带 /g 复用 lastIndex 时只报 1 条，就是修复前的 bug')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+// ---------------------------------------------------------------------------
+test('[行为] K-02 注释改写判定只比注释：改写算保留，无关上下文不算', () => {
+  const { extractFunctionBody } = require('#testjs/units/_mechanism.cjs')
+  const src = read('testjs/tools/comment-audit.js').replace(/\r\n/g, '\n')
+  // @pin testjs/tools/comment-audit.js#isRewritten
+  assert.doesNotMatch(src, /allText\.includes\(probe\)/, '不能回到前 12 字符全文 includes')
+  const body = (name) => extractFunctionBody(src, name).slice(1, -1)
+  const { bigrams, isRewritten } = new Function(
+    `function bigrams(text) { ${body('bigrams')} }` +
+    `function isRewritten(comment, newGramSets) { ${body('isRewritten')} }` +
+    `return { bigrams, isRewritten }`
+  )()
+  const old = '旧做法：每次导出都 fetch 整份字体到内存再解压';
+  const rewritten = '旧做法：每次导出都 fetch 整份字体到内存，再解压一次';
+  assert.equal(isRewritten(old, [bigrams(rewritten)]), true, '换行/措辞微调必须算保留')
+  assert.equal(isRewritten(old, [bigrams('完全无关的注释：座位权重与网格几何')]), false,
+    '无关注释不能算保留')
+})
+
+// ---------------------------------------------------------------------------
+test('[行为] K-04 文档 token 匹配与路由就近配对', () => {
+  const { extractFunctionBody } = require('#testjs/units/_mechanism.cjs')
+  const src = read('testjs/tools/docs-verify.mjs').replace(/\r\n/g, '\n')
+  const body = (name) => extractFunctionBody(src, name).slice(1, -1)
+  // @pin testjs/tools/docs-verify.mjs#mentions
+  assert.doesNotMatch(src, /docText\.includes\(s\.key\(p\)\)/, '不能回到子串 includes')
+  const helpers = new Function(
+    `function mentions(text, name) { ${body('mentions')} }` +
+    `function pairRouteClaims(line) { ${body('pairRouteClaims')} }` +
+    `return { mentions, pairRouteClaims }`
+  )()
+  const { mentions, pairRouteClaims } = helpers
+  assert.equal(mentions('`main.js` 是入口', 'main.js'), true)
+  assert.equal(mentions('main.jsx 用了 vite.config.js', 'main.js'), false, '子串命中不能算文档覆盖')
+  assert.deepEqual(pairRouteClaims('`GET/PUT /config`、`GET /models`'),
+    ['GET /config', 'PUT /config', 'GET /models'])
+  assert.deepEqual(pairRouteClaims('| PUT | `/username` / `/password` |'),
+    ['PUT /username', 'PUT /password'])
+  const pair = pairRouteClaims('POST /a、DELETE /b')
+  assert.deepEqual(pair, ['POST /a', 'DELETE /b'], '不同方法组不能串成笛卡尔积')
+})
+
+// ---------------------------------------------------------------------------
+test('[行为] K-06 覆盖矩阵按职责发现入口，复核签字不钉行号', () => {
+  const { extractFunctionBody } = require('#testjs/units/_mechanism.cjs')
+  const cov = read('testjs/tools/audit-coverage.mjs').replace(/\r\n/g, '\n')
+  const body = (name) => extractFunctionBody(cov, name).slice(1, -1)
+  // @pin testjs/tools/audit-coverage.mjs#collectByRole
+  assert.doesNotMatch(cov, /'student-backend\/routes\/auth\.js',\s*\n\s*'student-backend\/routes\/ai\/ai\.dataRoutes\.js'/, '不再硬编码目标文件清单')
+  const collect = new Function('path', 'walk', 'relOf',
+    `function collectByRole(ctx, dirs, kind, include) { ${body('collectByRole')} }` +
+    `return collectByRole`
+  )({ join: (...a) => a.join('/') }, () => ['/x/newbie.js', '/x/other.js'], (_r, abs) => abs.slice(3))
+  const ctx = { root: '/x', read: (rel) => rel === 'newbie.js' ? 'const x = MARK' : 'const y = 1' }
+  const entries = collect(ctx, ['x'], 'probe-file', (src) => src.includes('MARK'))
+  assert.deepEqual(entries.map((e) => e.file), ['newbie.js'], '新增同职责文件必须自动进矩阵')
+  const reviewKey = new Function(`function reviewKey(e) { ${body('reviewKey')} } return reviewKey`)()
+  assert.equal(reviewKey({ kind: 'route', id: 'route:student-backend/routes/dynamicTable.js:999:put:/:id' }),
+    'route:student-backend/routes/dynamicTable.js:put:/:id', '路由加几行 try/catch 不能让复核签字失效')
+})
+
+// ---------------------------------------------------------------------------
+test('[行为] V9-T02a-01 data-write-guards 探针入闸且自带主密钥', () => {
+  const runner = read('testjs/run-probes.cjs')
+  const probe = read('testjs/probe/data-write-guards-probe.cjs')
+  // @pin testjs/run-probes.cjs#PROBES
+  assert.match(runner, /'testjs\/probe\/data-write-guards-probe\.cjs'/, '探针必须登记进自动闸门')
+  // @pin testjs/probe/data-write-guards-probe.cjs#DB_MASTER_KEY
+  assert.match(probe, /DB_MASTER_KEY\s*=\s*process\.env\.DB_MASTER_KEY\s*\|\|/, '不能依赖调用者终端 env')
+  assert.match(probe, /process\.exit\(failed \? 1 : 0\)/, '失败必须非零退出')
+})
+
+// ---------------------------------------------------------------------------
+test('[行为] V11-J-03 ETag 探针必须调用唯一判据，恒真写法不得残留', () => {
+  const probe = read('testjs/probe/etag-revalidate-probe.cjs')
+  // @pin testjs/probe/etag-revalidate-probe.cjs#reportChecks
+  assert.match(probe, /require\('\.\.\/tools\/etag-check\.cjs'\)/, '探针必须接唯一判据')
+  assert.match(probe, /evaluate\(input\)/, 'reportChecks 必须把全部读数交给判据')
+  assert.doesNotMatch(probe, /a\.times\[1\] >= 0/, '旧恒真写法不得回潮')
 })
 
 // ---------------------------------------------------------------------------

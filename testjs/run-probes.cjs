@@ -38,6 +38,8 @@ const PROBES = [
   // 数据管理导出链路（V9-T02a-07）：表清单→取数→打 zip（含收据进包）全走真路由，
   // 自带断言、失败 exit 1、无 GUI 依赖。此前一直没入口，收据目录按旧布局写死也没人发现。
   'testjs/probe/data-export-probe.cjs',
+  // 部分更新 / 跨字段校验 / 名额上限：真 express 路由 + 内存库，自带断言与失败退出码。
+  'testjs/probe/data-write-guards-probe.cjs',
 ]
 
 const results = []

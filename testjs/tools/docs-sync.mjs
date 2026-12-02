@@ -42,7 +42,7 @@ console.log(`\n计数同步：需改 ${changed} 处，异常 ${missing} 处${DRY
 process.exit(missing ? 1 : 0)
 
 // 与 docs-verify 第 3 组同一套口径：扫 routes/*.js 里注册的 (METHOD, path)，
-// 外加 historyRoutes 工厂里动态注册的 4 条。
+// historyRoutes 工厂里的动态注册也扫源码，不写死「+4」。
 function computeRouteCount() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
   const walk = (dir) => {
@@ -59,5 +59,7 @@ function computeRouteCount() {
   for (const f of walk(path.join(root, 'student-backend/routes'))) {
     n += (fs.readFileSync(f, 'utf8').match(CATCH) || []).length
   }
-  return n + 4
+  const factory = path.join(root, 'student-backend/routes/historyRoutes.js')
+  n += (fs.readFileSync(factory, 'utf8').match(CATCH) || []).length
+  return n
 }

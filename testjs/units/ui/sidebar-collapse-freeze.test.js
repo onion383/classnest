@@ -17,7 +17,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -132,4 +132,64 @@ test('变异反证 M6：回到全屏遮罩必须被抓', () => {
     '        <CustomScrollbar :target="mainScrollRef" />\n        <div class="sidebar-collapse-mask"></div>',
   )
   assert.throws(() => assertFreeze(s), /不许回到「整个内容区一层遮罩」/)
+})
+
+// ---- V11-I-15：真跑 toggleCollapsed，方向 class 与 no-animations 走真分支 ----
+function loadToggle(source) {
+  const body = extractFunctionInner(source, 'toggleCollapsed')
+  const cls = new Set()
+  const events = []
+  const root = {
+    classList: {
+      add: (...names) => { names.forEach((n) => cls.add(n)); events.push(['add', ...names]) },
+      remove: (...names) => { names.forEach((n) => cls.delete(n)); events.push(['remove', ...names]) },
+      contains: (n) => cls.has(n),
+    },
+  }
+  const collapsed = { value: false }
+  const deferred = (cb, ms) => { deferred.called.push([cb, ms]) }
+  deferred.called = []
+  deferred.cancelled = 0
+  deferred.cancel = () => { deferred.cancelled++ }
+  const run = new Function('collapsed', 'localStorage', 'document', 'clearMask', 'endCollapseMask',
+    'COLLAPSE_KEY', 'MASK_CLASS', 'MASK_DIR_COLLAPSED', 'MASK_DIR_EXPANDED', 'MASK_MS',
+    `return function toggleCollapsed() {${body}};`)(
+    collapsed,
+    { setItem: (k, v) => events.push(['store', k, v]) },
+    { documentElement: root },
+    () => events.push(['clear']),
+    deferred,
+    'collapse', 'sidebar-collapsing', 'sidebar-to-collapsed', 'sidebar-to-expanded', 170
+  )
+  return { run, collapsed, cls, events, deferred, root }
+}
+
+test('V11-I-15 真跑：折叠/展开按方向发 class，no-animations 直接收尾', () => {
+  const src = read('sidebar')
+  const s = loadToggle(src)
+  s.run()   // false → true，折叠
+  assert.equal(s.collapsed.value, true)
+  assert.ok(s.cls.has('sidebar-collapsing'))
+  assert.ok(s.cls.has('sidebar-to-collapsed'), '折叠方向必须发 to-collapsed')
+  assert.equal(s.deferred.called[0][1], 170, '收尾窗口 170ms')
+  assert.equal(typeof s.deferred.called[0][0], 'function')
+
+  s.root.classList.add('no-animations')
+  s.events.length = 0
+  s.deferred.called.length = 0
+  s.run()   // true → false，但关动画应跳过
+  assert.equal(s.collapsed.value, false)
+  assert.deepEqual(s.events, [['store', 'collapse', '0'], ['clear']], '关动画只落盘 + 清遮罩')
+  assert.equal(s.deferred.called.length, 0, '关动画不许排期')
+  assert.equal(s.deferred.cancelled, 1, '但必须取消上一次排期')
+
+  // 变异：方向 class 写死，真跑必须红
+  const mutant = src.replace(
+    'root.classList.add(MASK_CLASS, collapsed.value ? MASK_DIR_COLLAPSED : MASK_DIR_EXPANDED)',
+    'root.classList.add(MASK_CLASS)'
+  )
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const bad = loadToggle(mutant)
+  bad.run()
+  assert.equal(bad.cls.has('sidebar-to-collapsed'), false, '摘掉方向 class 后真跑必须红')
 })

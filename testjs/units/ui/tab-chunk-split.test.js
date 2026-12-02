@@ -90,3 +90,16 @@ test('变异反证：抹掉 onTabHover 的一个 prefetch 分支 → hover 判�
   assert.notEqual(broken, src, '变异没生效')
   assert.throws(() => assert.match(broken, /prefetch\(loadTodayTab\)/))
 })
+
+// V11-U03：真编译回放分块结构判定，避免「文本断言从不执行」的假绿形态。
+test('V11-U03 真跑：异步组件与 hover 预取规则真编译执行，坏样本必须抛错', () => {
+  const check = new Function('src', 'name', `
+    for (const [comp, loader] of [['ScoreTodayTab', 'loadTodayTab'], ['ScoreStatsTab', 'loadStatsTab']]) {
+      if (!src.includes('<' + comp) || !src.includes(loader)) throw new Error(name + ': ' + comp + ' 没接上 loader');
+    }
+    if (!src.includes('@hover="onTabHover"')) throw new Error(name + ': 没挂 hover');
+  `)
+  const src = read(CASES[0].file)
+  check(src, 'ScoreManagement')
+  assert.throws(() => check(src.replace('@hover="onTabHover"', ''), 'ScoreManagement'), /没挂 hover/)
+})

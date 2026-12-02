@@ -10,7 +10,7 @@
 // 变异反证：去掉任一清理点，对应断言即红。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { read, abs } = require('#testjs/paths')
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
@@ -89,6 +89,66 @@ test('F02-12：AlbumTaskDialog 卸载后泵不再提交/回写', () => {
   // @pin student-frontend/src/components/dialogs/AlbumTaskDialog.vue#fetchTasks
   assert.match(src, /if \(!disposed\) fetchTasks\(\)/)
   assert.match(src, /onBeforeUnmount\(\(\) => \{\s*disposed = true/)
+})
+
+// V11-H-13：真跑 waitScan/stopAll，验证卸载时在途 Promise 真 settle、定时器真摘
+async function loadScanComposable() {
+  const fs = require('node:fs')
+  const src = fs.readFileSync(abs('student-frontend/src/composables/useAlbumScan.js'), 'utf8')
+  const stripped = src.replace(/^import .*$/gm, '')
+    .replace(/^const authHeaders = .*$/m, '')
+    .replace(/^const POLL_INTERVAL = .*$/m, '')
+  const timers = new Set()
+  let cleared = 0
+  const mod = 'data:text/javascript;base64,' + Buffer.from(`
+const axios = { get: async () => ({ data: { scanning: true } }) };
+const authHeaders = () => ({});
+const POLL_INTERVAL = 100;
+const setInterval = (fn) => { const id = { fn }; globalThis.__timers.add(id); return id };
+const clearInterval = (id) => { globalThis.__cleared++; globalThis.__timers.delete(id) };
+` + stripped).toString('base64')
+  globalThis.__timers = timers
+  globalThis.__cleared = 0
+  const { useAlbumScan } = await import(mod)
+  return { useAlbumScan, timers, cleared: () => globalThis.__cleared }
+}
+
+test('V11-H-13 真跑：stopAll 让在途 waitScan settle 并摘掉全部定时器', async () => {
+  const { useAlbumScan, timers, cleared } = await loadScanComposable()
+  const scan = useAlbumScan()
+  let settled = false
+  const p = scan.waitScan(1).then(() => { settled = true })
+  await Promise.resolve()
+  assert.equal(timers.size, 1, 'waitScan 起了一个轮询定时器')
+  assert.equal(settled, false)
+
+  scan.stopAll()
+  await p
+  assert.equal(settled, true, '卸载后 await waitScan 必须继续，不能永久悬挂')
+  assert.equal(timers.size, 0, '定时器必须摘掉')
+  assert.ok(cleared() >= 1, '定时器必须被 clearInterval 摘掉（done 与 stopAll 可能各清一次）')
+
+  // 变异：stopAll 不 settle pendingDones，真跑必须红
+  const fs = require('node:fs')
+  const src = fs.readFileSync(abs('student-frontend/src/composables/useAlbumScan.js'), 'utf8')
+  const broken = src.replace('for (const done of Array.from(pendingDones)) done()', '')
+  assert.notEqual(broken, src, '变异锚点没命中')
+  const badMod = 'data:text/javascript;base64,' + Buffer.from(`
+const axios = { get: async () => ({ data: { scanning: true } }) };
+const authHeaders = () => ({});
+const POLL_INTERVAL = 100;
+const setInterval = (fn) => { const id = {}; globalThis.__timers.add(id); return id };
+const clearInterval = (id) => { globalThis.__cleared++; globalThis.__timers.delete(id) };
+` + broken.replace(/^import .*$/gm, '').replace(/^const authHeaders = .*$/m, '').replace(/^const POLL_INTERVAL = .*$/m, '')).toString('base64')
+  globalThis.__timers = new Set()
+  const { useAlbumScan: badUse } = await import(badMod)
+  const badScan = badUse()
+  let badSettled = false
+  const badP = badScan.waitScan(1).then(() => { badSettled = true })
+  await Promise.resolve()
+  badScan.stopAll()
+  await Promise.race([badP, new Promise((r) => setTimeout(r, 20))])
+  assert.equal(badSettled, false, '摘掉 settle 后 await 永久悬挂 → 原判据确实在防这件事')
 })
 
 test('F04-04 / F04-09：轮询 Promise 可 settle，账号级资源随登出释放', () => {

@@ -175,7 +175,9 @@ console.log('== 2) createLatest 语义不被改歪 ==')
       if (e.isDirectory()) walkDir(p)
       else if (/\.(js|vue)$/.test(e.name)) {
         const t = fs.readFileSync(p, 'utf8')
-        if (/useSeq\s*\(|\.take\(\)|\.isLatest\(/.test(t)) stale.push(path.relative(SRC, p))
+        // `keyPairSlot.take()` 是 utils/keyPairSlot.js 的密钥槽（预生成的临时密钥对），
+        // 与守卫无关 —— 方法名撞车不能算成旧守卫残留，否则每次用它都要来改探针。
+        if (/useSeq\s*\(|\.isLatest\(|(?<!keyPairSlot)\.take\(\)/.test(t)) stale.push(path.relative(SRC, p))
       }
     }
   }

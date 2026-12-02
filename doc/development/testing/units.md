@@ -1,6 +1,8 @@
 # 单元测试（`testjs/units/`）
 
 <!-- doc-tree:start -->
+---
+
 ## 本篇涉及的文件
 
 只展示本篇会讲到的代码文件；模块内其余文件见同级 README。
@@ -128,6 +130,7 @@ classnest/
         │   ├── undo-recorder.test.js  # 撤销登记只能有一个入口（Q2-10）：失败必须弱提示、不许 .catch(() => {})…
         │   ├── leaves-paging.test.js  # 请假列表分页与「今日到班」范围
         │   ├── live-blocks.test.js  # AI 流式渲染按块缓存（切块不改变渲染结果）
+        │   ├── undo-retention.test.js  # 撤销记录每 key 50 条上限
         │   ├── undo-sql-outlet.test.js  # 撤销域 4 个文件不许有裸 SQL（M12-B8）
         │   ├── undo-replay-sanitize.test.js  # 撤销回放前按列级规则清洗脏值（X3-06）
         │   ├── access-log.test.js  # 数据访问记录（schema.log.js / accessLogStore / 接口）
@@ -175,6 +178,7 @@ classnest/
         │   ├── app-wiring-static.test.js  # 后端 app.js 相关静态接线守卫聚合（相册定位/保活超时/收据归一/删学生放行）
         │   ├── dev-subwindow-identity.test.js  # dev 子窗口加载前必须校验页面身份
         │   ├── install-warmup-no-db.test.js  # 安装器预热不许建 index.db（否则跳过首启引导）
+        │   ├── installer-path-guard.test.js  # 安装路径手输守卫：盘根/系统目录/Program Files 根目录 + 下一步拦截面顺序
         │   ├── secure-channel-smoke-gate.test.js  # 安全通道 smoke 不许凭部分 PASS 假绿
         │   ├── mock-update-server.test.js  # 本地 mock Release：真发 HTTP 请求、核对 digest 与预览包挑选
         │   ├── updater-manual-install.test.js  # 更新链不静默执行未签名包：openPath / mock 定位两条路径
@@ -372,16 +376,14 @@ classnest/
 <!-- doc-tree:end -->
 
 本层的可信范围与局限，见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
-
 ---
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），413 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），414 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
-
 ---
 
 ## 详细说明
@@ -604,7 +606,10 @@ classnest/
 | [`retention.test.js`](../../../testjs/units/backend/retention.test.js) | 账号数据管理保留策略：默认五类全永久、坏配置不意外开删、写策略只记偏好不删数据；回收站两类走当前班桶、按目录 `mtime`：预览只读、确定只清超期、不碰另一类、清空保留目录且符号链接不跟随不删除 | 内存库 + 临时目录；17 条用例 |
 | [`retention-cross-class.test.js`](../../../testjs/units/backend/retention-cross-class.test.js) | 回收站七个文件出口按当前登录班分桶（V11-P-01）：跨班 key 的定位/预览/恢复一律 403，`list`/`stats`/`preview`/`clear`/`applyNow` 只作用本班桶；服务层与 express 路由真跑，三处变异反证（首段守卫、桶遍历、路由 slug） | 内存库 + 临时目录 + 真路由 + 变异反证 |
 | [`add-action-route-scope.test.js`](../../../testjs/units/ui/add-action-route-scope.test.js) | 首页 `?action=add` 只在本页命中：KeepAlive 缓存页 `deactivated` 后 watcher 仍在，裸判 `action` 会同时打开别页新增弹窗 | 纯函数 + 7 页接线判据 |
+| [`import-sanitize.test.js`](../../../testjs/units/backend/import-sanitize.test.js) | 请假/加分导入与手动录入共用列级清洗（V11-D-01/02）：零宽/控制字符被清、非法电话被拒；两处变异反证 | 真路由 + 内存库 + 变异反证 |
+| [`conversation-shell-retention.test.js`](../../../testjs/units/backend/conversation-shell-retention.test.js) | AI 会话空壳纳入保留期（V9 · 5-6）：默认 forever 且写入路径 `autoClean` 不删；占用统计/明细只数无消息空壳；`deleteAll` 与 `applyNow` 都只清空壳，`ON DELETE CASCADE` 不会带走用户消息；变异反证真改源码抹掉 `SHELL_ONLY`，证明 4 个会话连 2 条消息一起被删正是所防的数据丢失 | 真库行为 + 真变异反证 |
 | [`ai-egress.test.js`](../../../testjs/units/ai/ai-egress.test.js) | AI 出站地址白名单（N3-08 / v11 · R-01~R-04）：只放行 http/https、拒绝 `file:`/`ftp:`/云元数据，localhost / 局域网仍可用；IPv4-mapped（含 `::ffff:a9fe:a9fe` 十六进制写法）、NAT64、6to4 一律先归一成字节再判；临时白名单只在测试连接 / 发现模型时给，对话主路径拿不到；白名单域名解析到私网要留 warn | 纯函数 + 真跑 MockAgent + 接线判据；22 条 |
+| [`undo-retention.test.js`](../../../testjs/units/backend/undo-retention.test.js) | 撤销记录「每 key 50 条」上限：`pushRecord` 的 `MAX_PER_KEY` 一旦被改掉或加进动态 key，`undo_history` 就会无限增长，而「撤销不需要分页」的结论完全建立在这个上限上 | 内存库 |
 | [`atomic-write.test.js`](../../../testjs/units/backend/atomic-write.test.js) | 主进程配置/状态文件原子写（E01-05 / E02-01 / N3-15）：正常写入不残留临时文件、中途失败保留旧内容、异步版语义一致 | 临时目录 |
 | [`cache-guards.test.js`](../../../testjs/units/runtime/cache-guards.test.js) | 缓存 / 代次 / 变更判据（B-7）：删当前会话作废在途、`useAccessLog`/`usePrivacyConfig`/`useSeatGrid` 代次、限流桶回收、列名缓存硬顶、ffmpeg 旧版本清理 | 源码结构 + 纯函数 |
 | [`cadre-tab-no-flicker.test.js`](../../../testjs/units/student/cadre-tab-no-flicker.test.js) | 班干部 tab 来回切不闪空态：改用 `v-show` 保活（Vapor 下 KeepAlive 包 `v-if` 异步组件会崩），选中/折叠/滚动不丢、不重复拉取 | 源码文本判据 |
@@ -617,12 +622,17 @@ classnest/
 | [`ipc-coverage.test.js`](../../../testjs/units/desktop/ipc-coverage.test.js) | IPC 包装层覆盖（档 C-5）：`ipcMain.once` 也过守卫、preload 预取主密钥走白名单、widget 两条通道有第二道 sender 闸 | 静态形态 + 假 `ipcMain` |
 | [`ipc-handler-contract.test.js`](../../../testjs/units/desktop/ipc-handler-contract.test.js) | 主进程 `IPC.handle` 统一错误出口（档 B-3 E01-03/X1-04）：例外白名单逐条写理由且不得留过期项 | 源码扫描 + 白名单对账 |
 | [`lifecycle-cleanup.test.js`](../../../testjs/units/runtime/lifecycle-cleanup.test.js) | 资源 / 会话 / 监听器生命周期（B-2）：连接硬顶摘除即关、撤销 TTL、信道会话硬顶、扫描计数 TTL、登出销毁会话、弹窗 Esc、轮询与拖拽回收等 | 源码 + 行为 |
+| [`input-rules.test.js`](../../../testjs/units/backend/input-rules.test.js) | 入参与列级校验收口（v11 · F 类）：请求入口规则、cadres 列规则与职务树父引用、scrypt 参数上界、Windows 保留设备名；真跑规则函数 + 两条变异反证 | 纯函数真跑 + ESM 真跑 + 变异反证；8 条 |
+| [`frontend-robustness.test.js`](../../../testjs/units/ui/frontend-robustness.test.js) | 前端单点健壮性（v11 · K 类）：安全存储读取、NaN 权重色、会话切换失败回滚、启动报错/脚本路径/横滚提示；真跑函数体 + 变异反证 | ESM 真跑 + 函数体真跑 + 变异反证；7 条 |
+| [`sensitive-ref-clear.test.js`](../../../testjs/units/ui/sensitive-ref-clear.test.js) | 敏感 ref 统一清理（v11 · I 类）：恢复词/导出口令/新登录密码的清理由 clearRefs 单源提供，登录页与设置页所有出口复用；真跑 ESM + 抽函数体变异反证 + 接线扫 | ESM 真跑 + 变异反证 + 接线；4 条 |
 | [`scanworker-graceful-shutdown.test.js`](../../../testjs/units/runtime/scanworker-graceful-shutdown.test.js) | SIGTERM 优雅退出（V9-K01-05）：`shutdown()` 返回 Promise 等 worker 真 exit（或 2s 兜底强杀）才 resolve，SIGTERM 的 `finish()` 先 await 再 `process.exit(0)`，避免 worker 成孤儿继续扫库写库。`exit` 钩子里的同步 best-effort 调用保持不变 | `loadMutated` 真编译 + stub fork 假 child 时序断言 + 变异反证；4 条用例 |
 | [`login-throttle.test.js`](../../../testjs/units/account/login-throttle.test.js) | 登录失败节流与 `/accounts` 频控（F06-01 / N3-02）：同账号 + IP 失败 5 次锁 30 秒、10 次锁 15 分钟，成功清零 | 纯函数，显式 `now` 推时间 |
 | [`registry-parity.test.js`](../../../testjs/units/backend/registry-parity.test.js) | 注册表 / 名单对账（B-3）：凡是表名清单都必须落在 `tableRegistry` 的已知名字里；历史只读视图可查询 | 内存库 + 枚举 |
 | [`front-back-constant-parity.test.js`](../../../testjs/units/ai/front-back-constant-parity.test.js) | 前后端 AI 常量一致性（v8 · 5-3 / Q4-01 缺口 ④⑥）的**行为测试**：把后端提案下发的每个可写表 / 设置项 key 喂给前端真实函数 `tableLabel` / `frontProposalHint`，断言显示的是后端给定中文名而非静默退回的英文 key。不比对清单键集——前端漏映射时行为失败，正是 Q3-01 的用户可见后果 | 前端 ESM 动态 `import()` 真跑函数 + 后端 `require` 取下发值；4 条用例 |
 | [`text-file-decode.test.js`](../../../testjs/units/ai/text-file-decode.test.js) | AI 附件文本解码（5-7 残留）：真 import 前端纯函数 `decodeTextBuffer`，喂真实 UTF-8 / GBK 字节断言解码正确；变异反证真编译「删 GBK 回退 / 关 fatal」的源码，确认判据会红 | 前端 ESM 动态 `import()` 真跑 + data URL 编译变异源码；5 条用例 |
 | [`subagent-tool-dispatch.test.js`](../../../testjs/units/ai/subagent-tool-dispatch.test.js) | 子助手工具白名单无幽灵工具（v8 · 5-4 / G9）的**行为测试**：真跑 `getSubagentTools()` 拿实际下发清单，断言白名单每个工具都被真的下发、且下发工具都过执行侧校验 | 真跑后端函数（fixture 注入主密钥）；2 条用例 |
+| [`native-context-menu.test.js`](../../../testjs/units/desktop/native-context-menu.test.js) | 原生右键菜单模板（v11 收尾）：项集合固定为撤销/重做/剪切/复制/粘贴/全选，`label` 必须全中文（role 默认文案跟系统语言走，打包机没中文包就是英文），且不得再出现链接相关的「在浏览器中打开 / 复制链接地址」（外链只走页面自己的 `openExternal`） | 前端 ESM 真跑 `buildNativeContextMenu()`；5 条 |
+| [`installer-path-guard.test.js`](../../../testjs/units/desktop/installer-path-guard.test.js) | 安装器路径守卫与 CI 供应链（V11-F-01 / F-02 / F-04）：`IsUnsafeInstallDir` 挡盘根 / Windows / ProgramData / Program Files 根目录（默认子目录仍合法），`NextButtonClick` 先拦再同步，卸载侧 `IsProtectedDir` 不回退；CI 下载 Inno 安装器按官方 release digest 验 sha256，且必须先验后执行。八条变异反证逐项证明摘掉修复必红 | 结构检查器真跑；10 条用例 |
 | [`frontend-robustness.test.js`](../../../testjs/units/ui/frontend-robustness.test.js) | 前端单点健壮性（v11 · K 类）：安全存储读取、NaN 权重色、会话切换失败回滚、启动报错/脚本路径/横滚提示；真跑函数体 + 变异反证 | ESM 真跑 + 函数体真跑 + 变异反证；7 条 |
 | [`sensitive-ref-clear.test.js`](../../../testjs/units/ui/sensitive-ref-clear.test.js) | 敏感 ref 统一清理（v11 · I 类）：恢复词/导出口令/新登录密码的清理由 clearRefs 单源提供，登录页与设置页所有出口复用；真跑 ESM + 抽函数体变异反证 + 接线扫 | ESM 真跑 + 变异反证 + 接线；4 条 |
 | [`resource-bounds.test.js`](../../../testjs/units/backend/resource-bounds.test.js) | 资源上限 / 往返（B-4）：首屏聚合下推、访问时间线下推、解压闸、AI 上下文裁剪、排座 id 索引、点名并行 | 源码 + 行为 |
@@ -643,8 +653,6 @@ classnest/
 | [`write-with-undo.test.js`](../../../testjs/units/backend/write-with-undo.test.js) | 写与撤销登记同事务（V9-I-13）：`writeWithUndo` 写+登记回 `undoId`、失败整笔回滚、`_undoSpec` 保留字段不落库；真跑 EXPRESS 路由 + 无事务变异反证 | 真内存库 + 真 router + 真 HTTP |
 | [`write-undo-second-post-fail.test.js`](../../../testjs/units/backend/write-undo-second-post-fail.test.js) | 验收①（V9 2-5）：真库注入「写入成功、第二次登记 POST 失败」，带 spec 的新模式撤销栈仍在、老两写模式则空 —— 证明记录来自同事务 | 真库 + 真 HTTP + 注入失败 |
 | [`ai-batch-undo-same-tx.test.js`](../../../testjs/units/ai/ai-batch-undo-same-tx.test.js) | AI 写（`apply-batch` / `doc`）的撤销同事务：带 `_undoSpec` 时后端用写结果生成 payload 并登记、响应回 `undoId(s)`；单一 fixture 实例 | 真内存库 + 真 router |
-| [`native-context-menu.test.js`](../../../testjs/units/desktop/native-context-menu.test.js) | 原生右键菜单模板（v11 收尾）：项集合固定为撤销/重做/剪切/复制/粘贴/全选，`label` 必须全中文（role 默认文案跟系统语言走，打包机没中文包就是英文），且不得再出现链接相关的「在浏览器中打开 / 复制链接地址」（外链只走页面自己的 `openExternal`） | 前端 ESM 真跑 `buildNativeContextMenu()`；5 条 |
-| [`installer-path-guard.test.js`](../../../testjs/units/desktop/installer-path-guard.test.js) | 安装器路径守卫与 CI 供应链（V11-F-01 / F-02 / F-04）：`IsUnsafeInstallDir` 挡盘根 / Windows / ProgramData / Program Files 根目录（默认子目录仍合法），`NextButtonClick` 先拦再同步，卸载侧 `IsProtectedDir` 不回退；CI 下载 Inno 安装器按官方 release digest 验 sha256，且必须先验后执行。八条变异反证逐项证明摘掉修复必红 | 结构检查器真跑；10 条用例 |
 | [`group-snapshot-same-tx.test.js`](../../../testjs/units/backend/group-snapshot-same-tx.test.js) | `group_snapshot` 写后补登记收口：`apply-grouping` 带 before spec，后端同事务用写后结构生成 after 并登记，撤销 payload 前后态正确 | 真内存库 + 真 router |
 | [`group-structure-snapshot.test.js`](../../../testjs/units/backend/group-structure-snapshot.test.js) | `structureSnapshot` 与前端 `buildGroupSnapshot` 同构：字段一致、成员 id 保留、`sort_order` 按组内序号，才能被执行器按 id 回插 | 真内存库 |
 | [`activity-countdown-undo-same-tx.test.js`](../../../testjs/units/backend/activity-countdown-undo-same-tx.test.js) | 活动/倒计时 PUT/DELETE 同事务（保留 404 语义）：带 spec 回 `undoId`、`changes===0` 不登记、无 spec 变异反证；守卫钉的 `changes===0→404` 复核 | 真内存库 + 真 router + 真 HTTP；7 条 |
@@ -657,7 +665,6 @@ classnest/
 | [`widget-layout.test.js`](../../../testjs/units/ui/widget-layout.test.js) | 工具箱「图标 + 面板」联合限位：面板预留区与 CSS 定位 / 主进程窗口尺寸同源；四角贴边选得出放得下面板的方向，四向都不够时把图标挪到最近可行位置；组件接线判据 + 变异反证 | 前端 ESM 动态 `import()` + 读 CSS 实算；7 条 |
 
 新增：在 `units/` 建 `*.test.js`，用 `node:test` 的 `test()` 编写，无需改配置。
-
 ---
 
 ## 注意事项
@@ -666,10 +673,9 @@ classnest/
 - **不碰真实数据**：本层只用内存库、连接桩与纯函数；需要启动真实后端或真实 `DATA_DIR`（数据目录）的用例不属于这一层。
 - **`_vue-loader.cjs` 不是用例**：它是加载 `.vue` 单文件组件的辅助（编译模板后交给 ESM 动态 `import()`），供需要真跑组件脚本的用例复用；新增这类辅助仍沿用 `_` 前缀。
 
----
 | [`mcp-error-redaction.test.js`](../../../testjs/units/ai/mcp-error-redaction.test.js) | MCP 外部错误文案统一脱敏（V9-K02-01）：server 与 stdio 转发器共用 `publicToolError`，SQL / 路径不进响应 | 真跑共享函数 + 接线判据 |
 | [`mcp-pending-guard.test.js`](../../../testjs/units/ai/mcp-pending-guard.test.js) | MCP 提案积压原子守卫（V9-I-05/06）：create 内同步计数，并发都过闸门时仍能拦住第 31 条 | 真库 + 行为 |
 | [`student-candidate-filter.test.js`](../../../testjs/units/ui/student-candidate-filter.test.js) | 学生候选下拉统一口径（V9-I-11/12）：归一化 + 拼音，四处下拉共用 `studentCandidateHit` | 真跑共享函数 + 接线判据 |
 
----
 | [`scrollbar-drag-instant.test.js`](../../../testjs/units/ui/scrollbar-drag-instant.test.js) | 滚动条拖动跟手：`setScrollTop` 必须把 `behavior` 显式设成 `instant`（旧写法直接赋 `scrollTop` 会红，变异反证）；`thumbTopFromPointer` 位移与鼠标 1:1、`scrollTopFromThumb` 按比例且 `maxTop=0` 不除零 | 前端 ESM 真跑纯函数 + 变异反证；7 条 |
+---

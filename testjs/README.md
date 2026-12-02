@@ -21,11 +21,11 @@
 
 | 命令 | 跑什么 | 用时 | 什么时候用 |
 | --- | --- | --- | --- |
-| `npm test` | 快测总闸（`run-all.js --fast`）：units + behavior | ~2.4s | 每次提交 |
+| `npm test` | 快测总闸（`run-all.js --fast`）：guards + units + behavior + probe + docs:verify + coverage + comment / template-binding / Vapor 三项审计（共 9 板块） | ~15s | 每次提交 |
 | `npm run test:units` | 仅单元层（`run-units.js`） | ~1.5s | 单独调某层 |
 | `npm run test:behavior` | 仅行为层（`run-behavior.js`） | ~0.9s | 单独调某层 |
 | `npm run smoke` | 链路冒烟（`run-smoke.cjs`，起真后端/wasm） | ~1min | 升依赖、发版前 |
-| `npm run test:all` | 全板块串跑（`run-all.js`）：快测 + 冒烟 | ~1min | 打包前全量检查 |
+| `npm run test:all` | 全板块串跑（`run-all.js`）：快测 9 板块 + 冒烟 | ~2min | 打包前全量检查 |
 | `npm run check:guards` | 测试规则总闸（`tools/guard-ledger.cjs`，纯静态）：锚点存活 + 三个只降不升的基线 | ~0.7s | 已并入 `npm test`；单独查散点守卫 |
 
 板块 runner 统一站 `testjs/` 下（`run-units.js` / `run-behavior.js` / `run-smoke.cjs` / `run-all.js`），

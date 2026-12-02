@@ -68,6 +68,42 @@ function fail(name, detail) { checks.push({ name, ok: false, detail }); problems
 }
 
 // 2) 源码覆盖 --------------------------------------------------------------
+// 文档「提到某个文件名/通道名」必须按 token 边界匹配：
+// 原来用 text.includes(name)，子串命中（如 main.js 命中 main.jsx、通道名命中更长通道）会假绿。
+function mentions(text, name) {
+  const esc = String(name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return new RegExp(`(?:^|[^A-Za-z0-9_.-])${esc}(?:$|[^A-Za-z0-9_.-])`, "m").test(text)
+}
+
+// 同一行里方法与路径要就近配对，不能方法 × 路径笛卡尔积：
+// 「POST /a、DELETE /b」曾被误记成 DELETE /a + POST /b，文档少写一个接口也能过。
+function pairRouteClaims(line) {
+  // 表格里写 `GET / POST | /path` 时，中间的裸斜杠是分隔符不是接口路径。
+  const text = line.replace(/\b(GET|POST|PUT|PATCH|DELETE)\s*\/\s*(GET|POST|PUT|PATCH|DELETE)\b/g, '$1/$2')
+  const METHOD = /\b(GET|POST|PUT|PATCH|DELETE)\b/g
+  const PATH = /\/(?:[A-Za-z0-9_:{}.*-]+(?:\/[A-Za-z0-9_:{}.*-]+)*)?/g
+  const base = [
+    ...[...text.matchAll(METHOD)].map((m) => ({ kind: 'm', at: m.index, v: m[1] })),
+    // GET/PUT 里的斜杠不是路径：剔掉，否则会误记成 GET /PUT 这条接口
+    ...[...text.matchAll(PATH)].filter((m) => !/^(?:\/(?:GET|POST|PUT|PATCH|DELETE))+$/.test(m[0]))
+      .map((m) => ({ kind: 'p', at: m.index, v: m[0] }))
+  ].sort((a, b) => a.at - b.at)
+  // 表格单元格里的 ` / ` 是两个路径之间的分隔符，不是根路径。
+  const events = base.filter((e, i) => !(e.kind === 'p' && e.v === '/' && base[i - 1]?.kind === 'p' && base[i + 1]?.kind === 'p'))
+  const claims = []
+  for (let i = 0; i < events.length;) {
+    if (events[i].kind !== 'm') { i++; continue }
+    const methods = []
+    while (i < events.length && events[i].kind === 'm') methods.push(events[i++].v)
+    const paths = []
+    while (i < events.length && events[i].kind === 'p') paths.push(events[i++].v)
+    if (!paths.length) continue
+    // 只在同组（多方法 + 紧跟的多路径）里做笛卡尔积：GET/PUT /config、PUT /username / /password；
+    // 不同组互不串联：POST /a、DELETE /b 不会再产出 DELETE /a。
+    for (const method of methods) for (const path of paths) claims.push(`${method} ${path}`)
+  }
+  return claims
+}
 const suite = [
   {
     name: '组件覆盖',
@@ -145,7 +181,7 @@ const suite = [
 ]
 for (const s of suite) {
   const docText = s.docs.filter(exists).map(read).join('\n')
-  const missing = s.src.filter((p) => !docText.includes(s.key(p)))
+  const missing = s.src.filter((p) => !mentions(docText, s.key(p)))
   checks.push({ name: s.name, ok: missing.length === 0, detail: `源码 ${s.src.length} 个，未覆盖 ${missing.length}` })
   for (const p of missing) problems.push(`${s.name} 未覆盖：${rel(p)}`)
 }
@@ -159,21 +195,15 @@ for (const s of suite) {
   for (const f of routeFiles) {
     for (const m of read(f).matchAll(CATCH)) actual.push({ method: m[1].toUpperCase(), p: m[2], file: rel(f) })
   }
-  for (const line of ['GET /history', 'GET /history/:weekStart', 'POST /snapshot', 'DELETE /history/:weekStart']) {
-    const [method, p] = line.split(' ')
-    actual.push({ method, p, file: 'routes/historyRoutes.js (factory)' })
+  // 工厂路由同样从源码现算，不写死 4 条（新增工厂路由时文档计数不能漏）。
+  for (const m of read(path.join(ROOT, 'student-backend/routes/historyRoutes.js')).matchAll(CATCH)) {
+    actual.push({ method: m[1].toUpperCase(), p: m[2], file: 'routes/historyRoutes.js (factory)' })
   }
 
   // 文档写法混合：表格行、正文「GET/PUT /a、POST /b」。按行收集方法与路径，成对登记。
   const claimed = new Set()
-  const PATH_RE = /\/(?:[A-Za-z0-9_:{}.*-]+(?:\/[A-Za-z0-9_:{}.*-]+)*)?/g
-  const METHOD_RE = /\b(GET|POST|PUT|PATCH|DELETE)\b/g
   for (const line of docText.split(/\r?\n/)) {
-    if (!line.includes('/')) continue
-    const methods = [...line.matchAll(METHOD_RE)].map((m) => m[1])
-    if (!methods.length) continue
-    const paths = [...line.matchAll(PATH_RE)].map((m) => m[0])
-    for (const method of methods) for (const p of paths) claimed.add(`${method} ${p}`)
+    for (const c of pairRouteClaims(line)) claimed.add(c)
   }
   const missing = actual.filter((a) => !claimed.has(`${a.method} ${a.p}`))
   routeCount = actual.length
@@ -276,7 +306,7 @@ for (const s of suite) {
     + read(path.join(DOC_DIR, 'development/main-process/root-files.md'))
     + read(path.join(DOC_DIR, 'development/topics/security.md'))
   const list = [...(channels.send || []), ...(channels.invoke || []), ...(channels.receive || [])]
-  const missingChannels = list.filter((c) => !docIpc.includes(c))
+  const missingChannels = list.filter((c) => !mentions(docIpc, c))
   checks.push({ name: 'IPC 通道已写入文档', ok: missingChannels.length === 0, detail: `通道 ${list.length} 个，文档缺 ${missingChannels.length}` })
   for (const c of missingChannels) problems.push(`IPC 通道未写入文档：${c}`)
 }
@@ -313,7 +343,7 @@ for (const s of suite) {
   const userIndexFile = path.join(userDir, 'README.md')
   const userIndex = exists(userIndexFile) ? read(userIndexFile) : ''
   const userDocs = walk(userDir, (p) => p.endsWith('.md')).filter((p) => path.basename(p) !== 'README.md')
-  const notIndexed = userDocs.filter((p) => !userIndex.includes(path.basename(p)))
+  const notIndexed = userDocs.filter((p) => !mentions(userIndex, path.basename(p)))
   checks.push({ name: '用户手册索引', ok: notIndexed.length === 0, detail: `手册 ${userDocs.length} 篇，未进目录 ${notIndexed.length}` })
   for (const p of notIndexed) problems.push(`用户手册未写入 user/README.md：${rel(p)}`)
 
@@ -321,14 +351,14 @@ for (const s of suite) {
   const toolsDocFile = path.join(DOC_DIR, 'development/testing/tools.md')
   const toolsDoc = exists(toolsDocFile) ? read(toolsDocFile) : ''
   const toolFiles = walk(toolDir, (p) => /\.(js|mjs|cjs|ps1)$/.test(p))
-  const notDocumented = toolFiles.filter((p) => !toolsDoc.includes(path.basename(p)))
+  const notDocumented = toolFiles.filter((p) => !mentions(toolsDoc, path.basename(p)))
   checks.push({ name: '工具脚本覆盖', ok: notDocumented.length === 0, detail: `脚本 ${toolFiles.length} 个，未写入 tools.md ${notDocumented.length}` })
   for (const p of notDocumented) problems.push(`工具脚本未写入 testing/tools.md：${rel(p)}`)
 
   const testDocText = walk(path.join(DOC_DIR, 'development/testing'), (p) => p.endsWith('.md')).map(read).join('\n')
   const testFiles = ['units', 'behavior', 'smoke', 'probe']
     .flatMap((d) => walk(path.join(ROOT, 'testjs', d), (p) => /\.(js|mjs|cjs|ps1)$/.test(p)))
-  const testNotDocumented = testFiles.filter((p) => !testDocText.includes(path.basename(p)))
+  const testNotDocumented = testFiles.filter((p) => !mentions(testDocText, path.basename(p)))
   checks.push({ name: '测试脚本覆盖', ok: testNotDocumented.length === 0, detail: `脚本 ${testFiles.length} 个，未写入 testing/ ${testNotDocumented.length}` })
   for (const p of testNotDocumented) problems.push(`测试脚本未写入 testing/：${rel(p)}`)
 

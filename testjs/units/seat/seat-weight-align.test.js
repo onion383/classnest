@@ -12,6 +12,7 @@ const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
+const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
 
 const GEOM = pathToFileURL(abs('student-frontend/src/composables/useSeatGrid.geometry.js')).href
 const SEATVIEW = abs('student-frontend/src/views/SeatView.vue')
@@ -140,14 +141,16 @@ test('权重未加载成功时不同步：拿空矩阵写回去会清空整张�
 // ---------------- 改设置：两张表 + 权重表一起走 ----------------
 test('改座位设置必须同时 reshape 两张座位表（不能只动当前显示那张）', () => {
   const src = fs.readFileSync(SEATVIEW, 'utf8')
-  const start = src.indexOf('async function applySharedSettings')
-  assert.ok(start > 0, 'applySharedSettings 必须存在')
-  const body = src.slice(start, start + 900)
+  // 按大括号配平取整个函数体：固定字符窗口（原来 900）会随函数长大静默截断尾部断言
+  const body = extractFunctionDecl(src, 'applySharedSettings')
   assert.match(body, /activeGrid\.saveSettings\(settings\)/, '当前座位表必须跟着改')
   assert.match(body, /masterGrid\.saveSettings\(settings\)/, '座位模板必须一起改：设置是共享的，只改一张会让几何分叉')
   assert.match(body, /remapSeatsToGeometry\(/, '权重矩阵要按座位列序号重映射，不能只 resize（几何一变就错位）')
   // @pin student-frontend/src/views/SeatView.vue#saveWeight
   assert.match(body, /await saveWeight\(\)/, '重映射后的权重与新的 types 必须落库')
+  // @pin student-frontend/src/views/SeatView.vue#applySharedSettings
+  assert.match(body, /if \(ok\) await saveWeight\(\)/,
+    '两表没都存住时不能把权重写库：几何没落库，权重跟着写只会多一份分叉（v11 · B-02）')
   assert.match(body, /if \(!weightLoaded\.value\) return/,
     '权重未加载时不能回写：空矩阵会把整张权重表清空')
 })

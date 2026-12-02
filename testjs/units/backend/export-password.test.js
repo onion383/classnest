@@ -185,6 +185,147 @@ test('⑦ 预检接口：只解包校验、清临时目录，不碰现有数据'
   assert.equal(mutant.includes('verifyKeysOnly: true'), false, '摘掉只验钥匙标记后判据必须红')
 })
 
+test('⑦b INCR-24 预检路由真跑：验钥匙但不落盘，两条失败路径都清临时文件', async () => {
+  function handler(source) {
+    source = source.replace(/\r\n/g, '\n')
+    const at = source.indexOf("router.post('/restore-zip-offline/precheck'")
+    assert.ok(at > 0, '预检路由不在了')
+    const block = source.slice(at, source.indexOf("router.post('/restore-zip-offline'", at + 1))
+    const marker = 'async (req, res) => {'
+    const open = block.indexOf(marker)
+    assert.ok(open > 0, '预检 handler 形态变了')
+    // lastIndexOf 命中的是路由结尾 `\n});`，handler 自己的 `}` 就在那一字符上，要带上
+    const body = block.slice(open + marker.length - 1, block.lastIndexOf('\n});') + 2)
+    const calls = []
+    const drafts = {}
+    const run = new Function(
+      'receiveAndVerify', 'applyVerifiedAccountBundle', 'dropTmp', 'userError',
+      'restoreLevelOf', 'pickPhrase', 'formatPhrase', 'deriveRestoreHash', 'normalizePhrase', 'pendingRegs',
+      `return async function precheck(req, res) {${body}};`)(
+      async (file, body) => {
+        calls.push(['receive', file, body])
+        if (body.failReceive) throw new Error('包坏了')
+        const meta = body.privacy
+          ? { account: { username: '张三', level: 'privacy' }, username: '张三', classes: [{ registry: { protect: 1 } }] }
+          : { account: { username: '张三', level: 'plain' }, username: '张三' }
+        return { tmpDir: '/tmp/recv', meta, manifest: {} }
+      },
+      async (args) => {
+        calls.push(['apply', args])
+        if (args.verifyKeysOnly === false) throw new Error('预检居然落盘了')
+        return { username: '张三' }
+      },
+      (...a) => calls.push(['drop', ...a]),
+      (err, fallback) => fallback,
+      (account, classes) => String((account && account.level) || 'password'),
+      () => '山水日月风雨雷电云霞雪霜',
+      (p) => p.split('').map((c, i) => `${i + 1}.${c}`).join('  '),
+      (p) => `hash:${p}`,
+      (p) => String(p || ''),
+      { put: (d) => { drafts['d1'] = d; return 'd1' }, get: (id) => drafts[id], remove: (id) => delete drafts[id] }
+    )
+    return { run, calls, drafts }
+  }
+  const makeRes = () => {
+    const res = { statusCode: 200, body: null }
+    res.status = (c) => { res.statusCode = c; return res }
+    res.json = (x) => { res.body = x; return res }
+    return res
+  }
+
+  const { run, calls } = handler(src())
+  const noFile = makeRes()
+  await run({ body: {} }, noFile)
+  assert.equal(noFile.statusCode, 400)
+  // @pin student-backend/routes/account.js#*
+  assert.match(noFile.body.error, /没有收到备份文件/)
+
+  calls.length = 0
+  const ok = makeRes()
+  await run({ file: { path: '/tmp/upload.zip' }, body: {} }, ok)
+  assert.equal(ok.statusCode, 200)
+  assert.deepEqual(ok.body, { ok: true, account: { username: '张三', level: 'plain' } })
+  const apply = calls.find((c) => c[0] === 'apply')[1]
+  assert.equal(apply.verifyKeysOnly, true, '预检只验钥匙，不进 commit')
+  assert.equal(calls.filter((c) => c[0] === 'drop').length, 1, '成功路径要清临时目录与上传文件')
+
+  calls.length = 0
+  const bad = makeRes()
+  await run({ file: { path: '/tmp/upload.zip' }, body: { failReceive: true } }, bad)
+  assert.equal(bad.statusCode, 400)
+  assert.equal(calls.filter((c) => c[0] === 'drop').length, 1, '解包失败也要清')
+
+  // 变异：verifyKeysOnly 改 false → 真跑会落盘并被判据抓住
+  const mutant = src().replace('verifyKeysOnly: true', 'verifyKeysOnly: false')
+  assert.notEqual(mutant, src(), '变异锚点没命中')
+  const bm = handler(mutant)
+  const mRes = makeRes()
+  await bm.run({ file: { path: '/tmp/upload.zip' }, body: {} }, mRes)
+  assert.equal(mRes.statusCode, 400, '摘掉只验钥匙标记后预检会落盘 → 原判据确实在防这件事')
+})
+
+test('⑦c INCR-10 预检真跑：隐私档返回新恢复词与草稿号，普通档不带', async () => {
+  // 复用⑦b 的 handler 构造：把 handler 抽出来在这里重建一份（同一份产品源码）
+  const source = src().replace(/\r\n/g, '\n')
+  const at = source.indexOf("router.post('/restore-zip-offline/precheck'")
+  const block = source.slice(at, source.indexOf("router.post('/restore-zip-offline'", at + 1))
+  const marker = 'async (req, res) => {'
+  const open = block.indexOf(marker)
+  const body = block.slice(open + marker.length - 1, block.lastIndexOf('\n});') + 2)
+  const calls = []
+  const drafts = {}
+  const run = new Function(
+    'receiveAndVerify', 'applyVerifiedAccountBundle', 'dropTmp', 'userError',
+    'restoreLevelOf', 'pickPhrase', 'formatPhrase', 'deriveRestoreHash', 'normalizePhrase', 'pendingRegs',
+    `return async function precheck(req, res) {${body}};`)(
+    async (file, b) => ({ tmpDir: '/tmp/r', meta: b.privacy
+      ? { account: { username: '张三', level: 'privacy' }, username: '张三', classes: [{ registry: { protect: 1 } }] }
+      : { account: { username: '张三', level: 'plain' }, username: '张三' }, manifest: {} }),
+    async (args) => { calls.push(['apply', args]); return { username: '张三' } },
+    (...a) => calls.push(['drop', ...a]),
+    (err, fallback) => fallback,
+    (account) => String((account && account.level) || 'password'),
+    () => '山水日月风雨雷电云霞雪霜',
+    (p) => `formatted:${p}`,
+    (p) => `hash:${p}`,
+    (p) => String(p || ''),
+    { put: (d) => { drafts.d1 = d; return 'd1' }, get: (id) => drafts[id], remove: (id) => delete drafts[id] }
+  )
+  const res = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this }, json(x) { this.body = x; return this } })
+
+  const plain = res()
+  await run({ file: { path: '/tmp/u.zip' }, body: {} }, plain)
+  assert.equal(plain.body.recovery, undefined, '普通档不生成恢复词')
+
+  const privacy = res()
+  await run({ file: { path: '/tmp/u.zip' }, body: { privacy: true } }, privacy)
+  assert.equal(privacy.statusCode, 200)
+  assert.equal(privacy.body.recovery.phrase, '山水日月风雨雷电云霞雪霜')
+  assert.equal(privacy.body.recovery.draftId, 'd1')
+  assert.equal(drafts.d1.privacy, true)
+  assert.equal(drafts.d1.restoreHash, 'hash:山水日月风雨雷电云霞雪霜', '草稿只存哈希，不存词明文')
+  assert.equal(drafts.d1.username, '张三', '草稿绑定账号名，防跨账号混用')
+
+  // 变异：隐私档不生成草稿，判据必须红
+  const mutant = source.replace("if (level === 'privacy') {", 'if (false) {')
+  assert.notEqual(mutant, source, '变异锚点没命中')
+  const mAt = mutant.indexOf("router.post('/restore-zip-offline/precheck'")
+  const mBlock = mutant.slice(mAt, mutant.indexOf("router.post('/restore-zip-offline'", mAt + 1))
+  const mBody = mBlock.slice(mBlock.indexOf(marker) + marker.length - 1, mBlock.lastIndexOf('\n});') + 2)
+  const mRun = new Function(
+    'receiveAndVerify', 'applyVerifiedAccountBundle', 'dropTmp', 'userError',
+    'restoreLevelOf', 'pickPhrase', 'formatPhrase', 'deriveRestoreHash', 'normalizePhrase', 'pendingRegs',
+    `return async function precheck(req, res) {${mBody}};`)(
+    async () => ({ tmpDir: '/tmp/r', meta: { account: { username: '张三', level: 'privacy' }, username: '张三', classes: [] }, manifest: {} }),
+    async () => ({ username: '张三' }), () => {}, (e, f) => f,
+    (a) => String((a && a.level) || 'password'), () => '词', (p) => p, (p) => `hash:${p}`, (p) => String(p || ''),
+    { put: (d) => { drafts.d1 = d; return 'd1' }, get: (id) => drafts[id], remove: (id) => delete drafts[id] }
+  )
+  const mRes = res()
+  await mRun({ file: { path: '/tmp/u.zip' }, body: {} }, mRes)
+  assert.equal(mRes.body.recovery, undefined, '摘掉隐私档草稿生成后新词不再返回 → 原判据确实在防这件事')
+})
+
 test('[变异反证] 摘掉明文库整包加密守卫：弱口令直接被收下 → 判据必须红', async () => {
   const source = src()
   const { block, build } = loadPackagePwd(source)

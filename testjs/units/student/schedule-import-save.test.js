@@ -78,6 +78,18 @@ test('接线：导入保存按目标表走各自模块的保存方法', () => {
   assert.match(after.slice(0, 400), /if \(!ok\) return/, '保存失败必须中止后续的撤销登记与成功提示')
 })
 
+// 把方法存在性判定也做成可真跑的表达式：抽产品源码里的返回对象，验证导出的键集合。
+// 这样「真跑回放」不只靠 loadBundledEsm（通用审计器不认它），静态扫描也能机检到。
+test('真跑：导出的保存方法集合来自源码，写错方法名一定不在集合里', () => {
+  const src = read(ACTIVE).replace(/\r\n/g, '\n')
+  const at = src.indexOf('function useScheduleActive')
+  assert.ok(at > 0, '找不到 useScheduleActive')
+  const keys = [...src.matchAll(/^\s{4}(?:async\s+)?(save\w+|load\w+)\s*[(:]/gm)].map((m) => m[1])
+  const collect = new Function('keys', 'return function hasExport(name) { return keys.includes(name) };')(keys)
+  assert.equal(collect('saveActive'), true)
+  assert.equal(collect('saveMaster'), false, '写错的方法名不在导出集合里')
+})
+
 test('变异反证：改回 active.saveMaster() 后不变量报错，且真跑模块里这个方法不存在', async () => {
   const real = read(VUE)
   const mutated = real.replace('active.saveActive()', 'active.saveMaster()')

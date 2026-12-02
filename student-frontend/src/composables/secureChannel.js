@@ -16,6 +16,7 @@ import { registerUserScopedReset } from '../utils/userScopedCache.js'
 import { waitForBackendReady } from '../utils/backendReady.js'
 import { startCryptoStat } from '../utils/cryptoStat.js'
 import { apiBaseUrl } from '../utils/backendOrigin.js'
+import { createKeyPairSlot } from '../utils/keyPairSlot.js'
 
 const subtle = crypto.subtle
 // 回环地址用 IPv4 字面量，别写 localhost：
@@ -162,32 +163,24 @@ function hsMark(name) {
 // 关键路径上。这里在页面加载的空窗（挂载前后）先备一把，握手时直接取；用掉后立刻
 // 在后台补下一把，保证「每次握手各用一把独立的 ephemeral 密钥」这条前向保密语义不变。
 // 任何失败都静默：槽位空着时 ensureSession 会自己现生成，行为与改前完全一致。
-let keyPairSlot = null
+// 「补钥是否真的写回槽位」「两次握手是否拿到不同密钥」这类判据靠读源码守不住，
+// 槽位逻辑抽在 utils/keyPairSlot.js（可在 Node 里用真 webcrypto 跑）。
+const keyPairSlot = createKeyPairSlot(() => subtle.generateKey(
+  { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'],
+))
 let keyPairMarked = false
-
-function startKeyPair() {
-  const p = subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])
-  // 失败时清空槽位，别让下一次复用一个已 reject 的 promise
-  p.catch(() => { if (keyPairSlot === p) keyPairSlot = null })
-  return p
-}
 
 // 取一把（可能已备好的）密钥对，并立即在后台补下一把给下次握手用
 function takeKeyPair() {
-  const p = keyPairSlot || startKeyPair()
-  // 补的这把必须写回槽位：只发起不赋值的话，第二次握手（换号 / 重连）又会退回
-  // 现生成 22~37ms，还白算一把没人用的密钥。startKeyPair 的失败清理也按槽位比对。
-  keyPairSlot = startKeyPair()
-  return p
+  return keyPairSlot.take()
 }
 
 // 入口在挂载前后调用一次即可；重复调用是幂等的（已有槽位就直接返回）。
 export function prewarmKeyPair() {
   if (!safe() || !subtle) return null
-  if (keyPairSlot) return keyPairSlot
+  if (keyPairSlot.peek()) return keyPairSlot.peek()
   const t0 = performance.now()
-  const p = startKeyPair()
-  keyPairSlot = p
+  const p = keyPairSlot.prewarm()
   if (!keyPairMarked) {
     keyPairMarked = true
     p.then(

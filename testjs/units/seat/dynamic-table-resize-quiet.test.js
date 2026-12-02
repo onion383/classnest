@@ -17,7 +17,7 @@
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -147,4 +147,49 @@ test('变异反证 M4：补测挪出防抖回调必须被抓', () => {
   )
   assert.notEqual(mutated, src, 'M4 必须命中源码')
   assert.throws(() => assertQuietWindow(mutated), /补测必须排在防抖回调里/)
+})
+
+// ---- V11-I-02：真跑 onWrapperResize，静态顺序只作旁证 ----
+function loadResize(source) {
+  const body = extractFunctionInner(source, 'onWrapperResize')
+  const idle = Number(/const RESIZE_IDLE_MS = (\d+)/.exec(source)[1])
+  const calls = []
+  const scheduleResizeMeasure = (fn, ms) => {
+    scheduleResizeMeasure.pending = true
+    calls.push(['defer', ms])
+    scheduleResizeMeasure.fn = fn
+  }
+  scheduleResizeMeasure.pending = false
+  const ctx = {
+    _viewportH: 0,
+    recalcWindow: () => calls.push(['recalc']),
+    measureRows: () => calls.push(['measure']),
+    scrollWrapper: { value: { isConnected: true } },
+  }
+  const run = new Function('ctx', 'scheduleResizeMeasure', 'document', 'nextTick', 'RESIZE_IDLE_MS',
+    `return function onWrapperResize(wrap) {${body}};`)(
+    ctx, scheduleResizeMeasure,
+    { documentElement: { classList: { contains: () => false } } },
+    (fn) => fn(), idle
+  )
+  return { run, calls, scheduleResizeMeasure, ctx }
+}
+
+test('V11-I-02 安静窗口真跑：detached 不排期，connected 延迟补测', () => {
+  const src = read()
+  const { run, calls, scheduleResizeMeasure } = loadResize(src)
+  run({ isConnected: false, clientHeight: 0 })
+  assert.deepEqual(calls, [], 'KeepAlive 切走时不许排期/测量 detached DOM')
+
+  run({ isConnected: true, clientHeight: 320 })
+  assert.deepEqual(calls, [['recalc'], ['defer', 180]], '尺寸变化只重排期，不同步逐行测量')
+  scheduleResizeMeasure.fn()
+  assert.deepEqual(calls[2], ['measure'], '静默窗口到点才补测')
+
+  // 变异：把静默窗口改成 0ms，真跑必须抓到
+  const mutant = src.replace('const RESIZE_IDLE_MS = 180;', 'const RESIZE_IDLE_MS = 0;')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const bad = loadResize(mutant)
+  bad.run({ isConnected: true, clientHeight: 320 })
+  assert.equal(bad.calls[1][1], 0, '静默窗口改成 0ms 后真跑必须抓到')
 })

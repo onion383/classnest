@@ -10,8 +10,10 @@
 // 判据：源码接线（守卫存在且用法正确）+ 变异反证。
 // =========================================================================
 const test = require('node:test')
-const { read } = require('#testjs/paths')
+const { read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
 
 // ————————————————————————— ① ReceiptDialog —————————————————————————
@@ -59,4 +61,71 @@ test('变异反证：去掉守卫后判据失败', () => {
   const mutated = receipt.replace(/if \(!docSeq\.isCurrent\(my\)\) return/g, '/* 去掉守卫 */')
   assert.ok(mutated !== receipt, '变异没匹配到守卫')
   assert.doesNotMatch(mutated, /if \(!docSeq\.isCurrent\(my\)\) return/, '变异后判据应失败')
+})
+
+// ---- V11-H-10：真跑 openMarkdown，代次守卫用产品唯一的 createLatest ----
+const { createLatest } = require(abs('student-frontend/src/utils/latestOnly.js'))
+const RECEIPT = 'student-frontend/src/components/dialogs/ReceiptDialog.vue'
+
+function loadOpen(source) {
+  const body = extractFunctionInner(source, 'openMarkdown')
+  const docSeq = createLatest()
+  const docItem = { value: null }
+  const docHtml = { value: '' }
+  const docLoading = { value: false }
+  const gates = []
+  const calls = []
+  const fetchMedia = (path) => new Promise((resolve) => gates.push({ path, resolve }))
+  const run = new Function(
+    'docSeq', 'docItem', 'docHtml', 'docLoading', 'fetchMedia', 'renderMarkdown', 'closeDoc', 'notifyError',
+    `return async function openMarkdown(f) {${body}};`
+  )(
+    docSeq, docItem, docHtml, docLoading, fetchMedia,
+    async (t) => `HTML(${t})`,
+    () => calls.push('closeDoc'),
+    (m) => calls.push(['notifyError', m])
+  )
+  return { run, docSeq, docItem, docHtml, docLoading, gates, calls }
+}
+
+test('V11-H-10 真跑：旧收据的慢响应回来后不覆盖新内容，失败也不弹错', async () => {
+  const src = read(RECEIPT).replace(/\r\n/g, '\n')
+  const s = loadOpen(src)
+  const pA = s.run({ path: 'a.md' })
+  const pB = s.run({ path: 'b.md' })
+  assert.equal(s.docHtml.value, '', '两个响应都没回来时不许写内容')
+
+  s.gates.find((g) => g.path === 'b.md').resolve({ ok: true, text: async () => 'B' })
+  await pB
+  assert.equal(s.docHtml.value, 'HTML(B)')
+
+  s.gates.find((g) => g.path === 'a.md').resolve({ ok: true, text: async () => 'A' })
+  await pA
+  assert.equal(s.docHtml.value, 'HTML(B)', '旧请求后到不许覆盖新收据')
+  assert.equal(s.docLoading.value, false, '最新请求要把 loading 收掉')
+  assert.deepEqual(s.calls, [])
+
+  // 失败分支：旧请求报错不许 closeDoc / 弹错误
+  const q = loadOpen(src)
+  const qA = q.run({ path: 'old.md' })
+  const qB = q.run({ path: 'new.md' })
+  q.gates.find((g) => g.path === 'new.md').resolve({ ok: true, text: async () => 'NEW' })
+  await qB
+  q.gates.find((g) => g.path === 'old.md').resolve({ ok: false, status: 500, text: async () => '' })
+  await qA
+  assert.deepEqual(q.calls, [], '旧请求的失败也不许盖新状态')
+})
+
+test('V11-H-10 变异反证：摘掉写回前的代次守卫，旧内容会盖新内容', async () => {
+  const src = read(RECEIPT).replace(/\r\n/g, '\n')
+  const mutant = src.replace('    if (!docSeq.isCurrent(my)) return   // 期间换了收据/关闭 → 不写旧内容\n', '')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const s = loadOpen(mutant)
+  const pA = s.run({ path: 'a.md' })
+  const pB = s.run({ path: 'b.md' })
+  s.gates.find((g) => g.path === 'b.md').resolve({ ok: true, text: async () => 'B' })
+  await pB
+  s.gates.find((g) => g.path === 'a.md').resolve({ ok: true, text: async () => 'A' })
+  await pA
+  assert.equal(s.docHtml.value, 'HTML(A)', '摘掉守卫后旧响应覆盖新内容 → 原判据确实在防这件事')
 })

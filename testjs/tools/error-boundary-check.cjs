@@ -54,7 +54,7 @@ for (const t of TARGETS) walk(path.join(ROOT, t), files)
 //   再用跨行正则找 `catch (…) {` 后面**只跟空白**的块。
 const STRIP_COMMENTS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g
 const EMPTY_CATCH_BLOCK = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g
-const EMPTY_CATCH_ARROW = /\.catch\(\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\)/g
+const EMPTY_CATCH_ARROW = /\.catch\(\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\)/
 const HAS_MARK = /best-effort/i
 
 // catch 计数：只算**真正**的 catch 块起点。

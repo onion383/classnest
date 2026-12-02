@@ -233,12 +233,15 @@ for (const sc of SCENES) {
 // ink 档此前只有夜间三个主题定义）。这里守住「定义了就达标」这条线：
 // 每个用到主色的主题都必须给 ink，且 ink 在所有面色上 ≥ AA 4.5:1。
 const AA = 4.5
-// 四路语义色作文字（.text-primary / .text-success / .text-warning / .text-danger）
+// 五路语义色作文字（.text-primary / .text-success / .text-warning / .text-danger / .text-info）
+// info 原先不在这一列里 —— 于是四套日间都没定义 --color-info-ink、夜间 glass 也没提亮，
+// 判据照样全绿（V10-CLR-01）。它同样走 `var(--color-info-ink, var(--color-info))` 回退。
 const INKS = [
   ['--color-primary', '--color-primary-ink'],
   ['--color-success', '--color-success-ink'],
   ['--color-warning', '--color-warning-ink'],
   ['--color-danger', '--color-danger-ink'],
+  ['--color-info', '--color-info-ink'],
 ]
 
 for (const sc of SCENES) {
@@ -246,7 +249,7 @@ for (const sc of SCENES) {
   // 默认层（只有 theme.css）不定义主色，跳过；其余主题都要闭环。
   if (!vars['--color-primary']) continue
 
-  test(`${sc.label}：四路语义色作文字必须有 ink 档且过 AA`, () => {
+  test(`${sc.label}：五路语义色作文字必须有 ink 档且过 AA`, () => {
     const missing = []
     const worstOf = {}
     for (const [base, inkToken] of INKS) {
@@ -318,4 +321,151 @@ test('变异反证：把 token 换成夜间亮蓝色后对比度判据必须红'
   assert.ok(broken !== src, '变异没匹配到 token')
   // @pin student-frontend/src/styles/theme.css#*
   assert.ok(paperContrastOnWhite(paperLinkToken(broken)) < 4.5, '亮蓝色仍判达标 = 对比度判据是假绿')
+})
+
+// ---- 主题文件用 !important 覆盖 .text-* 时也必须走 ink 档（V11-B-03 / V11-B-04）----
+// theme.css 的工具类本体写的是 `var(--color-xxx-ink, var(--color-xxx))`，但主题文件里
+// 只要出现一条 `!important` 覆盖，就会把 ink 档整个绕过、退回基色 ——
+// 而基色作文字在白/亮面上只有 2.2–3.8:1（这正是当初为了统一颜色而加 !important 的副作用）。
+// 判据不看「写了哪个字符串」，而是把声明的颜色按当前主题的变量表解出来、算对比度：
+// 退回基色 → 对比度掉下 AA → 红；同时要求声明显式引用 ink 档（漏了就等于没闭环）。
+const INK_OVERRIDES = [
+  {
+    label: 'glass 看板三卡 · 成功',
+    file: 'theme-glass.css',
+    scene: 'glass-day',
+    selector: ':root:is([data-theme="glass"]) .grid.grid-cols-3 .text-success',
+    ink: '--color-success-ink',
+    surface: '--alpha-white-50',
+  },
+  {
+    label: 'glass 看板三卡 · 信息',
+    file: 'theme-glass.css',
+    scene: 'glass-day',
+    selector: ':root:is([data-theme="glass"]) .grid.grid-cols-3 .text-info',
+    ink: '--color-info-ink',
+    surface: '--alpha-white-50',
+  },
+  {
+    label: 'glass 看板三卡 · 危险',
+    file: 'theme-glass.css',
+    scene: 'glass-day',
+    selector: ':root:is([data-theme="glass"]) .grid.grid-cols-3 .text-danger',
+    ink: '--color-danger-ink',
+    surface: '--alpha-white-50',
+  },
+  {
+    label: 'glass2 更多菜单 · 危险项',
+    file: 'theme-glass2.css',
+    scene: 'glass2-day',
+    selector: 'more-menu-popup .more-menu-item.text-danger',
+    ink: '--color-danger-ink',
+    surface: '--alpha-white-92',
+  },
+]
+
+// 从一份 CSS 文本里取某条规则的 color 声明（选择器允许写成片段，取第一处命中）
+function ruleColor(css, selector) {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  const idx = clean.indexOf(selector)
+  assert.ok(idx >= 0, `找不到规则 ${selector}`)
+  const open = clean.indexOf('{', idx)
+  assert.ok(open >= 0, `${selector} 没有规则体`)
+  const close = clean.indexOf('}', open)
+  const body = clean.slice(open + 1, close)
+  const m = /(?:^|;)\s*color\s*:\s*([^;]+)/.exec(body)
+  assert.ok(m, `${selector} 里没有 color 声明`)
+  return { value: m[1].trim(), body, css: clean }
+}
+
+// 把 `var(--token, fallback) !important` 解成「用哪个 token、实际是什么颜色」
+function effectiveTextColor(value, vars, slider) {
+  const decl = value.replace(/!important\s*$/, '').trim()
+  const m = /^var\(\s*(--[a-zA-Z0-9-]+)\s*(?:,\s*([\s\S]+))?\)$/.exec(decl)
+  assert.ok(m, `颜色声明必须是单个 var()：${value}`)
+  const [, token, fallback] = m
+  if (vars[token] != null) {
+    const color = parseColor(vars[token], vars, slider)
+    assert.ok(color, `解析不了 ${token}：${vars[token]}`)
+    return { token, color }
+  }
+  assert.ok(fallback, `${token} 在本主题里没定义，声明必须写明回退而不是省略`)
+  const color = parseColor(fallback.trim(), vars, slider)
+  assert.ok(color, `解析不了回退值：${fallback}`)
+  return { token, color, fellBack: true }
+}
+
+// 文字压在「半透明白面」上时，实际底面是那层白与页面底的混合
+function surfaceOver(alphaToken, vars, slider) {
+  const bg = parseColor(vars['--color-bg'], vars, slider)
+  assert.ok(bg, '取不到 --color-bg')
+  const layer = parseColor(vars[alphaToken], vars, slider)
+  assert.ok(layer, `取不到 ${alphaToken}`)
+  return blend(layer, bg)
+}
+
+for (const c of INK_OVERRIDES) {
+  test(`${c.label}：用 ink 档且过 AA`, () => {
+    const sc = SCENES.find((s) => s.id === c.scene)
+    assert.ok(sc, `未知场景 ${c.scene}`)
+    const vars = collect(sc.files, sc.match)
+    const { value } = ruleColor(fs.readFileSync(abs(`student-frontend/src/styles/${c.file}`), 'utf8'), c.selector)
+
+    assert.match(value, new RegExp(`var\\(\\s*${c.ink}`), `必须引用 ${c.ink}（基色在亮面上不达 AA）`)
+
+    for (const slider of SLIDERS) {
+      const { color, fellBack } = effectiveTextColor(value, vars, slider)
+      if (fellBack) {
+        // 该主题还没定义 ink（如日间 info，见 V10-CLR-01）：只要求显式回退，不假装达标
+        continue
+      }
+      const r = ratio(color, surfaceOver(c.surface, vars, slider))
+      assert.ok(r >= AA, `${c.label} 在 ${c.surface}（slider=${slider}）上只有 ${r.toFixed(2)}:1（应 ≥ ${AA}）`)
+    }
+  })
+}
+
+// 变异反证：把 ink 换回基色后，「必须引用 ink 档」这条必须咬住。
+// 注意 glass2 那条的基色在 92% 白面上恰好 4.60:1 —— 单靠 AA 线压不住，
+// 所以主判据是「引用哪个 token」而不是「差多少对比度」：ink 档是全局口径
+// （theme.css 的 .text-* 本体就写 ink），主题文件不该另开一条绕过它的路。
+function assertOverrideBites(broken, c, needle) {
+  // @pin student-frontend/src/styles/theme-glass.css#*
+  assert.ok(broken !== needle, '变异没匹配到那条 !important（规则被改写过？）')
+  const sc = SCENES.find((s) => s.id === c.scene)
+  const vars = collect(sc.files, sc.match)
+  const { value } = ruleColor(broken, c.selector)
+  assert.throws(
+    () => {
+      if (!new RegExp(`var\\(\\s*${c.ink}`).test(value)) throw new Error(`必须引用 ${c.ink}`)
+      for (const slider of SLIDERS) {
+        const { color, fellBack } = effectiveTextColor(value, vars, slider)
+        if (fellBack) continue
+        const r = ratio(color, surfaceOver(c.surface, vars, slider))
+        if (r < AA) throw new Error(`${r.toFixed(2)}:1`)
+      }
+    },
+    undefined,
+    '把 ink 改回基色后判据仍绿 = 这个守卫是假绿'
+  )
+}
+
+test('变异反证：glass 看板三卡改回基色，守卫必须红', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/styles/theme-glass.css'), 'utf8')
+  const broken = src.replace(
+    'color: var(--color-success-ink, var(--color-success)) !important',
+    'color: var(--color-success) !important'
+  )
+  const c = INK_OVERRIDES.find((x) => x.label === 'glass 看板三卡 · 成功')
+  assertOverrideBites(broken, c, src)
+})
+
+test('变异反证：glass2 更多菜单改回基色，守卫必须红', () => {
+  const src = fs.readFileSync(abs('student-frontend/src/styles/theme-glass2.css'), 'utf8')
+  const broken = src.replace(
+    'color: var(--color-danger-ink, var(--color-danger)) !important',
+    'color: var(--color-danger) !important'
+  )
+  const c = INK_OVERRIDES.find((x) => x.label === 'glass2 更多菜单 · 危险项')
+  assertOverrideBites(broken, c, src)
 })

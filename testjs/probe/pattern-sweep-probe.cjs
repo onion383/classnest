@@ -43,7 +43,9 @@ const SKIP_DIR = new Set([
   'node_modules', '.trash', 'dist', 'build', '.git', '.vite', 'coverage',
   '__snapshots__', 'tmp', '.workbuddy',
 ])
-const SKIP_FILE_RE = /\.(min\.|map$)|\.db$|\.png$|\.jpg$|\.webp$|\.woff2?$|\.ttf$|\.gz$/
+// 构建产物不入扫描：app.bundle.js 是 build:backend 的 esbuild 输出（gitignore），
+// 里面的命中都在源码里各有一份 —— 扫它只会让「源码改了但没重建」变成假红。
+const SKIP_FILE_RE = /\.(min\.|map$)|\.db$|\.png$|\.jpg$|\.webp$|\.woff2?$|\.ttf$|\.gz$|\.bundle\.js$/
 
 function walk(dir, out = []) {
   let ents = []

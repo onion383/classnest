@@ -138,9 +138,7 @@
       <template #afterRowOptions>
         <div class="mb-4">
           <AppSwitch v-model="exportWithReceipts">同时导出收据文件</AppSwitch>
-          <p class="text-xs text-text-muted mt-1">
-            开启后打包成 zip：收支表一个文件，收据按「收据文件/收支编码/原文件名」分目录存放
-          </p>
+          <p class="text-xs text-text-muted mt-1">开启后收据按收支编码分目录，一起打包进 zip。</p>
         </div>
       </template>
     </ExportExcel>
@@ -167,7 +165,7 @@
       :visible="addDialogVisible"
       :fields="addFields"
       :required-field="'收支编码'"
-      :title="editingRow ? '修改记录' : '添加记录'"
+      :title="editingRow ? '编辑记录' : '新建记录'"
       :initial-values="addInitialValues"
       @confirm="onSubmitRecord"
       @import="openBatchImportFromAdd"
@@ -180,6 +178,7 @@
 import { prefetch } from '../utils/dialogPrefetch.js'
 import { isAddActionForRoute } from '../utils/addActionRoute.js'
 import { reportError } from '../utils/reportError.js'
+import { createReceiptAttach } from '../utils/receiptAttach.js'
 import { ref, computed, watch, onMounted, onActivated, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
@@ -581,6 +580,14 @@ function handleManageReceipt({ row, isNew }) {
 // 文件在上传接口里已经写进 uploads 了，如果不立刻写这条关联，就会出现
 // 「磁盘有文件、数据库没记录」，用户以为存上了其实刷新就没了。
 // 新增行（还没入库）只能先记在 newRow 上，等整行保存时一起提交。
+// 写库 / 回滚 / 磁盘清理的顺序约定见 utils/receiptAttach.js（可真跑的那部分在那里）
+const commitReceiptChange = createReceiptAttach({
+  put: (path, body) => axios.put(`${API_BASE}${path}`, body),
+  trash: (paths) => axios.post(`${API_BASE}/fee-records/receipt-trash`, { paths }),
+  normalize: normalizeReceipts,
+  notifyError,
+})
+
 async function onReceiptChange({ items, removed }) {
   const d = receiptDialog.value
   const json = items.length ? JSON.stringify(items) : ''
@@ -590,25 +597,7 @@ async function onReceiptChange({ items, removed }) {
     newRow.value['收据'] = json
     return
   }
-  if (!d.row) return
-  try {
-    await axios.put(`${API_BASE}/fee-records/${d.row.id}`, { '收据': json })
-    d.row['收据'] = json
-    // 写库成功后再动磁盘：反过来的话一旦保存失败就变成「文件没了、记录还在」
-    if (removed.length) {
-      try {
-        await axios.post(`${API_BASE}/fee-records/receipt-trash`, { paths: removed })
-      } catch (_) { // best-effort: 文件没移走只是磁盘残留，不影响数据正确性
-
-      }
-    }
-  } catch (err) {
-    // 关联没写进库：把弹窗里的列表拉回库里的真实内容。不还原的话用户看到的是「已附上」，
-    // 刷新后凭空消失（文件在磁盘上，但库里没有这条关联）（审查 v7 · #28）。
-    // d.row['收据'] 只在成功分支才更新，所以它此刻仍是库里的值。
-    d.items = normalizeReceipts(d.row['收据'])
-    notifyError(err.response?.data?.error || '保存收据失败')
-  }
+  await commitReceiptChange(d, { items, removed })
 }
 
 // ==================== 导出（可选带上收据文件）====================

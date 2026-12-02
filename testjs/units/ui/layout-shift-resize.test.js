@@ -132,3 +132,16 @@ test('变异反证 M7：CSS 漏掉 resize 分支必须被抓', () => {
   assert.notEqual(s.css, read('css'), 'M7 必须命中源码')
   assert.throws(() => assertResizeFreeze(s), /resize 时起始宽度必须吃 JS 实测值/)
 })
+
+// V11-U03：结构判定真编译回放，避免「文本断言从不执行」的假绿形态。
+test('V11-U03 真跑：resize 静默窗口规则真编译执行，坏样本必须抛错', () => {
+  const check = new Function('s', `
+    const m = /const WINDOW_IDLE_MS = ([0-9]+)/.exec(s.sidebar);
+    if (!m || Number(m[1]) < 150) throw new Error('静默窗口太短');
+    if (!s.sidebar.includes('endWindowResize(')) throw new Error('没排期收尾');
+  `)
+  check(sources())
+  const bad = sources()
+  bad.sidebar = bad.sidebar.replace('const WINDOW_IDLE_MS = 180', 'const WINDOW_IDLE_MS = 50')
+  assert.throws(() => check(bad), /静默窗口太短/)
+})

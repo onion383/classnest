@@ -49,14 +49,29 @@ function fileDir(kind) {
   return null
 }
 
-// 枚举回收站里的普通文件。cutoffMs 传数字时只保留 mtime 早于它的（= 超期）。
-// 子目录递归（相册回收站按 slug 分桶），**符号链接不跟随也不删** —— 回收站里
-// 若被放了链接，绝不能顺着它删到 dataDir 外面去。
-function collectFiles(dir, cutoffMs = null) {
+const DEFAULT_SLUG = 'default'
+const slugOf = (slug) => (slug == null || slug === '' ? DEFAULT_SLUG : String(slug))
+
+// 当前班的回收站桶。与写入侧（app.js 的 *DirFor(slug)）同一套目录函数与 slug 白名单，
+// 非法 slug 由 dbManager.paths.safeSlug 抛错，这里吞成 null → 调用方当作空回收站，
+// 绝不让非法值落到 path.join 里（V11-P-01）。
+function bucketDir(kind, slug) {
+  try {
+    if (kind === 'albumTrash') return dbManager.trashDirFor(slugOf(slug))
+    if (kind === 'receiptTrash') return dbManager.receiptTrashDirFor(slugOf(slug))
+  } catch (_) { return null }
+  return null
+}
+
+// 枚举「当前班」回收站里的普通文件。cutoffMs 传数字时只保留 mtime 早于它的（= 超期）。
+// 只遍历 <根>/<slug> 桶，不递归全局根 —— 否则 A 班能列举/清空/预览 B 班的归档（V11-P-01）。
+// key 仍相对回收站「根」计算，保持 `<slug>/<文件名>` 格式（V9-K04-01 的预览契约不变）。
+// 符号链接不跟随也不删 —— 回收站里若被放了链接，绝不能顺着它删到 dataDir 外面去。
+function collectFiles(kind, cutoffMs = null, slug = DEFAULT_SLUG) {
+  const root = fileDir(kind)
+  const bucket = bucketDir(kind, slug)
+  if (!root || !bucket) return []
   const found = []
-  // key 必须相对回收站「根」而非当前遍历目录 d：相册回收站按 slug 分桶，
-  // 进入 <slug> 子目录后 relative(d,p) 只剩文件名，找不回 slug 前缀 → 预览恒 404（V9-K04-01）。
-  const root = dir
   const walk = (d) => {
     let entries
     try { entries = fs.readdirSync(d, { withFileTypes: true }) } catch (_) { return }
@@ -74,19 +89,22 @@ function collectFiles(dir, cutoffMs = null) {
       }
     }
   }
-  if (dir) walk(dir)
+  walk(bucket)
   return found
 }
 
-// 按 key 在回收站里安全定位单个文件。key 来自 list() 返回的相对路径。
-// 三重防线：只接受相对路径 + 解析后仍在根目录内 + 每段都 lstat 拒绝符号链接。
-// 返回 null 表示拒绝（调用方回 400/404，绝不让路径出到 dataDir 之外）。
-function findTrashFile(kind, rawKey) {
+// 按 key 在回收站里安全定位单个文件。key 来自 list() 返回的相对路径 `<slug>/<文件名>`。
+// 四重防线：key 首段必须是当前班 slug + 只接受相对路径 + 解析后仍在根目录内 +
+// 每段都 lstat 拒绝符号链接。
+// 返回 null 表示拒绝（调用方回 400/403/404，绝不让路径出到 dataDir 之外，也绝不准跨班）。
+function findTrashFile(kind, rawKey, slug = DEFAULT_SLUG) {
   const root = fileDir(kind)
   if (!root || typeof rawKey !== 'string' || !rawKey) return null
   if (path.isAbsolute(rawKey) || rawKey.includes('\\')) return null
   const parts = rawKey.split('/').filter(Boolean)
   if (!parts.length || parts.some(p => p === '.' || p === '..' || p !== path.basename(p))) return null
+  // 跨班守卫：list 只在当前班桶里出 key，这里再挡一次手工拼出的别班 key（V11-P-01）。
+  if (parts[0] !== slugOf(slug)) return null
   const abs = path.resolve(root, ...parts)
   const base = path.resolve(root) + path.sep
   if (!abs.startsWith(base)) return null
@@ -155,7 +173,7 @@ function writePolicy(patch) {
 
 // 占用统计：条数 + 估算字节。消息按 content + process_json + attachments_json 的实际长度算，
 // 历史快照按 payload 长度算；都是 SQLite 里 TEXT 的真实长度，不含索引开销。
-function stats() {
+function stats(slug = DEFAULT_SLUG) {
   const messages = db.prepare(`
     SELECT COUNT(*) AS n,
            COALESCE(SUM(LENGTH(content) + LENGTH(process_json) + LENGTH(attachments_json)), 0) AS bytes
@@ -177,14 +195,14 @@ function stats() {
     conversations: { count: shells.n, bytes: shells.bytes },
   }
   for (const k of FILE_KINDS) {
-    const files = collectFiles(fileDir(k))
+    const files = collectFiles(k, null, slug)
     out[k] = { count: files.length, bytes: files.reduce((sum, f) => sum + f.bytes, 0) }
   }
   return out
 }
 
 // 明细：给「查看」按钮用。只回最近 limit 条，避免一次把整张表拉进渲染层。
-function list(kind, limit = 50) {
+function list(kind, limit = 50, slug = DEFAULT_SLUG) {
   const n = Math.max(1, Math.min(200, Number(limit) || 50))
   if (kind === 'messages') {
     return db.prepare(`
@@ -210,7 +228,7 @@ function list(kind, limit = 50) {
     `).all(n)
   }
   if (FILE_KINDS.includes(kind)) {
-    return collectFiles(fileDir(kind))
+    return collectFiles(kind, null, slug)
       .sort((a, b) => b.mtime - a.mtime)
       .slice(0, n)
       .map(f => ({ key: f.key, name: f.name, bytes: f.bytes, deletedAt: new Date(f.mtime).toISOString() }))
@@ -219,13 +237,13 @@ function list(kind, limit = 50) {
 }
 
 // 删除某类全部记录。只由「删除全部」按钮触发，调用方必须二次确认。
-function deleteAll(kind) {
+function deleteAll(kind, slug = DEFAULT_SLUG) {
   if (Object.prototype.hasOwnProperty.call(SQL_TABLES, kind)) {
     // 会话走 SHELL_ONLY，只清空壳；有消息的会话保持原样，消息不会被 CASCADE 带走。
     return { deleted: db.prepare(`DELETE FROM ${SQL_TABLES[kind]} WHERE 1 = 1 ${sqlWhere(kind)}`).run().changes }
   }
   if (FILE_KINDS.includes(kind)) {
-    const r = removeFiles(collectFiles(fileDir(kind)))
+    const r = removeFiles(collectFiles(kind, null, slug))
     return { deleted: r.deleted, failed: r.failed }
   }
   return { deleted: 0, failed: 0 }
@@ -233,13 +251,13 @@ function deleteAll(kind) {
 
 // 预览：按给定策略（不一定已保存）算每类会删掉多少行，纯读不写。
 // 用于设置页点「确定」前提示"已有数据需要被删除"。
-function preview(patch) {
+function preview(patch, slug = DEFAULT_SLUG) {
   const out = {}
   for (const k of KINDS) {
     const days = daysFromPolicy(patch && patch[k])
     if (days == null) { out[k] = 0; continue }
     if (FILE_KINDS.includes(k)) {
-      out[k] = collectFiles(fileDir(k), Date.now() - days * 86400000).length
+      out[k] = collectFiles(k, Date.now() - days * 86400000, slug).length
       continue
     }
     out[k] = db.prepare(
@@ -253,7 +271,7 @@ function preview(patch) {
 // 两类 SQL 删除必须在同一事务：以前逐条 DELETE 各自提交，中途失败会留下
 // 「ai_messages 清了、domain_history 没清」的半截状态，而 UI 以为全清完了（V9-K04-03）。
 // 文件类没有事务可包，逐文件 best-effort，失败数累计到 out.failed（顶层，不改各类 deleted 数字契约）。
-function applyNow(patch) {
+function applyNow(patch, slug = DEFAULT_SLUG) {
   const out = { failed: 0 }
   const sqlWork = []
   const fileWork = []
@@ -272,7 +290,7 @@ function applyNow(patch) {
     }
   })()
   for (const w of fileWork) {
-    const r = removeFiles(collectFiles(fileDir(w.k), w.cutoff))
+    const r = removeFiles(collectFiles(w.k, w.cutoff, slug))
     out[w.k] = r.deleted
     out.failed += r.failed
   }
@@ -281,15 +299,17 @@ function applyNow(patch) {
 
 // 恢复收据：从 receipt-trash 搬回 uploads 根目录，并去掉归档前缀还原原名。
 // 相册不提供恢复——归档名只含 {id}_{原名}，没记原目录，猜回去会放错地方。
-function restoreReceipt(key) {
-  const found = findTrashFile('receiptTrash', key)
+function restoreReceipt(key, slug = DEFAULT_SLUG) {
+  // 回收站按班分桶：key 形如 "@班/归档名"，搬回该班的 uploads 子目录。
+  // 没有班级号的老路径直接拒绝（无正式用户，不做兼容）。
+  const parts = String(key || '').split('/').filter(Boolean)
+  if (parts.length < 2) return { ok: false, error: '归档路径缺少班级号' }
+  // 跨班守卫放在定位之前：别班 key 明确标 crossClass，路由回 403（V11-P-01）。
+  if (parts[0] !== slugOf(slug)) return { ok: false, crossClass: true, error: '归档文件不属于当前班级' }
+  const found = findTrashFile('receiptTrash', key, slug)
   if (!found) return { ok: false, error: '文件不存在或路径无效' }
   const original = receiptOriginalName(found.name)
   if (!original) return { ok: false, error: '归档文件名无法还原' }
-  // 回收站按班分桶：key 形如 "@班/归档名"，搬回该班的 uploads 子目录。
-  // 没有班级号的老路径直接拒绝（无正式用户，不做兼容）。
-  const parts = String(key).split('/').filter(Boolean)
-  if (parts.length < 2) return { ok: false, error: '归档路径缺少班级号' }
   let uploads
   try {
     uploads = dbManager.uploadsDirFor(parts[0])

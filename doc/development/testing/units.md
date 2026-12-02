@@ -377,7 +377,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），408 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），409 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -600,6 +600,8 @@ classnest/
 | [`vite-outdir-empty.test.js`](../../../testjs/units/desktop/vite-outdir-empty.test.js) | 构建输出目录的「小批量清空」：Vite 自带的 `emptyOutDir` 是一次递归删除，`dist/assets` 上百文件时会撞上宿主环境的删目录失败；改为分批删并保留非构建产物 | 临时目录 |
 | [`a11y-contract.test.js`](../../../testjs/units/ui/a11y-contract.test.js) | 可访问性回归（档 C-3）：Tabs / MediaViewer / ClippedText / AppSelect / ContextMenu / DialogShell / NotificationToast 的角色与键盘操作、表单可访问名、`div` 做链接、页面 `lang` | 前端 ESM + 从 `.vue` 抽函数体执行 |
 | [`about-deps-inventory.test.js`](../../../testjs/units/meta/about-deps-inventory.test.js) | 关于页「使用的开源项目」清单完整性：新增运行时依赖必须进 `libGroups`，否则随包分发却缺许可证展示 | 读三份 `package.json`；纯函数 |
+| [`retention.test.js`](../../../testjs/units/backend/retention.test.js) | 账号数据管理保留策略：默认五类全永久、坏配置不意外开删、写策略只记偏好不删数据；回收站两类走当前班桶、按目录 `mtime`：预览只读、确定只清超期、不碰另一类、清空保留目录且符号链接不跟随不删除 | 内存库 + 临时目录；17 条用例 |
+| [`retention-cross-class.test.js`](../../../testjs/units/backend/retention-cross-class.test.js) | 回收站七个文件出口按当前登录班分桶（V11-P-01）：跨班 key 的定位/预览/恢复一律 403，`list`/`stats`/`preview`/`clear`/`applyNow` 只作用本班桶；服务层与 express 路由真跑，三处变异反证（首段守卫、桶遍历、路由 slug） | 内存库 + 临时目录 + 真路由 + 变异反证 |
 | [`add-action-route-scope.test.js`](../../../testjs/units/ui/add-action-route-scope.test.js) | 首页 `?action=add` 只在本页命中：KeepAlive 缓存页 `deactivated` 后 watcher 仍在，裸判 `action` 会同时打开别页新增弹窗 | 纯函数 + 7 页接线判据 |
 | [`ai-egress.test.js`](../../../testjs/units/ai/ai-egress.test.js) | AI 出站地址白名单（N3-08 / v11 · R-01~R-04）：只放行 http/https、拒绝 `file:`/`ftp:`/云元数据，localhost / 局域网仍可用；IPv4-mapped（含 `::ffff:a9fe:a9fe` 十六进制写法）、NAT64、6to4 一律先归一成字节再判；临时白名单只在测试连接 / 发现模型时给，对话主路径拿不到；白名单域名解析到私网要留 warn | 纯函数 + 真跑 MockAgent + 接线判据；22 条 |
 | [`atomic-write.test.js`](../../../testjs/units/backend/atomic-write.test.js) | 主进程配置/状态文件原子写（E01-05 / E02-01 / N3-15）：正常写入不残留临时文件、中途失败保留旧内容、异步版语义一致 | 临时目录 |
@@ -608,9 +610,7 @@ classnest/
 | [`ctx-shape.test.js`](../../../testjs/units/ui/ctx-shape.test.js) | `ctx` 共享上下文形状判据：全仓不得 `delete ctx.xxx` 或 `ctx[...]`（否则对象永久进入字典模式）；表格组件的 `ctx._` 运行时字段必须先在字面量 / 模块返回对象里声明，交互期不再新增键；附「扫到 0 个赋值即判据失效」自检 | 源码文本审计；3 条用例 |
 | [`e2e-seat-score-undo.test.js`](../../../testjs/units/student/e2e-seat-score-undo.test.js) | 端到端流水线（真 HTTP）：排座 → 加分 → 改座位格 → 撤销 → 重做；守跨模块边界——撤销一格不误伤成绩/学生/其它格。两种变异反证通过 | 真内存库 + 3 路由 + fetch；1 条用例 |
 | [`error-leak.test.js`](../../../testjs/units/backend/error-leak.test.js) | 5xx 不回传内部细节（N3-09）：4xx 保留业务文案，5xx 只回通用文案，原始 message 只进日志，例外需 `err.expose` | 纯函数 + 中间件 |
-| [`restore-account-id.test.js`](../../../testjs/units/backend/restore-account-id.test.js) | 离线恢复后的登录 userId（v11 · INCR-09）：原先在动数据前查 accounts、查不到就兜底成 1，本机已有别的账号时新账号 id 不是 1 → 会话绑到别人身上；真跑 dbManager 证明前提成立，并钉住路由「落库后回查 + 拿不到就报错」 | 真跑 dbManager + 接线判据 + 变异反证；3 条 |
-| [`import-sanitize.test.js`](../../../testjs/units/backend/import-sanitize.test.js) | 请假/加分导入与手动录入共用列级清洗（V11-D-01/02）：零宽/控制字符被清、非法电话被拒；两处变异反证 | 真路由 + 内存库 + 变异反证 |
-| [`conversation-shell-retention.test.js`](../../../testjs/units/backend/conversation-shell-retention.test.js) | AI 会话空壳纳入保留期（V9 · 5-6）：默认 forever 且写入路径 `autoClean` 不删；占用统计/明细只数无消息空壳；`deleteAll` 与 `applyNow` 都只清空壳，`ON DELETE CASCADE` 不会带走用户消息；变异反证真改源码抹掉 `SHELL_ONLY`，证明 4 个会话连 2 条消息一起被删正是所防的数据丢失 | 真库行为 + 真变异反证 |
+
 | [`history-load-guard.test.js`](../../../testjs/units/backend/history-load-guard.test.js) | 历史 tab「数据已在就不再重复拉」：周列表为空 / 选中周失效 / 值日维度变了才拉；SeatView、DutyView 必须经该判定 | 纯函数 + 接线判据 |
 | [`interaction-safety.test.js`](../../../testjs/units/ui/interaction-safety.test.js) | 交互安全接线（A-4）：破坏性动作必须经确认层、提交按钮必须绑在途态（F02-01/03/07/08/11、F06-10） | 源码结构断言 |
 | [`ipc-coverage.test.js`](../../../testjs/units/desktop/ipc-coverage.test.js) | IPC 包装层覆盖（档 C-5）：`ipcMain.once` 也过守卫、preload 预取主密钥走白名单、widget 两条通道有第二道 sender 闸 | 静态形态 + 假 `ipcMain` |
@@ -625,11 +625,6 @@ classnest/
 | [`resource-bounds.test.js`](../../../testjs/units/backend/resource-bounds.test.js) | 资源上限 / 往返（B-4）：首屏聚合下推、访问时间线下推、解压闸、AI 上下文裁剪、排座 id 索引、点名并行 | 源码 + 行为 |
 | [`export-cleanup.test.js`](../../../testjs/units/backend/export-cleanup.test.js) | 导出 ZIP 临时目录孤儿清扫（V9-E01-01）：真造临时目录/时间戳，只删过期且符合命名规则的导出包，近似名与新文件不动；目录不存在/重复清扫幂等 | 真跑纯模块 + 变异反证 |
 | [`score-full-inflight.test.js`](../../../testjs/units/student/score-full-inflight.test.js) | 加分统计整表拉取的在途单飞：同一 mode 并发只发一次，`finally` 清槽可重试，`resetPaging` 不复用旧 Promise | 源码判据 |
-| [`route-error-boundary.test.js`](../../../testjs/units/backend/route-error-boundary.test.js) | 路由错误出口统一（v11 · D 类）：原生异常 500 通用文案、业务校验 400 原文案；真跑技能/活动/座位路由注入原生异常断言不泄漏，接线扫清 400 直出；两条变异反证 | 真路由 + 纯函数 + 变异反证；9 条 |
-| [`register-confirm-rollback.test.js`](../../../testjs/units/account/register-confirm-rollback.test.js) | 注册确认失败必须撤掉刚建的班（v11 · D-03）：userRow 为空不再解引用，库/registry/accounts 一起回滚，同名可重注册；真跑 express 路由 + 变异反证 | 真路由 + 真 sqlite + 变异反证；3 条 |
-| [`input-rules.test.js`](../../../testjs/units/backend/input-rules.test.js) | 入参与列级校验收口（v11 · F 类）：请求入口规则、cadres 列规则与职务树父引用、scrypt 参数上界、Windows 保留设备名；真跑规则函数 + 两条变异反证 | 纯函数真跑 + ESM 真跑 + 变异反证；8 条 |
-| [`frontend-robustness.test.js`](../../../testjs/units/ui/frontend-robustness.test.js) | 前端单点健壮性（v11 · K 类）：安全存储读取、NaN 权重色、会话切换失败回滚、启动报错/脚本路径/横滚提示；真跑函数体 + 变异反证 | ESM 真跑 + 函数体真跑 + 变异反证；7 条 |
-| [`sensitive-ref-clear.test.js`](../../../testjs/units/ui/sensitive-ref-clear.test.js) | 敏感 ref 统一清理（v11 · I 类）：恢复词/导出口令/新登录密码的清理由 clearRefs 单源提供，登录页与设置页所有出口复用；真跑 ESM + 抽函数体变异反证 + 接线扫 | ESM 真跑 + 变异反证 + 接线；4 条 |
 
 | [`search-shortcut.test.js`](../../../testjs/units/backend/search-shortcut.test.js) | 全局搜索快捷键 Ctrl/Cmd+K 的纯判定与 `App.vue` 接线（不抢 Shift/Alt） | 纯函数 + 接线 |
 | [`secure-no-token-plaintext.test.js`](../../../testjs/units/security/secure-no-token-plaintext.test.js) | 无登录态请求必须走明文：加密拦截器不得把无 token 的公开写请求封包，否则登录/注册/恢复等接口全部 401 | 纯函数 + 接线 |

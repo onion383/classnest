@@ -434,7 +434,7 @@ classnest/
 | [`services/aiEndpoint.js`](../../../student-backend/services/aiEndpoint.js) | AI 出站地址的唯一校验入口：只放行 http/https、必须有主机名、拒绝云厂商元数据地址；**刻意不封** localhost / 局域网（本地 LLM 是核心用法） |
 | [`services/dashboardAgg.js`](../../../student-backend/services/dashboardAgg.js) | 首屏聚合的 SQL 出口：首页只取需要的列/聚合（学生 `id + 姓名`、班费余额/本月收支/条数），避免整表读进内存 |
 | [`services/loginThrottle.js`](../../../student-backend/services/loginThrottle.js) | 登录失败节流与 `/accounts` 频控：同账号 + IP 失败 5 次锁 30 秒、10 次锁 15 分钟，成功清零；账号列表按 IP 限 60 次/分钟 |
-| [`services/tmpSweep.js`](../../../student-backend/services/tmpSweep.js) | 启动期回收崩溃遗留临时文件：AI 附件 / 还原上传 / 解包目录 / OCR 中转四处，只删超过 24 小时的条目，失败静默 |
+| [`services/tmpSweep.js`](../../../student-backend/services/tmpSweep.js) | 监听成功 8 秒后异步回收崩溃遗留临时文件：AI 附件 / 还原上传 / 解包目录 / OCR 中转四处，只删超过 24 小时的条目；全部走 `fs.promises`，逐条让出事件循环，失败静默 |
 | [`services/rollcallCandidates.js`](../../../student-backend/services/rollcallCandidates.js) | 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，口径与前端 `utils/leaveState.js` 一致（请假中且今天在区间内），设置读不到直接抛错不兜成全员 |
 | [`services/uploadsSlugGuard.js`](../../../student-backend/services/uploadsSlugGuard.js) | 上传目录按班隔离的守卫：比对 URL 里的班级号与媒体凭据的 dbSlug，不符返回 401，防止改 URL 读别班收据 |
 

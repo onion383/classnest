@@ -33,7 +33,7 @@ test('V10-K04-02：收据恢复 TOCTOU——预检通过后目标被占，不得
   const realExists = fs.existsSync
   fs.existsSync = (p) => (path.resolve(p) === path.resolve(target) ? false : realExists(p))
   let out
-  try { out = retention.restoreReceipt(archived) } finally { fs.existsSync = realExists }
+  try { out = retention.restoreReceipt(archived, slug) } finally { fs.existsSync = realExists }
 
   assert.equal(out.ok, false, '目标被占时必须拒绝恢复')
   // 结果标注：源归档还在回收站，用户能重试，不能让人以为文件丢了
@@ -70,7 +70,7 @@ test('V9-K04-02：硬链接建成后删源失败——回滚目标，不留「�
     return realUnlink(p)
   }
   let out
-  try { out = retention.restoreReceipt(archived) } finally { fs.unlinkSync = realUnlink }
+  try { out = retention.restoreReceipt(archived, slug) } finally { fs.unlinkSync = realUnlink }
 
   assert.equal(out.ok, false, '删源失败必须报失败，不能谎称成功')
   assert.equal(out.leftover, true, '源归档没删掉时必须标 leftover')
@@ -202,11 +202,14 @@ test('自动清理：默认永久时空操作；设了 7 天只删超期行', ()
 
 // ---- 回收站（文件目录）----
 // 夹具把 DATA_DIR 指到独占临时目录，下面写的文件绝不会进真实数据目录。
+// V11-P-01：文件必须写进当前班的桶（与写入侧 *DirFor(slug) 同布局），
+// 根目录递归遍历已被服务层禁止，写在根上的夹具不再代表真实数据。
+const TRASH_SLUG = '@retentiontest'
 function seedTrash() {
   const fs = require('node:fs')
   const path = require('node:path')
-  const dirs = [require('../../../student-backend/dbManager/dbManager').trashDir,
-                require('../../../student-backend/dbManager/dbManager').receiptTrashDir]
+  const dbm = require('../../../student-backend/dbManager/dbManager')
+  const dirs = [dbm.trashDirFor(TRASH_SLUG), dbm.receiptTrashDirFor(TRASH_SLUG)]
   const names = []
   for (const dir of dirs) {
     // 用例之间清场，只删普通文件（上一个用例留的链接不算）
@@ -226,7 +229,7 @@ function seedTrash() {
 
 test('回收站默认永久：统计读到文件，autoClean 一个都不删', () => {
   const seeded = seedTrash()
-  const s = retention.stats()
+  const s = retention.stats(TRASH_SLUG)
   assert.equal(s.albumTrash.count, 2, '相册回收站：旧 + 新共 2 个文件')
   assert.equal(s.receiptTrash.count, 2, '收据回收站：旧 + 新共 2 个文件')
   assert.ok(s.albumTrash.bytes >= 14)
@@ -239,12 +242,12 @@ test('回收站默认永久：统计读到文件，autoClean 一个都不删', (
 
 test('回收站档位：预览只读、确定只删超期、不碰另一类', () => {
   const seeded = seedTrash()
-  const p = retention.preview({ messages: 'forever', history: 'forever', albumTrash: '7d', receiptTrash: 'forever' })
+  const p = retention.preview({ messages: 'forever', history: 'forever', albumTrash: '7d', receiptTrash: 'forever' }, TRASH_SLUG)
   assert.equal(p.albumTrash, 1, '超期的 30 天前文件应被预览到')
   assert.equal(p.receiptTrash, 0, '永久档位预览为 0')
   assert.ok(require('node:fs').existsSync(seeded[0].old), '预览绝不能删文件')
 
-  const done = retention.applyNow({ messages: 'forever', history: 'forever', albumTrash: '7d', receiptTrash: 'forever' })
+  const done = retention.applyNow({ messages: 'forever', history: 'forever', albumTrash: '7d', receiptTrash: 'forever' }, TRASH_SLUG)
   assert.equal(done.albumTrash, 1, '只删相册回收站的超期文件')
   assert.ok(!require('node:fs').existsSync(seeded[0].old), '超期文件已删')
   assert.ok(require('node:fs').existsSync(seeded[0].fresh), '新文件必须保留')
@@ -262,9 +265,9 @@ test('回收站清空：只删文件保留目录，符号链接不跟随不删�
   try { fs.symlinkSync(outside, link) } catch (_) { /* 平台不支持时只测文件删除 */ }
   const linkWorks = fs.existsSync(link)
 
-  const r = retention.deleteAll('albumTrash')
+  const r = retention.deleteAll('albumTrash', TRASH_SLUG)
   assert.equal(r.deleted, 2, '两个普通文件被清空')
-  assert.equal(retention.stats().albumTrash.count, 0)
+  assert.equal(retention.stats(TRASH_SLUG).albumTrash.count, 0)
   assert.ok(fs.existsSync(seeded[0].dir), '目录本身保留（撤销路径仍需可用）')
   assert.ok(fs.existsSync(seeded[1].old), '只清一类')
   assert.ok(fs.existsSync(outside), '目录外文件不能被删')
@@ -277,18 +280,18 @@ test('回收站清空：只删文件保留目录，符号链接不跟随不删�
 test('预览定位：只认相对 key，../ 与绝对路径与符号链接全拒', () => {
   seedTrash()
   const dbm = require('../../../student-backend/dbManager/dbManager')
-  const dir = dbm.receiptTrashDir
+  const dir = dbm.receiptTrashDirFor(TRASH_SLUG)
   // list 返回带 key 的条目，key 可用于安全定位
-  const listed = retention.list('receiptTrash')
+  const listed = retention.list('receiptTrash', 50, TRASH_SLUG)
   assert.ok(listed.length >= 2)
   assert.ok(listed.every(x => typeof x.key === 'string' && x.key.length > 0), 'list 必须给每条带 key')
   const fresh = listed.find(x => x.name.startsWith('fresh-'))
-  assert.ok(retention.findTrashFile('receiptTrash', fresh.key), '合法 key 能定位')
+  assert.ok(retention.findTrashFile('receiptTrash', fresh.key, TRASH_SLUG), '合法 key 能定位')
 
-  assert.equal(retention.findTrashFile('receiptTrash', '../db-master.key'), null, '上跳拒绝')
-  assert.equal(retention.findTrashFile('receiptTrash', '/etc/passwd'), null, '绝对路径拒绝')
-  assert.equal(retention.findTrashFile('receiptTrash', 'sub/../../x'), null, '含 .. 段拒绝')
-  assert.equal(retention.findTrashFile('receiptTrash', ''), null, '空 key 拒绝')
+  assert.equal(retention.findTrashFile('receiptTrash', `${TRASH_SLUG}/../db-master.key`, TRASH_SLUG), null, '上跳拒绝')
+  assert.equal(retention.findTrashFile('receiptTrash', '/etc/passwd', TRASH_SLUG), null, '绝对路径拒绝')
+  assert.equal(retention.findTrashFile('receiptTrash', `${TRASH_SLUG}/sub/../../x`, TRASH_SLUG), null, '含 .. 段拒绝')
+  assert.equal(retention.findTrashFile('receiptTrash', '', TRASH_SLUG), null, '空 key 拒绝')
 
   // 符号链接：即便指向目录内的文件也不跟随
   const target = path.join(dir, 'fresh-1.bin')
@@ -296,7 +299,7 @@ test('预览定位：只认相对 key，../ 与绝对路径与符号链接全拒
   const link = path.join(dir, linkName)
   try { fs.symlinkSync(target, link) } catch (_) { /* 平台不支持则跳过 */ }
   if (fs.existsSync(link)) {
-    assert.equal(retention.findTrashFile('receiptTrash', linkName), null, '符号链接拒绝')
+    assert.equal(retention.findTrashFile('receiptTrash', `${TRASH_SLUG}/${linkName}`, TRASH_SLUG), null, '符号链接拒绝')
     fs.rmSync(link, { force: true })
   }
 })
@@ -314,11 +317,13 @@ test('V9-K04-01 相册回收站按 slug 分桶：list 的 key 必须带前缀且
     fs.mkdirSync(bucket, { recursive: true })
     fs.writeFileSync(path.join(bucket, '12_照片.jpg'), slug)
   }
-  const listed = retention.list('albumTrash')
-  const keys = listed.map(x => x.key).sort()
-  assert.deepEqual(keys, ['class-a/12_照片.jpg', 'class-b/12_照片.jpg'], 'key 必须带 slug 前缀，不能只剩文件名')
-  for (const item of listed) {
-    assert.ok(retention.findTrashFile('albumTrash', item.key), `key=${item.key} 必须能定位到真实文件`)
+  // V11-P-01：按班读取，不再递归全局根——每班只看到自己的桶，key 仍带 slug 前缀
+  for (const slug of ['class-a', 'class-b']) {
+    const listed = retention.list('albumTrash', 50, slug)
+    assert.deepEqual(listed.map(x => x.key), [`${slug}/12_照片.jpg`], 'key 必须带 slug 前缀且只含本班文件')
+    for (const item of listed) {
+      assert.ok(retention.findTrashFile('albumTrash', item.key, slug), `key=${item.key} 必须能定位到真实文件`)
+    }
   }
 })
 
@@ -345,7 +350,7 @@ test('收据恢复：搬回 uploads 还原原名；同名冲突拒绝；坏归�
   const target = path.join(uploads, '照片.jpg')
   fs.rmSync(target, { force: true }) // 清掉可能的残留
 
-  const ok = retention.restoreReceipt(archived)
+  const ok = retention.restoreReceipt(archived, slug)
   assert.equal(ok.ok, true)
   assert.equal(ok.name, '照片.jpg', '去掉归档前缀还原原名')
   assert.ok(fs.existsSync(target), '文件搬回 uploads')
@@ -354,12 +359,12 @@ test('收据恢复：搬回 uploads 还原原名；同名冲突拒绝；坏归�
 
   // 同名冲突：再放一份同名归档，目标已存在时拒绝覆盖
   fs.writeFileSync(src, 'another')
-  const conflict = retention.restoreReceipt(archived)
+  const conflict = retention.restoreReceipt(archived, slug)
   assert.equal(conflict.ok, false)
   assert.equal(fs.readFileSync(target, 'utf8'), 'receipt-bytes', '不能覆盖新文件')
 
   // 归档名不符合 {stamp}-{rand}-{name} 时拒绝，不猜
-  assert.equal(retention.restoreReceipt('random-file.jpg').ok, false)
+  assert.equal(retention.restoreReceipt('random-file.jpg', slug).ok, false)
   fs.rmSync(dir, { recursive: true, force: true })
   fs.rmSync(target, { force: true })
 })

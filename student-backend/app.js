@@ -163,6 +163,7 @@ if (secureChannel.hasMaster()) {
 // 恢复虽然从登录页发起，但同一账号可能还有另一个窗口在编辑 —— 必须当场拒绝，不能让它写坏。
 // 位置放在安全通道之后：503 也要能被响应加密中间件正常加密，否则加密客户端解析不了。
 app.use(require('./services/restoreWriteGuard').restoreWriteGuard);
+
 // 静态图片资源鉴权：收据、背景图均需登录（Cookie/Header 校验），避免敏感文件被未授权访问
 // 收据按班隔离：URL 形如 /uploads/@班/时间戳-随机.jpg。静态服务不能只按 URL 里的班级号取文件，
 // 否则拿到自己令牌的人把 URL 里的号改成别的班就能读别班收据 —— 必须比对令牌里的 dbSlug，
@@ -174,7 +175,6 @@ app.use('/uploads', authStatic(), (req, res, next) => {
   if (!guard.ok) return res.status(401).json({ error: '无权访问其它班级的文件' });
   // 去掉班级号前缀后交给 express.static：它负责 Range / 缓存 / 目录穿越防护。
   req.url = guard.rest || '/';
-
   return express.static(dbManager.uploadsDirFor(guard.slug))(req, res, next);
 });
 app.use('/api/background', authStatic(), express.static(dbManager.backgroundDir));
@@ -353,23 +353,14 @@ function startServer(port, attempt = 0) {
     console.log(`✅ 服务器已启动：http://127.0.0.1:${port}`);
     _boot('监听成功 = 就绪');
 
-    // 启动期回收上一轮崩溃遗留的临时文件（超过 24h 视为孤儿）。延后到监听成功后执行，
-    // 不与首屏请求抢 IO；失败静默，绝不影响启动（P2-08）。
-    setImmediate(() => {
-      try {
-        const n = require('./services/tmpSweep').sweepTempOrphans({ dataDir: dbManager.dataDir });
-        if (n) console.log(`[tmp] 已清理 ${n} 个过期临时条目`);
-      } catch (_) { /* best-effort: 临时文件清理失败不影响启动 */ }
-    });
-    // 上次撤销/重做里「文件补偿失败」的收尾（V9-I-30）：照片搬回收站后索引没写回，
-    // 只留了一句 400 文案，进程一重启就再没人知道。这里在启动空窗（首屏之后）扫一遍
-    // 上次用过的班级库并重试；隐私库此刻没有钥匙，跳过 —— 登录后打开更改审查面板时
-    // 的 GET /api/undo 还会再收敛一次。全程静默，绝不影响启动。
+    // 回收上一轮崩溃遗留的临时文件（超过 24h 视为孤儿）。与首屏可见后的清扫同一节奏，
+    // 延迟到监听成功 8 秒后再做；函数内部全部走 fs.promises，逐条让出事件循环，
+    // 临时目录条目多也不会把后端请求卡住。失败静默，绝不影响启动（P2-08）。
     setTimeout(() => {
-      require('./routes/undo/undo.recovery').sweepRememberedDb()
-        .catch(() => { /* best-effort: 收敛失败留给面板入口，不影响启动 */ });
-    }, 6000).unref?.();
-
+      require('./services/tmpSweep').sweepTempOrphans({ dataDir: dbManager.dataDir })
+        .then((n) => { if (n) console.log(`[tmp] 已清理 ${n} 个过期临时条目`); })
+        .catch(() => { /* best-effort: 临时文件清理失败不影响启动 */ });
+    }, 8000).unref?.();
 
     // MCP 令牌跨库两写崩溃会留下「DB 有明文、core 索引无」的孤儿（B-006）。
     // 延迟 4 秒异步清理：首屏加载完成后再做，不拖慢启动；每次库写入 only 读索引，
@@ -380,6 +371,15 @@ function startServer(port, attempt = 0) {
         if (n) console.log(`[mcp] 已清理 ${n} 个孤儿令牌明文`);
       } catch (_) { /* best-effort: 清理失败不影响运行 */ }
     }, 4000).unref?.();
+
+    // 上次撤销/重做里「文件补偿失败」的收尾（V9-I-30）：照片搬回收站后索引没写回，
+    // 只留了一句 400 文案，进程一重启就再没人知道。这里在启动空窗（首屏之后）扫一遍
+    // 上次用过的班级库并重试；隐私库此刻没有钥匙，跳过 —— 登录后打开更改审查面板时
+    // 的 GET /api/undo 还会再收敛一次。全程静默，绝不影响启动。
+    setTimeout(() => {
+      require('./routes/undo/undo.recovery').sweepRememberedDb()
+        .catch(() => { /* best-effort: 收敛失败留给面板入口，不影响启动 */ });
+    }, 6000).unref?.();
 
     // 2-17 归因：区分「TCP 连接到达」与「请求进入 Express」。
     // 若连接到达早、请求日志晚，说明后端事件循环被占；若连接本身晚，说明在 OS/客户端建连段。

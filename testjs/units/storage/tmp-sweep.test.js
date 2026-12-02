@@ -21,7 +21,7 @@ function old(file) {
   fs.utimesSync(file, t, t)
 }
 
-test('sweepTempOrphans：清超龄孤儿，保留新文件与非本应用的业务文件', () => {
+test('sweepTempOrphans：清超龄孤儿，保留新文件与非本应用的业务文件', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-'))
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-data-'))
 
@@ -50,7 +50,7 @@ test('sweepTempOrphans：清超龄孤儿，保留新文件与非本应用的业�
   const keepFile = path.join(dataDir, 'students.db')
   fs.writeFileSync(keepFile, 'x'); old(keepFile)
 
-  const removed = sweepTempOrphans({ dataDir, tmpRoot })
+  const removed = await sweepTempOrphans({ dataDir, tmpRoot })
   assert.equal(removed, 4, `应清 4 项（AI 旧件 / 还原旧件 / OCR 旧件 / .restore 目录），实际 ${removed}`)
   assert.equal(fs.existsSync(oldUpload), false)
   assert.equal(fs.existsSync(newUpload), true, '本次新写的附件必须保留')
@@ -64,7 +64,28 @@ test('sweepTempOrphans：清超龄孤儿，保留新文件与非本应用的业�
   fs.rmSync(dataDir, { recursive: true, force: true })
 })
 
-test('sweepTempOrphans：缩略图半成品按「多点文件名」识别并清理（K01-04）', () => {
+test('V11-INCR-01：文件容器/加密导出的 tmp 根中间件也纳入崩溃清扫', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-mid-'))
+  const oldFiles = path.join(tmpRoot, 'classnest-files-1234-1700000000000-abcd12-uploads.zip')
+  const oldExport = path.join(tmpRoot, 'classnest-export-1234-1700000000000-abcd12.zip')
+  const newFiles = path.join(tmpRoot, 'classnest-files-1234-9999999999999-abcd12-uploads.zip')
+  const unrelated = path.join(tmpRoot, 'classnest-files-user-note.txt')
+  for (const f of [oldFiles, oldExport, newFiles, unrelated]) fs.writeFileSync(f, 'x')
+  old(oldFiles); old(oldExport)
+
+  const removed = await sweepTempOrphans({ tmpRoot })
+  assert.equal(removed, 2, `应清两个超龄中间件，实际 ${removed}`)
+  // @pin student-backend/services/tmpSweep.js#sweepTempOrphans
+  assert.equal(fs.existsSync(oldFiles), false, '文件容器中间件要清')
+  // @pin student-backend/services/tmpSweep.js#sweepTempOrphans
+  assert.equal(fs.existsSync(oldExport), false, '加密导出中间件要清')
+  assert.equal(fs.existsSync(newFiles), true, '本次新写的不能误删')
+  assert.equal(fs.existsSync(unrelated), true, '非本应用命名的文件绝不能碰')
+
+  fs.rmSync(tmpRoot, { recursive: true, force: true })
+})
+
+test('sweepTempOrphans：缩略图半成品按「多点文件名」识别并清理（K01-04）', async () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-'))
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-data-'))
   const slugDir = path.join(dataDir, 'cache', 'album-thumbs', 'testslug')
@@ -77,7 +98,7 @@ test('sweepTempOrphans：缩略图半成品按「多点文件名」识别并清�
   fs.writeFileSync(tmpNew, 'x')
   fs.writeFileSync(normalOld, 'x'); old(normalOld)
 
-  const removed = sweepTempOrphans({ dataDir, tmpRoot })
+  const removed = await sweepTempOrphans({ dataDir, tmpRoot })
   assert.equal(removed, 1)
   assert.equal(fs.existsSync(tmpOld), false, '超龄半成品必须清掉')
   assert.equal(fs.existsSync(tmpNew), true, '本次新写的半成品不能误删')
@@ -88,7 +109,7 @@ test('sweepTempOrphans：缩略图半成品按「多点文件名」识别并清�
 })
 
 // 头注承诺的两条变异反证（V9-U04-01）：真改坏服务端函数再跑，判据必须红。
-function sweepGuard(mod) {
+async function sweepGuard(mod) {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-mutant-'))
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cn-sweep-mutant-data-'))
   try {
@@ -101,7 +122,7 @@ function sweepGuard(mod) {
     fs.mkdirSync(restoreDir)
     fs.writeFileSync(path.join(restoreDir, 'child'), 'x'); old(restoreDir)
 
-    const removed = mod.sweepTempOrphans({ dataDir, tmpRoot, maxAgeMs: mod.DEFAULT_MAX_AGE_MS })
+    const removed = await mod.sweepTempOrphans({ dataDir, tmpRoot, maxAgeMs: mod.DEFAULT_MAX_AGE_MS })
     assert.equal(removed, 2, '超龄附件 + .restore 目录都要清')
     assert.equal(fs.existsSync(stale), false, '超龄件必须删')
     assert.equal(fs.existsSync(fresh), true, '新件必须留')
@@ -112,22 +133,22 @@ function sweepGuard(mod) {
   }
 }
 
-test('V9-U04-01 变异反证：mtime 判断改反 → 判据红', () => {
+test('V9-U04-01 变异反证：mtime 判断改反 → 判据红', async () => {
   // @pin student-backend/services/tmpSweep.js#removeIfOld
   const broken = loadMutated(TMP_SWEEP,
     (s) => s.replace('if (now - st.mtimeMs <= maxAgeMs) return 0', 'if (now - st.mtimeMs >= maxAgeMs) return 0'))
-  assert.throws(() => sweepGuard(broken), /超龄件必须删|都要清/,
+  await assert.rejects(sweepGuard(broken), /超龄件必须删|都要清/,
     '年龄判断改反还判绿 = 清理判据是假绿')
 })
 
-test('V9-U04-01 变异反证：删掉 .restore 分支 → 判据红', () => {
+test('V9-U04-01 变异反证：删掉 .restore 分支 → 判据红', async () => {
   // @pin student-backend/services/tmpSweep.js#sweepTempOrphans
   const broken = loadMutated(TMP_SWEEP,
     (s) => s.replace("(name) => name.startsWith('.restore-')", '() => false'))
-  assert.throws(() => sweepGuard(broken), /\.restore 目录必须删|都要清/,
+  await assert.rejects(sweepGuard(broken), /\.restore 目录必须删|都要清/,
     '删掉解包目录清理还判绿 = 分支判据是假绿')
 })
 
-test('sweepTempOrphans：目录不存在时不抛错（全新机器）', () => {
-  assert.equal(sweepTempOrphans({ dataDir: path.join(os.tmpdir(), 'cn-does-not-exist'), tmpRoot: path.join(os.tmpdir(), 'cn-does-not-exist') }), 0)
+test('sweepTempOrphans：目录不存在时不抛错（全新机器）', async () => {
+  assert.equal(await sweepTempOrphans({ dataDir: path.join(os.tmpdir(), 'cn-does-not-exist'), tmpRoot: path.join(os.tmpdir(), 'cn-does-not-exist') }), 0)
 })

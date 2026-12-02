@@ -1,5 +1,7 @@
 const dbManager = require('../../dbManager/dbManager');
 const { READ_TABLES, WRITE_TABLES } = require('./ai.constants');
+// 前端设置项的取值枚举由 tools.schema 的 FRONT_SETTINGS 生成，系统提示不再手抄一份
+const { describeFrontSettingsCompact } = require('./ai.tools/tools.schema');
 const { resolveEndpoint, reasoningParams } = require('./ai.config');
 const { guardedFetch } = require('../../services/aiEndpoint');
 const { privacy } = require('../../services/aiPrivacy');
@@ -68,7 +70,7 @@ ${Object.entries(READ_TABLES).map(([k, v]) => `- ${k}：${v}`).join('\n')}
 13. 用户上传/粘贴了图片，而你需要读取图片里的文字才能回答时（如「这张截图里写了什么」「把图片里的名单/金额提取出来」），调用 ocr_image 识别（image 默认 1，指最近一张图）。识别到的文字会返回给你，你再据此继续处理，不要凭猜测编造图片内容。
 14. 用户要求把数据导出为文件（如「导出成 Excel」「保存成表格文件」「打包下载」）时，先用 query 取数或自行整理好二维数据，再调用 export_file（format + filename + columns + rows，可选 title）。界面会弹出系统保存对话框，用户确认后保存到本地；正文用一句话说明导出了什么即可，不要编造保存路径，也不要重复调用。
 15. 课表/座位表/座位权重/值日设置/值日表/值日权重/各模板，以及系统设置（widget_settings）这类「整块 JSON 存储」的表，不能用 propose_write 按行改；要修改它们时先 query 读出该行当前内容，再基于它调用 propose_json_write（table + id + values），values 给出「该列的完整新值」（整列整体替换，不是只给增量），一次可改多列。系统设置里 toolbox_enabled 这类字段是 0/1，请用 true/false 或数字 1/0；desktop_apps 是数组、class_info 是对象，给出完整的新值。**写座位表时如果你是从截图里认的人名，工具结果会带 seat_name_check（名册里没有的名字 / 同名分不清的名字）。必须把这些名字逐个列在回复里问用户一句（例如「这张图里识别到 3 个名册中没有的名字：…，确认是这些人吗」），不要只说「已生成座位表」** —— 名册外的名字会被自动建成临时学生，OCR 认错一个字就会凭空多出一个人，而学生表默认不显示临时学生，用户事后极难发现。
-16. 用户想改软件的外观/行为设置（换主题、切日夜间、改图标样式、标题栏配色、开关动画、调背景遮罩或毛玻璃不透明度、提示是否合并）时，调用 propose_frontend_setting（key + value）生成提案，用户确认后立即生效且可撤销。可用 key：theme（base/glass/glass2）、mode（day/night）、iconStyle（color/emoji）、topbarColor（blue/light）、animations（true/false）、bgMaskOpacity（0~1）、glassOpacity（0~1）、mergeNotifications（true/false）；布尔与数值请用字符串传值（如 "true"、"0.5"）。背景图片、账号与密钥不在可改范围。
+16. 用户想改软件的外观/行为设置（换主题、切日夜间、改图标样式、标题栏配色、开关动画、调背景遮罩或毛玻璃不透明度、提示是否合并）时，调用 propose_frontend_setting（key + value）生成提案，用户确认后立即生效且可撤销。可用 key：${describeFrontSettingsCompact()}；布尔与数值请用字符串传值（如 "true"、"0.5"）。背景图片、账号与密钥不在可改范围。
 17. 需要一次删除多行数据（2 条及以上同一张表）时，先调用 query 查出目标记录的 id，再调用 propose_delete_many（table + ids 数组，最多 50 条），不要反复调用 propose_write 逐条删除，也不要凭记忆编造 id。删除较重要或有风险时，可先用 ask_user 与用户确认范围。
 18. 用户要你撤销/回退/恢复你自己此前做出的数据更改时（如「撤销你刚才改的」「把我刚让你加的那几个删掉」「回退上一步」），调用 undo_change：默认回退你最近一次更改，批量新增/删除会整批回退；要一次回退最近 N 次更改时传 steps=N。不确定用户指的是哪次、或用户问你「刚才改了什么」「能退到哪一步」时，先调用 list_changes 查看你自己仍可撤销的更改（step 1 为最近一次），再据实回答或回退。不要用 propose_write 手工反向修改来充当撤销。它只能撤销你自己做过的更改，无法撤销老师手动编辑的数据（那种情况请提示用户用对应页面的撤销按钮）；此外，通过 propose_frontend_setting 改的软件设置不在其中。
 19. 用户想了解某个学生在各处的情况（如「张浩然的全部记录」「这个人为什么没被排进值日」）时，调用 search_all（query 传姓名/拼音/学号片段；可用 tables 只查其中若干张表，不传则全部），拿到他在学生档案/加减分/请假/班干部/分组/座位表/值日表中的痕迹，不要逐张表 query 拼。

@@ -120,22 +120,72 @@ const jsonWriteTool = {
 // 这些设置存于前端 localStorage（主题/日夜模式/图标样式…），后端不落库、不校验真实状态，
 // 只做白名单校验并生成提案；用户确认后由前端经主题 store 立即应用（且可撤销）。
 // 刻意排除：背景图片（路径风险）、桌面悬浮小组件开关（耦合主进程）、账号/密钥等敏感项。
+//
+// **这里是唯一来源**：schema 的 enum、工具描述的散文、系统提示的散文全由它生成
+// （审查 v11 · V9-I-31）。此前三处各写一份，新增/改名设置项时漏改一处，模型就会
+// 被告知一个 schema 里不存在的 key，或反过来拒掉一个合法取值，而两层谁都没报错。
+//   values —— 枚举取值（schema enum 与派发校验都用它）
+//   notes  —— 每个取值给模型看的一句解释（只进详细版散文）
+//   range  —— 数值项的取值范围文字
+//   tail   —— 该项的附加说明（只进详细版散文）
 const FRONT_SETTINGS = {
-  theme: { label: '主题', type: 'enum', values: ['base', 'glass', 'glass2'] },
-  mode: { label: '日夜模式', type: 'enum', values: ['day', 'night'] },
-  iconStyle: { label: '图标样式', type: 'enum', values: ['color', 'emoji'] },
-  topbarColor: { label: '标题栏配色', type: 'enum', values: ['blue', 'light'] },
-  animations: { label: '动画效果', type: 'boolean' },
-  bgMaskOpacity: { label: '背景遮罩不透明度', type: 'number' },
-  glassOpacity: { label: '毛玻璃不透明度', type: 'number' },
-  mergeNotifications: { label: '提示合并', type: 'boolean' },
+  theme: {
+    label: '主题', type: 'enum', values: ['base', 'glass', 'glass2'],
+    notes: { base: '彩色色块', glass: '毛玻璃', glass2: '新毛玻璃' },
+  },
+  mode: {
+    label: '日夜模式', type: 'enum', values: ['day', 'night'],
+    notes: { day: '日间', night: '夜间' }, tail: '三套主题均支持',
+  },
+  iconStyle: {
+    label: '图标样式', type: 'enum', values: ['color', 'emoji'],
+    notes: { color: '彩色图标' },
+  },
+  topbarColor: {
+    label: '标题栏配色', type: 'enum', values: ['blue', 'light'],
+    notes: { blue: '深蓝', light: '白色调' },
+  },
+  animations: { label: '动画效果', type: 'boolean', notes: { true: '开启动画', false: '关闭' } },
+  bgMaskOpacity: { label: '背景遮罩不透明度', type: 'number', range: '0~1' },
+  glassOpacity: { label: '毛玻璃不透明度', type: 'number', range: '0~1' },
+  mergeNotifications: { label: '提示合并', type: 'boolean', notes: { true: '合并相同提示', false: '每次单独展示' } },
 };
+
+// 值域的文字形式：枚举列取值、布尔给 true/false、数值给范围。
+// verbose 决定要不要把每个值的意思带上（工具描述要，系统提示的紧凑行不要）。
+function frontSettingDomain(spec, verbose) {
+  if (spec.type === 'enum') {
+    const vals = verbose && spec.notes
+      ? spec.values.map((v) => (spec.notes[v] ? `${v} ${spec.notes[v]}` : v))
+      : spec.values;
+    return vals.join('/');
+  }
+  if (spec.type === 'boolean') {
+    if (!verbose || !spec.notes) return 'true/false';
+    return `true ${spec.notes.true}/false ${spec.notes.false}`;
+  }
+  return spec.range || '0~1';
+}
+
+// 工具描述里的「可改项：…」—— 详细版（每个取值都解释一句）
+function describeFrontSettings() {
+  return Object.entries(FRONT_SETTINGS)
+    .map(([key, spec]) => `${key}（${spec.label}：${frontSettingDomain(spec, true)}${spec.tail ? `，${spec.tail}` : ''}）`)
+    .join('、');
+}
+
+// 系统提示里的紧凑版（只列 key 与取值）
+function describeFrontSettingsCompact() {
+  return Object.entries(FRONT_SETTINGS)
+    .map(([key, spec]) => `${key}（${frontSettingDomain(spec, false)}）`)
+    .join('、');
+}
 
 const frontSettingTool = {
   type: 'function',
   function: {
     name: 'propose_frontend_setting',
-    description: '对软件的外观/行为设置做修改提案：给出设置项 key 与新值。此调用不会真正改动，用户确认后由前端立即应用（可撤销）。可改项：theme（主题：base 彩色色块/glass 毛玻璃/glass2 新毛玻璃）、mode（day 日间/night 夜间，三套主题均支持）、iconStyle（color 彩色图标/emoji）、topbarColor（blue 深蓝/light 白色调）、animations（true 开启动画/false 关闭）、bgMaskOpacity（背景遮罩不透明度 0~1）、glassOpacity（毛玻璃不透明度 0~1）、mergeNotifications（true 合并相同提示/false 每次单独展示）。背景图片、账号与密钥不在可改范围。',
+    description: `对软件的外观/行为设置做修改提案：给出设置项 key 与新值。此调用不会真正改动，用户确认后由前端立即应用（可撤销）。可改项：${describeFrontSettings()}。背景图片、账号与密钥不在可改范围。`,
     parameters: {
       type: 'object',
       properties: {
@@ -654,6 +704,7 @@ const teachingWeekTool = {
 
 module.exports = {
   SOURCE_DESC, FRONT_SETTINGS, CHART_TYPES, AGG_FNS, BATCH_ROW_TABLES, MAX_BATCH_OPS,
+  describeFrontSettings, describeFrontSettingsCompact,
   queryTool, proposeWriteTool, showRecordTool, batchAddTool, batchDeleteTool, jsonWriteTool,
   frontSettingTool, chartTool, askUserTool, memoryTool, skillTool, readDocumentTool, ocrTool,
   exportTool, timeTool, webSearchTool, undoTool, aggregateTool, resolveStudentTool,

@@ -10,6 +10,7 @@
 // 4xx 调用点不要改用本工具：业务校验错误的可读文案本来就该回给前端。
 // =========================================================================
 const { errorResponse } = require('../services/errorResponse')
+const { INTERNAL_DETAIL_RE } = require('./publicToolError')
 
 /** 与全局中间件同一口径：500 通用文案 + 原始现场只进日志；err.expose 才回原文。 */
 function sendError(res, err, req = null) {
@@ -18,4 +19,20 @@ function sendError(res, err, req = null) {
   errorResponse(err, req || { method: '', originalUrl: '' }, res, () => {})
 }
 
-module.exports = { sendError }
+// 业务校验失败必须显式带 status=400，否则 catch 里的 sendError 会把它当 5xx
+// 换成通用文案 —— 用户填错数据（技能名非法、未知操作类型、服务商没返回模型）
+// 和服务器故障是两回事。与 businessRules.ValidationError 同形状，但不拉 db 依赖。
+function clientError(message) {
+  const err = new Error(message)
+  err.status = 400
+  return err
+}
+
+// 4xx 出口专用：业务文案原样回给用户，原生异常（SQL / 路径 / 堆栈）换成给定兜底文案。
+// 与 publicToolError 共用同一张内部细节正则，避免两份清单漂移。
+function userError(err, fallback) {
+  const msg = String((err && err.message) || '')
+  return msg && !INTERNAL_DETAIL_RE.test(msg) ? msg : (fallback || '操作失败，详情见应用日志')
+}
+
+module.exports = { sendError, clientError, userError }

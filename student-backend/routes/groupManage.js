@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const groupDim = require('../services/groupDim');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
-const { sendError } = require('../utils/sendError');
+const { sendError, clientError } = require('../utils/sendError');
+const { shortName } = require('../utils/inputRules');
 
 // 维度设置可能同时改字段（cell_update）和改组数（group_snapshot）——一写多登记。
 // buildPayload 按 spec.type 分派：cell_update 保持前端原 payload，group_snapshot 后端填 after。
@@ -195,8 +196,8 @@ router.put('/groups/rename-batch', (req, res) => {
 
 router.put('/groups/:id', (req, res) => {
     const id = Number(req.params.id);
-  const { name } = req.body;
-  if (!name || !String(name).trim()) return res.status(400).json({ error: '请输入小组名字' });
+  const name = shortName(req.body && req.body.name, '小组名字');
+  if (!name) return res.status(400).json({ error: '请输入小组名字' });
   const g = groupDim.groupById(id);
   if (!g) return res.status(404).json({ error: '小组不存在' });
   const spec = takeUndoSpec(req.body);
@@ -271,7 +272,7 @@ router.put('/group-members/:id', (req, res) => {
         return p
       });
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return sendError(res, err, req);
   }
   res.json({ message: '保存成功', member_name: saved.name, student_id: saved.studentId, undoId: saved.undoId, undoIds: saved.undoIds });
 });
@@ -404,8 +405,8 @@ router.post('/dimensions/:dimId/import', (req, res) => {
       const rowNo = idx + 1;
       const groupName = cell(row, ['小组', '小组名', '组名']);
       const memberName = cell(row, ['姓名', '成员姓名', '成员']);
-      if (!groupName) throw new Error(`第 ${rowNo} 行缺少「小组」`);
-      if (!memberName) throw new Error(`第 ${rowNo} 行缺少「姓名」`);
+      if (!groupName) throw clientError(`第 ${rowNo} 行缺少「小组」`);
+      if (!memberName) throw clientError(`第 ${rowNo} 行缺少「姓名」`);
       const picked = studentIds && studentIds[String(idx)];
       return { groupName, memberName, remark: cell(row, ['备注']), rowNo, picked };
     });
@@ -434,7 +435,7 @@ router.post('/dimensions/:dimId/import', (req, res) => {
       ...data,
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

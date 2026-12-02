@@ -9,6 +9,7 @@
 //   ./executors.common.js    通用小工具（日期 / JSON / 拼音 / 值日解包）
 // 本文件只保留「展示类工具 + 过程块文案」并统一再导出，对外接口与拆分前一致。
 const { getFields } = require('../../../../db');
+const { publicToolError } = require('../../../../utils/publicToolError');
 const { listCountdowns } = require('../../../../services/aiStore');
 const store = require('../../../../services/slotStore');
 const { COLUMN_RULES } = require('../../../../services/sanitize');
@@ -383,7 +384,7 @@ async function runWebSearch(args, ctx) {
       note: '以上是联网搜索结果，请据此作答并附上来源链接；若信息仍不充分，可换关键词再搜一次，但不要重复相同搜索',
     };
   } catch (err) {
-    return { ok: false, error: `联网搜索失败：${(err && err.message) || '网络错误'}` };
+    return { ok: false, error: `联网搜索失败：${publicToolError((err && err.message) || '网络错误')}` };
   }
 }
 

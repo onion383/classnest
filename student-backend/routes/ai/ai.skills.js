@@ -7,6 +7,7 @@
 
 const express = require('express');
 const dbManager = require('../../dbManager/dbManager');
+const { sendError } = require('../../utils/sendError');
 
 const router = express.Router();
 const slugOf = (req) => req.user && req.user.dbSlug;
@@ -41,7 +42,7 @@ router.post('/skills', (req, res) => {
     const content = (req.body && req.body.content) || `# ${rawName.trim()}\n`;
     dbManager.writeSkill(slugOf(req), rawName, content);
     res.json({ success: true, data: dbManager.listSkills(slugOf(req)) });
-  } catch (err) { res.status(400).json({ error: err.message }); }
+  } catch (err) { sendError(res, err, req); }
 });
 
 // PUT /api/ai/skills/:name —— 保存技能，body: { name（新的文件名，可与原同名）, content }
@@ -58,13 +59,15 @@ router.put('/skills/:name', (req, res) => {
     dbManager.writeSkill(slugOf(req), next, (req.body && req.body.content) || '');
     if (renamed) dbManager.deleteSkill(slugOf(req), original);
     res.json({ success: true, data: dbManager.listSkills(slugOf(req)) });
-  } catch (err) { res.status(400).json({ error: err.message }); }
+  } catch (err) { sendError(res, err, req); }
 });
 
 // DELETE /api/ai/skills/:name —— 删除技能
 router.delete('/skills/:name', (req, res) => {
+  try {
     dbManager.deleteSkill(slugOf(req), req.params.name);
-  res.json({ success: true, data: dbManager.listSkills(slugOf(req)) });
+    res.json({ success: true, data: dbManager.listSkills(slugOf(req)) });
+  } catch (err) { sendError(res, err, req); }
 });
 
 module.exports = router;

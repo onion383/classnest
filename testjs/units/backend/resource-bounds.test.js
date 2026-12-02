@@ -61,6 +61,44 @@ function loadContextClip(src = read(CHAT), messages = []) {
 }
 const msg = (i, content = '短消息', extra = {}) => ({ role: 'user', content, ...extra })
 
+// V11-H-02：把解压闸的两个纯函数真跑，源码判据只作旁证
+function loadUnzipGuards(src) {
+  const pick = (name) => {
+    const at = src.indexOf(`function ${name}(`)
+    assert.ok(at > 0, `找不到 ${name}`)
+    const open = src.indexOf('{', at)
+    let depth = 0
+    for (let i = open; i < src.length; i++) {
+      if (src[i] === '{') depth++
+      else if (src[i] === '}' && --depth === 0) return src.slice(open + 1, i)
+    }
+    throw new Error(`${name} 花括号不配平`)
+  }
+  const UNIX_MADE_BY = 3
+  const names = new Function('return function isUnsafeName(name) {' + pick('isUnsafeName') + '}')()
+  const special = new Function('UNIX_MADE_BY', 'return function isSpecialEntry(entry) {' + pick('isSpecialEntry') + '}')(UNIX_MADE_BY)
+  return { names, special }
+}
+
+test('V11-H-02 真跑：解压闸挡路径穿越/盘符/反斜杠与符号链接', () => {
+  const src = read('student-backend/services/unzipSafe.js')
+  const { names, special } = loadUnzipGuards(src)
+  for (const safe of ['uploads/2026/照片.jpg', 'core/index.db', 'a/b/c.txt', '']) {
+    assert.equal(names(safe), safe === '', `正常路径 ${safe} 不该被误拦`)
+  }
+  for (const evil of ['../escape.jpg', 'a/../../b', '/abs/path', 'C:\\Windows\\x', 'a\\b', ...['..']]) {
+    assert.equal(names(evil), true, `危险路径 ${evil} 必须被拦`)
+  }
+  assert.equal(special({ versionMadeBy: 3 << 8, externalFileAttributes: (0xa000 << 16) }), true, '符号链接必须拦')
+  assert.equal(special({ versionMadeBy: 3 << 8, externalFileAttributes: (0x8000 << 16) }), false, '普通文件放行')
+  assert.equal(special({ versionMadeBy: 0, externalFileAttributes: (0xa000 << 16) }), false, '非 Unix 条目不按 mode 判')
+
+  // 变异：去掉反斜杠检查，真跑必须红
+  const mutant = src.split('\n').filter((l) => !l.includes('反斜杠会被部分解压器当分隔符')).join('\n')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  assert.equal(loadUnzipGuards(mutant).names('a\\b'), false, '摘掉反斜杠检查后危险路径被放行 → 原判据确实在防这件事')
+})
+
 test('[行为·F03-13] 条数闸：只留最近 60 条，不是把整段历史塞进请求', () => {
   const all = Array.from({ length: 100 }, (_, i) => msg(i))
   const kept = loadContextClip(read(CHAT), all)()

@@ -321,6 +321,26 @@ function assertSeatCellsOccupiable(seats, types) {
 // —— 统一入口 ——
 // table：目标表；values：本次要写入的列值（可只含部分列）；
 // existing：该行旧值（更新时传入，用于补齐 values 里没出现的列）。
+// 职务树的父引用：0 = 顶级哨兵（schema 故意不加外键）。
+// rows 是 [{id, parent_id}] 的快照，由调用方从当前库取；纯函数便于真跑与变异反证。
+function assertCadreParent(parentId, selfId, rows) {
+  const p = parentId == null || parentId === '' ? 0 : Number(parentId);
+  if (!Number.isInteger(p) || p < 0) throw new ValidationError('上级职务必须是非负整数');
+  if (p === 0) return;
+  const byId = new Map((rows || []).map((r) => [Number(r.id), r]));
+  const seen = new Set();
+  const self = Number(selfId) || 0;
+  if (self) seen.add(self);
+  let cur = p;
+  while (cur !== 0) {
+    if (seen.has(cur)) throw new ValidationError(`职务上级关系成环（id=${cur}）`);
+    seen.add(cur);
+    const row = byId.get(cur);
+    if (!row) throw new ValidationError(`上级职务不存在（id=${cur}）`);
+    cur = Number(row.parent_id) || 0;
+  }
+}
+
 function validateRow(table, values, existing) {
   const pick = (k) => (values && values[k] !== undefined ? values[k] : (existing ? existing[k] : undefined));
 
@@ -345,7 +365,9 @@ function validateRow(table, values, existing) {
     assertDutyRefs(pick('cells'), 'cells');
   } else if (table === 'leave_records') {
     assertLeaveWindow(pick('开始时间'), pick('结束时间'));
+  } else if (table === 'cadres' && pick('parent_id') !== undefined && pick('parent_id') !== null && pick('parent_id') !== '') {
+    assertCadreParent(pick('parent_id'), existing && existing.id, db.prepare('SELECT id, parent_id FROM cadres').all());
   }
 }
 
-module.exports = { ValidationError, validateRow, assertLeaveWindow, assertSeatRefs, assertSeatTypes, assertSeatCellsOccupiable, assertSeatCapacity, assertDutyRefs, assertSeatCellWritable };
+module.exports = { ValidationError, validateRow, assertLeaveWindow, assertSeatRefs, assertSeatTypes, assertSeatCellsOccupiable, assertSeatCapacity, assertDutyRefs, assertSeatCellWritable, assertCadreParent };

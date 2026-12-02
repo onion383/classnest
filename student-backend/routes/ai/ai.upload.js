@@ -1,4 +1,5 @@
 const express = require('express');
+const { publicToolError } = require('../../utils/publicToolError');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -192,7 +193,7 @@ router.post('/upload', uploadSingle, async (req, res) => {
       }
     } catch (err) {
       // 提取失败，直接返回文件名 + 错误提示
-      text = `文件名：${originalname}\n\n错误：提取文本失败 (${err.message})`;
+      text = `文件名：${originalname}\n\n错误：提取文本失败 (${publicToolError(err.message)})`;
     } finally {
       // 删除临时文件
       try { fs.unlinkSync(tempPath); } catch (_) {} // best-effort: 临时文件已删/删不掉都不影响上传结果
@@ -207,7 +208,7 @@ router.post('/upload', uploadSingle, async (req, res) => {
       },
     });
   } catch (err) {
-    return res.json({ success: false, error: err.message || '解析文件失败' });
+    return res.json({ success: false, error: publicToolError(err.message || '解析文件失败') });
   }
 });
 

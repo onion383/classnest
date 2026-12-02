@@ -1,5 +1,6 @@
 const express = require('express');
-const { sendError } = require('../utils/sendError');
+const { sendError, clientError } = require('../utils/sendError');
+const { positiveIds } = require('../utils/inputRules');
 const router = express.Router();
 const { db, renumber } = require('../db');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
@@ -139,7 +140,7 @@ router.put('/:id', (req, res) => {
     try {
       validateRow('leave_records', { 开始时间: start, 结束时间: end });
     } catch (err) {
-      return res.status(400).json({ error: err.message });
+      return sendError(res, err, req);
     }
   }
 
@@ -178,15 +179,14 @@ router.put('/:id', (req, res) => {
   if (!result || result.changes === 0) return res.status(404).json({ error: '记录不存在' });
     res.json({ message: '修改成功', undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
 // POST /api/leaves/reorder 保存整表行顺序（前端传全量 id 顺序）
 router.post('/reorder', (req, res) => {
-    const ids = (req.body && req.body.ids) || [];
-  if (!Array.isArray(ids) || ids.length === 0) return res.status(400).json({ error: 'ids 不能为空' });
-  reorderRows('leave_records', ids.map(Number));
+  const ids = positiveIds(req.body && req.body.ids);
+  reorderRows('leave_records', ids);
   res.json({ message: '排序成功' });
 });
 
@@ -285,11 +285,13 @@ router.post('/import', (req, res) => {
           }
         }
 
-        const finalName = name || (student && student.姓名) || '';
-        if (!finalName) throw new Error(`第 ${rowNo} 行缺少「姓名」`);
+        // 与手动录入同一套列级清洗（V11-D-02）：导入路径此前把姓名/电话/备注
+        // 裸值落库，脏值（零宽字符、控制字符、超长串、非电话格式）绕过了规则。
+        const finalName = sanitizeField(name || (student && student.姓名) || '', 'leave_records', '姓名');
+        if (!finalName) throw clientError(`第 ${rowNo} 行缺少「姓名」`);
         const start = sanitizeField(cell(row, ['开始时间']), 'leave_records', '开始时间');
         const end = sanitizeField(cell(row, ['结束时间']), 'leave_records', '结束时间');
-        if (!start || !end) throw new Error(`第 ${rowNo} 行缺少「开始时间」或「结束时间」`);
+        if (!start || !end) throw clientError(`第 ${rowNo} 行缺少「开始时间」或「结束时间」`);
 
         validateRow('leave_records', { 开始时间: start, 结束时间: end });
 
@@ -300,11 +302,11 @@ router.post('/import', (req, res) => {
           类型: sanitizeField(cell(row, ['类型']) || '其他', 'leave_records', '类型'),
           开始时间: start,
           结束时间: end,
-          家长联系电话: cell(row, ['家长联系电话']) || (student && student.家长联系电话) || null,
-          学生联系电话: cell(row, ['学生联系电话']) || (student && student.学生联系电话) || null,
+          家长联系电话: sanitizeField(cell(row, ['家长联系电话']) || (student && student.家长联系电话) || null, 'leave_records', '家长联系电话'),
+          学生联系电话: sanitizeField(cell(row, ['学生联系电话']) || (student && student.学生联系电话) || null, 'leave_records', '学生联系电话'),
           状态: sanitizeField(cell(row, ['状态']) || '请假中', 'leave_records', '状态'),
           返校时间: cell(row, ['返校时间']) ? sanitizeField(cell(row, ['返校时间']), 'leave_records', '返校时间', '日期') : null,
-          备注: cell(row, ['备注']) || null,
+          备注: sanitizeField(cell(row, ['备注']) || null, 'leave_records', '备注'),
           created_at: now(),
         };
       });
@@ -327,7 +329,7 @@ router.post('/import', (req, res) => {
     const created = readRowsByIds('leave_records', result.ids);
     res.json({ message: `成功导入 ${result.count} 条请假记录`, created, undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

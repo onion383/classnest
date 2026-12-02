@@ -1,5 +1,5 @@
 const express = require('express');
-const { sendError } = require('../utils/sendError')
+const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
 const { cleanPath } = require('../services/sanitize');
 const widgetSettingsStore = require('../services/widgetSettingsStore');
@@ -111,7 +111,7 @@ router.put('/', (req, res) => {
         vals.push(cleanPath(screenshotSavePath, '截屏保存路径') || '');
       }
     } catch (err) {
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: userError(err, '设置保存失败，请检查输入') });
     }
 
     // 只传了其他字段（如工具箱开关）时保持原列表不动；传了合法数组才按上限重写

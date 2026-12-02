@@ -64,16 +64,20 @@ router.put('/:id', (req, res) => {
 
 // DELETE /api/activities/:id 删除
 router.delete('/:id', (req, res) => {
-  const spec = takeUndoSpec(req.body) || takeUndoSpec(req.query);
-  const id = Number(req.params.id);
-  // 删除前的整行由前端随 spec.payload 带来（row_delete 的 inverse 需要完整列）。
-  // changes===0（id 不存在）时不登记，避免撤销栈留下空记录。
-  const result = writeWithUndo(spec,
-    () => activityStore.removeById(id),
-    (r, hint) => (r && r.changes > 0) ? (hint || { table: 'activities', row: { id } }) : null);
-  if (result.changes === 0) return res.status(404).json({ error: '活动不存在' });
-  renumber('activities');
-  res.json({ message: '删除成功', undoId: result.undoId });
+  try {
+    const spec = takeUndoSpec(req.body) || takeUndoSpec(req.query);
+    const id = Number(req.params.id);
+    // 删除前的整行由前端随 spec.payload 带来（row_delete 的 inverse 需要完整列）。
+    // changes===0（id 不存在）时不登记，避免撤销栈留下空记录。
+    const result = writeWithUndo(spec,
+      () => activityStore.removeById(id),
+      (r, hint) => (r && r.changes > 0) ? (hint || { table: 'activities', row: { id } }) : null);
+    if (result.changes === 0) return res.status(404).json({ error: '活动不存在' });
+    renumber('activities');
+    res.json({ message: '删除成功', undoId: result.undoId });
+  } catch (err) {
+    sendError(res, err, req);
+  }
 });
 
 // POST /api/activities/import —— 从 Excel 导入活动（按表头名映射，列顺序可任意）

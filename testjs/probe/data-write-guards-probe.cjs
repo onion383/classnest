@@ -15,6 +15,8 @@
 // 退出码：有断言失败 → 1，否则 0。
 // =========================================================================
 const path = require('path')
+// 自带主密钥兜底：进 run-probes 白名单后不能依赖调用者终端里的 env。
+process.env.DB_MASTER_KEY = process.env.DB_MASTER_KEY || 'probe-only-key'
 // 关服务要强制断开存量 keep-alive 连接，否则事件循环仍有活 handle → 脚本永不退出
 const { closeServer } = require('../tools/closeServer.cjs')
 const http = require('http')

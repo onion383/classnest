@@ -160,7 +160,7 @@ router.put('/', (req, res) => {
     }
     // 规范化座位结构（兼容「二维数组」与「扁平对象数组」），并做元素级校验
     let normSeats;
-    try { normSeats = normalizeSeats(seats, 'seats'); } catch (e) { return res.status(400).json({ error: e.message }); }
+    try { normSeats = normalizeSeats(seats, 'seats'); } catch (e) { return sendError(res, e, req); }
     // 确保 seats 尺寸与 rows/cols 匹配
     const trimmed = fitSeatsToGrid(normSeats, rows, cols);
 
@@ -246,7 +246,7 @@ router.put('/master', (req, res) => {
     }
     // 规范化座位结构（兼容「二维数组」与「扁平对象数组」），并做元素级校验
     let normSeats;
-    try { normSeats = normalizeSeats(seats, 'seats'); } catch (e) { return res.status(400).json({ error: e.message }); }
+    try { normSeats = normalizeSeats(seats, 'seats'); } catch (e) { return sendError(res, e, req); }
     const trimmed = normSeats.slice(0, rows).map(r => {
       const row = Array.isArray(r) ? r.slice(0, cols) : [];
       while (row.length < cols) row.push(null);
@@ -327,34 +327,38 @@ router.get('/weight', (req, res) => {
 });
 
 router.put('/weight', (req, res) => {
+  try {
     const { mode, rows, cols, weights, types, settings } = req.body;
-  if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(weights)) {
-    return res.status(400).json({ error: '参数格式错误' });
-  }
-  const sizeError = validateSeatSize(rows, cols);
-  if (sizeError) return res.status(400).json({ error: sizeError });
-  const parsedTypes = parseTypesForWrite(types, rows, cols);
-  if (parsedTypes.error) return res.status(400).json({ error: parsedTypes.error });
-  const shapeError = gridShapeMismatch('seat_weight', rows, cols, !parsedTypes.skip);
-  if (shapeError) return res.status(400).json({ error: shapeError });
-  // 权重尺寸与 rows/cols 对齐：超出截断、不足补 null
-  const trimmed = weights.slice(0, rows).map(r => {
-    const row = Array.isArray(r) ? r.slice(0, cols) : [];
-    while (row.length < cols) row.push(null);
-    return row;
-  });
-  while (trimmed.length < rows) trimmed.push(Array(cols).fill(null));
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(weights)) {
+      return res.status(400).json({ error: '参数格式错误' });
+    }
+    const sizeError = validateSeatSize(rows, cols);
+    if (sizeError) return res.status(400).json({ error: sizeError });
+    const parsedTypes = parseTypesForWrite(types, rows, cols);
+    if (parsedTypes.error) return res.status(400).json({ error: parsedTypes.error });
+    const shapeError = gridShapeMismatch('seat_weight', rows, cols, !parsedTypes.skip);
+    if (shapeError) return res.status(400).json({ error: shapeError });
+    // 权重尺寸与 rows/cols 对齐：超出截断、不足补 null
+    const trimmed = weights.slice(0, rows).map(r => {
+      const row = Array.isArray(r) ? r.slice(0, cols) : [];
+      while (row.length < cols) row.push(null);
+      return row;
+    });
+    while (trimmed.length < rows) trimmed.push(Array(cols).fill(null));
 
-  const patch = {
-    mode: mode || 'single',
-    rows,
-    cols,
-    weights: JSON.stringify(trimmed),
-    settings: JSON.stringify(settings || {}),
-  };
-  if (!parsedTypes.skip) patch.types = JSON.stringify(parsedTypes.value);
-  store.setDoc('seat_weight', patch);
-  res.json({ message: '权重保存成功' });
+    const patch = {
+      mode: mode || 'single',
+      rows,
+      cols,
+      weights: JSON.stringify(trimmed),
+      settings: JSON.stringify(settings || {}),
+    };
+    if (!parsedTypes.skip) patch.types = JSON.stringify(parsedTypes.value);
+    store.setDoc('seat_weight', patch);
+    res.json({ message: '权重保存成功' });
+  } catch (err) {
+    sendError(res, err, req);
+  }
 });
 
 // ======================== 草稿表（智能排表的临时草稿） ========================
@@ -384,49 +388,53 @@ router.get('/draft', (req, res) => {
 });
 
 router.put('/draft', (req, res) => {
+  try {
     const { mode, rows, cols, seats, types, aisleCols, settings, conditions } = req.body;
-  if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(seats)) {
-    return res.status(400).json({ error: '参数格式错误' });
-  }
-  const sizeError = validateSeatSize(rows, cols);
-  if (sizeError) {
-    return res.status(400).json({ error: sizeError });
-  }
-  // 尺寸对齐（超出截断、不足补齐），与正式座位表同一套规则
-  const trimmed = seats.slice(0, rows).map(r => {
-    const row = Array.isArray(r) ? r.slice(0, cols) : [];
-    while (row.length < cols) row.push(null);
-    return row;
-  });
-  while (trimmed.length < rows) trimmed.push(Array(cols).fill(null));
-  // 全空的草稿视为没有内容，直接拒绝，避免启动时弹一个空草稿提示
-  if (!trimmed.some(r => r.some(v => v !== null && v !== ''))) {
-    return res.status(400).json({ error: '草稿内容为空' });
-  }
+    if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(seats)) {
+      return res.status(400).json({ error: '参数格式错误' });
+    }
+    const sizeError = validateSeatSize(rows, cols);
+    if (sizeError) {
+      return res.status(400).json({ error: sizeError });
+    }
+    // 尺寸对齐（超出截断、不足补齐），与正式座位表同一套规则
+    const trimmed = seats.slice(0, rows).map(r => {
+      const row = Array.isArray(r) ? r.slice(0, cols) : [];
+      while (row.length < cols) row.push(null);
+      return row;
+    });
+    while (trimmed.length < rows) trimmed.push(Array(cols).fill(null));
+    // 全空的草稿视为没有内容，直接拒绝，避免启动时弹一个空草稿提示
+    if (!trimmed.some(r => r.some(v => v !== null && v !== ''))) {
+      return res.status(400).json({ error: '草稿内容为空' });
+    }
 
-  // 草稿的格子类型同样保留：恢复草稿后走廊/空位要和排表时看到的一致
-  const parsedTypes = parseTypesForWrite(types, rows, cols);
-  if (parsedTypes.error) return res.status(400).json({ error: parsedTypes.error });
-  const shapeError = gridShapeMismatch('seat_draft', rows, cols, !parsedTypes.skip);
-  if (shapeError) return res.status(400).json({ error: shapeError });
+    // 草稿的格子类型同样保留：恢复草稿后走廊/空位要和排表时看到的一致
+    const parsedTypes = parseTypesForWrite(types, rows, cols);
+    if (parsedTypes.error) return res.status(400).json({ error: parsedTypes.error });
+    const shapeError = gridShapeMismatch('seat_draft', rows, cols, !parsedTypes.skip);
+    if (shapeError) return res.status(400).json({ error: shapeError });
 
-  // 本地时间口径（与全库一致）。原来用 toISOString() 是 UTC，
-  // 东八区 00:00–08:00 之间存进去的时间戳「日期部分」是昨天。
-  const savedAt = localDateTimeStr();
-  const patch = {
-    mode: mode || 'single',
-    rows,
-    cols,
-    seats: JSON.stringify(trimmed),
-    aisle_cols: JSON.stringify(aisleCols || []),
-    groups_config: JSON.stringify([]),
-    settings: JSON.stringify(settings || {}),
-    conditions: JSON.stringify(conditions || []),
-    saved_at: savedAt,
-  };
-  if (!parsedTypes.skip) patch.types = JSON.stringify(parsedTypes.value);
-  store.setDoc('seat_draft', patch);
-  res.json({ message: '草稿已保存', savedAt });
+    // 本地时间口径（与全库一致）。原来用 toISOString() 是 UTC，
+    // 东八区 00:00–08:00 之间存进去的时间戳「日期部分」是昨天。
+    const savedAt = localDateTimeStr();
+    const patch = {
+      mode: mode || 'single',
+      rows,
+      cols,
+      seats: JSON.stringify(trimmed),
+      aisle_cols: JSON.stringify(aisleCols || []),
+      groups_config: JSON.stringify([]),
+      settings: JSON.stringify(settings || {}),
+      conditions: JSON.stringify(conditions || []),
+      saved_at: savedAt,
+    };
+    if (!parsedTypes.skip) patch.types = JSON.stringify(parsedTypes.value);
+    store.setDoc('seat_draft', patch);
+    res.json({ message: '草稿已保存', savedAt });
+  } catch (err) {
+    sendError(res, err, req);
+  }
 });
 
 // 清除草稿：清空内容与 saved_at，下次启动不再提示

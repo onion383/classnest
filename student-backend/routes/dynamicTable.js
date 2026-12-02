@@ -1,4 +1,5 @@
 const express = require('express');
+const { sendError } = require('../utils/sendError');
 const {
   queryAll, insertRow, deleteRow, deleteRows, moveRow,
   addColumn, deleteColumn, reorderRows, moveColumn, importRows, renameColumn,
@@ -27,7 +28,7 @@ function createDynamicTableRouter(tableName, options = {}) {
     try {
       result = queryAll(tableName, where, paging);
     } catch (err) {
-      return res.status(400).json({ error: err.message });
+      return sendError(res, err, req);
     }
     if (fieldTypeOverrides && result.fields) {
       result.fields.forEach(f => {
@@ -49,7 +50,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       const result = writeWithUndo(spec, () => insertRow(tableName, req.body));
       res.json({ ...result, message: '添加成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -66,7 +67,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       }));
       res.json({ ...result, message: '修改成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -81,7 +82,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       });
       res.json({ ...result, message: '删除成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -95,7 +96,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       const result = writeWithUndo(spec, () => deleteRows(tableName, ids, { minCount }));
       res.json({ ...result, message: '删除成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -105,7 +106,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       moveRow(tableName, req.body.id, req.body.direction);
       res.json({ message: '移动成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -120,7 +121,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       if (err.message.includes('duplicate column name')) {
         return res.status(400).json({ error: '该字段已存在' });
       }
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -131,7 +132,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       clearTableColumnsCache(tableName);
       res.json({ message: `字段 ${req.params.columnName} 已删除` });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -141,7 +142,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       reorderRows(tableName, req.body.ids);
       res.json({ message: '顺序更新成功' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -152,7 +153,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       moveColumn(tableName, columnName, targetColumnName, position);
       res.json({ message: '列顺序已更新' });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -170,7 +171,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       );
       res.json({ message: `成功导入 ${result.count} 条记录`, created: result.created, undoId: result.undoId });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 
@@ -182,7 +183,7 @@ function createDynamicTableRouter(tableName, options = {}) {
       clearTableColumnsCache(tableName);
       res.json({ message: `列名已从"${oldName}"改为"${newName}"` });
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendError(res, err, req);
     }
   });
 

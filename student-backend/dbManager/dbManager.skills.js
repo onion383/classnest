@@ -10,6 +10,8 @@ const path = require('path');
 // 技能是可编辑的 md 指令文件，聊天输入框打「/」按文件名匹配，选中后其内容随本轮注入系统提示。
 // 路径统一由 dbManager.paths.js 定义，随数据根目录一起搬迁、随备份包一起带走。
 const { skillsDirRoot, skillsDir } = require('./dbManager.paths');
+// 技能名非法是用户输入错误，不是服务器故障：带 status 走统一错误出口时保留文案。
+const { clientError } = require('../utils/sendError');
 // 技能名规范化：去扩展名、去首尾空白，禁止路径分隔/穿越与非法字符；非法返回 null
 function normalizeSkillName(name) {
   const base = String(name == null ? '' : name).trim().replace(/\.md$/i, '').trim();
@@ -49,7 +51,7 @@ function readSkill(slug, name) {
 // 写入（新建或覆盖）：内容为空则删除文件（相当于清空）
 function writeSkill(slug, name, content) {
   const p = skillFilePath(slug, name);
-  if (!p) throw new Error('技能名不合法');
+  if (!p) throw clientError('技能名不合法');
   const text = String(content == null ? '' : content);
   if (!text.trim()) { try { fs.rmSync(p, { force: true }); } catch (_) { /* best-effort: 空技能等于删除，文件已不存在时删除失败可忽略 */ } return; }
   fs.writeFileSync(p, text, 'utf8');

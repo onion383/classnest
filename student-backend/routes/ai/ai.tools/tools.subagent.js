@@ -2,6 +2,7 @@
 // runTool 由 tools.js 门面提供；这里用惰性包装打破 tools ⇄ tools.subagent 的循环引用。
 let runTool = (...args) => require('./tools').runTool(...args);
 const { toolResultContent } = require('../ai.helpers');
+const { publicToolError } = require('../../../utils/publicToolError');
 const { privacy } = require('../../../services/aiPrivacy');
 
 // ===== run_subagent 工具：启动「只读子助手」并行处理独立子任务 =====
@@ -178,7 +179,7 @@ async function runOneSubagent(cfg, item, ctx, traceSink) {
         result = { error: `子助手不允许调用「${tc.name}」：只读子助手只能使用查询/统计/校验类工具` };
       } else {
         try { result = (await runTool(tc.name, targs, subCtx)).result; }
-        catch (e) { result = { error: e.message || '子助手工具执行失败' }; }
+        catch (e) { result = { error: publicToolError(e.message || '子助手工具执行失败') }; }
       }
       history.push({ role: 'tool', tool_call_id: tc.id, content: toolResultContent(result, ctx && ctx.slug) });
     }
@@ -218,7 +219,7 @@ async function runSubagent(args, ctx) {
   const results = await Promise.all(tasks.map((t, i) =>
     runOneSubagent(cfg, t, ctx, sinks[i]).catch((e) => ({
       task: String((t && t.task) || ''), result: null, basis: '', count: 0, samples: [],
-      error: e.message || '子助手运行失败', needs_user_decision: [],
+      error: publicToolError(e.message || '子助手运行失败'), needs_user_decision: [],
     }))
   ));
   // 轨迹单独带走：results 会经 toolResultContent 回灌给主模型，子助手的思考过程

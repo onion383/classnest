@@ -1,5 +1,5 @@
 const express = require('express');
-const { sendError } = require('../utils/sendError')
+const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
 const store = require('../services/slotStore');
 const semesterStore = require('../services/semesterStore');
@@ -53,7 +53,7 @@ router.put('/', (req, res) => {
   try {
     cells = sanitizeField(rawCells || [], 'schedule', 'cells');
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: userError(err, '保存课表失败，请检查内容格式') });
   }
   store.setDoc('schedule', {
     cells: JSON.stringify(cells),
@@ -74,7 +74,7 @@ router.put('/master', (req, res) => {
   try {
     cells = sanitizeField(rawCells || [], 'master_schedule', 'cells');
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: userError(err, '保存课表失败，请检查内容格式') });
   }
   store.setDoc('master_schedule', {
     cells: JSON.stringify(cells),
@@ -91,7 +91,7 @@ router.post('/apply-master', (req, res) => {
   try {
     cells = sanitizeField(JSON.parse(master.cells || '[]'), 'schedule', 'cells');
   } catch (err) {
-    return res.status(400).json({ error: err.message });
+    return res.status(400).json({ error: userError(err, '保存课表失败，请检查内容格式') });
   }
   store.setDoc('schedule', { cells: JSON.stringify(cells), settings: master.settings });
   res.json({ message: '已将一般课表应用为实行课表' });

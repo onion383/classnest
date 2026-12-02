@@ -1,4 +1,5 @@
 const { db, getFields, renumber } = require('../db');
+const { clientError } = require('../utils/sendError');
 const { sanitizeField } = require('./sanitize');
 const { studentRelations } = require('./studentRelations');
 const { renameStudentRefs } = require('./studentRename');
@@ -17,12 +18,12 @@ const ALLOWED_TABLES = new Set(GENERIC_CRUD_TABLES);
 
 function assertValidColumn(name) {
   if (!name || RESERVED_COLUMNS.includes(name) || !COLUMN_NAME_RE.test(name)) {
-    throw new Error('字段名不合法');
+    throw clientError('字段名不合法');
   }
 }
 
 function assertValidTable(name) {
-  if (!ALLOWED_TABLES.has(name)) throw new Error('表名不合法');
+  if (!ALLOWED_TABLES.has(name)) throw clientError('表名不合法');
 }
 
 // sanitizeField 的 json 类规则（如班费「收据」多图）产出的是**数组/对象**，
@@ -52,10 +53,10 @@ const MAX_PAGE_SIZE = 5000;
 function normalizePaging(paging) {
   if (!paging) return null;
   const limit = Number(paging.limit);
-  if (!Number.isInteger(limit) || limit <= 0) throw new Error('limit 必须是正整数');
-  if (limit > MAX_PAGE_SIZE) throw new Error(`limit 不能超过 ${MAX_PAGE_SIZE}`);
+  if (!Number.isInteger(limit) || limit <= 0) throw clientError('limit 必须是正整数');
+  if (limit > MAX_PAGE_SIZE) throw clientError(`limit 不能超过 ${MAX_PAGE_SIZE}`);
   const offset = Number(paging.offset == null ? 0 : paging.offset);
-  if (!Number.isInteger(offset) || offset < 0) throw new Error('offset 必须是非负整数');
+  if (!Number.isInteger(offset) || offset < 0) throw clientError('offset 必须是非负整数');
   return { limit, offset };
 }
 
@@ -86,7 +87,7 @@ function insertRow(tableName, data) {
   delete data.atPosition;
 
   const keys = Object.keys(data);
-  if (keys.length === 0) throw new Error('没有字段');
+  if (keys.length === 0) throw clientError('没有字段');
 
   const cleaned = {};
   const typeMap = fieldTypeMap(tableName);
@@ -123,7 +124,7 @@ function insertRow(tableName, data) {
 function updateRow(tableName, id, data) {
   assertValidTable(tableName);
   const keys = Object.keys(data);
-  if (keys.length === 0) throw new Error('没有字段');
+  if (keys.length === 0) throw clientError('没有字段');
 
   const cleaned = {};
   const typeMap = fieldTypeMap(tableName);
@@ -188,7 +189,7 @@ function assertStudentRelationsCleared(id) {
     rel.group && `小组 ${rel.group}`,
     rel.cadre && `班干部 ${rel.cadre}`,
   ].filter(Boolean).join('、');
-  throw new Error(`该学生还有 ${rel.total} 条关联记录（${parts}）：请用「一并删除」并选择要清理的项，直接删主表会留下孤儿数据`);
+  throw clientError(`该学生还有 ${rel.total} 条关联记录（${parts}）：请用「一并删除」并选择要清理的项，直接删主表会留下孤儿数据`);
 }
 
 function deleteRow(tableName, id, options = {}) {
@@ -197,7 +198,7 @@ function deleteRow(tableName, id, options = {}) {
 
   if (minCount > 0) {
     const count = db.prepare(`SELECT COUNT(*) AS count FROM ${tableName}`).get().count;
-    if (count <= minCount) throw new Error('至少需要保留一条记录');
+    if (count <= minCount) throw clientError('至少需要保留一条记录');
   }
 
   // DELETE 与 position 平移必须同事务（V10-K05-01）：两条语句之间若被中断
@@ -205,7 +206,7 @@ function deleteRow(tableName, id, options = {}) {
   // 与 deleteRows 同口径——校验也放进事务，失败即回滚，不留半截状态。
   return db.transaction(() => {
     const row = db.prepare(`SELECT position FROM ${tableName} WHERE id = ?`).get(id);
-    if (!row) throw new Error('记录不存在');
+    if (!row) throw clientError('记录不存在');
 
     if (tableName === 'students' && !allowStudentOrphans) assertStudentRelationsCleared(id);
 
@@ -227,7 +228,7 @@ function deleteRows(tableName, ids, options = {}) {
       .map((v) => Number(v))
       .filter((n) => Number.isInteger(n) && n > 0)
   )];
-  if (!list.length) throw new Error('缺少要删除的记录');
+  if (!list.length) throw clientError('缺少要删除的记录');
 
   const placeholders = list.map(() => '?').join(',');
   return db.transaction(() => {
@@ -237,12 +238,12 @@ function deleteRows(tableName, ids, options = {}) {
     if (rows.length !== list.length) {
       const found = new Set(rows.map((r) => r.id));
       const missing = list.filter((id) => !found.has(id));
-      throw new Error(`记录不存在: ${missing.join(',')}`);
+      throw clientError(`记录不存在: ${missing.join(',')}`);
     }
 
     if (minCount > 0) {
       const count = db.prepare(`SELECT COUNT(*) AS count FROM ${tableName}`).get().count;
-      if (count - list.length < minCount) throw new Error('至少需要保留一条记录');
+      if (count - list.length < minCount) throw clientError('至少需要保留一条记录');
     }
 
     if (tableName === 'students' && !allowStudentOrphans) {
@@ -258,22 +259,22 @@ function deleteRows(tableName, ids, options = {}) {
 
 function moveRow(tableName, id, direction) {
   assertValidTable(tableName);
-  if (!id || !direction) throw new Error('缺少参数');
+  if (!id || !direction) throw clientError('缺少参数');
 
   const row = db.prepare(`SELECT position FROM ${tableName} WHERE id = ?`).get(id);
-  if (!row) throw new Error('记录不存在');
+  if (!row) throw clientError('记录不存在');
 
   const cur = row.position;
   const maxPos = db.prepare(`SELECT MAX(position) AS maxPos FROM ${tableName}`).get().maxPos;
   let target;
   if (direction === 'up') target = cur - 1;
   else if (direction === 'down') target = cur + 1;
-  else throw new Error('无效方向');
+  else throw clientError('无效方向');
 
-  if (target < 1 || target > maxPos) throw new Error('已到边界');
+  if (target < 1 || target > maxPos) throw clientError('已到边界');
 
   const targetRow = db.prepare(`SELECT id FROM ${tableName} WHERE position = ?`).get(target);
-  if (!targetRow) throw new Error('目标行异常');
+  if (!targetRow) throw clientError('目标行异常');
 
   db.prepare(`UPDATE ${tableName} SET position = CASE WHEN id = ? THEN ? WHEN id = ? THEN ? END WHERE id IN (?, ?)`)
     .run(id, target, targetRow.id, cur, id, targetRow.id);
@@ -281,8 +282,8 @@ function moveRow(tableName, id, direction) {
 
 function addColumn(tableName, columnName, dataType, after) {
   assertValidTable(tableName);
-  if (!columnName || !/^[a-zA-Z0-9_\u4e00-\u9fa5]+$/.test(columnName)) throw new Error('列名不合法');
-  if (columnName === 'id' || columnName === 'position') throw new Error('不能使用保留字段');
+  if (!columnName || !/^[a-zA-Z0-9_\u4e00-\u9fa5]+$/.test(columnName)) throw clientError('列名不合法');
+  if (columnName === 'id' || columnName === 'position') throw clientError('不能使用保留字段');
 
   let sqlType = 'TEXT';
   if (dataType === '整数') sqlType = 'INTEGER';
@@ -295,7 +296,7 @@ function addColumn(tableName, columnName, dataType, after) {
   // 三种情况：已登记 → 明确报重复；未登记但物理列在 → 只补登记（旧值即找回）；都没有 → 建列 + 登记。
   const registered = db.prepare('SELECT 1 AS hit FROM table_meta WHERE table_name = ? AND column_name = ?')
     .get(tableName, columnName);
-  if (registered) throw new Error('字段已存在');
+  if (registered) throw clientError('字段已存在');
 
   const physicalExists = db.prepare(`PRAGMA table_info("${tableName}")`).all()
     .some((c) => c.name === columnName);
@@ -313,7 +314,7 @@ function addColumn(tableName, columnName, dataType, after) {
     db.prepare('UPDATE table_meta SET sort_order = sort_order + 1 WHERE table_name = ?').run(tableName);
   } else {
     const targetMeta = metas.find(m => m.column_name === after);
-    if (!targetMeta) throw new Error('目标列不存在');
+    if (!targetMeta) throw clientError('目标列不存在');
     sortOrder = targetMeta.sort_order + 1;
     db.prepare('UPDATE table_meta SET sort_order = sort_order + 1 WHERE table_name = ? AND sort_order >= ?').run(tableName, sortOrder);
   }
@@ -330,11 +331,11 @@ function deleteColumn(tableName, columnName, options = {}) {
   assertValidTable(tableName);
   const { protectedColumns = [] } = options;
 
-  if (columnName === 'id' || columnName === 'position') throw new Error('不能删除保留字段');
-  if (protectedColumns.includes(columnName)) throw new Error('该字段受保护，无法删除');
+  if (columnName === 'id' || columnName === 'position') throw clientError('不能删除保留字段');
+  if (protectedColumns.includes(columnName)) throw clientError('该字段受保护，无法删除');
 
   const deletable = db.prepare('SELECT COUNT(*) AS cnt FROM table_meta WHERE table_name = ?').get(tableName).cnt;
-  if (deletable <= 1) throw new Error('至少需要保留一个数据字段');
+  if (deletable <= 1) throw clientError('至少需要保留一个数据字段');
 
   db.prepare('DELETE FROM table_meta WHERE table_name = ? AND column_name = ?').run(tableName, columnName);
   const remaining = db.prepare('SELECT column_name FROM table_meta WHERE table_name = ? ORDER BY sort_order').all(tableName);
@@ -344,7 +345,7 @@ function deleteColumn(tableName, columnName, options = {}) {
 
 function reorderRows(tableName, ids) {
   assertValidTable(tableName);
-  if (!ids || !Array.isArray(ids)) throw new Error('ids 必须为数组');
+  if (!ids || !Array.isArray(ids)) throw clientError('ids 必须为数组');
   const stmt = db.prepare(`UPDATE ${tableName} SET position = ? WHERE id = ?`);
   ids.forEach((id, index) => stmt.run(index + 1, id));
 }
@@ -352,18 +353,18 @@ function reorderRows(tableName, ids) {
 function moveColumn(tableName, columnName, targetColumnName, position) {
   assertValidTable(tableName);
   if (!columnName || columnName === 'id' || columnName === 'position') {
-    throw new Error('列名不合法或为保留字段');
+    throw clientError('列名不合法或为保留字段');
   }
   if (position === 'after' && (targetColumnName === columnName || !targetColumnName)) {
-    throw new Error('无效的目标列');
+    throw clientError('无效的目标列');
   }
 
   const metas = db.prepare('SELECT column_name, sort_order FROM table_meta WHERE table_name = ? ORDER BY sort_order').all(tableName);
   const col = metas.find(m => m.column_name === columnName);
-  if (!col) throw new Error('列不存在');
+  if (!col) throw clientError('列不存在');
 
   const target = position === 'first' ? null : metas.find(m => m.column_name === targetColumnName);
-  if (position === 'after' && !target) throw new Error('目标列不存在');
+  if (position === 'after' && !target) throw clientError('目标列不存在');
 
   const withoutMoved = metas.filter(m => m.column_name !== columnName);
   let newOrder = [...withoutMoved];
@@ -384,7 +385,7 @@ function moveColumn(tableName, columnName, targetColumnName, position) {
 function importRows(tableName, fields, rows) {
   assertValidTable(tableName);
   if (!fields || !rows || !Array.isArray(fields) || !Array.isArray(rows)) {
-    throw new Error('缺少有效的字段或数据');
+    throw clientError('缺少有效的字段或数据');
   }
 
   const fieldMeta = getFields(tableName);
@@ -392,7 +393,7 @@ function importRows(tableName, fields, rows) {
   const typeMap = {};
   fieldMeta.forEach(f => { typeMap[f.name] = f.type || '文字'; });
 
-  if (fields.length === 0) throw new Error('缺少有效的字段');
+  if (fields.length === 0) throw clientError('缺少有效的字段');
 
   // 建列（DDL）+ 插行 + 重排收进同一个事务：SQLite 的 DDL 可回滚，
   // 插入阶段失败不会留下刚加的空列与 table_meta 登记。原实现建列在事务外，脏数据会留半套空列。
@@ -446,14 +447,14 @@ function importRows(tableName, fields, rows) {
 
 function renameColumn(tableName, oldName, newName) {
   assertValidTable(tableName);
-  if (!oldName || !newName) throw new Error('缺少参数');
+  if (!oldName || !newName) throw clientError('缺少参数');
   // 新旧列名都必须走白名单：oldName 会原样拼进 SQL，只校验 newName 会被引号闭合注入。
   assertValidColumn(oldName);
   assertValidColumn(newName);
-  if (oldName === newName) throw new Error('新列名与旧列名相同');
+  if (oldName === newName) throw clientError('新列名与旧列名相同');
 
   const existing = db.prepare('SELECT column_name FROM table_meta WHERE table_name = ? AND column_name = ?').get(tableName, newName);
-  if (existing) throw new Error('该列名已存在');
+  if (existing) throw clientError('该列名已存在');
 
   db.prepare(`ALTER TABLE ${tableName} RENAME COLUMN "${oldName}" TO "${newName}"`).run();
   db.prepare('UPDATE table_meta SET column_name = ? WHERE table_name = ? AND column_name = ?').run(newName, tableName, oldName);

@@ -1,5 +1,5 @@
 const express = require('express');
-const { sendError } = require('../utils/sendError')
+const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
 const store = require('../services/slotStore');
 const { studentsBrief } = require('../services/dashboardAgg');
@@ -174,7 +174,7 @@ router.post('/apply-master', (req, res) => {
       settings: unpackMode(template.settings, mode),
     });
   } catch (err) {
-    return res.status(400).json({ error: err.message || '应用模板失败' });
+    return res.status(400).json({ error: userError(err, '应用模板失败') });
   }
   res.json({ message: '已应用模板' });
 });

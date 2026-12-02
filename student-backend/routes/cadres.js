@@ -6,6 +6,7 @@ const studentLookup = require('../services/studentLookup');
 const { resolveOne, resolvePickedForImport } = require('../services/provisionalStudents');
 const { cleanText } = require('../services/sanitize');
 const { takeUndoSpec, writeWithUndo, validSpec } = require('../services/writeWithUndo');
+const { sendError, clientError } = require('../utils/sendError');
 const undoStore = require('../services/undoStore');
 
 // ======================== 数据读写 ========================
@@ -180,7 +181,7 @@ router.delete('/members/:id', (req, res) => {
   const spec = takeUndoSpec(req.body) || takeUndoSpec(req.query);
   const out = writeWithUndo(spec, () => {
     const r = cadreStore.deleteMember(id);
-    if (!r || r.changes === 0) throw new Error('担任学生不存在')
+    if (!r || r.changes === 0) throw clientError('担任学生不存在')
     return {}
   })
   res.json({ ...out, tree: buildTree() });
@@ -307,13 +308,13 @@ router.post('/import', (req, res) => {
     const list = rows.map((row, idx) => {
       const rowNo = idx + 1;
       const title = cleanText(cell(row, ['职务', '职务名称']));
-      if (!title) throw new Error(`第 ${rowNo} 行缺少「职务」`);
+      if (!title) throw clientError(`第 ${rowNo} 行缺少「职务」`);
       const parentName = cleanText(cell(row, ['上级职务', '上级']));
       const maxRaw = cell(row, ['可担任人数', '人数上限']);
       let maxCount = null;
       if (maxRaw !== '') {
         const n = Number(maxRaw);
-        if (!Number.isFinite(n) || n < 1) throw new Error(`第 ${rowNo} 行的「可担任人数」需要是大于 0 的数字`);
+        if (!Number.isFinite(n) || n < 1) throw clientError(`第 ${rowNo} 行的「可担任人数」需要是大于 0 的数字`);
         maxCount = Math.max(1, Math.floor(n));
       }
       const students = splitNames(cell(row, ['担任学生', '姓名', '学生']));
@@ -340,8 +341,8 @@ router.post('/import', (req, res) => {
         let parentId = 0;
         if (item.parentName) {
           const parents = cadreStore.findCadresByName(item.parentName);
-          if (parents.length === 0) throw new Error(`第 ${item.rowNo} 行的上级职务「${item.parentName}」不存在`);
-          if (parents.length > 1) throw new Error(`第 ${item.rowNo} 行的上级职务「${item.parentName}」有重名，请先在页面里区分`);
+          if (parents.length === 0) throw clientError(`第 ${item.rowNo} 行的上级职务「${item.parentName}」不存在`);
+          if (parents.length > 1) throw clientError(`第 ${item.rowNo} 行的上级职务「${item.parentName}」有重名，请先在页面里区分`);
           parentId = parents[0].id;
         }
         let node = cadreStore.findCadreByNameAndParent(item.title, parentId);
@@ -364,7 +365,7 @@ router.post('/import', (req, res) => {
             ? cadreStore.findMemberByStudent(node.id, studentId)
             : cadreStore.findMemberByName(node.id, name)) continue;
           if (cadreStore.countMembers(node.id) >= node.max_count) {
-            throw new Error(`第 ${item.rowNo} 行：「${node.name}」人数已达上限 ${node.max_count} 人`);
+            throw clientError(`第 ${item.rowNo} 行：「${node.name}」人数已达上限 ${node.max_count} 人`);
           }
           // 用户选中的人姓名以库为准（可能是临时学生），不再 blindly 用表格里的姓名快照
           const memberName = studentId ? (resolved.name || name) : name;
@@ -400,7 +401,7 @@ router.post('/import', (req, res) => {
 
     res.json({ message: `成功导入 ${list.length} 行班干部数据`, tree: buildTree(), created, undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

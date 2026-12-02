@@ -6,6 +6,7 @@
 // 成员移动、导入的合并追加），整条搬进来 —— 事务边界跟着数据操作走，路由只收结果。
 // 反过来，能由路由先算出来的判断（维度存不存在、是不是内置、组数/人数上限）仍留在路由。
 const { db } = require('../db')
+const { clientError } = require('../utils/sendError');
 const { ensureProvisionalStudent, applyRowStudentRef, resolvePickedForImport } = require('./provisionalStudents')
 
 // ============ 维度 ============
@@ -467,10 +468,10 @@ function importMembers({ dimId, entries, allowCreateGroups, perGroupLimit, maxGr
       let group = findGroup.get(dimId, groupName)
       if (!group) {
         if (!allowCreateGroups) {
-          throw new Error(`第 ${rowNo} 行：内置宿舍组不能新建小组「${groupName}」，请先在「设置」里调整男/女生宿舍数`)
+          throw clientError(`第 ${rowNo} 行：内置宿舍组不能新建小组「${groupName}」，请先在「设置」里调整男/女生宿舍数`)
         }
         if (countGroups.get(dimId).n >= maxGroupCount) {
-          throw new Error(`第 ${rowNo} 行：小组数量不能超过 ${maxGroupCount} 个`)
+          throw clientError(`第 ${rowNo} 行：小组数量不能超过 ${maxGroupCount} 个`)
         }
         const sort = (maxGroupSort.get(dimId).m || 0) + 1
         const info = insertGroup.run(dimId, groupName, sort)
@@ -493,7 +494,7 @@ function importMembers({ dimId, entries, allowCreateGroups, perGroupLimit, maxGr
       }
       const cur = countMembers.get(group.id).n
       if (cur >= perGroupLimit) {
-        throw new Error(`第 ${rowNo} 行：「${group.name}」人数已达上限 ${perGroupLimit} 人`)
+        throw clientError(`第 ${rowNo} 行：「${group.name}」人数已达上限 ${perGroupLimit} 人`)
       }
       const sort = (maxMemberSort.get(group.id).m || 0) + 1
       const memberNameStored = stu && stu.name ? stu.name : memberName

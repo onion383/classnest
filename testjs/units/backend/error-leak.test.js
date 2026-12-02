@@ -105,6 +105,6 @@ test('V10-K03-02：动态 status 的 catch 收口到 sendError（4xx 业务文�
   const gm = read('student-backend/routes/groupManage.js')
   assert.doesNotMatch(gm, /res\.status\(\(err && err\.status\) \|\| 500\)\.json\(\{ error: err\.message \}\)/,
     '不能再有动态 status 直出 err.message')
-  assert.equal((gm.match(/sendError\(res, err, req\)/g) || []).length, 7,
-    'groupManage 的 7 处动态 catch 必须全部走 sendError')
+  assert.ok((gm.match(/sendError\(res, err, req\)/g) || []).length >= 9,
+    'groupManage 的动态 catch 必须全部走 sendError（9 处：7 处原有 + 2 处 400 直出收口）')
 })

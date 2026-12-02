@@ -14,6 +14,7 @@
 // =========================================================================
 const express = require('express');
 const { sendError } = require('../utils/sendError');
+const { assertEntryLimit } = require('../utils/inputRules');
 const router = express.Router();
 const { db } = require('../db');
 const { all, get, countOf } = require('../services/exportQuery');
@@ -633,6 +634,7 @@ function safeSegment(s, fallback) {
 // 返回 { items } 或 { error }（缺条目 / base64 坏）。
 function collectZipItems(body) {
   const entries = Array.isArray(body.entries) ? body.entries : [];
+  try { assertEntryLimit(entries); } catch (err) { return { error: err.message }; }
 
   // 条目统一成 { name, data } / { name, path }：前者来自前端（表格化文本），
   // 后者来自 uploads（收据原件，交给写入器流式读盘，不在这里整份读进内存）。

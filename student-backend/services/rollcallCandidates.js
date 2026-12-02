@@ -9,6 +9,7 @@
 // =========================================================================
 
 const { db } = require('../db');
+const { dayParam } = require('../utils/inputRules');
 const { localDateStr, todayStr } = require('../utils/date');
 const widgetSettingsStore = require('./widgetSettingsStore');
 
@@ -57,7 +58,7 @@ function pickCandidates(opts = {}) {
   }
 
   // 请假只取覆盖目标日的：用 SQL 卡状态与日期前缀，最小口径交给 isOnLeaveOn 复核。
-  const day = day10(opts.date || todayStr());
+  const day = day10(dayParam(opts.date) || todayStr());
   const leaves = database.prepare(
     "SELECT student_id, 姓名, 状态, 开始时间, 结束时间 FROM leave_records WHERE 状态 = '请假中'"
   ).all().filter((l) => isOnLeaveOn(l, day));

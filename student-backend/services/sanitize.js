@@ -36,6 +36,10 @@ const PHONE_MAX_LEN = 25;
 const MIN_YEAR = 2000;
 const MAX_YEAR = 2100;
 
+// 校验失败是用户输入问题，不是服务器故障：统一带 status=400。
+// 这样所有 catch 走 sendError 时，业务文案原样保留、原生异常才被换成通用 500。
+const { clientError } = require('../utils/sendError');
+
 // ============================ 基础清洗函数 ============================
 
 // 文本清洗：统一换行 → 去零宽/控制字符 → trim → 长度截断
@@ -61,14 +65,14 @@ function normBool(value, name) {
   if (s === '') return 0;
   if (s === 'true' || s === '1') return 1;
   if (s === 'false' || s === '0') return 0;
-  throw new Error(`字段「${name}」需要是布尔值（true/false 或 1/0），收到：${value}`);
+  throw clientError(`字段「${name}」需要是布尔值（true/false 或 1/0），收到：${value}`);
 }
 
 // 数字归一：空 → null；能转为有限数字则转，否则报错
 function normNumber(value, name) {
   if (value === '' || value == null) return null;
   const n = Number(value);
-  if (!Number.isFinite(n)) throw new Error(`字段「${name}」需要数字，收到：${value}`);
+  if (!Number.isFinite(n)) throw clientError(`字段「${name}」需要数字，收到：${value}`);
   return n;
 }
 
@@ -78,7 +82,7 @@ function normNumber(value, name) {
 function normInt(value, name) {
   if (value === '' || value == null) return null;
   const n = normNumber(value, name);
-  if (!Number.isInteger(n)) throw new Error(`字段「${name}」需要整数，收到：${value}`);
+  if (!Number.isInteger(n)) throw clientError(`字段「${name}」需要整数，收到：${value}`);
   return n;
 }
 
@@ -108,14 +112,14 @@ function parseDateParts(s) {
 // 校验年月日/时分秒范围（用 Date 回环校验真实存在的日期，如 2 月 30 日不合法）
 function assertDateValid(p, name, raw) {
   if (p.y < MIN_YEAR || p.y > MAX_YEAR) {
-    throw new Error(`字段「${name}」的年份需在 ${MIN_YEAR}~${MAX_YEAR} 之间（收到：${raw}）`);
+    throw clientError(`字段「${name}」的年份需在 ${MIN_YEAR}~${MAX_YEAR} 之间（收到：${raw}）`);
   }
   const dt = new Date(p.y, p.mo - 1, p.d);
   if (p.mo < 1 || p.mo > 12 || p.d < 1 || dt.getFullYear() !== p.y || dt.getMonth() !== p.mo - 1 || dt.getDate() !== p.d) {
-    throw new Error(`字段「${name}」不是合法日期（收到：${raw}）`);
+    throw clientError(`字段「${name}」不是合法日期（收到：${raw}）`);
   }
   if (p.time && (p.time.h > 23 || p.time.mi > 59 || (p.time.s != null && p.time.s > 59))) {
-    throw new Error(`字段「${name}」不是合法时间（收到：${raw}）`);
+    throw clientError(`字段「${name}」不是合法时间（收到：${raw}）`);
   }
 }
 
@@ -146,7 +150,7 @@ function strictDate(value, name) {
   const s = cleanText(value);
   if (!s) return null;
   const p = parseDateParts(s);
-  if (!p) throw new Error(`字段「${name}」需要日期（如 2026-10-17），收到：${value}`);
+  if (!p) throw clientError(`字段「${name}」需要日期（如 2026-10-17），收到：${value}`);
   assertDateValid(p, name, value);
   return formatDate(p);
 }
@@ -179,9 +183,9 @@ function cleanDocValue(value, name) {
     try {
       s = JSON.stringify(value);
     } catch (_) {
-      throw new Error(`字段「${name}」无法序列化为 JSON`);
+      throw clientError(`字段「${name}」无法序列化为 JSON`);
     }
-    if (s.length > MAX_JSON_LEN) throw new Error(`字段「${name}」内容过大（超过 ${MAX_JSON_LEN} 字符）`);
+    if (s.length > MAX_JSON_LEN) throw clientError(`字段「${name}」内容过大（超过 ${MAX_JSON_LEN} 字符）`);
     return value;
   }
   return value;
@@ -195,9 +199,9 @@ function cleanPhone(value, name) {
   if (value == null) return null;
   const s = cleanText(value);
   if (!s) return null;
-  if (s.length > PHONE_MAX_LEN) throw new Error(`字段「${name}」电话号码过长（最多 ${PHONE_MAX_LEN} 字符）`);
+  if (s.length > PHONE_MAX_LEN) throw clientError(`字段「${name}」电话号码过长（最多 ${PHONE_MAX_LEN} 字符）`);
   if (!PHONE_ALLOWED_RE.test(s)) {
-    throw new Error(`字段「${name}」不是合法电话号码（只能含数字、空格、+、-、括号，收到：${s}）`);
+    throw clientError(`字段「${name}」不是合法电话号码（只能含数字、空格、+、-、括号，收到：${s}）`);
   }
   return s;
 }
@@ -207,9 +211,9 @@ function cleanPath(value, name) {
   const s = cleanText(value);
   if (!s) return null;
   if (s.split(/[\\/]/).some((seg) => seg === '..')) {
-    throw new Error(`字段「${name}」不能包含「..」路径上跳（收到：${value}）`);
+    throw clientError(`字段「${name}」不能包含「..」路径上跳（收到：${value}）`);
   }
-  if (!PATH_RE.test(s)) throw new Error(`字段「${name}」不是合法的路径`);
+  if (!PATH_RE.test(s)) throw clientError(`字段「${name}」不是合法的路径`);
   return s;
 }
 
@@ -226,6 +230,13 @@ function cleanPath(value, name) {
 //         'classinfo' 班级信息对象       {}
 // 未命中的列退回按列类型清洗（见 sanitizeField）。
 const COLUMN_RULES = {
+  // —— 班干部职务树（v11 · T-02/T-03）——
+  // 原来这两列没有任何规则：AI 整块写路径只过 sanitizeField，负数 / 'abc' / 小数
+  // 都能落进 INTEGER 列。父级的存在性与成环由 businessRules.validateRow 管（要读库）。
+  cadres: {
+    parent_id: { kind: 'number', min: 0, integer: true },
+    max_count: { kind: 'number', min: 0, integer: true },
+  },
   // —— 学生 ——
   // 临时学生标记：0=正式 1=临时。它是「成员状态」，不是第二套身份（id 仍是 students.id）。
   students: {
@@ -335,7 +346,7 @@ function assertSlotElements(arr, name, depth) {
       if (Array.isArray(el)) assertSlotElements(el, name, depth + 1);
       return;
     }
-    throw new Error(`字段「${name}」的元素只能是空值/文本/对象（不能是数字或布尔），收到：${JSON.stringify(el)}`);
+    throw clientError(`字段「${name}」的元素只能是空值/文本/对象（不能是数字或布尔），收到：${JSON.stringify(el)}`);
   });
 }
 
@@ -366,14 +377,14 @@ const SEAT_MAX_GRID_COLS = 60;
 function assertSeatCell(cell, name, r, c) {
   if (cell == null) return;
   if (typeof cell === 'number') {
-    if (!Number.isFinite(cell)) throw new Error(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列不是合法数字：${JSON.stringify(cell)}`);
+    if (!Number.isFinite(cell)) throw clientError(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列不是合法数字：${JSON.stringify(cell)}`);
     return;
   }
   if (typeof cell === 'string') {
-    if (cell.length > SEAT_NAME_MAX) throw new Error(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列的姓名过长（${cell.length} > ${SEAT_NAME_MAX}）`);
+    if (cell.length > SEAT_NAME_MAX) throw clientError(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列的姓名过长（${cell.length} > ${SEAT_NAME_MAX}）`);
     return;
   }
-  throw new Error(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列只能是空值 / 学生id / 姓名，收到：${JSON.stringify(cell)}`);
+  throw clientError(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列只能是空值 / 学生id / 姓名，收到：${JSON.stringify(cell)}`);
 }
 
 // 把「扁平对象数组」规范化成二维数组，并在此过程中完成元素级校验
@@ -382,31 +393,31 @@ function flatSeatsToMatrix(arr, name) {
   const items = [];
   arr.forEach((el, i) => {
     if (!el || typeof el !== 'object' || Array.isArray(el)) {
-      throw new Error(`字段「${name}」第 ${i + 1} 个元素应为 {row,col,student_id,name} 对象，收到：${JSON.stringify(el)}`);
+      throw clientError(`字段「${name}」第 ${i + 1} 个元素应为 {row,col,student_id,name} 对象，收到：${JSON.stringify(el)}`);
     }
     const r = el.row, c = el.col;
-    if (!Number.isInteger(r) || r < 1) throw new Error(`字段「${name}」第 ${i + 1} 个元素的 row 应为 ≥1 的整数，收到：${JSON.stringify(r)}`);
-    if (!Number.isInteger(c) || c < 1) throw new Error(`字段「${name}」第 ${i + 1} 个元素的 col 应为 ≥1 的整数，收到：${JSON.stringify(c)}`);
+    if (!Number.isInteger(r) || r < 1) throw clientError(`字段「${name}」第 ${i + 1} 个元素的 row 应为 ≥1 的整数，收到：${JSON.stringify(r)}`);
+    if (!Number.isInteger(c) || c < 1) throw clientError(`字段「${name}」第 ${i + 1} 个元素的 col 应为 ≥1 的整数，收到：${JSON.stringify(c)}`);
     const key = `${r},${c}`;
-    if (seen.has(key)) throw new Error(`字段「${name}」坐标重复：第 ${i + 1} 个元素 (row=${r},col=${c}) 与前面的元素重复`);
+    if (seen.has(key)) throw clientError(`字段「${name}」坐标重复：第 ${i + 1} 个元素 (row=${r},col=${c}) 与前面的元素重复`);
     seen.add(key);
     const sid = el.student_id;
     if (sid != null && !(Number.isInteger(sid) && sid > 0)) {
-      throw new Error(`字段「${name}」第 ${i + 1} 个元素的 student_id 应为正整数或空，收到：${JSON.stringify(sid)}`);
+      throw clientError(`字段「${name}」第 ${i + 1} 个元素的 student_id 应为正整数或空，收到：${JSON.stringify(sid)}`);
     }
     const nm = el.name;
-    if (nm != null && typeof nm !== 'string') throw new Error(`字段「${name}」第 ${i + 1} 个元素的 name 应为文本，收到：${JSON.stringify(nm)}`);
+    if (nm != null && typeof nm !== 'string') throw clientError(`字段「${name}」第 ${i + 1} 个元素的 name 应为文本，收到：${JSON.stringify(nm)}`);
     if (typeof nm === 'string') {
-      if (nm.length > SEAT_NAME_MAX) throw new Error(`字段「${name}」第 ${i + 1} 个元素的 name 过长（${nm.length} > ${SEAT_NAME_MAX}）`);
+      if (nm.length > SEAT_NAME_MAX) throw clientError(`字段「${name}」第 ${i + 1} 个元素的 name 过长（${nm.length} > ${SEAT_NAME_MAX}）`);
     }
     const val = sid != null ? sid : (nm && nm.trim() ? nm : null);
-    if (val == null) throw new Error(`字段「${name}」第 ${i + 1} 个元素缺少 student_id 与 name`);
+    if (val == null) throw clientError(`字段「${name}」第 ${i + 1} 个元素缺少 student_id 与 name`);
     items.push({ r, c, val });
   });
   const maxR = Math.max(...items.map((it) => it.r));
   const maxC = Math.max(...items.map((it) => it.c));
   if (maxR > SEAT_MAX_ROWS || maxC > SEAT_MAX_GRID_COLS) {
-    throw new Error(`字段「${name}」座位坐标超出上限（最多 ${SEAT_MAX_ROWS} 行 × ${SEAT_MAX_GRID_COLS} 列），收到 row=${maxR}, col=${maxC}`);
+    throw clientError(`字段「${name}」座位坐标超出上限（最多 ${SEAT_MAX_ROWS} 行 × ${SEAT_MAX_GRID_COLS} 列），收到 row=${maxR}, col=${maxC}`);
   }
   const matrix = Array.from({ length: maxR }, () => Array(maxC).fill(null));
   items.forEach((it) => { matrix[it.r - 1][it.c - 1] = it.val; });
@@ -421,15 +432,15 @@ function cleanSeatGrid(value, name) {
   const allFlat = arr.every((el) => el && typeof el === 'object' && !Array.isArray(el));
   if (allFlat) return flatSeatsToMatrix(arr, name);
   if (allMatrix) {
-    if (arr.length > SEAT_MAX_ROWS) throw new Error(`字段「${name}」行数超出上限（最多 ${SEAT_MAX_ROWS} 行），收到 ${arr.length} 行`);
+    if (arr.length > SEAT_MAX_ROWS) throw clientError(`字段「${name}」行数超出上限（最多 ${SEAT_MAX_ROWS} 行），收到 ${arr.length} 行`);
     arr.forEach((row, r) => {
-      if (row.length > SEAT_MAX_GRID_COLS) throw new Error(`字段「${name}」第 ${r + 1} 行列数超出上限（最多 ${SEAT_MAX_GRID_COLS} 列），收到 ${row.length} 列`);
+      if (row.length > SEAT_MAX_GRID_COLS) throw clientError(`字段「${name}」第 ${r + 1} 行列数超出上限（最多 ${SEAT_MAX_GRID_COLS} 列），收到 ${row.length} 列`);
       row.forEach((cell, c) => assertSeatCell(cell, name, r, c));
     });
     return arr;
   }
   const badIdx = arr.findIndex((el) => !Array.isArray(el) && !(el && typeof el === 'object'));
-  throw new Error(`字段「${name}」只能是「行×列」二维数组（或 {row,col,student_id,name} 对象数组），第 ${badIdx + 1} 个元素非法：${JSON.stringify(arr[badIdx])}`);
+  throw clientError(`字段「${name}」只能是「行×列」二维数组（或 {row,col,student_id,name} 对象数组），第 ${badIdx + 1} 个元素非法：${JSON.stringify(arr[badIdx])}`);
 }
 // 供写库入口（seats.js）在裁剪前先规范化
 function normalizeSeats(value, name = 'seats') { return cleanSeatGrid(value, name); }
@@ -456,14 +467,14 @@ const SEAT_CELL_NAME = { 0: '座位', 1: '走廊', 2: '空位' };
 function normalizeCellTypes(value, rows, cols, name = 'types') {
   const arr = parseJsonShape(value, 'array', name);
   if (arr.length !== rows) {
-    throw new Error(`字段「${name}」有 ${arr.length} 行，应与座位行数 ${rows} 一致`);
+    throw clientError(`字段「${name}」有 ${arr.length} 行，应与座位行数 ${rows} 一致`);
   }
   const out = [];
   for (let r = 0; r < rows; r++) {
     const src = arr[r];
-    if (!Array.isArray(src)) throw new Error(`字段「${name}」第 ${r + 1} 行应为数组`);
+    if (!Array.isArray(src)) throw clientError(`字段「${name}」第 ${r + 1} 行应为数组`);
     if (src.length !== cols) {
-      throw new Error(`字段「${name}」第 ${r + 1} 行有 ${src.length} 格，应与座位列数 ${cols} 一致`);
+      throw clientError(`字段「${name}」第 ${r + 1} 行有 ${src.length} 格，应与座位列数 ${cols} 一致`);
     }
     const line = [];
     for (let c = 0; c < cols; c++) {
@@ -471,7 +482,7 @@ function normalizeCellTypes(value, rows, cols, name = 'types') {
       if (raw == null) { line.push(SEAT_CELL.SEAT); continue; }
       const v = Number(raw);
       if (!Number.isInteger(v) || !Object.prototype.hasOwnProperty.call(SEAT_CELL_NAME, v)) {
-        throw new Error(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列应为 0/1/2（座位/走廊/空位），收到：${JSON.stringify(raw)}`);
+        throw clientError(`字段「${name}」第 ${r + 1} 行第 ${c + 1} 列应为 0/1/2（座位/走廊/空位），收到：${JSON.stringify(raw)}`);
       }
       line.push(v);
     }
@@ -483,7 +494,7 @@ function normalizeCellTypes(value, rows, cols, name = 'types') {
 // 整数数组元素校验（如 aisle_cols）
 function assertIntElements(arr, name) {
   arr.forEach((el, i) => {
-    if (!Number.isInteger(el)) throw new Error(`字段「${name}」第 ${i + 1} 个元素应为整数，收到：${JSON.stringify(el)}`);
+    if (!Number.isInteger(el)) throw clientError(`字段「${name}」第 ${i + 1} 个元素应为整数，收到：${JSON.stringify(el)}`);
   });
 }
 
@@ -515,7 +526,7 @@ function sanitizePathElements(arr, name) {
       });
       return;
     }
-    throw new Error(`字段「${name}」第 ${i + 1} 个收据应为路径文本或 {path,name,size,kind}，收到：${JSON.stringify(el)}`);
+    throw clientError(`字段「${name}」第 ${i + 1} 个收据应为路径文本或 {path,name,size,kind}，收到：${JSON.stringify(el)}`);
   });
   return out;
 }
@@ -527,7 +538,7 @@ function cleanDutyModeMap(value, name) {
   const obj = parseJsonShape(value, 'object', name);
   const keys = Object.keys(obj);
   if (keys.length && !keys.every((k) => k === 'daily' || k === 'big')) {
-    throw new Error(`字段「${name}」需要是 { daily: ..., big: ... } 结构（按模式分键）`);
+    throw clientError(`字段「${name}」需要是 { daily: ..., big: ... } 结构（按模式分键）`);
   }
   return obj;
 }
@@ -541,22 +552,22 @@ function cleanDutyModeMap(value, name) {
 // null / 对象 / 小数 / 0 仍然拒绝：它们既不是 id 也不是姓名，放进去只会在读取时变成空格。
 function assertDutyCellShape(cells, name) {
   if (!cells || typeof cells !== 'object' || Array.isArray(cells)) {
-    throw new Error(`字段「${name}」必须是「项目 → 星期 → 名单」的对象`);
+    throw clientError(`字段「${name}」必须是「项目 → 星期 → 名单」的对象`);
   }
   Object.keys(cells).forEach((item) => {
     const days = cells[item];
     if (!days || typeof days !== 'object' || Array.isArray(days)) {
-      throw new Error(`字段「${name}」的项目「${item}」需要是「星期 → 名单」的对象`);
+      throw clientError(`字段「${name}」的项目「${item}」需要是「星期 → 名单」的对象`);
     }
     Object.keys(days).forEach((day) => {
       const list = days[day];
       if (!Array.isArray(list)) {
-        throw new Error(`字段「${name}」的项目「${item}」的「${day}」需要是名单数组`);
+        throw clientError(`字段「${name}」的项目「${item}」的「${day}」需要是名单数组`);
       }
       list.forEach((el) => {
         const isStudentId = typeof el === 'number' && Number.isInteger(el) && el > 0;
         if (!isStudentId && typeof el !== 'string') {
-          throw new Error(`字段「${name}」的项目「${item}」的「${day}」名单里只能放姓名或学生 id，收到：${JSON.stringify(el)}`);
+          throw clientError(`字段「${name}」的项目「${item}」的「${day}」名单里只能放姓名或学生 id，收到：${JSON.stringify(el)}`);
         }
       });
     });
@@ -569,7 +580,7 @@ function cleanDutyCells(value, name) {
   const obj = parseJsonShape(value, 'object', name);
   const keys = Object.keys(obj);
   if (keys.length && !keys.every((k) => k === 'daily' || k === 'big')) {
-    throw new Error(`字段「${name}」需要是 { daily: {...}, big: {...} } 结构（按模式分键）`);
+    throw clientError(`字段「${name}」需要是 { daily: {...}, big: {...} } 结构（按模式分键）`);
   }
   ['daily', 'big'].forEach((m) => { if (obj[m] !== undefined) assertDutyCellShape(obj[m], name); });
   return obj;
@@ -584,11 +595,11 @@ function parseJsonShape(value, shape, name) {
     try {
       v = JSON.parse(s);
     } catch (_) {
-      throw new Error(`字段「${name}」需要是合法 JSON（${shape === 'array' ? '数组' : '对象'}）`);
+      throw clientError(`字段「${name}」需要是合法 JSON（${shape === 'array' ? '数组' : '对象'}）`);
     }
   }
-  if (shape === 'array' && !Array.isArray(v)) throw new Error(`字段「${name}」必须是数组`);
-  if (shape === 'object' && (!v || typeof v !== 'object' || Array.isArray(v))) throw new Error(`字段「${name}」必须是对象`);
+  if (shape === 'array' && !Array.isArray(v)) throw clientError(`字段「${name}」必须是数组`);
+  if (shape === 'object' && (!v || typeof v !== 'object' || Array.isArray(v))) throw clientError(`字段「${name}」必须是对象`);
   return cleanDocValue(v, name);
 }
 
@@ -598,7 +609,7 @@ function cleanDesktopApps(value, name) {
   const arr = parseJsonShape(value, 'array', name);
   return arr.map((it) => {
     if (it === null) return null;
-    if (!it || typeof it !== 'object') throw new Error(`字段「${name}」的元素需要是对象`);
+    if (!it || typeof it !== 'object') throw clientError(`字段「${name}」的元素需要是对象`);
     const rawPath = cleanText(it.path ?? '').slice(0, 260);
     // 软件路径同样禁止「..」上跳并校验字符，避免写入后被 IPC 直接启动异常路径
     const appPath = rawPath ? cleanPath(rawPath, `${name}.path`) : '';
@@ -641,16 +652,16 @@ function applyRule(value, rule, name) {
     case 'enum': {
       const s = value == null ? '' : cleanText(value);
       if (!rule.values.includes(s)) {
-        throw new Error(`字段「${name}」只能是：${rule.values.join(' / ')}（收到：${value == null ? '' : value}）`);
+        throw clientError(`字段「${name}」只能是：${rule.values.join(' / ')}（收到：${value == null ? '' : value}）`);
       }
       return s;
     }
     case 'number': {
       const n = normNumber(value, name);
       if (n == null) return null;
-      if (rule.min != null && n < rule.min) throw new Error(`字段「${name}」不能小于 ${rule.min}（收到：${n}）`);
-      if (rule.max != null && n > rule.max) throw new Error(`字段「${name}」不能大于 ${rule.max}（收到：${n}）`);
-      if (rule.integer && !Number.isInteger(n)) throw new Error(`字段「${name}」需要整数（收到：${n}）`);
+      if (rule.min != null && n < rule.min) throw clientError(`字段「${name}」不能小于 ${rule.min}（收到：${n}）`);
+      if (rule.max != null && n > rule.max) throw clientError(`字段「${name}」不能大于 ${rule.max}（收到：${n}）`);
+      if (rule.integer && !Number.isInteger(n)) throw clientError(`字段「${name}」需要整数（收到：${n}）`);
       return rule.decimals != null ? roundTo(n, rule.decimals) : n;
     }
     case 'date':

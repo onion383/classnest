@@ -1,5 +1,5 @@
 const express = require('express');
-const { sendError } = require('../utils/sendError')
+const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
 // jsonwebtoken 只在登录/注册/重置密码等「签发 Token」时用到，不需要在后端就绪前加载：
 // 改为首次调用时才 require，避免把它（连带 semver / side-channel 等）的冷加载成本
@@ -145,7 +145,7 @@ router.post('/db-login', (req, res) => {
     const r = dbManager.resolveByDbFile(file);
     res.json({ slug: r.slug, username: r.username });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
   }
 });
 
@@ -208,13 +208,25 @@ router.post('/db-recover', (req, res) => {
       },
     });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
   }
 });
 
 // ---------------------------------------------------------------------------
 // POST /login
 // ---------------------------------------------------------------------------
+// 登录成功意味着该班的加密库刚被解锁 —— 启动时那次孤儿明文清理扫不到它（没钥匙，
+// withDb 直接抛、被跳过）。这里补扫本班一次：上一轮若正好崩在「明文已写、索引未落」，
+// 孤儿会一直躺在库里，直到下次重启才有人管（V11-P-05）。
+// 异步执行：不与登录响应抢时间；失败静默，留到下次登录。
+function sweepOrphanAfterUnlock(slug) {
+  setImmediate(() => {
+    try {
+      tokenStore.sweepOrphanPlain({ onlySlugs: [slug] });
+    } catch (_) { /* best-effort: 补扫失败不影响登录本身 */ }
+  });
+}
+
 router.post('/login', async (req, res) => {
   const { username, password, mnemonic } = req.body;
   // 多班级：可选指定从哪个班进入；不传则进默认班（该账号最早创建的那个）
@@ -238,11 +250,11 @@ router.post('/login', async (req, res) => {
     if (err.code === 'PRIVACY_UNLOCK') {
       // 超级隐私模式：库钥匙解不开就到此为止，不泄露账号是否存在
       failOnce();
-      return res.status(401).json({ error: err.message, code: 'PRIVACY_UNLOCK' });
+      return res.status(401).json({ error: userError(err, '需要用密码或恢复词解锁该班级'), code: 'PRIVACY_UNLOCK' });
     }
     if (err.code === 'CLASS_NOT_OWNED') {
       // 参数错误（不是凭证错误），不计数
-      return res.status(400).json({ error: err.message });
+      return res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
     }
     console.warn('[login] 打开账号库失败:', err.message);
     failOnce();
@@ -300,6 +312,7 @@ router.post('/login', async (req, res) => {
     userId: user.id, username: authName, role: user.role, dbSlug,
   });
   setAuthCookie(res, token);
+  sweepOrphanAfterUnlock(dbSlug);
   res.json({
     token,
     mediaToken,
@@ -457,33 +470,35 @@ router.post('/register/confirm', async (req, res) => {
     return res.status(409).json({ error: '该账号已被注册' });
   }
 
+  // 建库之后的任何一步失败都必须撤掉刚建的班 —— 库文件、registry、accounts 行一起清。
+  // 原来只有 enablePrivacy 失败回滚、userRow 为空却直接解引用，留下一个查不到用户的半成品账号：
+  // 下次注册同名会被判重复，登录又进不去。回滚集中在一处，新增步骤不用各自记得补。
+  let createdSlug = '';
   try {
     // encrypted 必须从草稿带过来：不给第四参就默认 true，
     // 明文模式的草稿会被建成加密库（下次登录直接进不去）。
     // 兼容旧草稿（没有该字段）：`!== false` 落回「加密」，与原行为一致。
     const { slug } = dbManager.createTeacher(draft.username, draft.passwordHash, draft.role, draft.encrypted !== false, draft.className || '');
+    createdSlug = slug;
     const resolved = resolveCreatedAccount(dbManager, draft.username, slug);
-    if (resolved && draft.restoreHash) {
+    if (!resolved || !resolved.conn) throw new Error('建库后没有找到账号归属');
+    if (draft.restoreHash) {
       userStore.setRecoveryHashByName(resolved.conn, draft.username, draft.restoreHash);
     }
     // 建库后立刻开启超级隐私模式：主密钥包裹被抹掉，钥匙只留给密码与恢复词
     if (draft.privacy) {
-      try {
-        dbManager.enablePrivacy(draft.username, { password: String(password), mnemonic: normalizePhrase(phrase) });
-      } catch (err) {
-        // 开启失败则回滚这次建库，避免留下一个“半隐私”的账号
-        dbManager.deleteTeacher(slug);
-        throw err;
-      }
+      dbManager.enablePrivacy(draft.username, { password: String(password), mnemonic: normalizePhrase(phrase) });
     }
-    pendingRegs.remove(draftId);
-    console.log('[register/confirm] 确认注册成功:', draft.username, 'slug:', slug, 'privacy:', !!draft.privacy, 'encrypted:', draft.encrypted !== false);
     // 签发登录态，注册成功即自动进入系统，无需再回登录页手动登录
     const userRow = userStore.findByUsername(resolved.conn, draft.username);
+    if (!userRow || !userRow.id) throw new Error('建库后没有找到用户记录');
     const { token, mediaToken } = issueSession(req, {
       userId: userRow.id, username: userRow.username, role: userRow.role, dbSlug: slug,
     });
     setAuthCookie(res, token);
+    pendingRegs.remove(draftId);
+    createdSlug = ''; // 全部成功，不再属于本次回滚范围
+    console.log('[register/confirm] 确认注册成功:', draft.username, 'slug:', slug, 'privacy:', !!draft.privacy, 'encrypted:', draft.encrypted !== false);
     res.json({
       message: '注册成功',
       token,
@@ -493,6 +508,10 @@ router.post('/register/confirm', async (req, res) => {
     });
   } catch (err) {
     console.error('[register/confirm] 注册抛异常:', draft.username, err.stack || err.message);
+    if (createdSlug) {
+      try { dbManager.deleteTeacher(createdSlug); }
+      catch (rbErr) { console.error('[register/confirm] 回滚建库失败:', rbErr.message); }
+    }
     if (!res.headersSent) {
       pendingRegs.remove(draftId);
       sendError(res, Object.assign(err, { expose: true, message: '注册失败，请稍后重试' }), req);

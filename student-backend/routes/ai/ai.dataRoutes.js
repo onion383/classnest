@@ -1,6 +1,6 @@
 const express = require('express');
 const { publicToolError } = require('../../utils/publicToolError');
-const { sendError } = require('../../utils/sendError')
+const { sendError, clientError } = require('../../utils/sendError')
 const path = require('path');
 const fs = require('fs');
 const { db, getFields } = require('../../db');
@@ -252,18 +252,18 @@ router.post('/apply-batch', (req, res) => {
         // 过去只查 BATCH_ROW_TABLES —— 老师把表设成只读/完全禁止后，仍能从这里写进去
         // （K02-01 / N3-03）。放在分支之前，任何 action 都绕不过去。
         if (table && writeScope.readonlyTables().includes(table)) {
-          throw new Error(`${at}：${writeScope.readonlyError(table).error}`);
+          throw clientError(`${at}：${writeScope.readonlyError(table).error}`);
         }
         if (action === 'doc') {
           const r = applyDocWrite(table, op.id, op.values);
-          if (r.error) throw new Error(`${at}：${r.error}`);
+          if (r.error) throw clientError(`${at}：${r.error}`);
           results.push({
             action: 'doc', table: r.table, id: r.id, before: r.before, after: r.after,
             createdStudents: r.createdStudents, ambiguousNames: r.ambiguousNames,
           });
           continue;
         }
-        if (!tools().BATCH_ROW_TABLES[table]) throw new Error(`${at}：该表不支持按行写入（${table || '未指定表'}）`);
+        if (!tools().BATCH_ROW_TABLES[table]) throw clientError(`${at}：该表不支持按行写入（${table || '未指定表'}）`);
         const cols = tableColumns(table);
         if (action === 'add') {
           const data = op.data && typeof op.data === 'object' && !Array.isArray(op.data) ? op.data : {};
@@ -272,7 +272,7 @@ router.post('/apply-batch', (req, res) => {
             if (k === 'id' || !cols.includes(k)) continue;
             row[k] = sanitizeField(data[k], table, k, colType(table, k));
           }
-          if (!Object.keys(row).length) throw new Error(`${at}：新增缺少字段数据`);
+          if (!Object.keys(row).length) throw clientError(`${at}：新增缺少字段数据`);
           // 行式表若有 position 列且未提供，补为当前最大值 +1（与各业务路由的排序接续一致）
           if (cols.includes('position') && row.position === undefined) {
             row.position = aiStore.maxPosition(table) + 1;
@@ -288,16 +288,16 @@ router.post('/apply-batch', (req, res) => {
           results.push({ action: 'add', table, id: info.lastInsertRowid, row: full });
         } else if (action === 'update') {
           const id = Number(op.id);
-          if (!Number.isInteger(id) || id <= 0) throw new Error(`${at}：缺少有效的记录 id`);
+          if (!Number.isInteger(id) || id <= 0) throw clientError(`${at}：缺少有效的记录 id`);
           const changes = op.changes && typeof op.changes === 'object' && !Array.isArray(op.changes) ? op.changes : {};
           const old = aiStore.findRow(table, id);
-          if (!old) throw new Error(`${at}：要修改的记录不存在（${table} id=${id}）`);
+          if (!old) throw clientError(`${at}：要修改的记录不存在（${table} id=${id}）`);
           const row = {};
           for (const k of Object.keys(changes)) {
             if (k === 'id' || !cols.includes(k)) continue;
             row[k] = sanitizeField(changes[k], table, k, colType(table, k));
           }
-          if (!Object.keys(row).length) throw new Error(`${at}：没有可修改的字段`);
+          if (!Object.keys(row).length) throw clientError(`${at}：没有可修改的字段`);
           validateRow(table, row, old);
           // 改名同样要认人；给了 student_id 时姓名以名册为准（这里会改写 row 里的姓名）
           applyRowStudentRef(table, row);
@@ -316,9 +316,9 @@ router.post('/apply-batch', (req, res) => {
           results.push({ action: 'update', table, id, before: old, after, ...(renamed ? { renamed } : {}) });
         } else if (action === 'delete') {
           const id = Number(op.id);
-          if (!Number.isInteger(id) || id <= 0) throw new Error(`${at}：缺少有效的记录 id`);
+          if (!Number.isInteger(id) || id <= 0) throw clientError(`${at}：缺少有效的记录 id`);
           const old = aiStore.findRow(table, id);
-          if (!old) throw new Error(`${at}：要删除的记录不存在（${table} id=${id}）`);
+          if (!old) throw clientError(`${at}：要删除的记录不存在（${table} id=${id}）`);
           // 删学生必须连带清理松耦合关联（请假/加分/座位/值日/小组/班干部）：
           // 界面上删学生走的是 purgeStudentRelations，AI 这条路径原先只删主表，
           // 于是留下「指向不存在学生的孤儿记录」——值日指数、名单统计全被污染，
@@ -335,7 +335,7 @@ router.post('/apply-batch', (req, res) => {
             ...(purged ? { purged, undoType: 'student_cascade_delete' } : {}),
           });
         } else {
-          throw new Error(`${at}：未知操作类型「${action}」`);
+          throw clientError(`${at}：未知操作类型「${action}」`);
         }
       }
       // 撤销登记与整批写入同事务（V9-2-5）：前端传 _undoSpecs（与 ops 一一对应），
@@ -357,7 +357,7 @@ router.post('/apply-batch', (req, res) => {
     run();
     res.json({ ok: true, count: results.length, results, undoIds });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

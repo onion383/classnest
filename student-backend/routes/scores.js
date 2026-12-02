@@ -1,4 +1,6 @@
 const express = require('express');
+const { shortName } = require('../utils/inputRules');
+const { sendError, clientError } = require('../utils/sendError');
 const router = express.Router();
 const { db } = require('../db');
 const { now, cleanUp, buildInsert, buildUpdate } = require('../utils/sql');
@@ -50,7 +52,7 @@ router.post('/', (req, res) => {
       data.student_id = null;
       data.姓名 = null;
       data.学号 = null;
-      data.group_name = body.group_name || null;
+      data.group_name = body.group_name ? shortName(body.group_name, '小组') : null;
       // 成员数没有列级规则，必须自己防 NaN：`Number(x) || 0` 会把「abc」静默变成 0
       data.成员数 = normNumber(body.成员数, '成员数') ?? 0;
     } else {
@@ -104,7 +106,7 @@ router.post('/', (req, res) => {
     // 400 而不是 500：这个 handler 里只有入参清洗、跨列校验和一条插入，
     // 失败原因基本都是入参（与 PUT /:id、导入接口同口径）。加分时间加了严格日期规则后，
     // 「2026-13-45」会走到这里 —— 回 500 会让前端只看到「服务器错误」。
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
@@ -160,7 +162,7 @@ router.put('/:id', (req, res) => {
   if (!result || result.changes === 0) return res.status(404).json({ error: '记录不存在' });
     res.json({ message: '修改成功', undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 
@@ -177,7 +179,7 @@ router.delete('/:id', (req, res) => {
     if (!result || result.changes === 0) return res.status(404).json({ error: '记录不存在' })
     res.json({ ok: true, deleted: row, undoId: result.undoId })
   } catch (err) {
-    res.status(400).json({ error: err.message })
+    sendError(res, err, req)
   }
 })
 
@@ -251,8 +253,8 @@ router.post('/import', (req, res) => {
         const name = cell(row, ['姓名']);
         const xuehao = cell(row, ['学号']);
         const isGroup = mode === 'group' || (!mode && groupName);
-        if (isGroup && !groupName) throw new Error(`第 ${rowNo} 行缺少「小组」`);
-        if (!isGroup && !name) throw new Error(`第 ${rowNo} 行缺少「姓名」`);
+        if (isGroup && !groupName) throw clientError(`第 ${rowNo} 行缺少「小组」`);
+        if (!isGroup && !name) throw clientError(`第 ${rowNo} 行缺少「姓名」`);
 
         let student = null;
         if (!isGroup) {
@@ -285,16 +287,18 @@ router.post('/import', (req, res) => {
 
         return {
           student_id: isGroup ? null : (student ? student.id : null),
-          姓名: isGroup ? null : (name || (student && student.姓名) || null),
-          学号: isGroup ? null : (xuehao || (student && student.学号) || null),
+          // 与手动录入同一套列级清洗（V11-D-01）：导入路径裸赋值会把零宽字符、
+          // 控制字符与超长串原样落库，之后改名/搜索/统计都对不上。
+          姓名: isGroup ? null : sanitizeField(name || (student && student.姓名) || null, 'score_records', '姓名'),
+          学号: isGroup ? null : sanitizeField(xuehao || (student && student.学号) || null, 'score_records', '学号'),
           类型: type,
-          项目: cell(row, ['项目']) || null,
+          项目: sanitizeField(cell(row, ['项目']) || null, 'score_records', '项目'),
           分值: fen ?? 0,
-          原因: cell(row, ['原因']) || null,
+          原因: sanitizeField(cell(row, ['原因']) || null, 'score_records', '原因'),
           加分时间: time,
           created_at: now(),
           source: isGroup ? 'group' : 'personal',
-          group_name: isGroup ? groupName : null,
+          group_name: isGroup ? sanitizeField(groupName, 'score_records', 'group_name') : null,
           成员数: memberCount,
         };
       });
@@ -318,7 +322,7 @@ router.post('/import', (req, res) => {
     const created = readRowsByIds('score_records', result.ids);
     res.json({ message: `成功导入 ${result.count} 条加分记录`, created, undoId: result.undoId });
   } catch (err) {
-    res.status(400).json({ error: err.message });
+    sendError(res, err, req);
   }
 });
 

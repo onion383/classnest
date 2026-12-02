@@ -16,8 +16,8 @@ const { createRequire } = require('node:module')
 const backendRequire = createRequire(require.resolve('../../student-backend/package.json'))
 
 const express = backendRequire('express')
-const dbManager = require('../../student-backend/dbManager/dbManager')
-const { db } = require('../../student-backend/db')
+const dbManager = backendRequire('./dbManager/dbManager')
+const { db } = backendRequire('./db')
 
 let failed = 0
 function check(label, cond, extra) {

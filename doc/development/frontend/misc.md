@@ -249,7 +249,11 @@ classnest/
 
 ### 5. 指令
 
-- `v-preload`：定义在 [`dialogPrefetch.js`](../../../student-frontend/src/utils/dialogPrefetch.js)，`main.js` 全局注册；用法 `v-preload="loadXxxDialog"`。
+- [`passwordReveal.js`](../../../student-frontend/src/directives/passwordReveal.js) · `v-pwd`：密码框右侧的「小眼睛」，点一下明文、再点一下还原。给任意 `<input type="password">` 加一个 `v-pwd` 即可，所有页面（登录 / 设置 / 引导 / 恢复 / 导出 / API Key）共用一套。主入口与引导窗口入口都要 `app.directive('pwd', vPwd)`。
+  - **只追加按钮，绝不改 DOM 结构**：最初把 input 包进 `<span>` 再放按钮，Vapor 的 `v-if` 锚点会断 —— 切换登录/注册形态后输入框再也回不来（对照实验：去掉指令一切正常）。现在按钮作为绝对定位节点追加到 input 的父级，父子关系一概不动。
+  - 因此位置不能用 CSS `right: 6px`（限宽输入框会跑框外），由 `eyeOffset()` 按 input 与父级 padding box 的实际矩形算，`ResizeObserver` 跟随尺寸变化。
+  - 父级为 `static` 时临时补 `position: relative`，卸载时还原（`data-pwd-parent` 标记），不影响别的绝对定位元素。
+- 弹窗预取没有指令：用 [`dialogPrefetch.js`](../../../student-frontend/src/utils/dialogPrefetch.js) 的 `prefetch(loader)`，模板写 `@mouseenter="prefetch(loadXxxDialog)"`（32ms 防抖）；指令方案在 Vapor 下签名不兼容，已全量迁走。
 - 遮罩点击提示不是指令，而是 [`dialogOverlayPulse.js`](../../../student-frontend/src/utils/dialogOverlayPulse.js) 的全局事件委托。
 
 ### 6. 独立窗口（引导 / 迁移）

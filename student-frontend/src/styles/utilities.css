@@ -399,3 +399,45 @@ main h3.text-xl {
   background-color: rgba(59, 130, 246, 0.2);
   border-color: rgba(96, 165, 250, 0.85);
 }
+
+/* ==================== 密码框「小眼睛」（v-pwd，见 src/directives/passwordReveal.js） ====================
+   按钮由指令追加到输入框的父级里，位置（top/right）由 JS 按实际矩形算，
+   所以这里只负责外观，不写 right —— 写了反而会被内联值盖掉且误导后来人。 */
+.pwd-eye-btn {
+  /* position 必须 !important：glass 主题给全局 `button` 写了 position: relative，
+     特异性高于单个类名；不加就会被拽回文档流（按钮掉到输入框下方）。 */
+  position: absolute !important;
+  width: 26px;
+  height: 26px;
+  padding: 0 !important;
+  margin: 0;
+  /* transform 同样要 !important：glass 给 `button:active` 写了 translateY(1px)，
+     点按时会把垂直微调冲掉 */
+  transform: none !important;
+  border: 0 !important;
+  border-radius: 7px;
+  background: transparent !important;
+  box-shadow: none !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  opacity: 0.65;
+  cursor: pointer;
+  z-index: 2;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.pwd-eye-btn:hover {
+  opacity: 1;
+  background: rgba(100, 116, 139, 0.14) !important;
+}
+.pwd-eye-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+/* glass 主题给 button::before 加过荧光描边环，这里去掉 */
+.pwd-eye-btn::before {
+  display: none !important;
+  content: none !important;
+}

@@ -26,7 +26,7 @@
           <h2 class="text-xl font-bold mb-4">班集登录</h2>
           <p v-if="loginError" class="text-danger text-[15px] font-medium mb-2">{{ loginError }}</p>
           <input v-model="username" placeholder="账号" aria-label="账号" autocomplete="off" class="border border-border p-2 w-full mb-2 rounded-xl" />
-          <input v-model="password" type="password" placeholder="密码（留空则无密码登录）" aria-label="密码（留空则无密码登录）" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
+          <input v-pwd v-model="password" type="password" placeholder="密码（留空则无密码登录）" aria-label="密码（留空则无密码登录）" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
           <div class="flex gap-2">
             <button type="submit" :disabled="busy" class="bg-info text-text-inverse px-4 py-2 flex-1 rounded-xl disabled:opacity-50">
               {{ busy ? '登录中…' : '登录' }}
@@ -52,8 +52,8 @@
           <AppSelect v-model="securityLevel" aria-label="安全等级" :options="securityLevelOptions" placeholder="请选择模式" class="w-full mb-2" />
           <input v-model="username" placeholder="账号" aria-label="账号" class="border border-border p-2 w-full mb-2 rounded-xl" autocomplete="off" />
           <template v-if="registerNeedsPassword">
-            <input v-model="password" type="password" placeholder="密码（至少 6 位）" aria-label="密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
-            <input v-model="confirm" type="password" placeholder="确认密码" aria-label="确认密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
+            <input v-pwd v-model="password" type="password" placeholder="密码（至少 6 位）" aria-label="密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
+            <input v-pwd v-model="confirm" type="password" placeholder="确认密码" aria-label="确认密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
           </template>
           <button type="submit" :disabled="busy" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50">
             {{ busy ? '创建中…' : '注册' }}
@@ -85,8 +85,8 @@
           <template v-else-if="recoverStep === 'phrase'">
             <p class="text-xs text-text-muted mb-2">不用记账号，系统会按恢复词在本机定位对应的账号。</p>
             <input v-model="recoverPhrase" placeholder="12 个恢复词" aria-label="12 个恢复词" autocomplete="off" class="border border-border p-2 w-full mb-2 rounded-xl" />
-            <input v-model="password" type="password" placeholder="新密码（至少 6 位）" aria-label="新密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
-            <input v-model="confirm" type="password" placeholder="确认新密码" aria-label="确认新密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
+            <input v-pwd v-model="password" type="password" placeholder="新密码（至少 6 位）" aria-label="新密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
+            <input v-pwd v-model="confirm" type="password" placeholder="确认新密码" aria-label="确认新密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
             <button type="submit" :disabled="busy" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50">
               {{ busy ? '重置中…' : '重置密码' }}
             </button>
@@ -121,8 +121,8 @@
           <template v-else-if="recoverStep === 'setpass'">
             <p class="text-xs text-text-muted mb-2">已通过本机数据库验证身份，请设置新密码后进入系统。</p>
             <input :value="recoveredAccount" readonly placeholder="账号" aria-label="账号" class="border border-border p-2 w-full mb-2 rounded-xl" />
-            <input v-model="password" type="password" placeholder="新密码（至少 6 位）" aria-label="新密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
-            <input v-model="confirm" type="password" placeholder="确认新密码" aria-label="确认新密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
+            <input v-pwd v-model="password" type="password" placeholder="新密码（至少 6 位）" aria-label="新密码（至少 6 位）" autocomplete="new-password" class="border border-border p-2 w-full mb-2 rounded-xl" />
+            <input v-pwd v-model="confirm" type="password" placeholder="确认新密码" aria-label="确认新密码" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
             <button type="submit" :disabled="busy" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50">
               {{ busy ? '保存中…' : '设置新密码' }}
             </button>
@@ -145,7 +145,7 @@
             </button>
             <div class="flex flex-col gap-2 mb-2">
               <input v-if="restoreAccountName" :value="restoreAccountName" readonly placeholder="账号" aria-label="账号" autocomplete="off" class="border border-border p-2 w-full rounded-xl" />
-              <input v-if="restoreFields.password" v-model="restorePassword" type="password" :placeholder="restoreFields.mnemonic ? '密码（与导出时一致）' : '导出密码'" aria-label="备份包密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
+              <input v-pwd v-if="restoreFields.password" v-model="restorePassword" type="password" :placeholder="restoreFields.mnemonic ? '密码（与导出时一致）' : '导出密码'" aria-label="备份包密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
               <input v-if="restoreFields.mnemonic" v-model="restoreMnemonic" :placeholder="restoreFields.password ? '或助记词（12字）' : '助记词（12字）'" aria-label="助记词（12字）" autocomplete="off" class="border border-border p-2 w-full rounded-xl" />
             </div>
             <p v-if="restoreError" class="text-danger text-sm mb-2">{{ restoreError }}</p>
@@ -158,8 +158,8 @@
           <template v-else>
             <p class="text-xs text-text-muted mb-2">账号 {{ restoreAccountName || '—' }} · 设置新机登录密码</p>
             <div class="flex flex-col gap-2 mb-2">
-              <input v-model="restoreNewPassword" type="password" placeholder="新登录密码（至少 6 位）" aria-label="新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
-              <input v-model="restoreNewConfirm" type="password" placeholder="再输一次新登录密码" aria-label="再输一次新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
+              <input v-pwd v-model="restoreNewPassword" type="password" placeholder="新登录密码（至少 6 位）" aria-label="新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
+              <input v-pwd v-model="restoreNewConfirm" type="password" placeholder="再输一次新登录密码" aria-label="再输一次新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
             </div>
             <p v-if="restoreError" class="text-danger text-sm mb-2">{{ restoreError }}</p>
             <template v-if="!restoreConfirmMessage">

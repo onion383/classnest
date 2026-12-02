@@ -149,11 +149,11 @@
         <div class="dialog-card bg-surface rounded-lg p-6 w-[26rem] border border-border shadow-lg">
           <h3 class="text-lg font-bold text-text mb-3">切换安全等级</h3>
           <p class="text-sm text-text-secondary mb-4">{{ securityDialogMessage }}</p>
-          <input v-if="securityNeedsCurrent" v-model="securityDialog.password" type="password" placeholder="当前登录密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="当前登录密码"/>
-          <input v-if="securityNeedsNew" v-model="securityDialog.newPassword" type="password" placeholder="新登录密码（至少 6 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="新登录密码（至少 6 位）"/>
+          <input v-pwd v-if="securityNeedsCurrent" v-model="securityDialog.password" type="password" placeholder="当前登录密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="当前登录密码"/>
+          <input v-pwd v-if="securityNeedsNew" v-model="securityDialog.newPassword" type="password" placeholder="新登录密码（至少 6 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="新登录密码（至少 6 位）"/>
           <!-- 二次确认：首次设密码打错一个字就进不去自己刚设的墙。普通密码还能在原机走本机信息恢复，
                超级隐私只有恢复词，所以提示语按目标等级分开（见 securityNewPwdHint） -->
-          <input v-if="securityNeedsNew" v-model="securityDialog.confirmPassword" type="password" placeholder="再次输入新登录密码" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-1 rounded" aria-label="再次输入新登录密码"/>
+          <input v-pwd v-if="securityNeedsNew" v-model="securityDialog.confirmPassword" type="password" placeholder="再次输入新登录密码" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-1 rounded" aria-label="再次输入新登录密码"/>
           <!-- 同样不在输入过程提示「一致 / 不一致」，只保留按目标等级区分的说明 -->
           <p v-if="securityNeedsNew" class="text-xs text-text-muted mb-3">{{ securityNewPwdHint }}</p>
           <p v-if="securityDialog.error" class="text-sm text-danger mb-3">{{ securityDialog.error }}</p>
@@ -932,7 +932,7 @@
             <h3 class="text-lg font-bold text-text mb-4">修改用户名</h3>
             <input v-model="newUsername" placeholder="新用户名" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changeUsername" aria-label="新用户名"/>
             <!-- 明文 / 无密码两档没有登录密码可校验，这两档下不出现密码框（后端对空 password 本就直接放行） -->
-            <input v-if="hasLoginPassword" v-model="usernamePassword" type="password" placeholder="当前密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changeUsername" aria-label="当前密码"/>
+            <input v-pwd v-if="hasLoginPassword" v-model="usernamePassword" type="password" placeholder="当前密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changeUsername" aria-label="当前密码"/>
             <p v-if="usernameError" class="text-sm text-danger mb-3">{{ usernameError }}</p>
             <div class="flex justify-end gap-2">
               <button @click="closeModal" :disabled="busyUsername" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme disabled:opacity-50">取消</button>
@@ -945,11 +945,11 @@
     <DialogShell :visible="modalType === 'password'" :z-index="10001" @overlay="closeModal">
         <div class="dialog-card bg-surface rounded-lg p-6 w-96 border border-border shadow-lg">
             <h3 class="text-lg font-bold text-text mb-4">修改密码</h3>
-            <input v-model="oldPassword" type="password" placeholder="原密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changePassword" aria-label="原密码"/>
-            <input v-model="newPassword" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changePassword" aria-label="新密码（至少 6 位）"/>
+            <input v-pwd v-model="oldPassword" type="password" placeholder="原密码" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changePassword" aria-label="原密码"/>
+            <input v-pwd v-model="newPassword" type="password" placeholder="新密码（至少 6 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" @keydown.enter="changePassword" aria-label="新密码（至少 6 位）"/>
             <!-- 二次确认：打错一个字就要走找回流程，挡的是手误；提示语按当前等级分开
                  （普通密码可在原机本机信息恢复，超级隐私只有恢复词，见 changePwdHint） -->
-            <input v-model="confirmPassword" type="password" placeholder="再次输入新密码" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-1 rounded" @keydown.enter="changePassword" aria-label="再次输入新密码"/>
+            <input v-pwd v-model="confirmPassword" type="password" placeholder="再次输入新密码" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full mb-1 rounded" @keydown.enter="changePassword" aria-label="再次输入新密码"/>
             <!-- 输入过程不实时提示「一致 / 不一致」：边打字边跳色的提示太吵，只在提交时校验 -->
             <p class="text-xs text-text-muted mb-3">{{ changePwdHint }}</p>
             <!-- 服务端错误就地显示：用 alert 会把用户弹出的输入内容一起清掉，得从头再填一遍 -->
@@ -972,7 +972,7 @@
           <h3 class="text-lg font-bold text-text mb-4">导出账号备份</h3>
           <p class="text-xs text-text-muted mb-3">导出当前账号名下所有班级（业务数据、账号与显示偏好、收据原件等文件）为 ZIP 备份包；主题与本机设置不进包，换机后用对应密码恢复。</p>
           <!-- 无密码账号（明文 / 免密）不设密码，摆一个密码框只会让人以为「必须填点什么」 -->
-          <input v-if="hasLoginPassword" v-model="exportPassword" type="password" placeholder="登录密码（只有本人能导出）" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="登录密码（只有本人能导出）"/>
+          <input v-pwd v-if="hasLoginPassword" v-model="exportPassword" type="password" placeholder="登录密码（只有本人能导出）" autocomplete="current-password" class="border border-border bg-surface text-text p-2 w-full mb-3 rounded" aria-label="登录密码（只有本人能导出）"/>
           <!-- 明文库也能加密备份包：它没有库钥匙可包裹，改为整包加密。 -->
           <div class="mb-4">
             <label class="flex items-center gap-2 text-sm text-text mb-2 cursor-pointer select-none">
@@ -985,8 +985,8 @@
             <Transition name="export-pwd">
               <div v-if="exportEncrypt">
                 <!-- 独立导出密码是换机恢复的唯一凭证：打错一次，备份包就废了。强制输两遍。 -->
-                <input v-model="exportDbPwd" type="password" placeholder="独立导出密码（至少 12 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" aria-label="独立导出密码（至少 12 位）"/>
-                <input v-model="exportDbPwdConfirm" type="password" placeholder="再输一次导出密码" autocomplete="new-password" class="border border-border bg-surface text-text mt-2 p-2 w-full rounded" aria-label="再输一次导出密码"/>
+                <input v-pwd v-model="exportDbPwd" type="password" placeholder="独立导出密码（至少 12 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" aria-label="独立导出密码（至少 12 位）"/>
+                <input v-pwd v-model="exportDbPwdConfirm" type="password" placeholder="再输一次导出密码" autocomplete="new-password" class="border border-border bg-surface text-text mt-2 p-2 w-full rounded" aria-label="再输一次导出密码"/>
                 <!-- 导出密码是换机恢复的**唯一凭证**；包里不存它，丢了就打不开 -->
                 <p class="text-xs text-text-muted mt-2">导出密码不会存进备份包，换机恢复时要用它解开 —— 请记牢。</p>
               </div>

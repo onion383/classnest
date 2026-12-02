@@ -104,12 +104,12 @@
                长密码看不全；竖排各占一行。宽度再收一道 —— 撑满整行既难看，
                也会把卡片的宽度推到 max-w-xl 附近。 -->
           <div v-if="dlg.usePassword" class="flex flex-col gap-2 mt-2">
-            <input
+            <input v-pwd
               v-model="dlg.password"
               type="password"
               class="dm-input w-full max-w-[280px] border border-border bg-surface text-text p-2"
               placeholder="密码（建议字母数字）" aria-label="密码（建议字母数字）"/>
-            <input
+            <input v-pwd
               v-model="dlg.password2"
               type="password"
               class="dm-input w-full max-w-[280px] border border-border bg-surface text-text p-2"

@@ -414,6 +414,8 @@ const LIFECYCLE_REVIEWED = Object.freeze({
     'deleteTimer 归 SettingsView.vue：卸载调 clearDeleteTimer',
   'fe:student-frontend/src/views/SettingsView/SettingsView.search.js':
     '搜索弹窗的 scroll/resize 监听由 _removeSearchPopupListeners 摘，SettingsView.vue 卸载时调用',
+  'fe:student-frontend/src/directives/passwordReveal.js':
+    'Vue 指令的资源释放走自身的 unmounted(el) 钩子：ro.disconnect() + 还原父级 position / 摘掉追加的按钮；指令不在组件生命周期里注册，静态扫描识别不到这个钩子'
 })
 
 // 已人工复核、确认「await 之后没有需要守卫的状态写入」的前端文件（async.scope_guard 专用）。

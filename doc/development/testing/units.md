@@ -376,7 +376,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），401 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），402 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -638,12 +638,13 @@ classnest/
 | [`installer-path-guard.test.js`](../../../testjs/units/desktop/installer-path-guard.test.js) | 安装器路径守卫与 CI 供应链（V11-F-01 / F-02 / F-04）：`IsUnsafeInstallDir` 挡盘根 / Windows / ProgramData / Program Files 根目录（默认子目录仍合法），`NextButtonClick` 先拦再同步，卸载侧 `IsProtectedDir` 不回退；CI 下载 Inno 安装器按官方 release digest 验 sha256，且必须先验后执行。八条变异反证逐项证明摘掉修复必红 | 结构检查器真跑；10 条用例 |
 | [`group-snapshot-same-tx.test.js`](../../../testjs/units/backend/group-snapshot-same-tx.test.js) | `group_snapshot` 写后补登记收口：`apply-grouping` 带 before spec，后端同事务用写后结构生成 after 并登记，撤销 payload 前后态正确 | 真内存库 + 真 router |
 | [`group-structure-snapshot.test.js`](../../../testjs/units/backend/group-structure-snapshot.test.js) | `structureSnapshot` 与前端 `buildGroupSnapshot` 同构：字段一致、成员 id 保留、`sort_order` 按组内序号，才能被执行器按 id 回插 | 真内存库 |
-| [`activity-countdown-undo-same-tx.test.js`](../../../testjs/units/backend/activity-countdown-undo-same-tx.test.js) | 活动/倒计时 PUT/DELETE 同事务（保留 404 语义）：带 spec 回 `undoId`、`changes===0` 不登记、无 spec 变异反证；守卫钉的 `changes===0→404` 复核 | 真内存库 + 真 router + 真 HTTP；6 条 |
+| [`activity-countdown-undo-same-tx.test.js`](../../../testjs/units/backend/activity-countdown-undo-same-tx.test.js) | 活动/倒计时 PUT/DELETE 同事务（保留 404 语义）：带 spec 回 `undoId`、`changes===0` 不登记、无 spec 变异反证；守卫钉的 `changes===0→404` 复核 | 真内存库 + 真 router + 真 HTTP；7 条 |
 | [`score-leave-undo-same-tx.test.js`](../../../testjs/units/backend/score-leave-undo-same-tx.test.js) | 成绩/请假 PUT/DELETE 同事务：`cell_update` 逐字段与 `row_delete` 整行 payload 按前端 spec 原样登记、404 不登记、无 spec 变异反证 | 真内存库 + 真 router + 真 HTTP；5 条 |
 | [`seat-cell-undo-same-tx.test.js`](../../../testjs/units/seat/seat-cell-undo-same-tx.test.js) | 座位单格 PATCH 同事务：带 spec 回 `undoId`、`grid_cell` payload 原样保留、洞里塞人被拒不登记、几何（types/rows/cols）不动、无 spec 变异反证 | 真内存库 + 真 router + 真 HTTP；4 条 |
 | [`group-dimension-settings-same-tx.test.js`](../../../testjs/units/student/group-dimension-settings-same-tx.test.js) | 899 维度设置：组名批量改 + 结构快照同事务 —— `groupRenames` 合进 dimensions PUT，撤销 `newValue` 是改名后组名；去掉改名则保留旧名（变异反证） | 真内存库 + 真 router + 真 HTTP；2 条 |
 | [`chart-theme-follow.test.js`](../../../testjs/units/ui/chart-theme-follow.test.js) | AI 图表配色跟随主题/日夜间（v11 · A-01）：调色板从 CSS 变量摊平、读不到时保留旧值；观察点必须是 `<html>` 的 `data-theme`/`data-mode` 而不是主题 store（切主题走 View Transition，状态先变属性后落） | 前端 ESM（纯函数 + 注入假 Observer）；5 条用例 |
-| [`theme-contrast.test.js`](../../../testjs/units/ui/theme-contrast.test.js) | 主题文字对比度闸门（WCAG AAA 三级梯度）：7 个场景三档文字过 7:1 且梯度不塌，玻璃主题按滑块 0/40/100% 三档取最差值；色值从产品 CSS 现读、按 WCAG 公式实算 | 读 CSS + 对比度实算；7 条 |
+| [`password-reveal.test.js`](../../../testjs/units/ui/password-reveal.test.js) | 密码框「小眼睛」（`v-pwd`）：状态机 `nextPwdState` 与定位 `eyeOffset` 都是纯函数直接跑 —— 用布局值（offset/client）而不是 rect，弹窗入场 `transform: scale()` 期间量到的偏差不保留；父级不是定位元素时临时补 `position: relative`、卸载还原；限宽输入框不得把按钮挤出框外（写死 `right: 6px` 的场景必须红） | 前端 ESM 真跑纯函数 + 变异反证；7 条 |
+| [`theme-contrast.test.js`](../../../testjs/units/ui/theme-contrast.test.js) | 主题文字对比度闸门（WCAG AAA 三级梯度）：7 个场景三档文字过 7:1 且梯度不塌，玻璃主题按滑块 0/40/100% 三档取最差值；色值从产品 CSS 现读、按 WCAG 公式实算；另守主题文件里用 `!important` 覆盖 `.text-*` 时也必须走 ink 档（v11 · B-03/B-04）| 读 CSS + 对比度实算；23 条 |
 | [`widget-layout.test.js`](../../../testjs/units/ui/widget-layout.test.js) | 工具箱「图标 + 面板」联合限位：面板预留区与 CSS 定位 / 主进程窗口尺寸同源；四角贴边选得出放得下面板的方向，四向都不够时把图标挪到最近可行位置；组件接线判据 + 变异反证 | 前端 ESM 动态 `import()` + 读 CSS 实算；7 条 |
 
 新增：在 `units/` 建 `*.test.js`，用 `node:test` 的 `test()` 编写，无需改配置。

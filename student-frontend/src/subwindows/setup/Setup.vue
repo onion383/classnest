@@ -240,7 +240,7 @@
                 <template v-if="canSetPassword">
                   <div class="f-row">
                     <label class="f-label">密码</label>
-                    <input
+                    <input v-pwd
                       v-model="account.password"
                       type="password"
                       class="f-input"
@@ -249,7 +249,7 @@
                   </div>
                   <div class="f-row">
                     <label class="f-label">确认密码</label>
-                    <input
+                    <input v-pwd
                       v-model="account.confirm"
                       type="password"
                       class="f-input"

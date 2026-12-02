@@ -48,7 +48,7 @@
           </div>
           <div class="flex items-center gap-4">
             <label class="text-sm font-medium text-text w-20 flex-shrink-0">API Key</label>
-            <input v-model="form.api_key" type="password" :placeholder="isEdit ? '留空表示不修改密钥' : '同一服务商已配置过可留空自动复用'" class="flex-1 border border-border bg-surface text-text px-3 py-2 rounded" autocomplete="off" :aria-label="isEdit ? '留空表示不修改密钥' : '同一服务商已配置过可留空自动复用'"/>
+            <input v-pwd v-model="form.api_key" type="password" :placeholder="isEdit ? '留空表示不修改密钥' : '同一服务商已配置过可留空自动复用'" class="flex-1 border border-border bg-surface text-text px-3 py-2 rounded" autocomplete="off" :aria-label="isEdit ? '留空表示不修改密钥' : '同一服务商已配置过可留空自动复用'"/>
           </div>
 
           <p v-if="error" class="text-xs text-danger">{{ error }}</p>

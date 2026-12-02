@@ -39,8 +39,6 @@
             </span>
             <AppSwitch :model-value="themeStore.animationsEnabled" aria-label="启用动画效果" @change="onAnimationsChange" />
           </div>
-
-          <p class="mt-3 text-xs text-text-muted">点击主题即可实时预览效果。</p>
         </div>
   </DialogShell>
 </template>

@@ -2,7 +2,7 @@
   <DialogShell :visible="visible" :z-index="10003" @overlay="$emit('close')">
     <div class="bg-surface rounded-xl p-6 w-[820px] max-w-[94vw] max-h-[88vh] flex flex-col border border-border shadow-card dialog-card relative">
       <div class="flex items-center justify-between mb-4 flex-shrink-0">
-        <h3 class="text-lg font-bold text-text">管理相册</h3>
+        <h3 class="text-lg font-bold text-text">相册管理</h3>
         <button @click="$emit('close')" class="dlg-close">✕</button>
       </div>
 
@@ -41,8 +41,6 @@
       </div>
       <CustomScrollbar :target="bodyRef" />
 
-      <!-- 扫描任务已独立入口：页面上的「任务管理」弹窗（AlbumTaskDialog） -->
-      <p class="text-xs text-text-muted pt-3 border-t border-border flex-shrink-0">更新文件夹照片（增量/全量/暂停/停止）已移到「任务管理」弹窗；要从其他相册挑照片建相册，请用页面上的「新建相册」。</p>
     </div>
   </DialogShell>
 

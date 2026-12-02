@@ -9,7 +9,7 @@
         </div>
         <div class="mig-body">
           <p class="mig-line">原有文件没有改动</p>
-          <p class="mig-line">存在部分文件已经复制，请确认该文件夹无重要文件后，点击下面的按钮清除</p>
+          <p class="mig-line">部分文件已复制到该目录；确认没有重要文件后再清除。</p>
           <p class="mig-path">{{ targetDir }}</p>
           <p class="mig-reason" v-if="errorMessage">{{ errorMessage }}</p>
         </div>
@@ -17,7 +17,7 @@
           <button class="mig-btn is-ghost" @click="openTarget">打开文件夹</button>
           <div class="mig-actions-right">
             <button class="mig-btn is-ghost" @click="finish(false)">取消</button>
-            <button class="mig-btn" @click="finish(true)">确定</button>
+            <button class="mig-btn" @click="finish(true)">清除</button>
           </div>
         </div>
       </template>

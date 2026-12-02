@@ -15,7 +15,7 @@
             title="点击下载标准导入表"
           >点击下载</button>
         </div>
-        <p class="text-xs text-text-muted mt-1.5">推荐使用标准导入表导入，识别成功率更高，使用其他格式表格也可以导入</p>
+        <p class="text-xs text-text-muted mt-1.5">推荐使用标准导入表，识别成功率更高。</p>
       </div>
       <!-- 文件选择：点击或拖入均可，选中后显示文件名 + 关闭按钮 -->
       <div class="mb-4">

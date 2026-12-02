@@ -7,7 +7,7 @@
       </div>
 
       <div ref="bodyRef" class="flex-1 min-h-0 overflow-y-auto app-custom-scroll">
-        <p v-if="albums.length === 0" class="text-sm text-text-muted py-3">还没有相册，请先在「管理相册」里添加文件夹。</p>
+        <p v-if="albums.length === 0" class="text-sm text-text-muted py-3">还没有相册，请先在「相册管理」里添加文件夹。</p>
 
         <!-- 整块任务列表放在一块毛玻璃里（底色取主题 surface 半透明，昼夜自动跟随） -->
         <div v-else class="album-task-glass rounded-xl border overflow-hidden">
@@ -65,7 +65,7 @@
         </div>
 
         <p class="text-xs text-text-muted mt-3">
-          任务一次只跑一个相册：点「更新所有相册照片」会把下面每个相册依次排队执行；运行中可「暂停」并随时「继续」，进度不会丢。软件自动发起的扫描（新建相册、撤销/重做）也会实时显示在对应行。虚拟相册没有文件夹，不参与扫描。
+          任务按相册逐个排队执行；运行中可暂停或继续，进度会保留。
         </p>
       </div>
       <CustomScrollbar :target="bodyRef" />

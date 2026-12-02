@@ -152,7 +152,7 @@
       :visible="addDialogVisible"
       :fields="visibleFields"
       :required-field="'姓名'"
-      :title="editingRow ? '修改学生' : '添加学生'"
+      :title="editingRow ? '编辑学生' : '新建学生'"
       :initial-values="addInitialValues"
       @confirm="onSubmitStudent"
       @import="openBatchImportFromAdd"

@@ -4,7 +4,7 @@
         <div class="bg-surface rounded-lg border border-border shadow-card dialog-card flex flex-col p-5 relative ps-card">
           <div class="flex items-center justify-between mb-2 flex-shrink-0">
             <h3 class="text-lg font-bold flex items-center gap-1.5">
-              临时学生
+              临时学生管理
               <!-- 口径说明收进 ⓘ：转正只改状态位、不搬数据，属于「想知道再看」的信息，不占弹窗常驻空间 -->
               <AppHelp
                 :text="helpText"
@@ -62,7 +62,7 @@
           </template>
 
           <div class="flex items-center justify-end gap-2 mt-4 flex-shrink-0">
-            <button class="ps-btn" @click="close">取消</button>
+            <button class="ps-btn" @click="close">关闭</button>
             <button class="ps-btn primary" :disabled="!selectedIds.length || converting" @click="confirmOpen = true">
               {{ converting ? '正在转换…' : (selectedIds.length ? `转为正式学生 (${selectedIds.length})` : '转为正式学生') }}
             </button>
@@ -104,7 +104,7 @@ const helpText = [
   '这些名字是在值日、座位、分组或加分里直接填写、名册中没有的姓名，系统自动建的档。',
   '转为正式学生只改成员状态，所有引用（值日 / 座位 / 分组 / 加减分）保持不变；学号等资料需要你补全。',
   '若名册里已经有同名的人，转正后会变成两条同名记录。',
-].join('\n')
+].join('\n\n')
 
 const props = defineProps({
   visible: { type: Boolean, default: false },

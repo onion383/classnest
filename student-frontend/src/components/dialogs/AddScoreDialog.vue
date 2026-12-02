@@ -158,7 +158,7 @@
       <div class="flex justify-end gap-2">
         <button v-if="isEdit" type="button" @click="$emit('delete', editingRecord)" class="mr-auto px-4 py-2 rounded-lg bg-danger text-text-inverse hover:bg-danger-hover transition-theme">删除</button>
         <button type="button" @click="$emit('cancel')" class="px-4 py-2 rounded-lg bg-text-muted text-text-inverse hover:bg-text-secondary transition-theme">取消</button>
-        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">确认保存</button>
+        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">保存</button>
       </div>
     </div>
   </DialogShell>
@@ -232,7 +232,7 @@ const isEdit = computed(() => {
 })
 const title = computed(() => {
   const group = props.mode === 'group'
-  if (isEdit.value) return group ? '编辑小组加分' : '编辑加分'
+  if (isEdit.value) return group ? '编辑小组加分记录' : '编辑加分记录'
   return group ? '小组加分登记' : '加分登记'
 })
 const currentGroups = computed(() => {

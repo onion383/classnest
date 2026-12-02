@@ -7,7 +7,7 @@
       <template v-if="phase === 'verifying'">
         <p class="text-xs text-text-muted mb-4">正在验证本机数据库中的账号「{{ username }}」…</p>
         <div class="flex justify-end">
-          <button type="button" @click="$emit('close')" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme">取消</button>
+          <button type="button" @click="$emit('close')" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme">关闭</button>
         </div>
       </template>
 
@@ -16,7 +16,7 @@
         <p class="text-sm text-danger mb-4">{{ errorText }}</p>
         <div class="flex justify-end gap-2">
           <button type="button" @click="$emit('close')" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme">关闭</button>
-          <button type="button" @click="start" class="bg-info hover:bg-info-hover text-text-inverse px-4 py-2 rounded transition-theme">重试</button>
+          <button type="button" @click="start" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme">重试</button>
         </div>
       </template>
 
@@ -29,7 +29,7 @@
         <p v-if="errorText" class="text-xs text-danger mb-2">{{ errorText }}</p>
         <div class="flex justify-end gap-2 mt-2">
           <button type="button" @click="$emit('close')" :disabled="busy" class="bg-surface-hover text-text px-4 py-2 rounded border border-border transition-theme disabled:opacity-50">取消</button>
-          <button type="button" @click="submit" :disabled="busy" class="bg-info hover:bg-info-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50">{{ busy ? '保存中…' : '设置新密码' }}</button>
+          <button type="button" @click="submit" :disabled="busy" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50">{{ busy ? '保存中…' : '设置新密码' }}</button>
         </div>
       </template>
     </div>

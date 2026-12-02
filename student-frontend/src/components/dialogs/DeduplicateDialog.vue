@@ -2,7 +2,7 @@
   <!-- 重复筛选组件 -->
   <DialogShell :visible="visible" :z-index="10001" overlay-class="bg-black/50" @overlay="cancel">
     <div class="bg-surface p-5 rounded-lg w-[900px] max-h-[85vh] flex flex-col shadow-card dialog-card">
-      <h3 class="text-lg font-bold mb-3">管理重复数据</h3>
+      <h3 class="text-lg font-bold mb-3">重复数据管理</h3>
 
       <template v-if="flatRows.length > 0">
         <div class="flex items-center justify-between mb-2">

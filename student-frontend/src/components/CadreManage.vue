@@ -27,7 +27,7 @@
 
       <!-- 职务树：智能排表式嵌套列表，可拖拽排序（拖空白区可上移为顶级） -->
       <div v-else class="pb-2" @dragover.prevent @drop="onDropEmpty" @click.self="selectedId = null">
-        <p class="text-xs text-text-muted mb-2">点击任意职务行可选中（选中后高亮蓝框）；选中后可用上方「增加下级」「修改」。按住 <span class="font-bold">⠿</span> 拖动可调整顺序；拖到某职务行前后可在同级重排，拖到某职务下方虚线框可将它变为下级；成员可跨职务拖动。操作即时保存。</p>
+        <p class="text-xs text-text-muted mb-2">拖动 <span class="font-bold">⠿</span> 调整职务层级与顺序；操作即时保存。</p>
         <CadreTreeList
           v-for="root in tree"
           :key="root.id"
@@ -77,7 +77,7 @@
     <DialogShell :visible="nodeDialogVisible" :z-index="10003" @overlay="nodeDialogVisible = false">
       <div class="bg-surface p-6 rounded-xl w-96 shadow-card dialog-card border border-border">
         <div class="flex items-center justify-between gap-3 mb-4">
-          <h3 class="text-lg font-bold text-text">{{ editTarget ? '编辑职务' : (parentTarget ? '添加下级职务' : '添加职务') }}</h3>
+          <h3 class="text-lg font-bold text-text">{{ editTarget ? '编辑职务' : (parentTarget ? '新建下级职务' : '新建职务') }}</h3>
           <button
             v-if="!editTarget"
             type="button"
@@ -94,7 +94,7 @@
         <input v-model.number="nodeForm.max_count" type="number" min="1" max="99" class="border border-border bg-surface text-text px-3 py-2 rounded w-full mb-4" aria-label="可担任人数" />
         <div class="flex justify-end gap-2">
           <button @click="nodeDialogVisible = false" class="bg-surface-hover text-text border border-border px-4 py-2 rounded transition-theme cursor-pointer">取消</button>
-          <button @click="submitNode" class="bg-primary text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">确定</button>
+          <button @click="submitNode" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme cursor-pointer">保存</button>
         </div>
       </div>
     </DialogShell>

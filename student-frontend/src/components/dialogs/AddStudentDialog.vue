@@ -68,7 +68,7 @@
 
       <div class="flex justify-end gap-2 mt-4">
         <button type="button" @click="$emit('cancel')" class="px-4 py-2 rounded-lg bg-surface-hover text-text-secondary border border-border hover:bg-border transition-theme">取消</button>
-        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">确认保存</button>
+        <button type="button" @click="submit" class="px-4 py-2 rounded-lg bg-primary text-text-inverse hover:bg-primary-hover transition-theme">保存</button>
       </div>
     </div>
   </DialogShell>
@@ -88,7 +88,7 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   fields: { type: Array, default: () => [] },
   requiredField: { type: String, default: '' },
-  title: { type: String, default: '添加学生' },
+  title: { type: String, default: '新建学生' },
   // 编辑模式：传入要修改的那一行，打开弹窗时用它预填表单。
   // 不传（或传空对象）= 新增模式，表单保持空白。
   initialValues: { type: Object, default: () => ({}) }

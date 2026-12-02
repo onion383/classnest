@@ -133,7 +133,7 @@
         >{{ savingDraft ? '保存中…' : '保存草稿' }}</button>
         <span v-if="seatShortage > 0" class="text-sm text-danger">座位不够：还差 {{ seatShortage }} 个（可用 {{ usableCount }} / 待排 {{ poolSize }}），请先在座位表里减少空位或多加行列</span>
         <button @click="cancel" class="bg-surface-hover px-4 py-2 rounded text-text border border-border">取消</button>
-        <button @click="confirm" :disabled="seatShortage > 0" class="bg-info text-text-inverse px-4 py-2 rounded border-none disabled:opacity-40 disabled:cursor-not-allowed">确定</button>
+        <button @click="confirm" :disabled="seatShortage > 0" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded border-none transition-theme disabled:opacity-40 disabled:cursor-not-allowed">确定</button>
       </div>
     </div>
   </DialogShell>

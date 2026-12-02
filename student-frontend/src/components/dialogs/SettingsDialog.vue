@@ -120,7 +120,7 @@
 
       <div class="text-right">
         <button @click="$emit('cancel')" class="bg-surface-hover px-4 py-2 rounded mr-2 text-text">取消</button>
-        <button @click="save" class="bg-info text-text-inverse px-4 py-2 rounded">保存设置</button>
+        <button @click="save" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme">保存设置</button>
       </div>
 
       <!-- 从表格导入作息：只填充当前弹窗表单，仍需点「保存设置」才落库 -->

@@ -133,7 +133,7 @@
 
       <div class="flex justify-end gap-2">
         <button @click="cancel" class="bg-surface-hover px-4 py-2 rounded text-text border border-border">取消</button>
-        <button @click="confirm" class="bg-info text-text-inverse px-4 py-2 rounded border-none">确定</button>
+        <button @click="confirm" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded border-none transition-theme">确定</button>
       </div>
     </div>
   </DialogShell>

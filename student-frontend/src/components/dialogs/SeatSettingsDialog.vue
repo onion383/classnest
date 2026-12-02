@@ -26,7 +26,7 @@
       </div>
       <div class="flex justify-end gap-2">
         <button @click="$emit('cancel')" class="bg-surface-hover px-4 py-2 rounded text-text">取消</button>
-        <button @click="save" class="bg-info text-text-inverse px-4 py-2 rounded">保存</button>
+        <button @click="save" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme">保存</button>
       </div>
     </div>
   </DialogShell>

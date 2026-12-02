@@ -5,7 +5,7 @@
         <div class="flex items-center gap-1.5">
           <h3 class="text-lg font-bold text-text">账号数据管理</h3>
           <AppHelp
-            text="默认永久保存：程序不会自动清理。选好档位后点「确定」才生效；若已有数据超期会先提示。「删除全部」是手动立即清空，需二次确认。AI 会话只清无消息的空壳，不会连带删聊天记录。清空回收站后，对应删除不能再撤销还原。"
+            text="默认永久保存，不会自动清理；选好档位点「确定」才生效，已有数据超期会先提示。「删除全部」需二次确认；清空回收站后不能再撤销还原。"
             aria-label="账号数据管理说明"
             :size="13"
           />
@@ -141,7 +141,7 @@
           <button
             @click="saveDraft"
             class="text-sm px-4 py-1.5 rounded bg-info hover:bg-info-hover text-text-inverse transition-theme"
-          >确定</button>
+          >保存</button>
         </div>
       </div>
     </div>

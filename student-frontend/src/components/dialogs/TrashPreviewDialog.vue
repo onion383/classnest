@@ -41,7 +41,7 @@
 
       <div class="flex items-center justify-between mt-3 flex-shrink-0">
         <span class="text-xs text-text-muted">{{ items.length ? `共 ${items.length} 个文件` : '暂无' }}</span>
-        <button class="bg-info hover:bg-info-hover text-text-inverse border border-transparent px-4 py-1.5 rounded" @click="close">完成</button>
+        <button class="bg-surface-hover hover:bg-border text-text border border-border px-4 py-1.5 rounded transition-theme" @click="close">关闭</button>
       </div>
     </div>
   </DialogShell>

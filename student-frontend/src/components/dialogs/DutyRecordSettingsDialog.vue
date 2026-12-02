@@ -1,7 +1,7 @@
 <template>
   <DialogShell :visible="visible" :z-index="zIndex" overlay-class="bg-black/40">
         <div class="bg-surface rounded-lg p-5 shadow-card dialog-card border border-border flex flex-col overflow-hidden" style="width: 720px; height: 640px; max-width: 92vw; max-height: 90vh;">
-          <h3 class="text-lg font-bold mb-4">管理周值日记录</h3>
+          <h3 class="text-lg font-bold mb-4">值日记录管理</h3>
 
           <!-- 第一行：学期选择 + 学期日期范围 -->
           <div class="flex items-center gap-3 mb-3">

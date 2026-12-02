@@ -2,7 +2,7 @@
   <!-- Markdown 文件编辑窗口：文件名（输入框）+ 内容（大输入框），底部 取消 / 保存 -->
   <DialogShell :visible="visible" :z-index="10001" @overlay="cancel">
     <div class="bg-surface rounded-lg border border-border shadow-card dialog-card md-card flex flex-col p-5">
-      <h3 class="text-lg font-bold mb-4">{{ isNew ? '新增 Markdown 文件' : '编辑 Markdown 文件' }}</h3>
+      <h3 class="text-lg font-bold mb-4">{{ isNew ? '新建 Markdown 文件' : '编辑 Markdown 文件' }}</h3>
 
       <label class="block mb-1.5 text-sm font-semibold">文件名</label>
       <input

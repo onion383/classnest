@@ -24,7 +24,7 @@
       </div>
       <div class="flex justify-end gap-2 mt-4">
         <button type="button" @click="$emit('cancel')" class="bg-surface-hover px-4 py-1.5 rounded text-text cursor-pointer">取消</button>
-        <button type="button" @click="onConfirm" class="bg-primary text-text-inverse px-4 py-1.5 rounded cursor-pointer">确定</button>
+        <button type="button" @click="onConfirm" class="bg-primary text-text-inverse px-4 py-1.5 rounded cursor-pointer">按此处理</button>
       </div>
     </div>
   </DialogShell>

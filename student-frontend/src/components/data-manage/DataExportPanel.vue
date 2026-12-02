@@ -5,7 +5,7 @@
       <div class="flex items-center gap-1.5">
         <h3 class="text-base font-semibold text-text">数据导出</h3>
         <AppHelp
-          text="勾选要导出的表后点「选中导出」，或直接点「全部导出」。导出的是一张 zip 包，里面每张表一个文件。"
+          text="导出为 zip 包，每张表一个文件。"
           aria-label="数据导出说明"
         />
       </div>
@@ -93,7 +93,7 @@
         <div v-if="hasFeeSelected" class="mb-4">
           <AppSwitch v-model="dlg.includeReceipts">同时导出收据文件</AppSwitch>
           <p class="text-xs text-text-muted mt-1 max-w-[340px]">
-            开启后 zip 里多一个「收据文件」目录，按收支编码分子目录，存放收据原件（图片 / PDF / 视频等）。
+            开启后收据按收支编码分目录，一起打包进 zip。
           </p>
         </div>
 

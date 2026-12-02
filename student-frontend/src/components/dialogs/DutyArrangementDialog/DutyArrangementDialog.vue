@@ -80,7 +80,7 @@
             @drop.stop="onDropZone"
           >拖动到这里新增条件</div>
         </div>
-        <p class="mt-1 text-xs text-text-muted">条件按顺序依次生效；同类型条件可以重复添加。</p>
+        <p class="mt-1 text-xs text-text-muted">同类型条件可以重复添加。</p>
       </div>
 
       <!-- 条件选项：拖到上方即可添加 -->
@@ -124,7 +124,7 @@
         <div class="flex gap-2">
           <button @click="onSaveDraft" :disabled="!arranged" class="bg-surface-hover px-4 py-2 rounded text-text border border-border disabled:opacity-40 disabled:cursor-not-allowed">保存草稿</button>
           <button @click="$emit('cancel')" class="bg-surface-hover px-4 py-2 rounded text-text border border-border">取消</button>
-          <button @click="confirm" class="bg-info text-text-inverse px-4 py-2 rounded border-none">确定</button>
+          <button @click="confirm" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded border-none transition-theme">确定</button>
         </div>
       </div>
     </div>

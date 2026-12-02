@@ -2,7 +2,7 @@
   <DialogShell :visible="show" :z-index="10070" overlay-class="bg-black/50" @overlay="close">
     <div class="dialog-card bg-surface rounded-lg p-6 w-[30rem] max-w-[calc(100vw-2rem)] border border-border shadow-lg">
       <div class="flex items-center justify-between mb-5 flex-shrink-0">
-        <h3 class="text-lg font-bold text-text">令牌选项</h3>
+        <h3 class="text-lg font-bold text-text">新建令牌</h3>
         <button @click="close" class="dlg-close" title="关闭">✕</button>
       </div>
 
@@ -26,13 +26,13 @@
         </div>
 
         <p v-if="error" class="text-xs text-danger">{{ error }}</p>
-        <p class="text-xs text-text-muted leading-relaxed">到期后令牌自动失效，外部客户端会连不上；届时重新生成一个并把新配置填进去即可。</p>
+        <p class="text-xs text-text-muted leading-relaxed">到期后令牌自动失效，需重新生成并更新配置。</p>
 
         <div class="flex items-center justify-end gap-3 pt-1">
           <button @click="close" class="border border-border text-text px-4 py-2 rounded hover:bg-surface-hover cursor-pointer transition-theme">取消</button>
           <button @click="submit" :disabled="busy"
             class="bg-primary hover:bg-primary-hover text-text-inverse px-5 py-2 rounded transition-theme disabled:opacity-40 cursor-pointer">
-            {{ busy ? '创建中…' : '确定' }}
+            {{ busy ? '创建中…' : '创建' }}
           </button>
         </div>
       </div>

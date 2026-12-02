@@ -2,7 +2,7 @@
   <DialogShell :visible="visible" :z-index="zIndex" overlay-class="bg-black/40" @overlay="$emit('close')">
     <div class="bg-surface rounded-lg p-5 shadow-card dialog-card border border-border flex flex-col overflow-hidden w-[560px] max-w-[92vw] max-h-[80vh]">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold">管理周课表记录</h3>
+        <h3 class="text-lg font-bold">课表记录管理</h3>
         <button class="dlg-close" title="关闭" @click="$emit('close')">✕</button>
       </div>
 

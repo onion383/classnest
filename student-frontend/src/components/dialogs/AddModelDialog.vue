@@ -2,7 +2,7 @@
   <DialogShell :visible="show" :z-index="10070" overlay-class="bg-black/50" @overlay="close">
       <div class="dialog-card bg-surface rounded-lg p-6 w-[28rem] max-w-[calc(100vw-2rem)] border border-border shadow-lg">
         <div class="flex items-center justify-between mb-5 flex-shrink-0">
-          <h3 class="text-lg font-bold text-text">{{ isEdit ? '编辑模型' : '添加模型' }}</h3>
+          <h3 class="text-lg font-bold text-text">{{ isEdit ? '编辑模型' : '新建模型' }}</h3>
           <button @click="close" class="dlg-close" title="关闭">✕</button>
         </div>
 
@@ -52,7 +52,7 @@
           </div>
 
           <p v-if="error" class="text-xs text-danger">{{ error }}</p>
-          <p class="text-xs text-text-muted">{{ isEdit ? '点击「确定」将自动检测模型连通性，通过后才保存；API Key 留空表示保持不变。' : '点击「确定」将自动检测模型连通性，通过后才保存；密钥仅存本机数据库，同一服务商可留空复用已有密钥。' }}</p>
+          <p class="text-xs text-text-muted">{{ isEdit ? '点「确定」会先检测连通性，通过后才保存；API Key 留空表示不修改。' : '点「确定」会先检测连通性，通过后才保存；密钥仅存本机。' }}</p>
 
           <div class="flex items-center justify-end gap-3 pt-1">
             <button @click="close" class="border border-border text-text px-4 py-2 rounded hover:bg-surface-hover cursor-pointer transition-theme">取消</button>

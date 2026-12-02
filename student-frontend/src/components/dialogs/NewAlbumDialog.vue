@@ -26,7 +26,7 @@
           <input v-model="folderPath" placeholder="点击右侧按钮选择文件夹" readonly @click="pickFolder" class="border border-border bg-surface text-text px-3 py-2 rounded flex-1 min-w-0" aria-label="点击右侧按钮选择文件夹"/>
           <button @click="pickFolder" class="bg-surface-hover hover:bg-surface-hover text-text px-4 py-2 rounded transition-theme whitespace-nowrap border border-border">选择文件夹</button>
         </div>
-        <p class="text-xs text-text-muted mb-4">递归读取该文件夹及其所有子文件夹里的照片/视频。系统也不会移动或修改文件夹里的任何文件。</p>
+        <p class="text-xs text-text-muted mb-4">包含所有子文件夹；不会移动或修改文件夹里的任何文件。</p>
       </template>
 
       <!-- 虚拟相册：从已有相册里挑照片，只复制索引，不动磁盘文件 -->

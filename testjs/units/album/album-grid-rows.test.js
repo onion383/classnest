@@ -122,3 +122,66 @@ test('几何常量与列数来自 usePhotoTimeline，不许两处各写一份', 
   assert.match(tl, /return HEADER \+ \(rows \? rows \* cell\.value \+ \(rows - 1\) \* GAP : 0\)/,
     'groupHeight 的公式变了，albumGridRows.contentH 也要跟着改')
 })
+
+// ---- 两处空态统一（用户截图：「还没有相册」是参考样板）----
+// 「当前相册暂无照片」原来只有一条横幅，既没图标也没按钮、高度还塌成一行。
+// 这里钉住两处都走 EmptySnapshot、尺寸结构一致，且空相册按钮走同一个刷新入口。
+const byEmptyText = (s, text) => (s.match(/<EmptySnapshot[\s\S]*?\/>/g) || [])
+  .find((b) => b.includes(`text="${text}"`))
+
+test('两处空态都用 EmptySnapshot，尺寸与结构完全一致', () => {
+  const code = read(VIEW)
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  const noAlbum = byEmptyText(code, '还没有相册')
+  const noPhoto = byEmptyText(code, '当前相册暂无照片')
+  assert.ok(noAlbum, '「还没有相册」空态不见了')
+  assert.ok(noPhoto, '「当前相册暂无照片」空态不见了')
+  for (const [name, block] of [['还没有相册', noAlbum], ['当前相册暂无照片', noPhoto]]) {
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /class="flex-1"/, `${name}：没铺满剩余高度`)
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /icon="album"/, `${name}：缺图标`)
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /min-height="320px"/, `${name}：最小高度不一致`)
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /action-text="[^"]+"/, `${name}：缺下一步按钮文案`)
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /action-icon="[^"]+"/, `${name}：按钮缺图标`)
+    // @pin student-frontend/src/views/AlbumView.vue#*
+    assert.match(block, /@action="[^"]+"/, `${name}：按钮没接线`)
+  }
+})
+
+test('空相册的下一步是「刷新」，走与工具栏同一个入口', () => {
+  const code = read(VIEW)
+  const noPhoto = byEmptyText(code, '当前相册暂无照片')
+  // @pin student-frontend/src/views/AlbumView.vue#refreshAll
+  assert.match(noPhoto, /action-text="刷新"/)
+  // @pin student-frontend/src/views/AlbumView.vue#refreshAll
+  assert.match(noPhoto, /action-icon="refresh"/)
+  // @pin student-frontend/src/views/AlbumView.vue#refreshAll
+  assert.match(noPhoto, /@action="refreshAll"/)
+  // @pin student-frontend/src/views/AlbumView.vue#refreshAll
+  assert.match(code, /if \(!activeAlbumId\.value \|\| busyScan\.value\) return/,
+    '空态按钮没有忙碌保护，扫描中重复点击会叠任务')
+})
+
+test('旧横幅文案已移除 / 变异反证：退回横幅必须红', () => {
+  const code = read(VIEW)
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.doesNotMatch(code, /当前相册暂无照片，点击/)
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.doesNotMatch(code, /<p v-if="groups\.length === 0"/)
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.equal((code.match(/<EmptySnapshot[\s\S]*?\/>/g) || []).length, 3,
+    '空态块数量变了，变异反证需要同步')
+  const mutant = code.replace(
+    /<EmptySnapshot[\s\S]*?text="当前相册暂无照片"[\s\S]*?\/>/,
+    '<p class="bg-surface p-12">当前相册暂无照片，点击「刷新」重新扫描。</p>'
+  )
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.notEqual(mutant, code, '没替换掉空相册空态，变异反证失效')
+  // @pin student-frontend/src/views/AlbumView.vue#*
+  assert.equal(byEmptyText(mutant, '当前相册暂无照片'), undefined,
+    '变异后仍能找到完整空态，说明上面的结构断言没钉住')
+})

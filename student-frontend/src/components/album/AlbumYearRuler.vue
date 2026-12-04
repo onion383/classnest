@@ -44,7 +44,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
 import {
-  clamp, maxScrollOf, thumbHeightOf, thumbRangeOf, thumbTopOf, markTopOf, seekOf,
+  clamp, maxScrollOf, thumbHeightOf, thumbRangeOf, thumbTopOf, markTopOf, seekOf, rulerLabelLines,
 } from './AlbumYearRuler.math.js'
 
 const props = defineProps({
@@ -127,17 +127,6 @@ function markTop(offset) {
   })
 }
 
-/* 年份标签换行：年份（如 2026）四位数字约 22px 宽；「未知时间」四个汉字一行要 40px，
-   是整个尺子最宽的一项，单独为它加宽不值当。按两字折成「未知 / 时间」之后，
-   每行 20px，和年份齐平 —— 尺子就不必为这一个标签让步。 */
-function labelLines(text) {
-  const s = String(text || '')
-  if (s.length <= 2) return [s]
-  const lines = []
-  for (let i = 0; i < s.length; i += 2) lines.push(s.slice(i, i + 2))
-  return lines
-}
-
 /* 年份刻度：按内容高度占比定位（照片多的年份自然占更大间距），
    刻度长度与自身间距成正比 —— 间距越大（照片越多）刻度画得越长。 */
 const yearMarks = computed(() => {
@@ -153,7 +142,7 @@ const yearMarks = computed(() => {
     const year = /^\d{4}/.test(d) ? d.slice(0, 4) : (d || '未知')
     if (year === cur) continue
     cur = year
-    marks.push({ year, lines: labelLines(year), top: markTop(it.offset), label: it.date })
+    marks.push({ year, lines: rulerLabelLines(year), top: markTop(it.offset), label: it.date })
   }
   for (let i = 0; i < marks.length; i++) {
     const bottom = i + 1 < marks.length ? marks[i + 1].top : trackH.value
@@ -309,7 +298,8 @@ watch(() => [props.items.length, props.total], () => {
 }
 
 /* 标签区 = 尺子左侧 26px（left:0 到 right:16 之间），右边缘与悬停手柄（左边缘 28px）留 2px。
-   宽度用 left+right 撑出来、不写死，尺子宽度调整时自动跟着变。 */
+   宽度用 left+right 撑出来、不写死，尺子宽度调整时自动跟着变。
+   四位年份（如 2026）约 22px，一行放得下；「未知时间」按两字折行也是每行 20px。 */
 .album-ruler-label {
   position: absolute;
   left: 0;

@@ -85,9 +85,18 @@
 
       <!-- 照片按日期分组（网格窗口化虚拟滚动） -->
       <div v-else class="flex-1 min-h-0 flex flex-col">
-        <p v-if="groups.length === 0" class="bg-surface rounded-xl border border-border p-12 text-center text-text-muted">
-          当前相册暂无照片，点击「刷新」或到设置页「更新文件夹照片」重新扫描。
-        </p>
+        <!-- 空相册：与「还没有相册」同一套空态（图标 + 提示 + 下一步按钮），
+             占满剩余高度，切换空态↔有照片时不会从整屏跳成一条横幅。 -->
+        <EmptySnapshot
+          v-if="groups.length === 0"
+          class="flex-1"
+          icon="album"
+          text="当前相册暂无照片"
+          min-height="320px"
+          action-text="刷新"
+          action-icon="refresh"
+          @action="refreshAll"
+        />
 
         <!-- 照片区 + 右侧年份刻度尺：外层一层毛玻璃面板，两者同处其中。
              玻璃观感不在这里硬写：`.bg-surface` 是项目统一的玻璃入口 ——
@@ -103,6 +112,7 @@
             <div
               v-for="v in renderedGroups"
               :key="v.date"
+              :data-row-id="v.date"
               class="absolute left-0 right-0 mb-8 album-group"
               :style="{ top: v.offset + 'px' }"
             >
@@ -511,7 +521,7 @@ import axios from 'axios'
 import { recordUndo as recordUndoSpec } from '../utils/undoRecorder.js'
 import { useNotification } from '../composables/useNotification.js'
 import { reportError } from '../utils/reportError.js'
-import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
+import { applyRouteRowFocus, createRowFocusHost, focusRowWhenReady } from '../composables/useRowFocus.js'
 import { useUndoShortcut } from '../composables/useUndo.js'
 import { useAlbumScan } from '../composables/useAlbumScan.js'
 import { createLatest } from '../utils/latestOnly.js'
@@ -558,6 +568,8 @@ const VIEW_OPTIONS = [
 const activeTab = ref('timeline')
 
 const albums = ref([])
+// 相册列表是否已经拉过一次：区分「还没回来」与「确实一本都没有」（后者要给无匹配提示）
+let albumsLoadedOnce = false
 // 标题栏统计：照片总数 / 相册数 / 总占用（由后端按文件路径去重后返回）
 const albumStats = ref({ photo_count: 0, album_count: 0, total_size: 0 })
 const activeAlbumId = ref(null)
@@ -682,6 +694,15 @@ const thumbBroken = ref(new Set())
 // photoId → 已排期到的次数。只用来防重复排期（同一轮失败会连发多个 error）。
 const thumbRetryScheduled = new Map()
 const thumbD = useDisposables()
+// 活动「查看相册」跳转的闪动重试链：换新日期 / 组件卸载时撤销，别留定时器拽着 DOM。
+const dateFocusD = useDisposables()
+let cancelDateFlash = null
+function stopDateFlash() {
+  if (!cancelDateFlash) return
+  cancelDateFlash()
+  cancelDateFlash = null
+}
+dateFocusD.add(stopDateFlash)
 
 function markThumbBroken(photoId, broken) {
   if (thumbBroken.value.has(photoId) === broken) return
@@ -909,6 +930,7 @@ async function loadAlbums(first = true) {
   try {
     const res = await axios.get('/api/album', { headers: authHeaders() })
     albums.value = res.data.data || []
+    albumsLoadedOnce = true
     albumStats.value = res.data.stats || { photo_count: 0, album_count: albums.value.length, total_size: 0 }
     // 保持选中；相册被删则切到第一个
     if (!albums.value.find(a => a.id === activeAlbumId.value)) {
@@ -1153,6 +1175,65 @@ function applyFocus() {
   })
 }
 
+/* ===== 活动时间轴「查看相册」：/album?date=YYYY-MM-DD =====
+ * 与 ?focus=<相册id>（全局搜索定位相册）、?photo=<照片id>（定位一张图）分开。
+ * 一本本相册的日期索引都是轻量 GET /dates，查到第一本含那天的就选中它；
+ * 当天哪本相册都没有照片时，给提示而不是静默停在一本无关的相册上。 */
+let focusingDate = ''
+let dateFocusEpoch = 0
+function clearDateQuery() {
+  const q = { ...route.query }
+  delete q.date
+  router.replace({ path: route.path, query: q })
+  focusingDate = ''
+}
+// ids 已把当前相册排在最前：本来就在这本时不要为了同一天再切一次。
+function pickAlbumForDate(ids, datesById, date) {
+  return ids.find(id => (datesById[id] || []).some(v => v && v.date === date)) || null
+}
+async function applyDateFocus() {
+  const date = String(route.query.date || '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return
+  // 首次 activated 可能早于 onMounted 的 loadAlbums：等列表回来再试，先别清 query。
+  // 列表回来却还是空的 = 没有匹配相册，往下降级成提示。
+  if (!albumsLoadedOnce || focusingDate === date) return
+  focusingDate = date
+  stopDateFlash()
+  const epoch = ++dateFocusEpoch
+  const ids = [activeAlbumId.value, ...albums.value.map(a => a.id)]
+    .filter((id, i, arr) => id && arr.indexOf(id) === i)
+  try {
+    const pairs = await Promise.all(ids.map(async (id) => {
+      try {
+        const res = await axios.get(`/api/album/${id}/dates`, { headers: authHeaders() })
+        return [id, (res.data && res.data.data) || []]
+      } catch (_) { return [id, []] }
+    }))
+    if (epoch !== dateFocusEpoch) return
+    const datesById = Object.fromEntries(pairs)
+    const targetId = pickAlbumForDate(ids, datesById, date)
+    if (!targetId) throw new Error('no album has photos on this date')
+    if (activeAlbumId.value !== targetId) await selectAlbum(targetId)
+    if (epoch !== dateFocusEpoch) return
+    activeTab.value = 'timeline'
+    await nextTick()
+    // 占位分组在 /dates 回来后就有，offset 不必等照片行加载完就能算准
+    const hit = layout.value.items.find(v => v.g.date === date)
+    if (!hit) throw new Error('date group missing')
+    seekTimeline(hit.offset)
+    await nextTick()
+    // 虚拟列表按新 scrollTop 挂上这一天后，沿用设置搜索的荧光边框闪一下
+    cancelDateFlash = focusRowWhenReady(() => containerRef.value, date, { tries: 12, interval: 50 })
+    const el = containerRef.value
+    if (el) scrollTop.value = el.scrollTop
+  } catch (_) {
+    if (epoch !== dateFocusEpoch) return
+    useNotification().info('暂无匹配相册')
+  } finally {
+    if (epoch === dateFocusEpoch) clearDateQuery()
+  }
+}
+
 function openNewAlbum() {
   newAlbumMounted.value = true
   newAlbumVisible.value = true
@@ -1209,7 +1290,9 @@ useUndoShortcut('album', {
 })
 
 async function refreshAll() {
-  if (!activeAlbumId.value) return
+  // 工具栏按钮平时靠 disabled 挡重复点击；空态里新增了同一个入口，
+  // 这里也挡一道，避免扫描中再点一次导致两条任务叠加。
+  if (!activeAlbumId.value || busyScan.value) return
   busyScan.value = true
   const isVirtual = activeAlbumIsVirtual.value
   try {
@@ -1749,6 +1832,7 @@ onMounted(async () => {
   measure()
   applyFocus()
   applyPhotoFocus()
+  applyDateFocus()
   // 扫描渐进刷新观察器：任何入口发起的扫描都边扫边刷
   startScanWatch()
 })
@@ -1769,6 +1853,7 @@ let savedScrollTop = 0
 onActivated(() => {
   applyFocus()
   applyPhotoFocus()
+  applyDateFocus()
   // KeepAlive 首次挂载也会触发 activated；startScanWatch 幂等，重复调用无害
   startScanWatch()
   // 此刻 DOM 已插回文档，但滚动位置在 0，必须等渲染完再写 scrollTop
@@ -1785,6 +1870,9 @@ onActivated(() => {
 })
 watch(() => route.query.focus, applyFocus)
 watch(() => route.query.photo, applyPhotoFocus)
+watch(() => route.query.date, applyDateFocus)
+// 首次 activated 可能早于 loadAlbums：列表回来后再按日期找一次（focusingDate 会挡重复）
+watch(albums, () => { applyDateFocus() })
 // 首页空态「去上传照片」：相册照片来自本地文件夹扫描、无独立上传弹窗，落到「新建相册」弹窗。
 // 随后清 query 防重复触发（KeepAlive 缓存页）
 watch(() => route.query.action, () => {

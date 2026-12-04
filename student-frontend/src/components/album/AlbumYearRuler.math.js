@@ -58,3 +58,15 @@ export function seekOf({ top, trackH, maxScroll }) {
   if (!range || !maxScroll) return 0
   return (clamp(top, 0, range) / range) * maxScroll
 }
+
+// 轴标换行：四位年份（2026）是一整个数字，必须一行；
+// 「未知时间」这种汉字标签才按两字折成「未知 / 时间」。
+// 原来对所有 >2 字的标签一律按两字切，年份被拆成 20 / 26，读起来像两段编号。
+export function rulerLabelLines(text) {
+  const s = String(text || '')
+  if (/^\d{4}$/.test(s)) return [s]
+  if (s.length <= 2) return [s]
+  const lines = []
+  for (let i = 0; i < s.length; i += 2) lines.push(s.slice(i, i + 2))
+  return lines
+}

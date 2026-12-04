@@ -132,3 +132,62 @@ test('依赖列表容器不得挂 scroll-smooth（会吃掉滚动条拖动的即
   const tag = aboutView.slice(aboutView.lastIndexOf('<div', at), aboutView.indexOf('>', at) + 1)
   assert.ok(!/scroll-smooth/.test(tag), `依赖列表容器不要再加 scroll-smooth：${tag}`)
 })
+
+
+// ---------------------------------------------------------------------------
+// V11.2-20：原「保存成功提示」判据是读 ImportExcel.vue 后正则钉 notifySuccess 调用 +
+// tryAt<toastAt<catchAt 的 indexOf 位置比较。函数体被掏空但文本形态还在就假绿。
+// 改为抽 downloadTemplate 函数体真跑，注入假 ExcelJS / saveBlobWithDialog / notifySuccess：
+//   · 真保存（saved 非空）→ notifySuccess 被调；
+//   · 用户取消（saved=''）→ 不打扰；
+//   · 生成异常 → parseError 被设，且不误报成功。
+// 断言对象是真跑的副作用，不是源码文本位置。
+// ---------------------------------------------------------------------------
+const { read: readRaw, extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+
+function runDownloadTemplate({ saved = 'x.xlsx', throwAt = null, bodyOverride = null } = {}) {
+  const src = readRaw('student-frontend/src/components/import-export/ImportExcel.vue').replace(/\r\n/g, '\n')
+  // async function downloadTemplate() { ... } —— extractFunctionInner 返回函数体内部
+  let body = bodyOverride || extractFunctionInner(src, 'downloadTemplate')
+  // 真跑时不加载 exceljs：把动态 import 换成注入的假模块（其余函数体原样执行）
+  body = body.replace(/const \{ default: ExcelJS \} = await import\('exceljs'\)/, 'const ExcelJS = __ExcelJS')
+  const events = []
+  const cell = { value: null, font: null, alignment: null, border: null }
+  const makeSheet = {
+    getCell: () => ({ ...cell }), getRow: () => ({ height: 0 }), getColumn: () => ({ width: 0 }),
+    mergeCells: (...a) => events.push(['merge', a]),
+  }
+  const ExcelJS = { Workbook: class {
+    addWorksheet() { return makeSheet }
+    xlsx = { writeBuffer: async () => { if (throwAt === 'write') throw new Error('写入失败'); return Buffer.from('x') } }
+  } }
+  const deps = {
+    templateHeaders: { value: ['列A'] },
+    props: { templateName: '测试表' },
+    parseError: { value: '' },
+    Blob: class { constructor() {} },
+    saveBlobWithDialog: async () => saved,
+    notifySuccess: (m) => events.push(['notify', m]),
+    __ExcelJS: ExcelJS,
+  }
+  const fn = new Function(...Object.keys(deps),
+    `return async function downloadTemplate() {\n${body}\n};`)(...Object.values(deps))
+  return { fn, events, deps }
+}
+
+test('V11.2-20 真跑：保存成功才弹提示', async () => {
+  const r = runDownloadTemplate({ saved: 'x.xlsx' })
+  await r.fn()
+  assert.ok(r.events.some((e) => e[0] === 'notify' && /已保存/.test(e[1])), '真保存后必须弹成功提示')
+})
+
+test('V11.2-20 变异反证：用户取消不弹提示、生成异常不误报成功', async () => {
+  const cancel = runDownloadTemplate({ saved: '' })
+  await cancel.fn()
+  assert.ok(!cancel.events.some((e) => e[0] === 'notify'), '点取消不该打扰用户')
+
+  const fail = runDownloadTemplate({ throwAt: 'write' })
+  await fail.fn()
+  assert.ok(!fail.events.some((e) => e[0] === 'notify'), '生成失败不能报成功')
+  assert.match(fail.deps.parseError.value, /失败/, '失败要写进 parseError')
+})

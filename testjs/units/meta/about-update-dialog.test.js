@@ -1,7 +1,7 @@
 // =========================================================================
 // about-update-dialog.test.js —— 版本弹窗的手动安装入口
 //
-// 新方案：下载完成后不再「重启并安装」，改为「打开安装包」+「去发布页下载」，
+// 新方案：下载完成后不再「重启并安装」，改为「定位安装包」+「去发布页下载」，
 // 并明确告知安装包未签名。判据同时核对模板绑定与 script 定义（Vapor 下模板
 // 直接可见 setup 函数，但仍需防「@click 写了、函数没定义」的假绿）。
 // =========================================================================
@@ -80,4 +80,75 @@ test('白字色块徽章：文字与底色对比度 ≥ AA 4.5:1', () => {
     // @pin student-frontend/src/views/AboutView.vue#*
     assert.ok(r >= 4.5, `${bg[0]} + text-white 只有 ${r.toFixed(2)}:1（应 ≥ 4.5，小字读不清）`)
   }
+})
+
+// ---- V11-H-09：把三个 handler 抽出来真跑，静态绑定只作旁证 ----
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+
+function makeWindow(opts = {}) {
+  const calls = []
+  const electron = opts.noElectron ? undefined : {
+    send: (...a) => calls.push(['send', ...a]),
+    invoke: opts.noInvoke ? undefined : (...a) => calls.push(['invoke', ...a]),
+  }
+  return { calls, window: { electron, open: (...a) => calls.push(['open', ...a]) } }
+}
+
+function runHandler(name, window) {
+  const inner = extractFunctionInner(script, name)
+  const SEND = { UPDATE_INSTALL: 'update-install' }
+  const INVOKE = { OPEN_EXTERNAL: 'open-external' }
+  return new Function('window', 'SEND', 'INVOKE', inner)(window, SEND, INVOKE)
+}
+
+test('V11-H-09 真跑：安装入口只发 UPDATE_INSTALL，不带别的通道', () => {
+  const { calls, window } = makeWindow()
+  runHandler('installUpdate', window)
+  assert.deepStrictEqual(calls, [['send', 'update-install']])
+
+  const broken = script.replace(
+    'window.electron?.send(SEND.UPDATE_INSTALL)',
+    'window.electron?.send(SEND.OPEN_EXTERNAL)'
+  )
+  assert.notEqual(broken, script, '变异锚点没命中')
+  const inner = extractFunctionInner(broken, 'installUpdate')
+  const bCalls = []
+  new Function('window', 'SEND', 'INVOKE', inner)(
+    { electron: { send: (...a) => bCalls.push(a) } },
+    { UPDATE_INSTALL: 'update-install', OPEN_EXTERNAL: 'open-external' },
+    {}
+  )
+  assert.deepStrictEqual(bCalls, [['open-external']], '换错通道必须被真跑判据抓住')
+})
+
+test('V11-H-09 真跑：发布页走系统浏览器，无 electron 时退回 window.open', () => {
+  const { calls, window } = makeWindow()
+  runHandler('openReleasesPage', window)
+  assert.deepStrictEqual(calls, [['invoke', 'open-external', 'https://github.com/onion383/classnest/releases']])
+
+  const noElectron = makeWindow({ noElectron: true })
+  runHandler('openReleasesPage', noElectron.window)
+  assert.deepStrictEqual(noElectron.calls, [['open', 'https://github.com/onion383/classnest/releases', '_blank', 'noopener,noreferrer']])
+
+  const broken = script.replace('github.com/onion383/classnest/releases', 'example.com/not-releases')
+  assert.notEqual(broken, script, '变异锚点没命中')
+  const bCalls = []
+  new Function('window', 'SEND', 'INVOKE', extractFunctionInner(broken, 'openReleasesPage'))(
+    { electron: { invoke: (...a) => bCalls.push(a) } }, {}, { OPEN_EXTERNAL: 'open-external' }
+  )
+  assert.match(bCalls[0][1], /example\.com/, 'URL 改错必须被真跑判据抓住')
+})
+
+test('V11-H-09 真跑：摘要来源告警按 size-only / asset-only 给短文案', () => {
+  const at = script.indexOf('const digestWarnText = computed(() => {')
+  assert.ok(at > 0, '找不到 digestWarnText')
+  const body = script.slice(at + 'const digestWarnText = '.length, script.indexOf('})', at) + 2)
+  const build = (src, value = 'size-only') => new Function('computed', 'updateDigestSource', `return ${src}`)(
+    (fn) => fn(), { value }
+  )
+  assert.strictEqual(build(body), '仅按大小校验，请核对来源')
+  assert.strictEqual(build(body, 'asset-only'), '摘要未独立确认')
+  const broken = body.replace("return '仅按大小校验，请核对来源'", "return ''")
+  assert.notEqual(broken, body, '变异锚点没命中')
+  assert.strictEqual(build(broken), '', '去掉告警文案必须被真跑判据抓住')
 })

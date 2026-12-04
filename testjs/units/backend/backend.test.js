@@ -97,7 +97,7 @@ test('播种：槽位行数与默认配置正确', () => {
   const conn = fresh()
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM schedule_slots'), 2)
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM duty_slots'), 5)
-  assert.equal(count(conn, 'SELECT COUNT(*) c FROM seat_slots'), 4)
+  assert.equal(count(conn, 'SELECT COUNT(*) c FROM seat_slots'), 5)
   // 学期不再默认播种：首次进入由用户填写学期日期后再创建
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM semesters'), 0)
 
@@ -284,7 +284,7 @@ test('initSchema 幂等：二次执行不重复播种、不丢已有数据', () 
 
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM schedule_slots'), 2)
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM duty_slots'), 5)
-  assert.equal(count(conn, 'SELECT COUNT(*) c FROM seat_slots'), 4)
+  assert.equal(count(conn, 'SELECT COUNT(*) c FROM seat_slots'), 5)
   assert.equal(count(conn, 'SELECT COUNT(*) c FROM semesters'), 0)
   assert.equal(conn.prepare('SELECT cells FROM schedule').get().cells, cells)
   // 视图仍然可用
@@ -302,16 +302,16 @@ test('slotStore：逻辑名映射与可写列白名单', () => {
     store.columnsOf('seat_layout').sort(),
     ['aisle_cols', 'cols', 'desk_pattern', 'groups_config', 'mode', 'rows', 'seats', 'settings', 'types'],
   )
-  // 格子类型矩阵（types）必须同时出现在 current/template/draft/weight 四处：
+  // 格子类型矩阵（types）必须同时出现在 current/template/draft/draft_master/weight 五处：
   // 只加一处的话，走另一条入口保存仍然会静默丢字段。
   // weight 也要（矩阵化后权重与座位同形）：它的 types 既是几何依据，
   // 也是「这一行已经迁过」的标记 —— 漏了白名单，权重保存会把它写丢掉，
   // 下次启动的一次性迁移会把已经是网格的权重再展开一遍（走廊翻倍）。
-  for (const name of ['seat_layout', 'seat_template', 'seat_draft', 'seat_weight']) {
+  for (const name of ['seat_layout', 'seat_template', 'seat_draft', 'seat_draft_master', 'seat_weight']) {
     assert.ok(store.columnsOf(name).includes('types'), `${name} 的可写列必须包含 types`)
   }
-  // 桌型序列只在三张**座位表**上（weight 没有桌概念：它按格子存权重，不表达谁跟谁同桌）
-  for (const name of ['seat_layout', 'seat_template', 'seat_draft']) {
+  // 桌型序列只在四张**座位表**上（weight 没有桌概念：它按格子存权重，不表达谁跟谁同桌）
+  for (const name of ['seat_layout', 'seat_template', 'seat_draft', 'seat_draft_master']) {
     assert.ok(store.columnsOf(name).includes('desk_pattern'), `${name} 的可写列必须包含 desk_pattern`)
   }
   assert.ok(!store.columnsOf('seat_weight').includes('desk_pattern'), '权重表不该有桌型')

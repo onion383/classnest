@@ -203,3 +203,58 @@ test('变异反证：@oracle 指向不存在的文件 / 指向另一个纯静态
   assert.equal(fake.ok, false)
   assert.match(fake.why, /自己也是纯静态/)
 })
+
+
+// ---------------------------------------------------------------------------
+// V11.2-23：原 audit() 只正则扫测试文件里有没有 `new Function(` 等签名字符串，
+// 签名在但函数体被掏空 / import 的是桩模块时仍判 ok:true —— 元守卫自身假绿。
+// 补一层「真执行」判据：
+//   ① 真跑一个被守卫测试文件（node --test 子进程），断言它确实执行了用例（退出 0、tests>0）；
+//   ② 变异反证：把该文件的真跑函数体掏空（保留 new Function 签名），跑子进程必须失败 ——
+//      证明"签名存在≠回放有效"这次被真正抓住，而不只是文本匹配。
+// ---------------------------------------------------------------------------
+const { spawnSync } = require('node:child_process')
+
+// 抽样：纯函数真跑、无 DB/env 依赖，子进程几毫秒完成
+const PROBE_REL = 'testjs/units/ui/frontend-static-wiring.test.js'
+
+function runTestFile(file) {
+  // 清掉父测试进程注入的 NODE_TEST_CONTEXT：否则子进程会按 TAP 子测试模式改输出格式，
+  // 且 runner 会把它当成父测试的一部分，# tests 统计行消失。
+  const env = { ...process.env }
+  delete env.NODE_TEST_CONTEXT
+  const r = spawnSync(process.execPath, ['--test', file], {
+    cwd: ROOT, encoding: 'utf8', timeout: 30000, env,
+  })
+  return { status: r.status, output: (r.stdout || '') + (r.stderr || '') }
+}
+
+test('V11.2-23 真执行：抽样被守卫文件跑起来确实有用例在执行（非只看签名）', () => {
+  const file = path.join(ROOT, PROBE_REL)
+  assert.ok(fs.existsSync(file), '抽样文件不存在')
+  const r = runTestFile(file)
+  assert.equal(r.status, 0, `抽样文件应 PASS：${r.output.slice(-400)}`)
+  const m = r.output.match(/^# tests (\d+)/m)
+  assert.ok(m && Number(m[1]) > 0, '必须真的执行了用例，不是空跑')
+})
+
+test('V11.2-23 变异反证：掏空真跑函数体但保留 new Function 签名 → 子进程必须失败', () => {
+  const src = fs.readFileSync(path.join(ROOT, PROBE_REL), 'utf8')
+  // 保留 `new Function(...)` 这一行（签名在），只把函数体里的真跑逻辑换成空操作
+  const emptied = src.replace(
+    /`return async function downloadTemplate\(\) \{\\n\$\{body\}\\n\};`/,
+    '`return async function downloadTemplate() { /* 回放被掏空，签名仍在 */ };`',
+  )
+  assert.notEqual(emptied, src, '变异锚点没命中（写法变了要同步改这里）')
+  // audit 只扫签名 → 仍判绿（正是原守卫的假绿点）
+  assert.equal(audit(emptied).ok, true, '变异体签名还在，原 audit 仍会误判合规')
+
+  const tmp = path.join(path.dirname(path.join(ROOT, PROBE_REL)), '.oracle-probe-emptied.test.js')
+  try {
+    fs.writeFileSync(tmp, emptied, 'utf8')
+    const r = runTestFile(tmp)
+    assert.notEqual(r.status, 0, '回放被掏空后子进程必须失败 —— 证明签名≠回放有效，这次被真抓到')
+  } finally {
+    try { fs.unlinkSync(tmp) } catch (_) {}
+  }
+})

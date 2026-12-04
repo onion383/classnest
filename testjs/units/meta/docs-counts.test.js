@@ -22,8 +22,8 @@ test('计数项全部能从源码现算，且每份文档都有可替换的计�
   // 这里只验证「调用方传入的值被原样采用」，路由增减不该要求改测试。
   const routeCount = 12345
   const list = countExpectations(routeCount)
-  // 13 项 = 原有 9 项 + 概览层 4 组测试资产计数（V9-I-02 / V10 2-5）
-  assert.equal(list.length, 13, '计数项数量变了就同步更新测试与文档')
+  // 20 项 = 原有 13 项 + V11.2-25/26 补的 7 个散落落点（概览/main README/entry/root-files/modules/frontend README）
+  assert.equal(list.length, 20, '计数项数量变了就同步更新测试与文档')
   for (const e of list) {
     assert.ok(fs.existsSync(e.file), `${e.name} 的文档不存在：${e.file}`)
     assert.equal(typeof e.actual, 'number', `${e.name} 必须现算出数字`)
@@ -49,4 +49,32 @@ test('匹配不到计数位置时返回 null（禁止静默跳过）', async () 
   const { replaceCount } = await import(urlOf('testjs/tools/docs-counts.mjs'))
   assert.equal(replaceCount('文档结构变了', /共\s*(\d+)\s*个/, 3), null)
   assert.equal(replaceCount('', /共\s*(\d+)\s*个/, 3), null)
+})
+
+
+test('V11.2-25/26 变异反证：散落落点写回旧数（33/81）时必须被 docs:verify 抓到', async () => {
+  const { countExpectations, replaceCount } = await import(urlOf('testjs/tools/docs-counts.mjs'))
+  const list = countExpectations(1)
+  // 每个新落点：把文档里的正确数字替换为旧数，闸的 replaceCount 必须能定位并改回
+  const scattered = [
+    ['概览-main 模块数', '33'],
+    ['概览-utils 数', '81'],
+    ['main README 表格数', '33'],
+    ['entry 依赖模块数', '33'],
+    ['root-files 模块数', '33'],
+    ['modules 定位数', '33'],
+    ['frontend README utils 数', '81'],
+  ]
+  for (const [name, stale] of scattered) {
+    const e = list.find((x) => x.name === name)
+    assert.ok(e, `计数表里缺 ${name}`)
+    const text = fs.readFileSync(e.file, 'utf8')
+    const current = e.re.exec(text)
+    assert.ok(current, `${name} 的正则没匹配到文档（闸空转）`)
+    // 用闸自己的 replaceCount 写回旧数，再确认闸会判「文档 != 源码」
+    const drifted = replaceCount(text, e.re, Number(stale))
+    assert.notEqual(drifted, text, `${name} 变异没生效`)
+    const after = e.re.exec(drifted)
+    assert.equal(Number(after[1]), Number(stale), `${name} 旧数应能被读出（这样 verify 才会红）`)
+  }
 })

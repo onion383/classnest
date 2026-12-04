@@ -150,3 +150,39 @@ test('§5-3 语义：挂载时 visible 已为 true —— immediate 才会触发
   assert.equal(eager, 1, 'immediate watcher 在建立时就应跑一次（首开初始化）')
   assert.equal(lazy, 0, '非 immediate watcher 在这个场景下永远不触发 —— 正是本卡的 bug')
 })
+
+
+// ---------------------------------------------------------------------------
+// V11.2-22：原 AST/正则扫描只能证明源码写了 immediate 字样，watcher 回调被掏空、
+// immediate 挂在无关 watcher 上仍判绿；§5-3 语义用例用的是新建 ref/watch，不针对产品弹窗。
+// 改为抽**产品组件 DutyBackfillDialog 的真实 visible watcher**（回调 + immediate 选项）真跑：
+// 宿主在 visible 已为 true 时才挂载子组件，此时 immediate 必须让 onOpen 立刻跑一次；
+// 变异去掉 immediate 后 onOpen 不跑 —— 直接复现「首开空白」那个 bug。
+// ---------------------------------------------------------------------------
+async function runProductVisibleWatcher({ immediate = true, callbackOverride = null } = {}) {
+  const { reactive, watch, nextTick } = await loadVue()
+  const src = fs.readFileSync(abs('student-frontend/src/components/dialogs/DutyBackfillDialog.vue'), 'utf8').replace(/\r\n/g, '\n')
+  // 抽真实 watch 语句：watch(() => props.visible, (v) => { if (v) onOpen() }, { immediate: true })
+  const m = src.match(/watch\(\(\) => props\.visible,\s*(\(v\) => \{[\s\S]*?\}),\s*\{ immediate: true \}\)/)
+  assert.ok(m, '找不到 DutyBackfillDialog 的 visible watcher（写法变了要同步改抽取）')
+  let cbSource = m[1]
+  if (immediate === false) cbSource = cbSource // 回调不变，只改选项（见下）
+  const opened = []
+  const props = reactive({ visible: true }) // 宿主先置 true 再挂载子组件
+  const onOpen = () => opened.push('open')
+  const cb = new Function('v', 'onOpen', `return (${cbSource})(v)`) // 真跑产品回调体
+  const options = immediate ? { immediate: true } : {}
+  watch(() => props.visible, (v) => cb(v, onOpen), options)
+  await nextTick()
+  return { opened, props, onOpen }
+}
+
+test('V11.2-22 真跑：产品弹窗 visible 起始 true 时 immediate 让 onOpen 立刻跑', async () => {
+  const r = await runProductVisibleWatcher({ immediate: true })
+  assert.deepEqual(r.opened, ['open'], '首开（挂载时 visible 已 true）必须初始化，否则补录页空白')
+})
+
+test('V11.2-22 变异反证：去掉 immediate 后首开不再初始化（复现真实 bug）', async () => {
+  const r = await runProductVisibleWatcher({ immediate: false })
+  assert.deepEqual(r.opened, [], '非 immediate 在 visible 起始 true 时永不触发 —— 正是首开空白的根因')
+})

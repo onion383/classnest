@@ -45,3 +45,80 @@ test('探针白名单：IPC 四件套必须被 npm test 跑到', () => {
     )
   }
 })
+
+const os = require('node:os')
+const { spawnSync } = require('node:child_process')
+const { ROOT } = require('#testjs/paths')
+const PROBE = abs('testjs/probe/ipc-policy-probe.cjs')
+
+function makeFixtureRoot() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-ghost-probe-'))
+  fs.mkdirSync(path.join(dir, 'electron', 'main'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'student-frontend', 'src'), { recursive: true })
+  fs.copyFileSync(abs('electron/main/main.ipc-auth.js'), path.join(dir, 'electron/main/main.ipc-auth.js'))
+  const channels = JSON.parse(fs.readFileSync(abs('electron/ipc-channels.json'), 'utf8'))
+  const policy = JSON.parse(fs.readFileSync(abs('electron/ipc-policy.json'), 'utf8'))
+  const put = (name, obj) => fs.writeFileSync(path.join(dir, 'electron', name), JSON.stringify(obj, null, 2))
+  put('ipc-channels.json', channels)
+  put('ipc-policy.json', policy)
+  return { dir, channels, policy, put }
+}
+function runProbe(dir) {
+  const env = { ...process.env, IPC_PROBE_ROOT: dir }
+  const r = spawnSync(process.execPath, [PROBE], { cwd: ROOT, encoding: 'utf8', timeout: 30000, env })
+  return { status: r.status, output: (r.stdout || '') + (r.stderr || '') }
+}
+
+// ---------- V11.2-28：探针幽灵 IPC 盲区（隔离 fixture 真跑探针） ----------
+test('V11.2-28 基线：隔离 fixture 真跑探针必须全过', () => {
+  const { dir } = makeFixtureRoot()
+  try {
+    const r = runProbe(dir)
+    assert.equal(r.status, 0, `基线应通过：${r.output.slice(-300)}`)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('V11.2-28 幽灵 IPC：前端引用未登记常量，探针必须红', () => {
+  const { dir } = makeFixtureRoot()
+  try {
+    fs.writeFileSync(path.join(dir, 'student-frontend/src/Ghost.vue'),
+      '<script>INVOKE.GHOST_CHANNEL_XYZ()</script>')
+    const r = runProbe(dir)
+    assert.equal(r.status, 1, '未登记常量必须让探针失败')
+    assert.match(r.output, /GHOST_CHANNEL_XYZ/, '失败信息必须点名幽灵常量')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('V11.2-28 MAIN_ONLY 缺项：删掉敏感通道授权，探针必须红', () => {
+  const { dir, policy, put } = makeFixtureRoot()
+  try {
+    delete policy['set-data-dir']
+    put('ipc-policy.json', policy)
+    const r = runProbe(dir)
+    assert.equal(r.status, 1, '敏感通道缺授权必须让探针失败（原来是 continue 跳过）')
+    assert.match(r.output, /set-data-dir/, '失败信息必须点名缺失的通道')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('V11.2-28 变异反证：把幽灵断言改回静默丢弃后，同一变异不再被抓', () => {
+  const { dir } = makeFixtureRoot()
+  const probeSrc = fs.readFileSync(PROBE, 'utf8')
+  // 按行删：断言块可能跨两行（含模板字符串），逐行找起始行删到闭环
+  const lines = probeSrc.split(/\r?\n/)
+  const at = lines.findIndex((l) => l.includes('assert(ch,') && l.includes('前端引用了未登记的通道常量'))
+  assert.ok(at > 0, '变异锚点没找到（写法变了要同步改这里）')
+  lines.splice(at, 1)
+  // 下一行若只是模板字符串续行（以 ` 结尾或含 ipc-channels.json 里没有它），一并删
+  if (lines[at] && /ipc-channels\.json/.test(lines[at])) lines.splice(at, 1)
+  const broken = lines.join('\n')
+  const brokenProbe = path.join(dir, 'broken-probe.cjs')
+  fs.writeFileSync(brokenProbe, broken)
+  try {
+    fs.writeFileSync(path.join(dir, 'student-frontend/src/Ghost.vue'),
+      '<script>INVOKE.GHOST_CHANNEL_XYZ()</script>')
+    const env = { ...process.env, IPC_PROBE_ROOT: dir }
+    // 注意：brokenProbe 用 __dirname 定位默认 ROOT，所以必须显式给 IPC_PROBE_ROOT（已给）
+    const r = spawnSync(process.execPath, [brokenProbe], { cwd: ROOT, encoding: 'utf8', timeout: 30000, env })
+    assert.equal(r.status, 0, '改回静默丢弃后幽灵 IPC 不再被抓 → 证明判据真跑而非摆设')
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})

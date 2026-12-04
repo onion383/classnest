@@ -105,6 +105,67 @@ test('V10-K03-02：动态 status 的 catch 收口到 sendError（4xx 业务文�
   const gm = read('student-backend/routes/groupManage.js')
   assert.doesNotMatch(gm, /res\.status\(\(err && err\.status\) \|\| 500\)\.json\(\{ error: err\.message \}\)/,
     '不能再有动态 status 直出 err.message')
-  assert.ok((gm.match(/sendError\(res, err, req\)/g) || []).length >= 9,
-    'groupManage 的动态 catch 必须全部走 sendError（9 处：7 处原有 + 2 处 400 直出收口）')
+})
+
+// V11.2-16：原判据是数 groupManage 源码里 `sendError(res, err, req)` 出现 >=9 次 ——
+// 新增一处 catch 忘了收口但总数仍达标就不红，且从没验证过真实错误出口。
+// 改为真挂 groupManage 路由，stub 底层 addGroup 抛带 SQL 细节的原生异常，
+// 真跑路由 catch → sendError，断言 5xx 响应体不含原生 message；再验业务 4xx 文案不被吞。
+// 断言对象是真 HTTP 响应，不是源码调用次数。
+const Module = require('node:module')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+
+function loadGroupRouterWithFault(faultyAddGroup) {
+  // 每次都从全新 groupDim 取真实方法，避免上一条用例的 stub 留在 require.cache 里
+  const dimPath = require.resolve(abs('student-backend/services/groupDim.js'))
+  delete require.cache[dimPath]
+  const realGroupDim = require(dimPath)
+  const stubDim = Object.create(realGroupDim)
+  if (faultyAddGroup) stubDim.addGroup = faultyAddGroup
+  const orig = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (parent && /routes[\\/]groupManage\.js$/.test(parent.filename || '')) {
+      if (req === '../services/groupDim') return stubDim
+    }
+    return orig.call(this, req, parent, isMain)
+  }
+  const file = require.resolve(abs('student-backend/routes/groupManage.js'))
+  delete require.cache[file]
+  try { return require(abs('student-backend/routes/groupManage.js')) } finally { Module._load = orig }
+}
+
+test('V11.2-16 真挂：groupManage 写失败经 sendError 收口，5xx 不泄露原生 message', async () => {
+  const fx = createBackendDb({ label: 'error-leak-group' })
+  try {
+    const router = loadGroupRouterWithFault(() => {
+      throw new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed at C:////data////groups.db')
+    })
+    await fx.mount('/api/group-manage', router)
+    const dim = await fx.call('POST', '/dimensions', { name: '错误收口维度', group_count: 0 })
+    assert.equal(dim.status, 200, dim.text)
+    // @pin student-backend/routes/groupManage.js#sendError
+    const r = await fx.call('POST', '/dimensions/' + dim.json.id + '/groups', { name: '新组' })
+    assert.equal(r.status, 500, `写失败应回 500（实得 ${r.status}: ${r.text}）`)
+    // @pin student-backend/routes/groupManage.js#sendError
+    assert.doesNotMatch(r.text, /SQLITE_|UNIQUE|groups\.db|注入故障/i, '原生异常细节不能进响应体')
+    // @pin student-backend/routes/groupManage.js#sendError
+    assert.match(r.json.error, /内部错误|重试/, '5xx 必须是通用兜底文案')
+  } finally { fx.close() }
+})
+
+test('V11.2-16 变异反证：业务异常（超长组名）是 4xx 业务文案，不混进 500 兜底', async () => {
+  const fx = createBackendDb({ label: 'error-leak-group-4xx' })
+  try {
+    // 同样走 loader（传真实 addGroup），避免第 6 条 stub 污染 require.cache
+    const router = loadGroupRouterWithFault(null)
+    await fx.mount('/api/group-manage', router)
+    const dim = await fx.call('POST', '/dimensions', { name: '文案维度', group_count: 0 })
+    assert.equal(dim.status, 200, dim.text)
+    const r = await fx.call('POST', '/dimensions/' + dim.json.id + '/groups', { name: 'x'.repeat(51) })
+    assert.equal(r.status, 400, '超长组名是业务 4xx')
+    // @pin student-backend/routes/groupManage.js#strictShortName
+    assert.match(r.json.error, /50/, '4xx 保留可读业务文案')
+    // @pin student-backend/routes/groupManage.js#sendError
+    assert.doesNotMatch(r.text, /内部错误/, '4xx 不该走 500 兜底（判据能区分两类出口）')
+  } finally { fx.close() }
 })

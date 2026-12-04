@@ -168,6 +168,9 @@ const PATTERNS = [
     ],
     exemptFiles: [],
     exempt: [
+      // 附件预览「关闭」时撤的是预览 blob（closePreview），不是下载后立即撤销；
+      // 本文件被判为下载场景是因为另有 downloadAttach，两者不共用同一个 URL。
+      'student-frontend/src/components/ai/AiComposer/AiComposer.vue :: URL.revokeObjectURL(previewUrl.value)',
       'student-frontend/src/views/SettingsView/SettingsView.data.js :: URL.revokeObjectURL(url)',
       // 回收站预览：撤的是「换预览对象/关闭弹窗」时的旧 blob URL（:213/:244/:249），
       // 下载另走 saveBlobWithDialog 磁盘中转，不属于「下载后立刻撤销 → 0 字节」。
@@ -258,6 +261,9 @@ const PATTERNS = [
     exempt: [
       'student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.vue :: :key="gi + \'-\' + i"',
       'student-frontend/src/subwindows/desktop-widget/DesktopWidget.vue :: :key="\'c\'+gi+\'-\'+idx"',
+      // 候选菜单：前缀是搜索词、后缀是学生 id，搜索词变化时整行重挂载是有意的（重播逐条浮入动画），
+      // 不是「动态表达式导致意外重挂载」。
+      'student-frontend/src/components/base/StudentCandidatePopup.vue :: :key="rowKeyPrefix + \'_\' + itemKey(item)"',
     ],
   },
   {

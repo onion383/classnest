@@ -93,8 +93,9 @@ test('F06-10 相册删除照片不再用原生 confirm()', () => {
 // ---- V9 接线判据（从 v9-fixes.test.js 并入，同类纯源码判据不另起文件）----
 test('V9-F01-01 候选下拉：模板用的 studentRowLabel 必须在 setup 作用域可解析', () => {
   const src = read('student-frontend/src/components/CadreTreeList.vue')
+  // 候选行抽到公共浮层的 #row 插槽里，调用对象从 s 改成 item，但函数名与导入约束不变。
   // @pin student-frontend/src/components/CadreTreeList.vue#studentRowLabel
-  assert.match(src, /\{\{\s*studentRowLabel\(s\)\s*\}\}/)
+  assert.match(src, /\{\{\s*studentRowLabel\(item\)\s*\}\}/)
   // @pin student-frontend/src/components/CadreTreeList.vue#studentRowLabel
   assert.match(src, /import\s*\{\s*studentRowLabel\s*\}\s*from\s*['"]\.\.\/utils\/studentLabel\.js['"]/,
     '必须从 utils/studentLabel.js 导入；V9-F01-01 漏这一行会让候选下拉 ReferenceError')
@@ -176,4 +177,48 @@ test('班干部数组访问有兜底（created / node.members / node.children）
   assert.match(mgr, /\(created\.cadres \|\| \[\]\)\.length/)
   assert.match(mgr, /\(node\.members \|\| \[\]\)\.length >= node\.max_count/)
   assert.match(tree, /\(node\.children \|\| \[\]\)\.length === 0 && \(node\.members \|\| \[\]\)\.length === 0/)
+})
+
+
+// ---------------------------------------------------------------------------
+// V11.2-21：原判据全程 read 源码正则钉 @click / :visible / doRevoke，没真跑点击。
+// 改为抽 doRevoke 函数体真跑，注入假的确认状态与 axios：
+//   · 未确认（revokeTarget 为 null）→ 不发任何 revoke 请求（确认层门控真的生效）；
+//   · 已确认（有 target）→ 发正确 URL、删后刷新、弹成功提示。
+// 断言对象是真跑的副作用，不是模板事件文本。
+// ---------------------------------------------------------------------------
+const { read: readRaw, extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
+
+function runDoRevoke(target, axiosImpl = async () => {}) {
+  const src = readRaw('student-frontend/src/components/data-manage/McpTokensDialog.vue').replace(/\r\n/g, '\n')
+  const body = extractFunctionInner(src, 'doRevoke')
+  const calls = []
+  const deps = {
+    revokeTarget: { value: target },
+    busy: { value: false },
+    axios: { post: async (...a) => { calls.push(['post', ...a]); return axiosImpl(...a) } },
+    loadTokens: async () => { calls.push(['loadTokens']) },
+    changed: () => calls.push(['changed']),
+    notify: { success: (m) => calls.push(['success', m]), error: (m) => calls.push(['error', m]) },
+  }
+  const fn = new Function(...Object.keys(deps),
+    `return async function doRevoke() {\n${body}\n};`)(...Object.values(deps))
+  return { fn, calls, deps }
+}
+
+test('V11.2-21 真跑：未确认时 doRevoke 不发请求（确认层真拦住）', async () => {
+  const r = runDoRevoke(null)
+  await r.fn()
+  assert.deepEqual(r.calls, [], 'revokeTarget 为空 must 直接返回，不能有任何副作用')
+  assert.equal(r.deps.busy.value, false)
+})
+
+test('V11.2-21 变异反证：已确认时发正确 URL、刷新列表并弹成功提示', async () => {
+  const r = runDoRevoke({ id: 'abc 123' })
+  await r.fn()
+  assert.equal(r.calls.filter((c) => c[0] === 'post').length, 1, '确认后必须发一次 revoke')
+  assert.equal(r.calls[0][1], '/api/mcp/tokens/abc%20123/revoke', 'id 必须 encodeURIComponent')
+  assert.ok(r.calls.some((c) => c[0] === 'loadTokens'), '删后要刷新列表')
+  assert.ok(r.calls.some((c) => c[0] === 'success'), '成功要提示')
+  assert.equal(r.deps.revokeTarget.value, null, '执行后要清空确认目标')
 })

@@ -323,3 +323,35 @@ test('SQL 出口：groupManage 路由只经 groupDim', () => {
   assert.match(code, /groupDim\.loadDimension\(/, '读取维度必须经 groupDim')
   assert.match(code, /groupDim\.importMembers\(/, '导入必须经 groupDim')
 })
+
+// ---- V11.2-06：组名三条入口长度口径统一（>50 一律 400 拒绝） ----
+test('V11.2-06 真跑：单条改名/新建/批量三条入口超长组名都 400 拒绝且不落库', async () => {
+  // @pin student-backend/routes/groupManage.js#strictShortName
+  const long = 'x'.repeat(51)
+  const { id, groupIds } = await makeDim('口径组', 1, 1)
+  const before = groupsOf(id).map((g) => g.name)
+
+  const single = await put(`/groups/${groupIds[0]}`, { name: long })
+  assert.equal(single.status, 400, '单条改名超长必须 400，不能静默截断后保存成功')
+  assert.match(single.json.error, /不能超过 50 个字/)
+
+  const batch = await put('/groups/rename-batch', { items: [{ id: groupIds[0], name: long }] })
+  assert.equal(batch.status, 400, '批量改名超长必须 400')
+
+  const create = await post(`/dimensions/${id}/groups`, { name: long })
+  assert.equal(create.status, 400, '新建小组超长必须 400，不能原样入库')
+
+  assert.deepEqual(groupsOf(id).map((g) => g.name), before, '三条入口失败后都不许改动库')
+})
+
+test('V11.2-06 真跑：50 字边界可保存，等价清洗后超长仍拒绝', async () => {
+  const { id, groupIds } = await makeDim('边界组', 1, 1)
+  const at50 = 'y'.repeat(50)
+  const ok = await put(`/groups/${groupIds[0]}`, { name: at50 })
+  assert.equal(ok.status, 200, '恰好 50 字必须放行')
+  assert.equal(groupsOf(id)[0].name, at50)
+
+  const withSpaces = `  ${'z'.repeat(51)}  `
+  const bad = await put(`/groups/${groupIds[0]}`, { name: withSpaces })
+  assert.equal(bad.status, 400, '清洗首尾空白后 51 字仍应拒绝')
+})

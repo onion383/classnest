@@ -88,3 +88,59 @@ test('ctx：表格运行时字段必须先声明再赋值', () => {
     assert.deepEqual(missing, [], `${g.name} 有运行时字段未在 ctx 创建时声明：${missing.join(', ')}`)
   }
 })
+
+// 列拖拽跟手虚影：表头偏移必须从 ctx 取，不能依赖模板方法调用里的 this。
+// 踩过的坑：写成 thOffsetOf(this) 时 Vapor 下 this 绑定不稳，取不到偏移会让整段
+// 虚影创建静默中断 —— 只剩落点蓝框、没有跟手虚影。
+const DRAG = 'student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js'
+
+function assertGhostUsesCtx(src) {
+  const at = src.indexOf('onColHandleDown(event, colIndex)')
+  assert.ok(at >= 0, '找不到列拖拽入口')
+  const block = src.slice(at, src.indexOf('// 让位：', at))
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#onColHandleDown
+  assert.match(block, /thOffsetOf\(ctx\)/, '虚影创建必须用 ctx 算表头偏移')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#onColHandleDown
+  assert.doesNotMatch(block, /thOffsetOf\(this\)/, 'this 绑定丢失会让虚影静默失效')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#onColHandleDown
+  assert.match(block, /event\.currentTarget\.closest\('th'\)/, '按下位置取不到表头时必须有兜底')
+}
+
+test('列拖拽跟手虚影不依赖 this 绑定', () => {
+  assertGhostUsesCtx(fs.readFileSync(abs(DRAG), 'utf8'))
+})
+
+test('变异反证：偏移改回 this 后守卫必须红', () => {
+  const src = fs.readFileSync(abs(DRAG), 'utf8')
+  const broken = src.replace('const thOff = thOffsetOf(ctx);', 'const thOff = thOffsetOf(this);')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#onColHandleDown
+  assert.ok(broken !== src, '变异没匹配到偏移取值')
+  assert.throws(() => assertGhostUsesCtx(broken), undefined, '改回 this 后判据仍绿 = 假绿')
+})
+
+// 列拖拽落点蓝框的底边：取最后一个真实数据行，不能取整个 table
+// （table 还含底部「点击添加一行」，用 table bottom 会把那行也框进去）
+function assertDropBoxBottom(src) {
+  const at = src.indexOf('_cacheColGeom()')
+  assert.ok(at >= 0, '找不到列几何缓存')
+  const block = src.slice(at, src.indexOf('_cloneGhostForSlot', at))
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#_cacheColGeom
+  assert.match(block, /tbody tr\.data-drag-item/, '底边必须从真实数据行取')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#_cacheColGeom
+  assert.doesNotMatch(block, /_colGeomTblBottom = tbl \?/, '直接用 table bottom 会把「添加一行」框进去')
+}
+
+test('列落点框只到最后一个数据行，不框底部的添加一行', () => {
+  assertDropBoxBottom(fs.readFileSync(abs(DRAG), 'utf8'))
+})
+
+test('变异反证：底边改回 table bottom 后守卫必须红', () => {
+  const src = fs.readFileSync(abs(DRAG), 'utf8')
+  const broken = src.replace(
+    /ctx\._colGeomTblBottom = lastRow[\s\S]*?tbl\.getBoundingClientRect\(\)\.bottom : null\);/,
+    'ctx._colGeomTblBottom = tbl ? tbl.getBoundingClientRect().bottom : null;',
+  )
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#_cacheColGeom
+  assert.ok(broken !== src, '变异没匹配到落点框底边')
+  assert.throws(() => assertDropBoxBottom(broken), undefined, '改回 table bottom 后判据仍绿 = 假绿')
+})

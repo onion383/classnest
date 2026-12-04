@@ -45,6 +45,15 @@ export function countExpectations(routeCount) {
     { name: '组合式函数数', file: path.join(DOC_DIR, 'development/frontend/composables.md'), actual: count(path.join(ROOT, 'student-frontend/src/composables'), (p) => p.endsWith('.js')), re: /^(\d+)\s*个文件：/m },
     { name: '前端 utils 数', file: path.join(DOC_DIR, 'development/frontend/misc.md'), actual: count(path.join(ROOT, 'student-frontend/src/utils'), (p) => p.endsWith('.js')), re: /工具（`src\/utils\/`，(\d+)\s*个）/ },
     { name: '主进程 main.*.js 数', file: path.join(DOC_DIR, 'development/main-process/README.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /共\s*\*\*(\d+)\s*个/ },
+    // V11.2-25/26：以下散落落点此前不在闸内，文档写旧数字（33/81）时 docs:verify 照样绿。
+    // 同一 actual、不同 file/re，逐个钉住 —— 新增数字类断言只改这一处表。
+    { name: '概览-main 模块数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /\| (\d+) 个 `main\.\*\.js` 模块清单/ },
+    { name: '概览-utils 数', file: path.join(DOC_DIR, 'development/README.md'), actual: count(path.join(ROOT, 'student-frontend/src/utils'), (p) => p.endsWith('.js')), re: /utils（(\d+) 个）/ },
+    { name: 'main README 表格数', file: path.join(DOC_DIR, 'development/main-process/README.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /\| (\d+) 个 `main\.\*\.js` \|/ },
+    { name: 'entry 依赖模块数', file: path.join(DOC_DIR, 'development/main-process/entry.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /依赖 (\d+) 个 `main\.\*\.js` 模块/ },
+    { name: 'root-files 模块数', file: path.join(DOC_DIR, 'development/main-process/root-files.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /入口 `main\.js` 与 (\d+) 个模块/ },
+    { name: 'modules 定位数', file: path.join(DOC_DIR, 'development/main-process/modules.md'), actual: count(path.join(ROOT, 'electron/main'), (p) => /main\.[A-Za-z-]+\.js$/.test(p)), re: /\*\*定位\*\*：(\d+) 个 `main\.\*\.js` 模块/ },
+    { name: 'frontend README utils 数', file: path.join(DOC_DIR, 'development/frontend/README.md'), actual: count(path.join(ROOT, 'student-frontend/src/utils'), (p) => p.endsWith('.js')), re: /utils\/\s+(\d+) 个工具/ },
     { name: '后端运行时依赖数', file: path.join(DOC_DIR, 'development/dependencies/README.md'), actual: Object.keys(JSON.parse(read(path.join(ROOT, 'student-backend/package.json'))).dependencies).length, re: /后端运行时依赖（`student-backend\/package\.json`，(\d+)\s*个）/ },
     { name: '页面数', file: path.join(DOC_DIR, 'development/frontend/views.md'), actual: (read(path.join(ROOT, 'student-frontend/src/router/index.js')).match(/path:\s*'/g) || []).length - 2, re: /(\d+)\s*个页面/ },
     { name: '导出表数', file: path.join(DOC_DIR, 'development/frontend/components/data-manage.md'), actual: tableCount, re: /(\d+)\s*张业务表/ },

@@ -351,6 +351,8 @@ const LIFECYCLE_REVIEWED = Object.freeze({
     '同上：_rowMove/_colMove/_tableEnterCleanup/_rowsAnimTimer 由宿主 GridView.vue 的 onBeforeUnmount 释放',
   'fe:student-frontend/src/composables/ai/aiChat.js':
     'AbortController 存在 ctx.abortCtrl，换请求/停止时 abort，不是独立资源',
+  'fe:student-frontend/src/composables/ai/aiLiveMirror.js':
+    'clearTimer 由 retireAiLive 内部的 clearTimeout 自清，另导出 clearAiLive() 供测试/强制清空；模块级单例随窗口存活',
   'fe:student-frontend/src/composables/secureAxios.js':
     'setTimeout 只是重试退避的一次性排期，随 Promise 链结束',
   'fe:student-frontend/src/composables/useAlbumScan.js':

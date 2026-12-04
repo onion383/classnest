@@ -132,7 +132,9 @@ test('展示：子助手轨迹整体再缩进一点，步骤行相对分组标�
   const src = read(VIEW)
   assert.ok(src.includes('class="mt-1 ml-6 space-y-1"'), '轨迹整体从 ml-5 往右挪一点')
   assert.ok(src.includes('gap-1.5 pl-2 text-[12px] leading-5'), '步骤行相对「子助手 · 名字」再缩进')
-  assert.match(src, /s\.kind === 'reason' \? 'max-h-40 overflow-auto'/, '实时增长的思考文本不能把过程块撑爆')
+  // 限高 + overflow-auto 是「不撑爆」的判据本体；后面的 ai-inline-scroll 只是隐藏滚动条 +
+  // v-follow-scroll 的跟随载体，不改变这条约束，所以用前缀匹配而不是整串相等。
+  assert.match(src, /s\.kind === 'reason' \? 'max-h-40 overflow-auto/, '实时增长的思考文本不能把过程块撑爆')
   assert.match(src, /stepLabel\(s\)/, '子步骤仍复用主过程的分类标签')
 })
 

@@ -1,0 +1,173 @@
+// =========================================================================
+// AI 助手悬浮窗边缘缩放 + 提案浮层滚动 / 表格横向滚动判据
+//   A. 真跑 resizePanelRect：四边 / 四角 / 最小尺寸 / 视口边界，含源码变异反证；
+//   B. 接线：App 浮窗八个手柄 + 监听器配对，提案弹层限高滚动，表格最小宽度；
+// =========================================================================
+const { test } = require('node:test')
+const { abs } = require('#testjs/paths')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+
+const ROOT = abs('student-frontend/src')
+const UTIL = path.join(ROOT, 'utils/aiFloatingResize.js')
+const APP = path.join(ROOT, 'App.vue')
+const COMPOSER = path.join(ROOT, 'components/ai/AiComposer/AiComposer.vue')
+const ASSISTANT = path.join(ROOT, 'views/AiAssistant.vue')
+const PROPOSAL_TABLE = path.join(ROOT, 'components/tables/AiProposalTable.vue')
+const DYNAMIC_TABLE = path.join(ROOT, 'components/tables/DynamicTable/DynamicTable.vue')
+const read = (p) => fs.readFileSync(p, 'utf8')
+
+const START = { dir: 'se', left: 200, top: 100, width: 576, height: 400 }
+const VP = { width: 1440, height: 900 }
+
+let mod
+test.before(async () => { mod = await import(pathToFileURL(UTIL).href) })
+
+test('[行为] 四边拖动：右/下直接改尺寸，左/上保持对侧边缘不动', () => {
+  const east = mod.resizePanelRect({ ...START, dir: 'e' }, 100, 0, VP)
+  assert.equal(east.width, 676, '右缘拖动加宽')
+  assert.equal(east.left, 200, '右缘拖动不改左边')
+  const west = mod.resizePanelRect({ ...START, dir: 'w' }, 100, 0, VP)
+  assert.equal(west.width, 476, '左缘拖动减宽')
+  assert.equal(west.left, START.left + 100, '左缘拖动右边缘保持不动')
+  assert.equal(west.left + west.width, START.left + START.width)
+  const south = mod.resizePanelRect({ ...START, dir: 's' }, 0, 50, VP)
+  assert.equal(south.height, 450, '下缘拖动加高')
+  assert.equal(south.top, START.top)
+  const north = mod.resizePanelRect({ ...START, dir: 'n' }, 0, 50, VP)
+  assert.equal(north.height, 350, '上缘拖动减高')
+  assert.equal(north.top, START.top + 50, '上缘拖动下边缘保持不动')
+  assert.equal(north.top + north.height, START.top + START.height)
+  const corner = mod.resizePanelRect({ ...START, dir: 'nw' }, 40, 30, VP)
+  assert.equal(corner.width, 536)
+  assert.equal(corner.height, 370)
+  assert.equal(corner.left, 240)
+  assert.equal(corner.top, 130)
+})
+
+test('[行为] 最小尺寸与视口边界都钳住，缩放不会把面板拖出屏幕', () => {
+  const minE = mod.resizePanelRect({ ...START, dir: 'e' }, -1000, 0, VP)
+  assert.equal(minE.width, mod.PANEL_MIN_W, '宽度有 320px 下界')
+  const minW = mod.resizePanelRect({ ...START, dir: 'w' }, 2000, 0, VP)
+  assert.equal(minW.width, mod.PANEL_MIN_W)
+  assert.equal(minW.left + minW.width, START.left + START.width, '缩到最窄仍贴住右缘')
+  const minN = mod.resizePanelRect({ ...START, dir: 'n' }, 0, 2000, VP)
+  assert.equal(minN.height, mod.PANEL_MIN_H, '高度有 240px 下界')
+  const maxE = mod.resizePanelRect({ ...START, dir: 'e' }, 3000, 0, VP)
+  assert.equal(maxE.width, VP.width - mod.PANEL_EDGE_GAP - START.left, '右缘最多到视口边距')
+  const maxS = mod.resizePanelRect({ ...START, dir: 's' }, 0, 3000, VP)
+  assert.equal(maxS.height, VP.height - mod.PANEL_EDGE_GAP - START.top, '下缘最多留 12px 视口边距')
+  assert.ok(maxS.height <= VP.height - mod.PANEL_MAX_H_RESERVE, '同时不能越过 CSS maxHeight 预算')
+  const tiny = mod.resizePanelRect({ ...START, dir: 'e' }, 0, 0, { width: 400, height: 320 })
+  assert.ok(tiny.width <= 400 - mod.PANEL_MAX_W_RESERVE, '小视口也不能超过 CSS 上限')
+})
+
+test('[行为] 八个手柄覆盖四边四角，方向串与光标一一对应', () => {
+  assert.equal(mod.AI_PANEL_HANDLES.length, 8)
+  assert.deepEqual(mod.AI_PANEL_HANDLES.map((h) => h.dir), ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'])
+  const CURSORS = {
+    n: 'ns-resize', s: 'ns-resize', w: 'ew-resize', e: 'ew-resize',
+    nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize',
+  }
+  for (const h of mod.AI_PANEL_HANDLES) {
+    assert.equal(h.cursor, CURSORS[h.dir], `${h.dir} 光标方向应与拖动方向一致`)
+    assert.ok(h.style && Object.keys(h.style).length >= 3, `${h.dir} 必须有定位样式`)
+  }
+})
+
+test('[变异反证] 摘掉左缘分支后，左拖不再改尺寸 —— 判据必须能发现', async () => {
+  const src = read(UTIL)
+  const broken = src.replace("if (dir.includes('w')) {", "if (dir.includes('ww')) {")
+  assert.notEqual(broken, src, '变异未匹配：左缘分支')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-float-resize-'))
+  const tmp = path.join(dir, 'broken.mjs')
+  fs.writeFileSync(tmp, broken, 'utf8')
+  try {
+    const bad = await import(pathToFileURL(tmp).href)
+    const good = mod.resizePanelRect({ ...START, dir: 'w' }, 100, 0, VP)
+    const mutant = bad.resizePanelRect({ ...START, dir: 'w' }, 100, 0, VP)
+    assert.notDeepEqual(mutant, good, '去掉 w 分支后结果必须与真实现不同')
+    assert.equal(mutant.width, START.width, '变异体左拖完全不改尺寸')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('[接线] 浮窗手柄 / 提案滚动 / 表格最小宽度都已接上', () => {
+  const app = read(APP)
+  // @pin student-frontend/src/App.vue#*
+  assert.match(app, /AI_PANEL_HANDLES/, '浮窗模板渲染八个缩放手柄')
+  // @pin student-frontend/src/App.vue#*
+  assert.match(app, /startPanelResize/, '手柄接到缩放入口')
+  // @pin student-frontend/src/App.vue#*
+  assert.match(app, /resizePanelRect\(\{ dir: d\.dir, \.\.\.d\.rect \}/, '拖动走纯函数算边界')
+  for (const type of ['mousemove', 'mouseup']) {
+    // @pin student-frontend/src/App.vue#*
+    assert.match(app, new RegExp(`disposables\\.listen\\(document, '${type}'`), `${type} 监听器必须登记可撤销`)
+  }
+  // @pin student-frontend/src/App.vue#*
+  assert.match(app, /panelSize\.width \+ 'px'/, '宽度由响应式尺寸驱动')
+  // @pin student-frontend/src/App.vue#*
+  assert.match(app, /panelSize\.height \+ 'px'/, '高度由响应式尺寸驱动')
+
+  const composer = read(COMPOSER)
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(composer, /proposal-pop-body min-h-0 flex-1 overflow-y-auto/, '提案内容区独立滚动')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(composer, /\.proposal-pop-page \{ max-height: min\(calc\(100vh - 20rem\), 30rem\); \}/, '主页面提案浮层上限接近视口且无固定 height')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(composer, /proposal-pop-float \{ max-height: 16rem; \}/, '悬浮窗提案浮层限高更紧')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(composer, /floating: \{ type: Boolean, default: false \}/, '输入框组件接收 floating')
+  const assistant = read(ASSISTANT)
+  // @pin student-frontend/src/views/AiAssistant.vue#*
+  assert.match(assistant, /<AiComposer[\s\S]{0,200}:floating="floating"/, '父页面把 floating 传给输入框')
+
+  const pt = read(PROPOSAL_TABLE)
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(pt, /:min-table-width="proposalMinWidth"/, '提案预览表给最小宽度')
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(pt, /Math\.max\(560, Math\.min\(1600, fields\.value\.length \* 120\)\)/, '最小宽度随列数增长且有上限')
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.equal((pt.match(/ai-proposal-hscroll-inner/g) || []).length, 5, '四类非表格提案 + CSS 都要有横向滚动内层')
+  const dt = read(DYNAMIC_TABLE)
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+  assert.match(dt, /minTableWidth: \{ type: Number, default: 0 \}/, '动态表格默认行为不变')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+  assert.match(dt, /'dt-nowrap-cells': minTableWidth > 0/, '仅预览模式切到单行单元格')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+  assert.match(dt, /minWidth: minTableWidth \+ 'px'/, '最小宽度写在 table 上，让外层 wrapper 出横向滚动')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+  assert.match(dt, /hideFilter: \{ type: Boolean, default: false \}/, '通用表格提供关闭搜索开关')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+  assert.match(dt, /v-if="!hideFilter"/, '关闭时列头筛选按钮不渲染')
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.ok((pt.match(/hideFilter/g) || []).length >= 3, '提案里三处只读表格都要关搜索')
+})
+
+test('[变异反证] 提案限高退回 28rem / 摘掉关闭搜索开关后判据必须红', () => {
+  const composer = read(COMPOSER)
+  const pt = read(PROPOSAL_TABLE)
+  const dt = read(DYNAMIC_TABLE)
+  const assertRules = (c, p, d) => {
+    // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+    assert.match(c, /\.proposal-pop-page \{ max-height: min\(calc\(100vh - 20rem\), 30rem\); \}/)
+    // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+    assert.ok((p.match(/hideFilter/g) || []).length >= 3)
+    // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#*
+    assert.match(d, /v-if="!hideFilter"/)
+  }
+  assertRules(composer, pt, dt)
+  const oldHeight = composer.replace('max-height: min(calc(100vh - 20rem), 30rem)', 'max-height: 28rem')
+  assert.notEqual(oldHeight, composer, '变异未匹配：提案限高')
+  assert.throws(() => assertRules(oldHeight, pt, dt), undefined, '退回旧限高后判据仍绿 = 假绿')
+  const fixedHeight = composer.replace('.proposal-pop-page { max-height:', '.proposal-pop-page { height: min(calc(100vh - 20rem), 30rem); max-height:')
+  assert.notEqual(fixedHeight, composer, '变异未匹配：固定高度')
+  assert.throws(() => assertRules(fixedHeight, pt, dt), undefined, '改成固定高度后判据仍绿 = 假绿')
+  const noHide = dt.replace('v-if="!hideFilter"', 'v-if="true"')
+  assert.notEqual(noHide, dt, '变异未匹配：关闭搜索开关')
+  assert.throws(() => assertRules(composer, pt, noHide), undefined, '摘掉关闭搜索后判据仍绿 = 假绿')
+})

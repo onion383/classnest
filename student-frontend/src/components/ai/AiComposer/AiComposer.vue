@@ -158,9 +158,10 @@
     <!-- 写提案悬浮窗：AI 生成写入提案时在输入框上方弹出（与提问同款），确认执行或点 ✕ 关闭 -->
     <div
       v-if="pendingProposal"
-      class="absolute bottom-full left-0 right-0 mb-2 z-20 text-left rounded-lg border border-border shadow-lg p-4 bg-white/55 backdrop-blur-md ai-glass-panel"
+      class="proposal-pop absolute bottom-full left-0 right-0 mb-2 z-20 text-left rounded-lg border border-border shadow-lg bg-white/55 backdrop-blur-md ai-glass-panel"
+      :class="floating ? 'proposal-pop-float' : 'proposal-pop-page'"
     >
-      <div class="flex items-center justify-between gap-2 mb-2.5">
+      <div class="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2 flex-shrink-0">
         <span class="text-sm font-semibold text-warning">{{ pendingProposal.label }}</span>
         <button
           @click="$emit('dismiss-proposal')"
@@ -168,10 +169,14 @@
           title="取消"
         >✕</button>
       </div>
-      <div class="text-xs text-text-muted mb-2">{{ frontProposalHint(pendingProposal) }}</div>
-      <!-- 待写入数据用同款表格组件展示（新增/修改=待写入值，删除=将被删除的现有记录） -->
-      <AiProposalTable :proposal="pendingProposal" />
-      <div class="mt-3 flex justify-end gap-2">
+      <!-- 内容区独立滚动：行数再多也不会把确认按钮顶出可视区；
+           悬浮窗比主页面矮，用单独的更紧限高。 -->
+      <div class="proposal-pop-body min-h-0 flex-1 overflow-y-auto app-custom-scroll px-4">
+        <div class="text-xs text-text-muted mb-2">{{ frontProposalHint(pendingProposal) }}</div>
+        <!-- 待写入数据用同款表格组件展示（新增/修改=待写入值，删除=将被删除的现有记录） -->
+        <AiProposalTable :proposal="pendingProposal" />
+      </div>
+      <div class="flex-shrink-0 px-4 py-3 flex justify-end gap-2 border-t border-border">
         <button
           @click="$emit('dismiss-proposal')"
           :disabled="pendingProposal.executing"
@@ -235,6 +240,7 @@
     <input
       ref="fileInput"
       type="file"
+      multiple
       accept="image/*,.pdf,.doc,.docx,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.xml,.html"
       class="hidden"
       @change="onFileSelected"
@@ -243,8 +249,9 @@
          上半是标准输入框（带边框），下半工具行（左：截屏/附件/权限，右：模型/发送） -->
     <div class="composer-glass bg-surface">
       <!-- 输入框：沿用主题标准的输入框样式（边框 / 毛玻璃底 / 聚焦发光），
-           外面再包一层内边距，让它和组件边界、下排按钮左对齐地留出边距 -->
-      <div class="px-2.5 pt-2.5 pb-1">
+           外面再包一层内边距，让它和组件边界、下排按钮左对齐地留出边距。
+           relative 是给「量高度用的镜像 textarea」定位的（见 syncInputHeight）。 -->
+      <div class="px-2.5 pt-2.5 pb-1 relative">
         <!-- 已启用的技能（md 指令文件）：以小标签展示，可单个移除；随本轮请求注入系统提示 -->
         <div v-if="selectedSkills.length" class="flex flex-wrap gap-1.5 mb-1.5 px-0.5">
           <span v-for="s in selectedSkills" :key="s" class="skill-chip">
@@ -252,28 +259,119 @@
             <span class="skill-chip-x" title="移除技能" @click="$emit('remove-skill', s)">✕</span>
           </span>
         </div>
-        <!-- 等待发送队列：AI 回复期间输入的下一句话，回复结束后自动依次发出 -->
-        <div v-if="queued.length" class="mb-1.5 space-y-1">
-          <div
-            v-for="q in queued"
-            :key="q.id"
-            class="flex items-center gap-1.5 rounded-sm border border-border bg-black/5 px-2 py-1 text-xs text-text-secondary"
-          >
-            <span class="text-text-muted/70 flex-shrink-0">等待发送</span>
-            <span class="min-w-0 flex-1 truncate">{{ q.text }}</span>
-            <span class="skill-chip-x" title="从队列移除" @click="$emit('remove-queued', q.id)">✕</span>
+        <!-- 输入区：附件与文字同处一个带边框的输入框内（附件在文字上方、贴框顶），
+             不是框外的独立一行。边框/底色/聚焦发光都从主题变量取，与其它输入框同一套观感；
+             真正干活的 textarea 只负责输入，皮肤全部让给外层 .composer-field（否则框里套框）。 -->
+        <div
+          class="composer-field"
+          :class="dragActive ? 'is-drop' : ''"
+          @dragover="onDragOver"
+          @dragleave="onDragLeave"
+          @drop="onDrop"
+        >
+          <!-- 待发送附件：可以多个，缩略图/图标 + 定宽文件名 + 下载 + 删除，按框宽自动换行。
+               文件名超长时**从前面截断**（…XXX.docx）：后缀最能说明这是什么文件，得留在可见处。
+               删除按 id 定位而不是下标：连续的粘贴是异步读取，按下标删会删错人。 -->
+          <div v-if="attachedFiles.length" class="attach-list">
+            <div
+              v-for="(f, i) in attachedFiles"
+              :key="f.id || i"
+              class="attach-row"
+              title="单击预览 · 输入框为空时按退格键也能删除最后一个"
+            >
+              <!-- 单击预览：图片进媒体查看器、PDF/文本走内置灯箱、Office 给「下载后查看」提示 -->
+              <div
+                class="attach-main"
+                role="button"
+                tabindex="0"
+                :aria-label="`预览 ${f.name || '附件'}`"
+                @click="openAttachPreview(f)"
+                @keydown.enter.prevent="openAttachPreview(f)"
+              >
+                <img
+                  v-if="f.isImage"
+                  :src="f.dataUrl"
+                  :alt="f.name || '附件图片'"
+                  class="attach-thumb"
+                />
+                <span v-else class="attach-thumb attach-thumb-icon">
+                  <IconGlyph name="note" :size="15" tint="current" />
+                </span>
+                <span class="attach-name" :title="attachTitle(f)">
+                  <span class="attach-name-text">{{ f.name }}</span>
+                </span>
+              </div>
+              <button type="button" class="attach-act" title="另存附件" @click="downloadAttach(f)">下载</button>
+              <button type="button" class="attach-act attach-act--danger" title="移除附件" @click="$emit('remove-attachment', f.id)">删除</button>
+            </div>
           </div>
+          <!-- 等待发送队列：AI 回复期间输入的下一句话，回复结束后自动依次发出 -->
+          <div v-if="queued.length" class="mb-1.5 space-y-1 px-2.5">
+            <div
+              v-for="q in queued"
+              :key="q.id"
+              class="flex items-center gap-1.5 rounded-sm border border-border bg-black/5 px-2 py-1 text-xs text-text-secondary"
+            >
+              <span class="text-text-muted/70 flex-shrink-0">等待发送</span>
+              <span class="min-w-0 flex-1 truncate">{{ q.text || queuedLabel(q) }}</span>
+              <span class="skill-chip-x" title="从队列移除" @click="$emit('remove-queued', q.id)">✕</span>
+            </div>
+          </div>
+          <textarea
+            ref="textareaRef"
+            v-model="inputModel"
+            :placeholder="busy ? 'AI 正在回复，可继续输入下一句并排队发送…' : '输入问题，回车发送（Shift+Enter 换行）；打「/」选择技能'"
+            rows="1"
+            class="composer-input anim-height w-full resize-none text-sm text-text placeholder:text-text-muted px-2.5 py-1.5"
+            @input="onComposerInput"
+            @keydown="onComposerKeydown"
+            @blur="skillMenuOpen = false"
+            @paste="onPaste" :aria-label="busy ? 'AI 正在回复，可继续输入下一句并排队发送…' : '输入问题，回车发送（Shift+Enter 换行）；打「/」选择技能'"/>
         </div>
-        <textarea
-          ref="textareaRef"
-          v-model="inputModel"
-          :placeholder="busy ? 'AI 正在回复，可继续输入下一句并排队发送…' : '输入问题，回车发送（Shift+Enter 换行）；打「/」选择技能'"
-          rows="1"
-          class="w-full resize-none text-sm text-text placeholder:text-text-muted px-2.5 py-1.5"
-          @input="onComposerInput"
-          @keydown="onComposerKeydown"
-          @blur="skillMenuOpen = false"
-          @paste="onPaste" :aria-label="busy ? 'AI 正在回复，可继续输入下一句并排队发送…' : '输入问题，回车发送（Shift+Enter 换行）；打「/」选择技能'"/>
+        <!-- 附件预览：图片交给相册那套媒体查看器（缩放/旋转都有）；PDF 用 Chromium 原生
+             iframe 阅读器（不引 pdf.js）；文本类直接看文本。Office 二进制在应用里渲染不了，
+             给「下载后查看」的提示条 —— 与收据预览同一套三档口径。 -->
+        <Teleport to="body">
+          <Transition name="preview">
+            <div
+              v-if="previewKind"
+              class="fixed inset-0 z-[10006] flex flex-col bg-black/80"
+              role="dialog"
+              aria-modal="true"
+              :aria-label="`附件预览：${previewFile && previewFile.name ? previewFile.name : ''}`"
+              @click.self="closePreview"
+            >
+              <div class="flex items-center gap-3 px-4 py-3 text-sm text-white/90">
+                <span class="min-w-0 truncate">{{ previewFile && previewFile.name }}</span>
+                <button
+                  type="button"
+                  class="ml-auto flex-shrink-0 rounded-full bg-white/15 px-3 py-1 text-sm text-white hover:bg-white/25 cursor-pointer"
+                  @click="closePreview"
+                >关闭</button>
+              </div>
+              <div class="flex-1 min-h-0 px-4 pb-4 flex items-stretch justify-center">
+                <iframe
+                  v-if="previewKind === 'pdf'"
+                  :src="previewUrl"
+                  :title="`PDF 预览：${previewFile && previewFile.name ? previewFile.name : ''}`"
+                  class="w-full h-full rounded-lg bg-white"
+                ></iframe>
+                <pre
+                  v-else
+                  class="app-custom-scroll w-full max-w-4xl overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface p-4 text-xs leading-6 text-text"
+                >{{ previewText }}</pre>
+              </div>
+            </div>
+          </Transition>
+        </Teleport>
+        <!-- 图片：相册同款媒体查看器（懒加载，只有真要预览时才拉这个 chunk） -->
+        <PreviewMedia
+          v-if="mediaOpen"
+          :visible="mediaOpen"
+          :items="mediaItems"
+          :index="mediaIndex"
+          @update:visible="mediaOpen = false"
+        />
       </div>
       <div class="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
         <button
@@ -329,7 +427,7 @@
           <!-- AI 回复中：输入框有内容 → 主按钮变「发送」（排队），空 → 仍是「中断」。
                排队后输入框清空，按钮自动变回「中断」，随时能停下当前回复。 -->
           <button
-            v-if="busy && !input.trim() && !attachedFile"
+            v-if="busy && !input.trim() && !attachedFiles.length"
             class="comp-perm"
             @click="$emit('interrupt')"
             title="停止本次回复（已生成的内容会保留）"
@@ -337,7 +435,7 @@
           <button
             v-else
             class="comp-send"
-            :disabled="!input.trim() && !attachedFile"
+            :disabled="!input.trim() && !attachedFiles.length"
             :title="busy ? 'AI 正在回复，点击把这句排进等待队列，回复结束后自动发送' : '发送'"
             @click="$emit('send')"
           >发送</button>
@@ -348,6 +446,21 @@
 </template>
 
 <style scoped>
+/* 写入提案浮层：自适应高度 + 到上限后内部滚动，标题栏和确认按钮始终可见。
+   主页面上限接近视口；悬浮窗本身只有 ~520px 高，收到 16rem，
+   否则弹层会从浮窗顶部溢出被裁掉。 */
+.proposal-pop {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* 主窗口提案：高度自适应内容，上限接近可用视口；一行表格也不会被拉高。 */
+.proposal-pop-page { max-height: min(calc(100vh - 20rem), 30rem); }
+.proposal-pop-float { max-height: 16rem; }
+.proposal-pop-body {
+  overscroll-behavior: contain;
+}
+
 /* 「中断」按钮与「已中断」标记共用的小方块停止图标 */
 .stop-mark {
   display: inline-block;
@@ -434,8 +547,120 @@
 .comp-send:hover:not(:disabled) { background: var(--color-primary-hover, var(--color-primary)); }
 .comp-send:disabled { opacity: 0.4; cursor: default; }
 
-/* 已启用技能的小标签（毛玻璃胶囊）：主题色淡底 + 主题色文字，尾部 ✕ 可移除 */
-.skill-chip {
+/* ===== 输入框外壳：附件与文字共享这一个边框 =====
+   边框/底色/聚焦发光全部走主题变量，与全站输入框同一套观感。
+   之所以要这层壳：附件块必须“长在框里”，而 <textarea> 里插不了 DOM。
+   内层 textarea 的皮肤剥离见文件末尾的非 scoped 样式块（要压过主题的 !important）。 */
+.composer-field {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--color-surface) 66%, transparent);
+  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
+}
+.composer-field:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 26%, transparent);
+}
+/* 拖着文件停在框上：给一条明显的虚线环，告诉用户「松手就挂上」 */
+.composer-field.is-drop {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  outline: 2px dashed color-mix(in srgb, var(--color-primary) 55%, transparent);
+  outline-offset: -4px;
+}
+/* 内层 textarea 只负责输入，皮肤交给外层壳体（否则出现「框里套框」+ 两层聚焦发光）。
+   注意：真正的剥离规则放在文件末尾的非 scoped <style> 里 —— 写在这里 Vue 只会给最后一个
+   选择器加 data-v，特异性压不过主题那批带 !important 的 textarea 规则（实测边框还在）。 */
+
+/* ===== 输入框自动长高（1→4 行，超出内部滚动）=====
+   高度由脚本写成具体像素，过渡由公共 .anim-height 提供。
+   默认允许滚动（超过 4 行时才有滑块）；高度正在变的那 200ms 关掉滚动条，
+   否则内容先到位、盒子还没长完，会闪一下滑块。 */
+.composer-field .composer-input {
+  overflow-y: auto;
+  min-height: 0;
+}
+.composer-field .composer-input.is-resizing { overflow-y: hidden; }
+
+/* ===== 待发送附件（在输入框内部、紧贴框顶）：多个时按可用宽度换行 ===== */
+.attach-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 6px 0;
+}
+.attach-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+}
+.attach-thumb {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+}
+.attach-thumb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+/* 文件名固定长度，超长时从**前面**截断（保留后缀，一眼看出是什么文件）。
+   做法：容器 direction:rtl 让溢出发生在左侧、省略号落在开头；内层再强制 LTR，
+   否则文件名里的中文/数字会被倒序排。 */
+.attach-name {
+  width: 9.5rem;
+  min-width: 0;
+  /* 允许被压缩：窄面板（悬浮窗）里一行放不下时，缩的是文件名而不是让整行溢出 */
+  flex-shrink: 1;
+  direction: rtl;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text);
+}
+.attach-name-text {
+  direction: ltr;
+  unicode-bidi: bidi-override;
+}
+/* 单击预览区（缩略图 + 文件名），右侧是两个动作按钮 */
+.attach-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.attach-act {
+  flex-shrink: 0;
+  padding: 1px 3px;
+  border: none !important;
+  background: transparent !important;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.attach-act:hover { color: var(--color-primary); }
+.attach-act--danger:hover { color: var(--color-danger, #ef4444); }
+
+/* 已启用技能的小标签（毛玻璃胶囊）：主题色淡底 + 主题色文字，尾部 ✕ 可移除 */.skill-chip {
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -460,16 +685,18 @@
 </style>
 
 <script setup vapor>
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useDisposables } from '../../../utils/disposables.js'
 import AiProposalTable from '../../tables/AiProposalTable.vue'
 import AppSelect from '../../base/AppSelect.vue'
 import { useNotification } from '../../../composables/useNotification.js'
-import { readFile, readAsDataURL } from '../../../composables/ai/aiFiles.js'
+import { readFile, readAsDataURL, shrinkImage } from '../../../composables/ai/aiFiles.js'
 import { frontProposalHint } from '../../../composables/ai/aiMessages.js'
 import { ASK_OTHER_KEY, ASK_OTHER_LABEL, AI_PERMISSION_FULL } from '../../../composables/ai/aiConstants.js'
 import { _slashToken } from './AiComposer.skill.js'
 import { isPicked, _isSingleUnpicked } from './AiComposer.ask.js'
+import { composerMaxHeight, fitComposerHeight } from '../../../utils/composerHeight.js'
+import { saveBlobWithDialog } from '../../../utils/saveFile.js'
 import IconGlyph from '../../../components/base/IconGlyph.vue'
 
 defineOptions({ name: 'AiComposer' })
@@ -477,13 +704,16 @@ const props = defineProps({
   input: { type: String, default: '' },
   busy: { type: Boolean, default: false },
   capturing: { type: Boolean, default: false },
-  attachedFile: { type: Object, default: null },
+  // 待发送附件（可多个）：[{ id, name, isImage, dataUrl, textContent, sizeLabel, sourceFile }]
+  attachedFiles: { type: Array, default: () => [] },
   pendingAsk: { type: Object, default: null },
   askCurrent: { type: Object, default: null },
   askPage: { type: Number, default: 0 },
   askCanSubmit: { type: Boolean, default: false },
   askCanAdvance: { type: Boolean, default: false },
   pendingProposal: { type: Object, default: null },
+  // 悬浮窗模式：提案浮层限高更紧，避免超出浮窗被裁掉
+  floating: { type: Boolean, default: false },
   // 写入权限挡位（由父侧持久化）：'approve' 全部审批 / 'full' 完全权限
   permissionMode: { type: String, default: 'approve' },
   // 联网搜索开关：当前是否开启（父侧持久化）；searchAvailable 表示当前模式是否支持（仅 DeepSeek）
@@ -503,7 +733,7 @@ const emit = defineEmits([
   'update:input', 'send', 'interrupt', 'screenshot', 'attach',
   'pick', 'other', 'next', 'submit', 'skip', 'dismiss', 'confirm', 'dismiss-proposal',
   'pick-permission', 'update:modelId', 'select-skill', 'remove-skill', 'toggle-search',
-  'remove-queued',
+  'remove-queued', 'remove-attachment',
 ])
 
 // 模板 ref（与模板 ref="xxx" 同名自动绑定）
@@ -531,6 +761,177 @@ const PERMISSION_OPTIONS = [
 // 点击输入区以外的任意位置关闭浮窗用的文档级监听：登记进 disposables，卸载自动摘
 const d = useDisposables()
 // 组件根 DOM（contains 判定用）：走 composerRoot 模板 ref，不再经实例代理
+
+// ===== 输入框自动长高：1 行起步 → 最多 4 行 → 再多内部滚动 =====
+// 高度由脚本按内容算成具体像素（公式在 utils/composerHeight.js），
+// 过渡交给公共 .anim-height（与 .anim-collapse 同一时长/曲线）。
+// 量高度用的镜像 textarea：与真实输入框同宽同字体，只用来量「这段内容需要多高」。
+// ★ 为什么不直接把真输入框设 height:auto 再读 scrollHeight：那样过渡的起点也变成内容高度，
+//   1 行→2 行时起止值相同，动画根本不发生；而且把高度压到 0 量会把 scrollTop 打回顶部
+//   （超过 4 行时每按一个键视口就跳回开头）。镜像不碰真实元素，两个毛病都没有。
+let inputMirror = null
+let inputResizeTimer = 0
+// 镜像要跟随的排版属性（宽度单独按 offsetWidth 给）
+const MIRROR_PROPS = [
+  'fontFamily', 'fontSize', 'fontStyle', 'fontWeight', 'letterSpacing', 'lineHeight', 'textIndent',
+  'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+  'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'boxSizing',
+]
+// 文件大小的显示口径（粘贴/截屏的图片没有走 readFile，得自己算）
+function fmtSize(bytes) {
+  const n = Number(bytes) || 0
+  if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB'
+  if (n > 1024) return (n / 1024).toFixed(0) + ' KB'
+  return n + ' B'
+}
+// 只带附件、没有正文的排队消息：显示附件个数，否则那一行是空的
+function queuedLabel(q) {
+  const n = q && Array.isArray(q.files) ? q.files.length : 0
+  return n ? `（${n} 个附件）` : ''
+}
+// 附件行的悬浮提示：文件名可能被截断，补上大小
+function attachTitle(f) {
+  if (!f) return ''
+  return f.sizeLabel ? `${f.name}（${f.sizeLabel}）` : (f.name || '')
+}
+
+// ===== 附件预览 / 下载（与收据同一套三档口径）=====
+// · 图片：相册的媒体查看器（缩放、旋转都有）
+// · PDF：Chromium 原生 iframe 阅读器；文本类：内置灯箱直接看文本
+// · Office（docx/xlsx/pptx）：应用里渲染不了 → 提示条「无法预览，请下载后查看」
+const PreviewMedia = defineAsyncComponent(() => import('../../base/MediaViewer.vue'))
+const mediaOpen = ref(false)
+const mediaIndex = ref(0)
+// 媒体查看器一次拿到全部图片：点第三张时左右翻页才有上下文，而不是只看单张
+const mediaItems = computed(() => props.attachedFiles
+  .filter((f) => f && f.isImage && f.dataUrl)
+  .map((f) => ({ id: f.id, src: f.dataUrl, name: f.name || '附件图片', isVideo: false })))
+// '' | 'pdf' | 'text'
+const previewKind = ref('')
+const previewUrl = ref('')
+// 当前正在预览的那一个（多附件下不能再读「唯一那一个」）
+const previewFile = ref(null)
+const previewText = computed(() => (previewFile.value && previewFile.value.textContent) || '')
+const OFFICE_EXTS = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'wps', 'et', 'dps']
+
+function attachKind(f) {
+  if (!f) return ''
+  if (f.isImage) return 'image'
+  const ext = String(f.name || '').split('.').pop().toLowerCase()
+  if (ext === 'pdf') return 'pdf'
+  if (OFFICE_EXTS.includes(ext)) return 'office'
+  // 其余按文本处理（前端能读到文本才预览，读不到会走下面的提示）
+  return 'text'
+}
+function notifyNoPreview() {
+  useNotification().warning('无法预览，请下载后查看')
+}
+function openAttachPreview(f) {
+  if (!f) return
+  const kind = attachKind(f)
+  if (kind === 'image') {
+    // 按 id 定位，不能按 dataUrl 或下标：多张同名图片时两者都可能指错
+    const at = mediaItems.value.findIndex((x) => x.id === f.id)
+    mediaIndex.value = at >= 0 ? at : 0
+    mediaOpen.value = true
+    return
+  }
+  if (kind === 'office') { notifyNoPreview(); return }
+  if (kind === 'pdf') {
+    if (!f.sourceFile) { notifyNoPreview(); return }
+    closePreview()
+    previewFile.value = f
+    previewUrl.value = URL.createObjectURL(f.sourceFile)
+    previewKind.value = 'pdf'
+    return
+  }
+  if (!f.textContent) { notifyNoPreview(); return }
+  previewFile.value = f
+  previewKind.value = 'text'
+}
+function closePreview() {
+  previewKind.value = ''
+  previewFile.value = null
+  if (previewUrl.value) {
+    try { URL.revokeObjectURL(previewUrl.value) } catch (_) { /* best-effort: 已释放过 */ }
+    previewUrl.value = ''
+  }
+}
+async function downloadAttach(f) {
+  if (!f) return
+  const { success, error } = useNotification()
+  // 优先存原件；只有 dataURL（截屏/粘贴图片）时退回用 dataURL 还原
+  const blob = f.sourceFile || (f.dataUrl ? dataUrlToBlob(f.dataUrl) : null)
+  if (!blob) { error('没有可保存的文件内容'); return }
+  try {
+    const saved = await saveBlobWithDialog(f.name || '附件', blob)
+    if (saved) success('已保存')
+  } catch (e) {
+    error((e && e.message) || '保存失败')
+  }
+}
+// dataURL → Blob（粘贴/截屏的图片没有原始 File）
+function dataUrlToBlob(dataUrl) {
+  const m = /^data:([^;,]+)?(;base64)?,/.exec(String(dataUrl || ''))
+  if (!m) return null
+  const mime = m[1] || 'application/octet-stream'
+  const body = String(dataUrl).slice(m[0].length)
+  try {
+    if (m[2]) {
+      const bin = atob(body)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      return new Blob([bytes], { type: mime })
+    }
+    return new Blob([decodeURIComponent(body)], { type: mime })
+  } catch (_) {
+    return null
+  }
+}
+
+function ensureInputMirror(el) {
+  if (inputMirror && inputMirror.isConnected) return inputMirror
+  const m = document.createElement('textarea')
+  // ★ 样式必须写成内联：<style scoped> 只作用于模板里的元素（靠 data-v 属性选择器），
+  //   JS 创建再 append 的节点拿不到那层作用域，写在外面的 .composer-mirror 规则不生效
+  //   —— 漏掉就会在界面上多出一个「第二个输入框」。
+  m.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;min-height:0;padding:0;border:0;'
+    + 'margin:0;overflow:hidden;visibility:hidden;pointer-events:none;z-index:-1;resize:none;'
+  m.setAttribute('aria-hidden', 'true')
+  m.tabIndex = -1
+  m.readOnly = true
+  el.parentElement.appendChild(m)
+  inputMirror = m
+  return m
+}
+
+// 按内容高度写回输入框高度：4 行以内长高，超出固定为 4 行并允许内部滚动
+function syncInputHeight() {
+  const el = textareaRef.value
+  if (!el || !el.parentElement) return
+  const cs = getComputedStyle(el)
+  const lineH = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5
+  const padV = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+  const borderV = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
+  const maxH = composerMaxHeight({ lineHeight: lineH, paddingV: padV, borderV })
+
+  const m = ensureInputMirror(el)
+  m.style.width = `${el.offsetWidth}px`
+  for (const k of MIRROR_PROPS) m.style[k] = cs[k]
+  // 空内容给一个空格：镜像高度至少一行，避免第一帧算出 0
+  m.value = el.value || ' '
+  // 镜像高度是 0，scrollHeight 就是内容+内边距；补上边框才是 border-box 的目标高度
+  const fit = fitComposerHeight(m.scrollHeight + borderV, maxH)
+
+  // 高度真的变了才临时关掉滚动条：长高过程中内容先到位、盒子还没长完，会闪一下滑块
+  if (Math.abs(el.offsetHeight - fit.height) > 0.5) {
+    el.classList.add('is-resizing')
+    clearTimeout(inputResizeTimer)
+    inputResizeTimer = setTimeout(() => el.classList.remove('is-resizing'), 200)
+  }
+  el.style.height = `${fit.height}px`
+}
+
 
 
 // v-model:input 的本组件内部双向绑定壳（父为唯一数据源）
@@ -599,13 +1000,35 @@ onMounted(() => {
     if (inRoot || inMenu) return
     emit('dismiss')
   }
-  // Esc 也收起权限菜单（焦点通常停在输入框里，此时也要能关）
+  // Esc 也收起权限菜单（焦点通常停在输入框里，此时也要能关）；预览打开时先关预览
   const _onDocKeyDown = (e) => {
-    if (e.key === 'Escape' && permMenuOpen.value) permMenuOpen.value = false
+    if (e.key !== 'Escape') return
+    if (previewKind.value) { closePreview(); return }
+    if (permMenuOpen.value) permMenuOpen.value = false
   }
   d.listen(document, 'mousedown', _onDocMouseDown, true)
   d.listen(document, 'keydown', _onDocKeyDown, true)
+  // 清掉「高度变化中」的兜底定时器
+  d.add(() => { if (inputResizeTimer) clearTimeout(inputResizeTimer); inputResizeTimer = 0 })
+  // 首屏先按内容量一次（回退/切换会话会把已成稿的文字塞回输入框）
+  nextTick(syncInputHeight)
+  // 窗口变宽变窄 → 折行变化 → 需要重算高度。观察外层宽度，不观察输入框本身（它的高度由我们改，
+  // 自观察会自己触发自己）。
+  const box = textareaRef.value && textareaRef.value.parentElement
+  if (box && typeof ResizeObserver === 'function') {
+    let lastW = box.clientWidth
+    const ro = new ResizeObserver(() => {
+      const w = box.clientWidth
+      if (w === lastW) return
+      lastW = w
+      syncInputHeight()
+    })
+    ro.observe(box)
+    d.add(() => ro.disconnect())
+  }
 })
+// 发送后父侧会清空 input、回退会把原提问写回来：都要重新量高度
+watch(() => props.input, () => nextTick(syncInputHeight))
 
 // 待确认提案的说明文案（顶层 import 直接供模板调用）
 // 纯逻辑函数抽在同目录 ./AiComposer.skill.js 与 ./AiComposer.ask.js（原样搬运，命名与逻辑不变）
@@ -623,7 +1046,7 @@ function pickPermission(mode) {
   permMenuOpen.value = false
   emit('pick-permission', mode)
 }
-// 输入变化：命中「/触发词」则展开技能候选菜单，否则收起
+// 输入变化：命中「/触发词」则展开技能候选菜单，否则收起；顺带按内容重算输入框高度
 function onComposerInput(e) {
   const el = e.target
   const t = _slashToken(el.value, el.selectionStart)
@@ -634,6 +1057,7 @@ function onComposerInput(e) {
   } else {
     skillMenuOpen.value = false
   }
+  syncInputHeight()
 }
 // 键盘：技能候选展开时接管上下键/回车/ESC；否则回车照常发送（Shift+Enter 换行）
 function onComposerKeydown(e) {
@@ -641,6 +1065,13 @@ function onComposerKeydown(e) {
   // 不判的话中文打「今天」按回车选词，半截拼音就被当成提问发出去（审查 v4 · B09-01）。
   // keyCode 229 是老浏览器/部分输入法在组词期间给的值，两个都挡。
   if (e.isComposing || e.keyCode === 229) return
+  // 输入框已经空了还按退格：删掉最后挂上的附件（附件块在文本框内，退格“吃”到它才符合直觉）
+  if (e.key === 'Backspace' && props.attachedFiles.length && !props.input) {
+    e.preventDefault()
+    const last = props.attachedFiles[props.attachedFiles.length - 1]
+    emit('remove-attachment', last && last.id)
+    return
+  }
   if (skillMenuOpen.value) {
     if (e.key === 'Escape') { e.preventDefault(); skillMenuOpen.value = false; return }
     if (skillList.value.length) {
@@ -696,18 +1127,57 @@ function focusInput() {
   if (textareaRef.value) textareaRef.value.focus()
 }
 async function onFileSelected(e) {
-  const file = e.target.files && e.target.files[0]
-  if (!file) return
+  const picked = e.target.files ? Array.from(e.target.files) : []
+  if (!picked.length) return
   e.target.value = ''
-  // readFile 在读盘失败时会 reject：不接住就是未处理的 Promise 拒绝，
-  // 用户点了「选择文件」却什么都没发生（连报错都没有）。
-  try {
-    emit('attach', await readFile(file))
-  } catch (err) {
-    console.error('[composer] 读取附件失败', err)
-    useNotification().error('读取文件失败，请重试')
+  // 多选：逐个读，单个读失败不影响其它文件
+  for (const file of picked) {
+    // readFile 在读盘失败时会 reject：不接住就是未处理的 Promise 拒绝，
+    // 用户点了「选择文件」却什么都没发生（连报错都没有）。
+    try {
+      emit('attach', await readFile(file))
+    } catch (err) {
+      console.error('[composer] 读取附件失败', err)
+      useNotification().error('读取文件失败，请重试')
+    }
   }
 }
+// ===== 把文件拖进输入框 = 附件（与粘贴同一条链路）=====
+// 只在真正拖文件时接管：拖选中的文字进来仍走浏览器默认行为。
+const dragActive = ref(false)
+function hasFiles(e) {
+  const dt = e.dataTransfer
+  if (!dt) return false
+  if (dt.types && Array.prototype.indexOf.call(dt.types, 'Files') >= 0) return true
+  return !!(dt.files && dt.files.length)
+}
+function onDragOver(e) {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  dragActive.value = true
+}
+function onDragLeave(e) {
+  // 移到子元素上也会触发 dragleave：相关目标仍在框内就不算离开
+  const next = e.relatedTarget
+  if (next && e.currentTarget && e.currentTarget.contains(next)) return
+  dragActive.value = false
+}
+async function onDrop(e) {
+  if (!hasFiles(e)) return
+  e.preventDefault()
+  dragActive.value = false
+  const dropped = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : []
+  // 拖进来几个就收几个（父侧统一限个数与重名处理）
+  for (const file of dropped) {
+    try {
+      emit('attach', await readFile(file))
+    } catch (err) {
+      console.error('[composer] 读取拖入的文件失败', err)
+      useNotification().error('读取文件失败，请重试')
+    }
+  }
+}
+
 // 粘贴：剪贴板里的图片/文件都作为附件（图片直出 dataURL，其余文件复用既有上传解析链路）
 async function onPaste(e) {
   const cd = e.clipboardData
@@ -726,33 +1196,61 @@ async function onPaste(e) {
     }
   }
   // 非文件（纯文本等）→ 不拦截，走默认粘贴
-  const file = files[0]
-  if (!file) return
+  if (!files.length) return
   e.preventDefault()
-  // 一次只携带一个附件（多文件粘贴以第一个为准）
-  if ((file.type || '').startsWith('image/')) {
-    // readAsDataURL 在读盘失败时会 reject：不接住就会变成未处理的 Promise 拒绝
-    try {
-      const dataUrl = await readAsDataURL(file)
-      const sizeLabel = file.size > 1048576
-        ? (file.size / 1048576).toFixed(1) + ' MB'
-        : (file.size / 1024).toFixed(0) + ' KB'
-      emit('attach', { name: file.name || '粘贴图片.png', isImage: true, dataUrl, textContent: '', sizeLabel })
-    } catch (err) {
-      console.error('[composer] 读取粘贴图片失败', err)
-      useNotification().error('读取剪贴板图片失败，请重试')
+  // 一次粘贴可能带多张图/多个文件：全部收下（个数上限与重名由父侧统一处理）
+  await Promise.all(files.map(async (file) => {
+    if ((file.type || '').startsWith('image/')) {
+      // readAsDataURL 在读盘失败时会 reject：不接住就会变成未处理的 Promise 拒绝
+      try {
+        const dataUrl = await shrinkImage(await readAsDataURL(file))
+        emit('attach', {
+          name: file.name || '粘贴图片.png',
+          isImage: true,
+          dataUrl,
+          textContent: '',
+          sizeLabel: fmtSize(file.size),
+          sourceFile: file,
+        })
+      } catch (err) {
+        console.error('[composer] 读取粘贴图片失败', err)
+        useNotification().error('读取剪贴板图片失败，请重试')
+      }
+    } else {
+      // 同上：readFile 失败必须接住，否则用户粘贴了一个读不出来的文件，什么都不会发生
+      try {
+        emit('attach', await readFile(file))
+      } catch (err) {
+        console.error('[composer] 读取粘贴文件失败', err)
+        useNotification().error('读取剪贴板文件失败，请重试')
+      }
     }
-  } else {
-    // 同上：readFile 失败必须接住，否则用户粘贴了一个读不出来的文件，什么都不会发生
-    try {
-      emit('attach', await readFile(file))
-    } catch (err) {
-      console.error('[composer] 读取粘贴文件失败', err)
-      useNotification().error('读取剪贴板文件失败，请重试')
-    }
-  }
+  }))
 }
 
 // 与原 expose 一致：只对外暴露这两个方法
 defineExpose({ openFilePicker, focusInput })
+
+// 卸载时把预览用的 objectURL 还回去（PDF 的 blob 地址不释放会一直占着内存）
+onBeforeUnmount(closePreview)
 </script>
+
+<style>
+/* ==================== 输入框皮肤剥离（非 scoped，故意的）====================
+   附件块要长在输入框的边框里，边框就只能挂在外层 .composer-field 上；
+   内层 textarea 必须让出主题皮肤，否则出现「框里套框 + 两层聚焦发光」。
+
+   为什么不能写在上面那个 scoped 块里：Vue 的 scoped 只给**最后一个**选择器加 data-v 属性，
+   `.composer-field .composer-input` 只有 (0,3,0)，压不过主题那批带 !important 的
+   `:root[data-mode="night"][data-theme="glass"] textarea:focus`（(0,4,1)）——
+   实测边框还在。这里用「重复类名 + 聚焦态」把特异性抬到 (0,5,1)，各主题都盖得住。 */
+.composer-glass .composer-field textarea.composer-input.composer-input,
+.composer-glass .composer-field textarea.composer-input.composer-input:focus {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  border-radius: 0 !important;
+  outline: none !important;
+}
+</style>

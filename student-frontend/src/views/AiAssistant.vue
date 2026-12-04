@@ -78,6 +78,7 @@
               @retry="retryMessage"
               @rollback="askRollback"
               @open-changes="openChangeDrawer"
+              @open-settings="showSettings = true"
               @goto="gotoTable"
             />
           </div>
@@ -111,37 +112,17 @@
             >×</button>
           </div>
 
-          <!-- 附件预览 -->
-          <div v-if="attachedFile" class="mb-2 flex items-center gap-2">
-            <!-- 图片预览 -->
-            <div v-if="attachedFile.isImage" class="relative border border-border rounded-lg overflow-hidden inline-block">
-              <img :src="attachedFile.dataUrl" class="max-h-32 max-w-64" />
-              <button
-                @click="clearAttachment"
-                class="absolute -top-1.5 -right-1.5 w-5 h-5 bg-danger text-white rounded-full flex items-center justify-center text-xs leading-none cursor-pointer hover:bg-danger-hover transition-theme"
-                title="移除"
-              >✕</button>
-            </div>
-            <!-- 文件预览 -->
-            <div v-else class="relative border border-border rounded-lg bg-surface px-3 py-2 inline-flex items-center gap-2 max-w-full">
-              <IconGlyph name="paperclip" :size="14" tint="current" />
-              <span class="text-sm font-medium text-text truncate max-w-40">{{ attachedFile.name }}</span>
-              <span class="text-xs text-text-muted flex-shrink-0">({{ attachedFile.sizeLabel }})</span>
-              <button
-                @click="clearAttachment"
-                class="text-text-muted hover:text-danger text-sm leading-none cursor-pointer flex-shrink-0"
-                title="移除"
-              >✕</button>
-            </div>
-          </div>
+          <!-- 附件预览已并进输入框内（AiComposer）：图标/缩略图 + 定宽文件名 + 删除，
+               不再单独占输入框上方一行 -->
 
           <!-- 输入区（模型快捷切换已并入输入框右下角工具行） -->
           <AiComposer
             ref="composer"
             v-model:input="input"
+            :floating="floating"
             :busy="busy"
             :capturing="capturing"
-            :attached-file="attachedFile"
+            :attached-files="attachedFiles"
             :pending-ask="pendingAsk"
             :ask-current="askCurrent"
             :ask-page="askPage"
@@ -157,6 +138,7 @@
             :selected-skills="selectedSkills"
             :queued="queuedMessages"
             @remove-queued="removeQueued"
+            @remove-attachment="removeAttachment"
             @pick-permission="onPickPermission"
             @toggle-search="onToggleSearch"
             @select-skill="onSelectSkill"
@@ -165,7 +147,7 @@
             @send="send"
             @interrupt="interrupt"
             @screenshot="captureScreenshot"
-            @attach="setAttachment"
+            @attach="addAttachment"
             @pick="pickAsk"
             @other="setAskOther"
             @next="askNext"
@@ -230,11 +212,12 @@
       </div>
     </template>
 
-    <!-- 删除确认弹窗 -->
+    <!-- 删除确认弹窗：浮窗内必须盖过浮窗本身（z 20001），否则确认框被压在后面点不到 -->
     <ConfirmDialog
       :visible="confirmDeleteShow"
       message="确定删除该对话？删除后无法恢复。"
       :show-cancel="true"
+      :z-index="floating ? 20100 : undefined"
       @confirm="onDeleteConfirm"
       @cancel="confirmDeleteShow = false"
     />
@@ -244,8 +227,20 @@
       :visible="rollbackConfirmShow"
       message="确定回退吗？这条及其后的消息、以及这些消息里 AI 改的数据会一起失效；下方提示条可撤销或重做。"
       :show-cancel="true"
+      :z-index="floating ? 20100 : undefined"
       @confirm="onRollbackConfirm"
       @cancel="rollbackConfirmShow = false"
+    />
+
+    <!-- 回退结果弹窗：只在有改动被跳过时出现（已手动撤销 / 数据已被后续改动覆盖），说明哪些没还原 -->
+    <ConfirmDialog
+      :visible="!!rollbackResult"
+      :title="`${rollbackResult?.action || '回退'}结果`"
+      :message="rollbackResultMessage"
+      confirm-text="知道了"
+      :show-cancel="false"
+      :z-index="floating ? 20100 : undefined"
+      @confirm="rollbackResult = null"
     />
 
     <!-- 完全权限确认弹窗：高风险挡位，必须显式确认才切换 -->
@@ -255,6 +250,7 @@
       message="开启完全权限可能会导致数据被AI意外删除，损坏，甚至攻击，确认开启吗"
       confirm-text="确认开启"
       :show-cancel="true"
+      :z-index="floating ? 20100 : undefined"
       @confirm="onPermConfirm"
       @cancel="permConfirmShow = false"
     />
@@ -466,7 +462,7 @@
 </style>
 
 <script setup vapor>
-import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent, nextTick, toRef } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, onUnmounted, defineAsyncComponent, nextTick, toRef } from 'vue'
 import { useDisposables } from '../utils/disposables.js'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
@@ -484,11 +480,15 @@ import {
   parseMessages, lastAssistant, lastAssistantIndex, buildProc, isAutoMessage,
   isRetryable as isRetryableInList, isRollbackable as isRollbackableInList,
 } from '../composables/ai/aiMessages.js'
-import { triggerPendingExport as runPendingExport, triggerPendingImage as runPendingImage } from '../composables/ai/aiFiles.js'
+import { triggerPendingExport as runPendingExport, triggerPendingImage as runPendingImage, shrinkImage } from '../composables/ai/aiFiles.js'
 import { AI_PERMISSION_KEY, AI_PERMISSION_FULL, AI_WEB_SEARCH_KEY, tableJumpTarget } from '../composables/ai/aiConstants.js'
 import { useAiConversations } from '../composables/ai/aiConversations.js'
 import { useAiChat } from '../composables/ai/aiChat.js'
 import { useAiExec } from '../composables/ai/aiExec.js'
+import { publishAiLive, retireAiLive, readAiLive } from '../composables/ai/aiLiveMirror.js'
+import {
+  publishAiHumanRequest, readAiHumanRequest, readAiHumanReject, clearAiHumanRequest,
+} from '../composables/ai/aiHumanRequest.js'
 import { INVOKE } from '../electronChannels.js'
 import IconGlyph from '../components/base/IconGlyph.vue'
 
@@ -576,9 +576,10 @@ const rollbackConfirmShow = ref(false) // 回退确认弹窗
 const rollbackTarget = ref(-1)        // 以第几条助手消息为界回退
 const rollbackSnapshot = ref(null)    // 后悔药记录：回退前的消息 / 数据快照
 const rollbackUndone = ref(false)     // 已「撤销回退」→ 提示条改给「重做回退」
+const rollbackResult = ref(null)      // 批量回退结果：有跳过项时弹窗告知（{action, undone, skipped:[]}）
 const queuedMessages = ref([])        // AI 回复期间排队的下一句话（输入框上方「等待发送」）
 const streamDepth = ref(0)            // _streamReply 嵌套层数（全权限自动执行提案会嵌套续跑）
-const attachedFile = ref(null)    // 当前待发送的附件：{name, isImage, dataUrl, textContent, sizeLabel}
+const attachedFiles = ref([])     // 待发送附件（可多个）：[{ id, name, isImage, dataUrl, textContent, sizeLabel, sourceFile }]
 const capturing = ref(false)      // 截屏进行中（按钮转圈并禁用，避免重复触发）
 const abortCtrl = ref(null)       // 当前流式请求的 AbortController（供「中断」按钮停止响应）
 const regionShot = ref(null)      // 选区截屏的冻结画面（dataURL），非空时显示全屏选区遮罩
@@ -617,6 +618,15 @@ const activeConvTitle = computed(() => {
   const c = conversationList.value.find((x) => x.id === conversationId.value)
   return c ? c.title : ''
 })
+// 回退结果弹窗正文：只列事实——还原了几处、哪几处被跳过及原因
+const rollbackResultMessage = computed(() => {
+  const r = rollbackResult.value
+  if (!r) return ''
+  const head = `已还原 ${r.undone} 处改动。`
+  const lines = (r.skipped || []).map((s) => `${s.label}：${s.reason}`)
+  return lines.length ? `${head}\n${lines.length} 处未还原：\n${lines.join('\n')}` : head
+})
+
 // 暗色遮罩上按选区挖洞：用 clip-path 多边形留出选区，拖动时只改这一个属性
 const regionDimStyle = computed(() => {
   const r = regionRect.value
@@ -638,8 +648,8 @@ const ctx = {
   _unmounted, enabled, busy, messages, hasEarlier, loadingEarlier, earliestMsgId, input,
   conversationId, conversationList, showSettings, dataManageOpen, dataManageOpened,
   privacyOpen, privacyOpened,
-  confirmDeleteShow, confirmDeleteId, rollbackConfirmShow, rollbackTarget, rollbackSnapshot, rollbackUndone,
-  attachedFile, capturing, abortCtrl, queuedMessages, streamDepth,
+  confirmDeleteShow, confirmDeleteId, rollbackConfirmShow, rollbackTarget, rollbackSnapshot, rollbackUndone, rollbackResult,
+  attachedFiles, capturing, abortCtrl, queuedMessages, streamDepth,
   regionShot, regionRect, regionDragging, regionStart, models, activeModelId, convDrawerOpen,
   linkDrawerOpen, linkDrawerUrl, changeDrawerOpen, changeDrawerProposal, visibleConvCount,
   askPage, permissionMode, webSearchOn, permConfirmShow, skillOptions, selectedSkills,
@@ -663,10 +673,35 @@ function isRetryable(i) { return isRetryableInList(messages.value, i, busy.value
 function isRollbackable(i) { return isRollbackableInList(messages.value, i, busy.value) }
 function triggerPendingExport(m) { return runPendingExport(m) }
 function triggerPendingImage(m) { return runPendingImage(m) }
-// 附件：由 AiComposer 读取/粘贴后回填到父状态
-function setAttachment(file) { attachedFile.value = file }
-function clearAttachment() {
-  attachedFile.value = null
+// 附件：由 AiComposer 读取/粘贴后回填到父状态。可以多个（连拍截屏、一次粘贴多张图都要留住），
+// 顺序即加入顺序，输入框里按这个顺序铺开。
+const MAX_ATTACHMENTS = 6
+let _attachSeq = 0
+// 重名去重：连续截屏/粘贴常常都叫「image.png」，两个一样的文件名会让人以为被覆盖了
+function _uniqueAttachName(name, list) {
+  const base = name || '附件'
+  if (!list.some((f) => f.name === base)) return base
+  const dot = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot) : base
+  const ext = dot > 0 ? base.slice(dot) : ''
+  let n = 2
+  while (list.some((f) => f.name === `${stem} (${n})${ext}`)) n++
+  return `${stem} (${n})${ext}`
+}
+function addAttachment(file) {
+  if (!file) return
+  if (attachedFiles.value.length >= MAX_ATTACHMENTS) {
+    useNotification().warning(`最多同时携带 ${MAX_ATTACHMENTS} 个附件`)
+    return
+  }
+  attachedFiles.value.push({
+    ...file,
+    name: _uniqueAttachName(file.name, attachedFiles.value),
+    id: `af${++_attachSeq}`,
+  })
+}
+function removeAttachment(id) {
+  attachedFiles.value = attachedFiles.value.filter((f) => f.id !== id)
 }
 // ===== 技能（md 指令文件）：输入框打「/」按文件名匹配，选中即随本轮请求启用 =====
 // 拉取可选技能名（失败静默，不影响聊天）
@@ -813,14 +848,16 @@ async function confirmRegion() {
       Math.round(rect.x * scaleX), Math.round(rect.y * scaleY), canvas.width, canvas.height,
       0, 0, canvas.width, canvas.height
     )
-    const dataUrl = canvas.toDataURL('image/png')
+    // 大图先压到长边 1600：截屏可能是 4K 屏的一块，PNG 轻松几 MB，
+    // 既拖慢视觉接口，也可能撞上消息长度上限（落库失败 → 下一轮模型看不到图）
+    const dataUrl = await shrinkImage(canvas.toDataURL('image/png'))
     // 由 base64 长度估算图片大小（base64 约为原始字节的 4/3）
     const bytes = Math.round((dataUrl.split(',')[1] || '').length * 0.75)
     const sizeLabel = bytes > 1048576
       ? (bytes / 1048576).toFixed(1) + ' MB'
       : (bytes / 1024).toFixed(0) + ' KB'
     await endRegionSelect()
-    attachedFile.value = { name: '截屏.png', isImage: true, dataUrl, textContent: '', sizeLabel }
+    addAttachment({ name: '截屏.png', isImage: true, dataUrl, textContent: '', sizeLabel })
   } catch (err) {
     await endRegionSelect()
     notifyError('截屏失败：' + (err.message || '未知错误'))
@@ -985,7 +1022,7 @@ function stickBottom() {
 Object.assign(ctx, {
   _buildBlocks, _updateLiveRender, _parseMessages, _lastAssistantIndex, _lastAssistant,
   _buildProc, _isAutoMessage, isRetryable, isRollbackable, triggerPendingExport, triggerPendingImage,
-  setAttachment, clearAttachment, loadSkillOptions, onSelectSkill, onRemoveSkill,
+  addAttachment, removeAttachment, loadSkillOptions, onSelectSkill, onRemoveSkill,
   openDataManage, onPickPermission, onPermConfirm, setPermissionMode, onToggleSearch,
   onConvNew, onConvSelect, captureScreenshot, onRegionDown, onRegionMove, onRegionUp, onRegionKey,
   confirmRegion, cancelRegion, endRegionSelect, onMsgScroll, onMsgClick, isHttpLink,
@@ -1014,8 +1051,77 @@ const {
 watch(pendingAsk, (a) => {
   if (a) askPage.value = 0
 })
+
+// ===== 人工请求信号：关窗后任务在后台继续，跑到需要决策时通知宿主弹窗 =====
+// 两个实例（AI 页 / 浮窗）谁先看到 pending 谁发布；模块内按 msgId+kind 去重。
+watch([pendingAsk, pendingProposal], ([a, p]) => {
+  const kind = a ? 'ask' : p ? 'proposal' : null
+  const owner = props.floating ? 'floating' : 'page'
+  // 请求已被处理（回答/执行/取消）：清掉信号，免得之后关窗又把它当拒绝
+  if (!kind) {
+    const req = readAiHumanRequest()
+    if (req && req.owner === owner && req.conversationId === conversationId.value) clearAiHumanRequest(req.token)
+    return
+  }
+  if (!conversationId.value) return
+  const last = _lastAssistant()
+  const msgId = last && (last._id != null ? last._id : _lastAssistantIndex())
+  publishAiHumanRequest({ conversationId: conversationId.value, kind, msgId, owner })
+})
+// 用户关窗 = 拒绝当前请求：只有展示这条请求的实例执行 dismiss，避免两个实例各发一轮反馈。
+// 按 token 比对请求来源会话，防止切班/切会话后误拒别的会话。
+watch(readAiHumanReject, (seq) => {
+  if (!seq) return
+  const req = readAiHumanRequest()
+  if (!req || req.conversationId !== conversationId.value) return
+  // 只有发布请求的那个实例响应，避免两个实例各发一轮拒绝反馈
+  if (req.owner !== (props.floating ? 'floating' : 'page')) return
+  const last = _lastAssistant()
+  const msgId = last && (last._id != null ? last._id : _lastAssistantIndex())
+  if (msgId !== req.msgId) return
+  const token = req.token
+  const kind = req.kind
+  const doDismiss = () => {
+    // ask/proposal 可能在本轮输出中就被写入，此时 busy=true 会让 dismiss 被守卫挡掉。
+    // 等流结束再拒绝，保证「关窗 = 拒绝」在任何时序都生效。
+    if (busy.value) return false
+    if (kind === 'ask') dismissAsk()
+    else dismissProposal()
+    clearAiHumanRequest(token)
+    return true
+  }
+  if (!doDismiss()) {
+    const stop = watch(busy, (v) => {
+      if (v || !doDismiss()) return
+      stop()
+    })
+  }
+})
 // 切换 / 新建会话：等待队列属于上一个会话，不能带到新会话里发出去
 watch(conversationId, () => { queuedMessages.value = [] })
+
+// ===== 进行中任务镜像：主页面发布，悬浮窗只读接管 =====
+// 用户消息落库立即、助手答复要等流收尾才落库；悬浮窗从后端 REST 拉到的只有用户那句。
+// 主页面把正在跑的那份 messages 发布到模块级，悬浮窗挂载时用它替换后端结果。
+if (!props.floating) {
+  watch(busy, (v) => {
+    if (v) publishAiLive(conversationId.value, messages.value)
+    else retireAiLive()
+  })
+  // 同一轮里新 push 的消息（自动反馈 / 续写）引用会变，重新发布一次
+  watch(() => messages.value.length, () => {
+    if (busy.value) publishAiLive(conversationId.value, messages.value)
+  })
+} else {
+  // 悬浮窗：会话确定后接管镜像。REST 加载是异步的，镜像可能先到也可能后到，
+  // 所以两处都试：挂载时 + messages 被后端替换后。
+  const adoptLive = () => {
+    const mirrored = readAiLive(conversationId.value)
+    if (mirrored && mirrored !== messages.value) messages.value = mirrored
+  }
+  watch(conversationId, adoptLive)
+  watch(() => messages.value, adoptLive)
+}
 // 网页抽屉打开时挂 document 级监听：点击「抽屉面板以外、且不是消息链接」的地方即收起。
 // 之所以不在模板里放遮罩层：遮罩会盖住消息区，导致抽屉已打开时再点其它链接被遮罩吃掉，
 // 变成「先关抽屉、还要再点一次」；改用面板穿透 + document 监听后，点链接直达 onMsgClick 直接切换。
@@ -1031,6 +1137,13 @@ onMounted(() => {
   ctx.loadEnabled()
   loadSkillOptions()
 })
+// AI 页在 KeepAlive 里：切走再切回不会重新 onMounted，浮窗期间新发的消息看不到。
+// 激活时增量拉一次（只追加新消息，不动上翻历史与滚动位置）；悬浮窗实例不参与 ——
+// 它自己就是发消息的一方，且会被 KeepAlive 之外的 v-if 反复挂载。
+onActivated(() => {
+  if (!props.floating) ctx.pullNewMessages()
+})
+
 onUnmounted(() => {
   _unmounted.value = true
   // 懒加载重试与置底 rAF 都要随卸载取消（F06-09）

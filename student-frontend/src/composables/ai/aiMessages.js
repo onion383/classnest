@@ -463,10 +463,15 @@ export function toggleStepDetail(st) {
 
 // 仅当这是最后一条助手回复、且其上一条是用户提问时可重试
 // （反馈轮次已并入同一条助手消息，其后可能跟着隐藏的「自动反馈」用户消息，这里一并容忍）
+// 这些错误重发一百次也是同一个结果：账户没钱、密钥不对、请求本身非法。
+// 给「重试」按钮只会让老师反复撞墙，还多烧几次网络往返，所以直接不给。
+const NON_RETRYABLE_ERRORS = new Set(['insufficient_balance', 'auth_failed', 'upstream_rejected', 'ai_disabled', 'secure_blocked'])
+
 export function isRetryable(list, i, busy) {
   if (busy) return false
   const m = list[i]
   if (!m || m.role !== 'assistant' || m.loading) return false
+  if (m.errorCode && NON_RETRYABLE_ERRORS.has(m.errorCode)) return false
   for (let j = i + 1; j < list.length; j++) {
     if (!isAutoMessage(list[j])) return false
   }

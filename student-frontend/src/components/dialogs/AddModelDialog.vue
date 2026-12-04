@@ -26,7 +26,7 @@
           <div class="flex items-center gap-4">
             <label class="text-sm font-medium text-text w-20 flex-shrink-0">模型名</label>
             <template v-if="mode === 'input'">
-              <input v-model="form.model" placeholder="如 deepseek-v4-flash" class="flex-1 border border-border bg-surface text-text px-3 py-2 rounded" aria-label="如 deepseek-v4-flash"/>
+              <input v-model="form.model" placeholder="如 deepseek-flash" class="flex-1 border border-border bg-surface text-text px-3 py-2 rounded" aria-label="如 deepseek-flash"/>
               <button
                 @click="discover"
                 :disabled="discovering"
@@ -102,7 +102,7 @@ const form = ref({
   api_key: '',
 })
 const providerPresets = ref({
-  deepseek: { base_url: 'https://api.deepseek.com/v1', model: 'deepseek-v4-flash' },
+  deepseek: { base_url: 'https://api.deepseek.com', model: 'deepseek-flash' },
   openai: { base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
   moonshot: { base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
   qwen: { base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },

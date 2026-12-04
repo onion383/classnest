@@ -42,6 +42,7 @@
               :fields="fieldsOf(a.rows)"
               :rows="keyedRows(a.rows)"
               :max-height="240"
+              :min-table-width="640"
               readonly
               hideMoveButtons
               hideAddRow

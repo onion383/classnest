@@ -113,14 +113,14 @@ classnest/
 - **对外接口**：
   - `props`（父级传入的受控状态）
     - 输入：`input`（输入框文本，默认空串）、`busy`（本轮请求进行中，禁用发送/附件）、`capturing`（截屏选区中，用于按钮态）。
-    - 附件：`attachedFile`（已选附件对象，`null` 表示无）。
+    - 附件：`attachedFiles`（已选附件数组，空数组表示无；单个元素含 `id` / `name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel` / `sourceFile`）。多个时按框宽换行，图片预览可在几张之间左右翻页。
     - 分步提问：`pendingAsk`（待回答的 `ask_user`（提问）结构，`null` 表示无）、`askCurrent`（当前题）、`askPage`（当前题下标，默认 `0`）、`askCanSubmit`（是否可提交本轮答案）、`askCanAdvance`（是否可进入下一题）。
     - 提案：`pendingProposal`（待确认的写入提案，`null` 表示无）。
     - 权限与联网：`permissionMode`（`'approve'`（全部审批）/ `'full'`（完全权限），默认 `'approve'`）、`webSearch`（是否开启联网搜索，默认 `true`）、`searchAvailable`（当前模型是否支持联网，默认 `false`，仅 DeepSeek）。
     - 模型与技能：`modelId`（当前模型 id，默认 `null`）、`modelOptions`（可选模型列表）、`skillOptions`（可用技能名列表）、`selectedSkills`（本轮已选技能名列表）。
   - `emits`（向父级抛出的动作）
     - 输入与发送：`update:input`（新文本）、`send`（提交本轮输入，无 payload）、`interrupt`（中断流式，无 payload）。
-    - 附件与截屏：`attach`（附件对象：`name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel`）、`screenshot`（请求截屏，无 payload）。
+    - 附件与截屏：`attach`（新增一个附件对象：`name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel`；可连续触发）、`remove-attachment`（按 `id` 移除一个）、`screenshot`（请求截屏，无 payload）。
     - 分步提问：`pick`（`page` + 选项值）、`other`（`page` + 自定义文本）、`next` / `submit` / `skip` / `dismiss`（下一题 / 提交 / 跳过 / 关闭，无 payload）。
     - 提案：`confirm`（确认执行提案）、`dismiss-proposal`（关闭提案，无 payload）。
     - 设置：`pick-permission`（目标权限模式）、`update:modelId`（目标模型 id）、`select-skill`（技能名）、`remove-skill`（技能名）、`toggle-search`（切换联网，无 payload）。

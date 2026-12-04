@@ -41,14 +41,21 @@ function listMessagesForUi(conversationId) {
 }
 
 // 分页读取：倒序取 limit+1 条再升序返回；调用方据多取的一条判断 hasMore。
-function listMessagesPage(conversationId, { beforeId, limit }) {
+function listMessagesPage(conversationId, { beforeId, afterId, limit }) {
   const hasBefore = Number.isInteger(beforeId) && beforeId > 0
-  const where = hasBefore ? 'conversation_id = ? AND id < ?' : 'conversation_id = ?'
-  const params = hasBefore ? [conversationId, beforeId, limit + 1] : [conversationId, limit + 1]
+  const hasAfter = Number.isInteger(afterId) && afterId > 0
+  // afterId：取 id > 游标的「新消息」，升序排在最前几条的 limit+1 条探边界；
+  // 与 beforeId 互斥（afterId 优先）—— 两个方向同时传没有业务语义。
+  const forward = hasAfter
+  const where = forward ? 'conversation_id = ? AND id > ?'
+    : hasBefore ? 'conversation_id = ? AND id < ?' : 'conversation_id = ?'
+  const params = forward ? [conversationId, afterId, limit + 1]
+    : hasBefore ? [conversationId, beforeId, limit + 1] : [conversationId, limit + 1]
+  const order = forward ? 'ASC' : 'DESC'
   return db.prepare(`
     SELECT id, role, content, process_json, attachments_json, created_at FROM (
       SELECT id, role, content, process_json, attachments_json, created_at FROM ai_messages
-      WHERE ${where} ORDER BY id DESC LIMIT ?
+      WHERE ${where} ORDER BY id ${order} LIMIT ?
     ) ORDER BY id
   `).all(...params)
 }

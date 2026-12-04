@@ -43,6 +43,8 @@ const READ_TABLE_SPECS = {
     label: '座位模板', hint: '排布模式、行列数、座位数据' },
   seat_draft: { model: '座位排表草稿（mode/rows/cols/seats JSON/conditions JSON 本次排表条件/saved_at 保存时间）',
     label: '座位草稿', hint: '本次排表条件与未保存的座位' },
+  seat_draft_master: { model: '座位排表草稿 · 模板表（mode/rows/cols/seats JSON/conditions JSON 本次排表条件/saved_at 保存时间）',
+    label: '模板表草稿', hint: '模板表本次排表条件与未保存的座位' },
   seat_weight: { model: '座位权重表（mode/rows/cols/weights JSON 权重矩阵/settings JSON）',
     label: '座位权重', hint: '权重矩阵与配置' },
   seat_history: { model: '座位历史快照（week_start 周一起始日/snap_date 快照日期/mode/rows/cols/seats JSON 座位数据）',
@@ -77,31 +79,34 @@ const READ_TABLE_LABELS = Object.fromEntries(
 
 // 可「写」（需用户确认）的表
 // 仅收录：既有 REST 接口支持「按 id 增/改/删」、且撤销白名单（undo.js ALLOWED_TABLES）已放行的行式表
+// 中文名一律从 READ_TABLE_SPECS.label 派生（与 AI/MCP 数据权限面板同一份真源）。
+// 曾经这里手抄另一套短名（学生/班费记录/加分扣分记录），同一张表在权限面板写「学生名单」、
+// 在提案里写「学生」，老师看成两种东西。要改名只改上面的规格，不许在这里另写一份。
 const WRITE_TABLES = {
-  students: '学生',
-  fee_records: '班费记录',
-  activities: '班级活动',
-  countdowns: '倒计时',
-  leave_records: '请假记录',
-  score_records: '加分扣分记录',
-  cadres: '班干部职务',
+  students: READ_TABLE_SPECS.students.label,
+  fee_records: READ_TABLE_SPECS.fee_records.label,
+  activities: READ_TABLE_SPECS.activities.label,
+  countdowns: READ_TABLE_SPECS.countdowns.label,
+  leave_records: READ_TABLE_SPECS.leave_records.label,
+  score_records: READ_TABLE_SPECS.score_records.label,
+  cadres: READ_TABLE_SPECS.cadres.label,
 };
 
 // 可「整块写入」（需用户确认）的「非行式」表：
 // 这些表的数据是「整块 JSON 存在单列里」（座位 seats / 权重 weights / 课表 cells…），
 // 既不是按 id 的一行条记录，也没有行式增删改接口，只能按 id 覆盖指定列。
-// 仅放开这几张表，且写入时只允许真实列（不含 id）。
+// 仅放开这几张表，且写入时只允许真实列（不含 id）。中文名同样派生自规格（勿手抄）。
 const JSON_WRITE_TABLES = {
-  schedule: '当前课表',
-  master_schedule: '主课表模板',
-  seat_layout: '当前座位表',
-  seat_template: '座位模板',
-  seat_weight: '座位权重表',
-  duty_settings: '值日设置',
-  duty_layout: '当前值日表',
-  duty_template: '值日模板',
-  duty_weight: '值日权重表',
-  widget_settings: '系统设置',
+  schedule: READ_TABLE_SPECS.schedule.label,
+  master_schedule: READ_TABLE_SPECS.master_schedule.label,
+  seat_layout: READ_TABLE_SPECS.seat_layout.label,
+  seat_template: READ_TABLE_SPECS.seat_template.label,
+  seat_weight: READ_TABLE_SPECS.seat_weight.label,
+  duty_settings: READ_TABLE_SPECS.duty_settings.label,
+  duty_layout: READ_TABLE_SPECS.duty_layout.label,
+  duty_template: READ_TABLE_SPECS.duty_template.label,
+  duty_weight: READ_TABLE_SPECS.duty_weight.label,
+  widget_settings: READ_TABLE_SPECS.widget_settings.label,
 };
 
 // 整块写入对应的撤销分组 key（与各业务页 Ctrl+Z 的分组保持一致，便于在该页撤销）
@@ -124,5 +129,30 @@ function filterReadTables(allTables, closedTables) {
   return out;
 }
 
-module.exports = { READ_TABLE_SPECS, READ_TABLES, READ_TABLE_LABELS, WRITE_TABLES, JSON_WRITE_TABLES, DOC_UNDO_KEY, filterReadTables };
+// AI 可写列的字段级黑名单（报告 §9 P0-1）：表级白名单放开 widget_settings 是为了
+// class_info / toolbox_enabled / rollcall_* 这些业务字段；但保存目录与桌面软件路径
+// 是「字符串 → 宿主机文件写入 / 进程启动」的唯一入口，不该由模型提议改写。
+// 用户在设置页手动改不受影响（走 /api/widget-settings）。新增禁写列只改这里。
+const AI_DENIED_COLUMNS = {
+  widget_settings: ['note_save_path', 'screenshot_save_path', 'desktop_apps'],
+};
+function aiDeniedColumns(table) {
+  return AI_DENIED_COLUMNS[String(table || '')] || [];
+}
+
+// 提案「展示层」屏蔽的内部字段：关联外键 / 排序 / 时间戳 / 技术标记。
+// 老师确认提案时只需看业务列；student_id、position、is_provisional 这些是库的内部结构，
+// 出现在确认页只会让人以为 AI 在乱改数据。前端镜像在 aiConstants.AI_HIDDEN_FIELDS，
+// 由 front-back-constant-parity.test.js 双向对账钉死（不许一处加一处漏）。
+// 注意：这里只管「不显示」，不影响提案生成与落库——写入校验仍按真实列走。
+const AI_HIDDEN_FIELDS = [
+  'id', 'position', 'sort_order', 'student_id', 'parent_id',
+  'cadre_id', 'group_id', 'dimension_id', 'album_id',
+  'is_provisional', 'created_at', 'source', '__v',
+];
+function isAiHiddenField(name) {
+  return AI_HIDDEN_FIELDS.includes(String(name == null ? '' : name));
+}
+
+module.exports = { READ_TABLE_SPECS, READ_TABLES, READ_TABLE_LABELS, WRITE_TABLES, JSON_WRITE_TABLES, DOC_UNDO_KEY, filterReadTables, AI_DENIED_COLUMNS, aiDeniedColumns, AI_HIDDEN_FIELDS, isAiHiddenField };
 

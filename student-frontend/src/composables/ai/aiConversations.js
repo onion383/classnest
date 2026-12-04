@@ -8,6 +8,8 @@ import { computed, nextTick } from 'vue'
 // 恢复 / 切换会话时默认只取最近若干条；更早的消息在滚动到顶部时按需补载
 const INITIAL_MSG_LIMIT = 10
 const EARLIER_MSG_LIMIT = 20
+// 增量拉取单次上限：浮窗期间一般只发几条，给 50 足够；再多就下次激活继续拉
+const NEW_MSG_LIMIT = 50
 
 // 会话 / 模型 / 加载 相关的方法组 + computed 组（原 Options API mixin，现为 ctx 闭包 composable）。
 // ctx 契约：状态/computed ref 用 .value 访问，跨模块方法经 ctx 运行时解析。
@@ -215,6 +217,31 @@ export function useAiConversations(ctx) {
         })
       } catch (_) { if (convSeq.isCurrent(my)) ctx.messages.value = [] }
     },
+    // 增量拉取新消息：KeepAlive 激活（从别的页面切回 AI 页）时调用，补上悬浮窗
+    // 或别的窗口期间发的消息。只追加、不整体替换 —— 保住上翻的历史和滚动位置。
+    // 约束：busy 时不拉（自己正在流式写消息，拉回来会有重复气泡）；按后端 id 去重。
+    async pullNewMessages() {
+      const cid = ctx.conversationId.value
+      if (!cid || ctx.busy.value) return 0
+      const ids = ctx.messages.value.map((m) => m._id).filter((n) => Number.isInteger(n) && n > 0)
+      const cursor = ids.length ? Math.max(...ids) : 0
+      const my = convSeq.current()   // 沿用当前会话代次，不 invalidate 在途的补载
+      try {
+        const { data } = await axios.get(
+          `/api/ai/conversations/${cid}/messages?limit=${NEW_MSG_LIMIT}&after_id=${cursor}`
+        )
+        if (!convSeq.isCurrent(my) || ctx.conversationId.value !== cid) return 0
+        const rows = (data && data.data) || []
+        if (!rows.length) return 0
+        const known = new Set(ctx.messages.value.map((m) => m._id))
+        const fresh = ctx._parseMessages(rows).filter((m) => !known.has(m._id))
+        if (!fresh.length) return 0
+        ctx.messages.value.push(...fresh)
+        ctx._computeAllHtml()
+        nextTick(() => { if (convSeq.isCurrent(my)) ctx.stickBottom() })
+        return fresh.length
+      } catch (_) { return 0 }
+    },
     // 切换会话
     async switchConversation(id) {
       if (id === ctx.conversationId.value || ctx.busy.value) return
@@ -262,7 +289,7 @@ export function useAiConversations(ctx) {
       ctx.messages.value = []
       ctx.conversationId.value = null
       ctx.input.value = ''
-      ctx.attachedFile.value = null
+      ctx.attachedFiles.value = []
       ctx.hasEarlier.value = false
       ctx.earliestMsgId.value = null
     },

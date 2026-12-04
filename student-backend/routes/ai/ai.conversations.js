@@ -4,7 +4,7 @@ const { sendError } = require('../../utils/sendError')
 const aiConversationStore = require('../../services/aiConversationStore');
 const dbManager = require('../../dbManager/dbManager');
 const { currentSettings } = require('./ai.config');
-const { buildSystemPrompt, consumeStream, getMainTools } = require('./ai.llm');
+const { buildSystemPrompt, consumeStream, getMainTools, networkError } = require('./ai.llm');
 const { toolResultContent, hasUnbackedToolClaim } = require('./ai.helpers');
 const { privacy } = require('../../services/aiPrivacy');
 // 工具执行器惰性加载：仅在执行工具/取工具信息时才 require
@@ -67,22 +67,27 @@ function parseMessageRows(rows) {
 // 取法：
 //   1) limit=N            —— 最近 N 条（升序返回），用于恢复/切换会话时快速呈现；
 //   2) limit=N&before_id=X —— id < X 的更早 N 条（升序返回），用于上翻补载更早的历史；
-//   3) 不传 limit         —— 返回全部（兼容旧调用）。
-// 响应附 hasMore：是否仍有更早的消息未返回，前端据此决定是否继续上翻加载。
+//   3) limit=N&after_id=X  —— id > X 的新消息 N 条（升序返回），用于浮窗/另一个窗口
+//                            发过消息后，主界面通过 KeepAlive onActivated 增量拉取；
+//   4) 不传 limit         —— 返回全部（兼容旧调用）。
+// 响应附 hasMore：before 方向表示还有更早的，after 方向表示还有更新的。
 router.get('/conversations/:id/messages', (req, res) => {
   try {
     if (!conversationExists(req.params.id)) return res.status(404).json({ error: '会话不存在' });
     const limit = Number(req.query.limit);
     const beforeId = Number(req.query.before_id);
+    const afterId = Number(req.query.after_id);
+    const forward = Number.isInteger(afterId) && afterId > 0;
     const hasLimit = Number.isInteger(limit) && limit > 0;
     if (!hasLimit) {
       const all = aiConversationStore.listMessagesForUi(req.params.id);
       return res.json({ success: true, data: parseMessageRows(all), hasMore: false });
     }
-    // 多取 1 条探测是否还有更早的：倒序里的第 limit+1 条即该批最早一条，升序后落在首位
-    const rows = aiConversationStore.listMessagesPage(req.params.id, { beforeId, limit });
+    // 多取 1 条探测边界：before 方向倒序取，第 limit+1 条升序后落首位；
+    // after 方向正序取，第 limit+1 条升序后落末位。丢弃它，只回 limit 条。
+    const rows = aiConversationStore.listMessagesPage(req.params.id, { beforeId, afterId, limit });
     const hasMore = rows.length > limit;
-    const kept = hasMore ? rows.slice(1) : rows; // 丢弃多取的探测条（升序首位＝最早者）
+    const kept = hasMore ? (forward ? rows.slice(0, limit) : rows.slice(1)) : rows;
     res.json({ success: true, data: parseMessageRows(kept), hasMore });
   } catch (err) {
     sendError(res, err);
@@ -93,6 +98,19 @@ router.get('/conversations/:id/messages', (req, res) => {
 // 几十 MB 文本写进库，sqlite 与前端渲染都会被拖垮。附件按「本轮上传的文本」计。
 const MAX_MSG_CHARS = 200000;
 const MAX_PROCESS_CHARS = 100000;
+// 多模态消息（text + image_url 内嵌 data URL）天生超过纯文本上限：一张 1600px 的截图，
+// base64 就是几十万字符。不放行的后果不是「少存一条记录」，而是这条 user 消息整个没进库，
+// 下一轮模型完全看不到图（用户看到的却是「我没收到图片」）。文字仍守 20 万，图片放到 12MB。
+const MAX_MSG_CHARS_MULTIMODAL = 12 * 1024 * 1024;
+// 按内容形态选上限：只对「真的是带图的消息数组」放宽，普通的超长文本照旧拦。
+function messageCharLimit(content) {
+  if (typeof content !== 'string' || content.indexOf('"image_url"') < 0) return MAX_MSG_CHARS;
+  try {
+    const parts = JSON.parse(content);
+    if (Array.isArray(parts) && parts.some((p) => p && p.type === 'image_url')) return MAX_MSG_CHARS_MULTIMODAL;
+  } catch (_) { /* 不是合法 JSON：按纯文本算，别因为一句长得像的正文放宽 */ }
+  return MAX_MSG_CHARS;
+}
 const MAX_ATTACHMENTS = 20;
 const MAX_ATTACH_CHARS = 200000;
 
@@ -102,7 +120,8 @@ router.post('/conversations/:id/messages', (req, res) => {
     if (!conversationExists(req.params.id)) return res.status(404).json({ error: '会话不存在' });
     const { role, content, process, attachments } = req.body;
     if (!role || typeof content !== 'string') return res.status(400).json({ error: '缺少消息内容' });
-    if (content.length > MAX_MSG_CHARS) return res.status(400).json({ error: `消息过长（上限 ${MAX_MSG_CHARS} 字符）` });
+    const charLimit = messageCharLimit(content);
+    if (content.length > charLimit) return res.status(400).json({ error: `消息过长（上限 ${charLimit} 字符）` });
     // 过程块（步骤 / 思维链 / 耗时）以 JSON 字符串落库
     let processJson = '';
     if (process) { try { processJson = JSON.stringify(process); } catch (_) { processJson = ''; } }
@@ -135,7 +154,8 @@ router.put('/conversations/:id/messages/:mid', (req, res) => {
     if (!conversationExists(req.params.id)) return res.status(404).json({ error: '会话不存在' });
     const { content, process } = req.body;
     if (typeof content !== 'string') return res.status(400).json({ error: '缺少消息内容' });
-    if (content.length > MAX_MSG_CHARS) return res.status(400).json({ error: `消息过长（上限 ${MAX_MSG_CHARS} 字符）` });
+    const charLimit = messageCharLimit(content);
+    if (content.length > charLimit) return res.status(400).json({ error: `消息过长（上限 ${charLimit} 字符）` });
     let processJson = '';
     if (process) { try { processJson = JSON.stringify(process); } catch (_) { processJson = ''; } }
     if (processJson.length > MAX_PROCESS_CHARS) return res.status(400).json({ error: '过程块过大' });
@@ -461,10 +481,16 @@ router.post('/chat/stream', async (req, res) => {
     if (clientGone.signal.aborted) return res.end();
     // 业务错误（显式 expose）保留可读文案；原生异常（SQL/路径/errno）脱敏（V10-K02-01）。
     const raw = String((err && err.message) || 'AI 请求失败');
-    send({ type: 'err', message: err && err.expose ? raw : publicToolError(raw) });
+    // 出站请求本身失败（DNS / 连接被拒 / 超时）没有状态码，原文还是英文，先单独归类
+    const net = networkError(err);
+    // code 让前端区分「值得重试的偶发故障」与「重试也没用的账户/参数问题」（余额不足、密钥失效）
+    const code = net ? net.code : (err && err.code ? String(err.code) : '');
+    const message = net ? net.message : (err && err.expose ? raw : publicToolError(raw));
+    send({ type: 'err', ...(code ? { code } : {}), message });
     return res.end();
   }
 });
 
 
 module.exports = router;
+module.exports.messageCharLimit = messageCharLimit;

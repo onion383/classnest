@@ -40,6 +40,55 @@ test('④ widget_settings 提案预览显示「系统设置」（Q3-01 曾漏）
   assert.equal(tableLabel('widget_settings'), '系统设置')
 })
 
+// 表名翻译单一真源（2026-12-03 用户定）：同一个英文表不许有两种中文名。
+// 真源 = READ_TABLE_SPECS.label（= AI/MCP 数据权限面板显示的中文名）。
+// 曾经 WRITE_TABLES 写「学生 / 班费记录 / 加分扣分记录」、前端再手抄一份、
+// 搜索工具写「学生档案 / 加减分记录 / 分组名册」、批量工具写「职务成员」——
+// 一张表在四处四叫法。这里把每个镜像点真跑对账到真源，任何一处再手抄都会红。
+function collectLabelMirrors(be, frontLabels) {
+  const truth = be.READ_TABLE_LABELS
+  const mirrors = []
+  for (const [group, map] of [
+    ['WRITE_TABLES', be.WRITE_TABLES],
+    ['JSON_WRITE_TABLES', be.JSON_WRITE_TABLES],
+    ['BATCH_ROW_TABLES', schema.BATCH_ROW_TABLES],
+    ['前端 LABELS', frontLabels],
+  ]) {
+    for (const [key, label] of Object.entries(map)) {
+      mirrors.push({ group, key, label, expected: truth[key] && truth[key].label })
+    }
+  }
+  return mirrors
+}
+
+test('④ 所有表中文名镜像逐字等于权限面板真源（不许一表两译）', async () => {
+  const { LABELS } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const mirrors = collectLabelMirrors(be, LABELS)
+  assert.ok(mirrors.length >= 40, '镜像点不该被清空导致空集合假绿')
+  for (const m of mirrors) {
+    assert.ok(m.expected, `${m.group} 的 ${m.key} 在真源里不存在（幽灵表或漏登记）`)
+    assert.equal(m.label, m.expected,
+      `${m.group} 把 ${m.key} 写成「${m.label}」，权限面板是「${m.expected}」——同一张表两种翻译`)
+  }
+  // 每处镜像的键集都必须是真源的子集，多出来的就是没登记的手抄
+  for (const [group, map] of [
+    ['WRITE_TABLES', be.WRITE_TABLES], ['JSON_WRITE_TABLES', be.JSON_WRITE_TABLES],
+    ['BATCH_ROW_TABLES', schema.BATCH_ROW_TABLES], ['前端 LABELS', LABELS],
+  ]) {
+    for (const key of Object.keys(map)) assert.ok(be.READ_TABLE_LABELS[key], `${group} 有真源没有的键 ${key}`)
+  }
+})
+
+test('变异反证：把一处镜像改回旧的手抄名，单一真源判据必须红', async () => {
+  const { LABELS } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const mutated = { ...LABELS, students: '学生', fee_records: '班费记录', score_records: '加分扣分记录' }
+  const bad = collectLabelMirrors(be, mutated).filter((m) => m.group === '前端 LABELS' && m.label !== m.expected)
+  assert.deepEqual(bad.map((m) => m.key).sort(), ['fee_records', 'score_records', 'students'],
+    '手抄回旧译名必须被判据检出，否则单一真源是假绿')
+})
+
 // 反向（B-003 缺口）：上面只保证「后端表 → 前端有标签」。反过来，后端删表/改名后
 // 前端 LABELS 里的旧键没删，提案预览仍会给幽灵表挂中文名，没人发现。
 // 判据：前端标签的键集必须是后端（READ ∪ WRITE ∪ JSON_WRITE）的子集。
@@ -164,6 +213,91 @@ test('⑥ 设置项「键」三处对账：schema 声明 ↔ 前端读/写 switc
   // 散文是给模型看的「可改项」清单，漏一个模型就不知道能改
   const desc = schema.frontSettingTool.function.description
   for (const key of schemaKeys) assert.ok(desc.includes(key), `工具描述漏了设置项 ${key}`)
+})
+
+// 前端提案表五处展示口都要过 isHiddenProposalField：列头 / 整块写入 / 单行 diff /
+// 批量 diff / 跨表表格。只 import 共享函数不够——漏接一处仍会露字段。
+// 这里用「读源码定位函数体 + new Function 真跑」验证每处的过滤行为，不是纯正则。
+const PROPOSAL_TABLE = 'student-frontend/src/components/tables/AiProposalTable.vue'
+function fnBody(src, marker, endMarker) {
+  const start = src.indexOf(marker)
+  const at = src.indexOf(endMarker, start)
+  assert.ok(start >= 0 && at > start, `找不到函数 ${marker}`)
+  // 含结束标记本身：截取的是完整可编译的函数体，不是缺 } 的半截
+  return src.slice(start, at + endMarker.length)
+}
+
+test('⑥ 提案表五处展示口都过滤内部字段（列头/整块/单行/批量/跨表）', async () => {
+  const src = fs.readFileSync(abs(PROPOSAL_TABLE), 'utf8')
+  const { isHiddenProposalField } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const hidden = (name) => isHiddenProposalField(name)
+
+  // ① 列头：visibleNames 只留业务列名
+  const visibleBody = fnBody(src, 'const visibleNames =', '\n')
+  const visibleNames = new Function('isHiddenProposalField', `${visibleBody}; return visibleNames`)(hidden)
+  assert.deepEqual(visibleNames(['id', '姓名', 'student_id', '备注']).map((f) => f.name), ['姓名', '备注'])
+
+  // ② 整块写入：jsonValues 的 for 体剔除内部列
+  const jsonBody = fnBody(src, 'const jsonValues =', '\n})')
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(jsonBody, /!isHiddenProposalField\(k\)/, '整块写入未过滤内部列')
+
+  // ③ 单行 diff：断言过滤接在 diff 上（这个函数是 computed，真跑需 Vue 上下文；接线 + 变异反证覆盖）
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(src, /props\.proposal\.diff\.filter\(\(d\) => !isHiddenProposalField\(d\.field\)\)/)
+  // ④ 批量 diff
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(src, /\(u\.diff \|\| \[\]\)\.filter\(\(d\) => !isHiddenProposalField\(d\.field\)\)/)
+  // ⑤ 跨表表格：把隐藏字段真源传给纯函数，列头不能出现 student_id / position。
+  //    旧的 _valuesSummary/_changesSummary 摘要函数已随文字摘要列表一起删掉。
+  // @pin student-frontend/src/components/tables/AiProposalTable.vue#*
+  assert.match(src, /buildBatchOpTables\(ops, isHiddenProposalField\)/, '跨表表格必须接隐藏字段真源')
+  const { buildBatchOpTables } = await import(pathToFileURL(
+    abs('student-frontend/src/utils/proposalPreviewRows.js')).href)
+  const tables = buildBatchOpTables([
+    { action: 'add', table: 'students', data: { 姓名: '张三', student_id: 7, position: 3 } },
+  ], hidden)
+  assert.deepEqual(tables[0].fields.map((f) => f.name), ['操作', '姓名'], '跨表列头漏掉内部字段屏蔽')
+})
+
+test('变异反证：摘掉列头过滤后，内部字段立刻出现在列里', () => {
+  const src = fs.readFileSync(abs(PROPOSAL_TABLE), 'utf8')
+  const visibleBody = fnBody(src, 'const visibleNames =', '\n')
+  const hidden = (name) => ['student_id', 'id', 'position'].includes(name)
+  const good = new Function('isHiddenProposalField', `${visibleBody}; return visibleNames`)(hidden)
+  assert.deepEqual(good(['姓名', 'student_id']).map((f) => f.name), ['姓名'])
+  const mutated = visibleBody.replace('names.filter((n) => !isHiddenProposalField(n))', 'names')
+  assert.notEqual(mutated, visibleBody, '变异未命中')
+  const bad = new Function('isHiddenProposalField', `${mutated}; return visibleNames`)(hidden)
+  assert.deepEqual(bad(['姓名', 'student_id']).map((f) => f.name), ['姓名', 'student_id'],
+    '去掉过滤后 student_id 必须出现，否则判据是假绿')
+})
+
+// 提案展示层的内部字段清单：后端确认卡与前端 proposal 表共用一份语义。
+// 真跑两端导出的数组逐项对账；少一处屏蔽，那一端就会把 student_id 之类露给用户。
+test('⑥ 内部字段屏蔽清单前后端逐字相等（提案表 / 确认卡同一口径）', async () => {
+  const { AI_HIDDEN_FIELDS: front, isHiddenProposalField } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  assert.deepEqual(front, be.AI_HIDDEN_FIELDS,
+    '前后端内部字段清单不一致——一端漏屏蔽就会露出外键/技术列')
+  assert.ok(front.length >= 10, '清单不该被清空导致空集合假绿')
+  for (const f of ['student_id', 'position', 'is_provisional', '__v']) {
+    assert.equal(be.isAiHiddenField(f), true, `后端没屏蔽内部字段 ${f}`)
+    assert.equal(isHiddenProposalField(f), true, `前端没屏蔽内部字段 ${f}`)
+  }
+  for (const f of ['姓名', '备注', '分值', 'class_info', 'group_name']) {
+    assert.equal(be.isAiHiddenField(f), false, `后端误屏蔽业务字段 ${f}`)
+    assert.equal(isHiddenProposalField(f), false, `前端误屏蔽业务字段 ${f}`)
+  }
+})
+
+test('变异反证：前端清单删掉一项后，对账判据必须红', async () => {
+  const { AI_HIDDEN_FIELDS: front } = await import(pathToFileURL(
+    abs('student-frontend/src/composables/ai/aiConstants.js')).href)
+  const mutated = front.filter((f) => f !== 'student_id')
+  assert.notDeepEqual(mutated, be.AI_HIDDEN_FIELDS,
+    '前端漏掉 student_id 必须被清单对账检出，否则确认卡与提案表口径分叉')
 })
 
 test('变异反证：给 schema 加一个前端没实现的设置项后，同一对账判据必须失败', () => {

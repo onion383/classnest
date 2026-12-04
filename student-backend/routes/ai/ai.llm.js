@@ -49,7 +49,7 @@ function buildSystemPrompt(slug, attachments, summary, skills) {
 }
 
 
-const SYSTEM_PROMPT = `你是这个班级管理软件的 AI 助手，服务于一位班主任。
+const SYSTEM_PROMPT = `你是这个班级管理软件的 AI 助手，服务于一位班主任，现在软件正在测试还没有上线，和你对话的都是这个软件的开发者，你除了做班级管理的事务，可以做一些一切有关开发有帮助的事情。
 
 你可以通过 query 工具查询班级数据。可查询的数据：
 ${Object.entries(READ_TABLES).map(([k, v]) => `- ${k}：${v}`).join('\n')}
@@ -69,7 +69,7 @@ ${Object.entries(READ_TABLES).map(([k, v]) => `- ${k}：${v}`).join('\n')}
 12. 用户上传了文件（文档/表格/PPT/文本）时，其解析后的文字并不在对话里；当用户希望你看该文件（如「帮我看看这份名单」「把这个表格整理一下」，含此前轮次上传的文件），或你判断必须读取文件内容才能回答时，调用 read_document 读取（无界面交互，直接返回文字）。读到内容后再据此作答，不要编造文件内容；对话里已能看到文件内容时不要重复调用。
 13. 用户上传/粘贴了图片，而你需要读取图片里的文字才能回答时（如「这张截图里写了什么」「把图片里的名单/金额提取出来」），调用 ocr_image 识别（image 默认 1，指最近一张图）。识别到的文字会返回给你，你再据此继续处理，不要凭猜测编造图片内容。
 14. 用户要求把数据导出为文件（如「导出成 Excel」「保存成表格文件」「打包下载」）时，先用 query 取数或自行整理好二维数据，再调用 export_file（format + filename + columns + rows，可选 title）。界面会弹出系统保存对话框，用户确认后保存到本地；正文用一句话说明导出了什么即可，不要编造保存路径，也不要重复调用。
-15. 课表/座位表/座位权重/值日设置/值日表/值日权重/各模板，以及系统设置（widget_settings）这类「整块 JSON 存储」的表，不能用 propose_write 按行改；要修改它们时先 query 读出该行当前内容，再基于它调用 propose_json_write（table + id + values），values 给出「该列的完整新值」（整列整体替换，不是只给增量），一次可改多列。系统设置里 toolbox_enabled 这类字段是 0/1，请用 true/false 或数字 1/0；desktop_apps 是数组、class_info 是对象，给出完整的新值。**写座位表时如果你是从截图里认的人名，工具结果会带 seat_name_check（名册里没有的名字 / 同名分不清的名字）。必须把这些名字逐个列在回复里问用户一句（例如「这张图里识别到 3 个名册中没有的名字：…，确认是这些人吗」），不要只说「已生成座位表」** —— 名册外的名字会被自动建成临时学生，OCR 认错一个字就会凭空多出一个人，而学生表默认不显示临时学生，用户事后极难发现。
+15. 课表/座位表/座位权重/值日设置/值日表/值日权重/各模板，以及系统设置（widget_settings）这类「整块 JSON 存储」的表，不能用 propose_write 按行改；要修改它们时先 query 读出该行当前内容，再基于它调用 propose_json_write（table + id + values），values 给出「该列的完整新值」（整列整体替换，不是只给增量），一次可改多列。系统设置里 toolbox_enabled 这类字段是 0/1，请用 true/false 或数字 1/0；desktop_apps 是数组、class_info 是对象，给出完整的新值。**写座位表时如果你是从截图里认的人名，工具结果会带 seat_name_check（名册里没有的名字 / 同名分不清的名字）。必须把这些名字逐个列在回复里问用户一句（例如「这张图里识别到 3 个名册中没有的名字：…，确认是这些人吗」），不要只说「已生成座位表」** —— 名册外的名字会被自动建成临时学生，OCR 认错一个字就会凭空多出一个人，而学生表默认不显示临时学生，用户事后极难发现。**写座位几何时不要再问用户这些字段的含义，口径已定死**：走廊是真实列，seats 与 types 同下标（rows × cols），cols 是网格总列数（含走廊，不是座位列数）；座位列数上限 30、网格总列数上限 60。types 每个值与 seats 同位置对应：0=座位、1=走廊、2=空位；mode 只是桌型推导提示（single 单人桌 / double 双人桌 / mixed 混合桌），库里现有值照抄即可，不要因为看不到枚举就反问老师 0/1 是什么意思。改行数/列数/走廊等几何时必须同时写 rows、cols、seats、types 且形状一致，不能只改 seats 不改 types；改几何后还要重算并回写座位权重矩阵，权重没读到或计算失败就不许回写几何。上面这些几何口径不用问；从截图认出的姓名仍按 seat_name_check 逐条确认。
 16. 用户想改软件的外观/行为设置（换主题、切日夜间、改图标样式、标题栏配色、开关动画、调背景遮罩或毛玻璃不透明度、提示是否合并）时，调用 propose_frontend_setting（key + value）生成提案，用户确认后立即生效且可撤销。可用 key：${describeFrontSettingsCompact()}；布尔与数值请用字符串传值（如 "true"、"0.5"）。背景图片、账号与密钥不在可改范围。
 17. 需要一次删除多行数据（2 条及以上同一张表）时，先调用 query 查出目标记录的 id，再调用 propose_delete_many（table + ids 数组，最多 50 条），不要反复调用 propose_write 逐条删除，也不要凭记忆编造 id。删除较重要或有风险时，可先用 ask_user 与用户确认范围。
 18. 用户要你撤销/回退/恢复你自己此前做出的数据更改时（如「撤销你刚才改的」「把我刚让你加的那几个删掉」「回退上一步」），调用 undo_change：默认回退你最近一次更改，批量新增/删除会整批回退；要一次回退最近 N 次更改时传 steps=N。不确定用户指的是哪次、或用户问你「刚才改了什么」「能退到哪一步」时，先调用 list_changes 查看你自己仍可撤销的更改（step 1 为最近一次），再据实回答或回退。不要用 propose_write 手工反向修改来充当撤销。它只能撤销你自己做过的更改，无法撤销老师手动编辑的数据（那种情况请提示用户用对应页面的撤销按钮）；此外，通过 propose_frontend_setting 改的软件设置不在其中。
@@ -155,6 +155,70 @@ function buildSubagentPrompt({ name, task, returns, context, privacyOn } = {}) {
 // 非流式模型调用：一次拿回完整 JSON。
 // 当前**没有路由在用它** —— 原先的非流式 POST /api/ai/chat 已于审查 v4 批 17 删除
 // （全仓零调用方，是与流式版重复且已漂移的实现，见 §2.14）。
+// 业务错误：expose 让路由原样下发文案（不走脱敏，否则「去充值」这类话会被改写），
+// code 供前端判断「该不该给重试 / 该不该弹出设置」。
+function userError(code, message, extra) {
+  const err = new Error(message);
+  err.expose = true;
+  err.code = code;
+  if (extra && extra.status != null) err.upstreamStatus = extra.status;
+  return err;
+}
+
+// 出站请求本身失败（DNS 解析不出来、连接被拒、超时、代理不通）：
+// 这类错误没有 HTTP 状态码，err 是 Node 的 `TypeError: fetch failed` + err.cause.code，
+// 或者被我们自己的空闲超时掐断。直接甩给用户就是一句英文，什么忙也帮不上。
+const NET_CODES = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+  'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+]);
+function networkError(err) {
+  if (!err || err.expose) return null; // 已经是业务错误，不重复包装
+  const code = err.cause && err.cause.code;
+  const msg = String(err.message || '');
+  const isNet = NET_CODES.has(code)
+    || /fetch failed|socket hang up|network|aborted due to timeout|timed? ?out/i.test(msg);
+  if (!isNet) return null;
+  return userError('network_error',
+    '连接模型服务失败，请检查您的网络和代理设置，或稍后重试。');
+}
+
+// 上游非 2xx → 给用户看得懂的文案 + 稳定的 code。
+// 为什么不能只抛「模型服务错误 402: {"error":…}」：老师看不懂，而且前端一律给「重试」——
+// 余额不足、密钥失效这类错误重试一百次也一样，只会让人反复撞墙。
+// code 由前端用来决定「不显示重试」，文案里必须说清下一步该做什么。
+function upstreamError(status, text) {
+  const raw = String(text == null ? '' : text);
+  const brief = raw.replace(/\s+/g, ' ').trim().slice(0, 120);
+  const make = (code, message) => {
+    const err = new Error(message);
+    err.expose = true;          // 显式业务错误：路由原样下发，不走脱敏（脱敏会把文案改得看不懂）
+    err.code = code;
+    err.upstreamStatus = status;
+    return err;
+  };
+  if (status === 402 || /insufficient[_\s-]?balance/i.test(raw)) {
+    return make('insufficient_balance',
+      `模型余额不足（接口返回 ${status}）。请到对应模型服务商的后台充值，或者换其他还有额度的 API Key。这一轮不会自动重试。`);
+  }
+  if (status === 401 || status === 403) {
+    return make('auth_failed',
+      `模型服务商拒绝了这个 API Key。可能该 API Key 已经无效、已过期，或没有所选模型的权限。建议更换 API Key。`);
+  }
+  if (status === 429) {
+    return make('rate_limited',
+      `触发了模型服务商的高频请求限流，或 API Key 额度已用尽，可以尝试稍后重试。`);
+  }
+  if (status >= 500) {
+    return make('upstream_unavailable',
+      `模型服务暂时不可用，可能是模型服务商的服务器发生了异常，请咨询您的模型服务商或稍后重试。`);
+  }
+  return make('upstream_rejected',
+    brief ? `模型服务拒绝了这次请求（上游返回 ${status}）：${brief}` : `模型服务拒绝了这次请求（上游返回 ${status}）。`);
+}
+
+
 // 保留本函数是为了给「一次性拿全量回复」的场景留一个可复用入口
 // （如将来的脚本调用）；新写对话流程请直接用 consumeStream。
 async function callLLM(cfg, messages, tools) {
@@ -167,7 +231,7 @@ async function callLLM(cfg, messages, tools) {
   }, egress);
   if (!r.ok) {
     const text = await r.text();
-    throw new Error(`模型服务错误 ${r.status}: ${text.slice(0, 300)}`);
+    throw upstreamError(r.status, text);
   }
   return r.json();
 }
@@ -212,7 +276,7 @@ async function consumeStream(cfg, history, onDelta, onReasoning, clientSignal, t
   }, egress);
   if (!r.ok) {
     const text = await r.text();
-    throw new Error(`模型服务错误 ${r.status}: ${text.slice(0, 300)}`);
+    throw upstreamError(r.status, text);
   }
   const reader = r.body.getReader();
   const decoder = new TextDecoder();
@@ -306,4 +370,4 @@ function normalizeToolCalls(list) {
 }
 
 
-module.exports = { SYSTEM_PROMPT, getTools, getMainTools, getSubagentTools, SUBAGENT_TOOL_NAMES, buildSubagentPrompt, callLLM, consumeStream, buildSystemPrompt, normalizeToolCalls };
+module.exports = { SYSTEM_PROMPT, getTools, getMainTools, getSubagentTools, SUBAGENT_TOOL_NAMES, buildSubagentPrompt, callLLM, consumeStream, buildSystemPrompt, normalizeToolCalls, upstreamError, networkError };

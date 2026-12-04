@@ -13,12 +13,33 @@ export const EXEC = {
   score_records: { url: '/api/scores', undoKey: 'score_records' },
   cadres: { url: '/api/cadres', undoKey: 'cadres' },
 }
+// 提案展示层屏蔽的内部字段（后端真源 routes/ai/ai.constants.js#AI_HIDDEN_FIELDS）。
+// 关联外键 / 排序 / 时间戳 / 技术标记不出现在 AI 提案表与 MCP 确认卡里，
+// 业务列照常显示。只影响展示，不影响提案生成与落库。
+// 两端由 front-back-constant-parity.test.js 真跑双向对账，加字段只改两处。
+export const AI_HIDDEN_FIELDS = [
+  'id', 'position', 'sort_order', 'student_id', 'parent_id',
+  'cadre_id', 'group_id', 'dimension_id', 'album_id',
+  'is_provisional', 'created_at', 'source', '__v',
+]
+export function isHiddenProposalField(name) {
+  return AI_HIDDEN_FIELDS.includes(String(name == null ? '' : name))
+}
+
+// 表中文名：与后端 READ_TABLE_SPECS.label（AI/MCP 权限面板真源）逐字对齐，
+// 由 front-back-constant-parity.test.js 真跑对账钉死。曾手抄另一套（学生/班费记录/加分扣分记录），
+// 同一张表在权限面板和提案里两种叫法——要改名先改后端规格，这里只做镜像。
 export const LABELS = {
-  students: '学生', fee_records: '班费记录', activities: '班级活动', countdowns: '倒计时',
-  leave_records: '请假记录', score_records: '加分扣分记录', cadres: '班干部职务',
-  schedule: '当前课表', master_schedule: '主课表模板',
-  seat_layout: '当前座位表', seat_template: '座位模板', seat_weight: '座位权重表',
-  duty_settings: '值日设置', duty_layout: '当前值日表', duty_template: '值日模板', duty_weight: '值日权重表',
+  students: '学生名单', fee_records: '班费收支', activities: '班级活动', countdowns: '倒计时',
+  leave_records: '请假记录', score_records: '加分扣分', cadres: '班干部职务',
+  groups: '分组名单', group_members: '小组成员', group_dimensions: '分组维度', cadre_members: '班干部任职',
+  semesters: '学期列表',
+  schedule: '当前课表', master_schedule: '主课表模板', schedule_history: '历史课表',
+  seat_layout: '当前座位表', seat_template: '座位模板', seat_draft: '座位草稿', seat_draft_master: '模板表草稿',
+  seat_weight: '座位权重', seat_history: '座位历史',
+  duty_settings: '值日设置', duty_layout: '当前值日表', duty_template: '值日模板',
+  duty_weight: '值日权重', duty_draft: '值日草稿', duty_history: '值日历史',
+  albums: '班级相册', album_photos: '相册照片', undo_history: '撤销历史',
   widget_settings: '系统设置',
 }
 // 整块写入（非行式表）对应的撤销分组 key，与各业务页 Ctrl+Z 的分组保持一致

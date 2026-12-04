@@ -1,18 +1,99 @@
 import { reportError } from '../../utils/reportError.js'
 import axios from 'axios'
-import { undoById, redoById } from '../../api/undo.js'
+import { batchFlip } from '../../api/undo.js'
 import { useNotification } from '../useNotification.js'
 import { useThemeStore } from '../../stores/theme.js'
 import { ASK_OTHER_KEY, AI_PERMISSION_FULL } from './aiConstants.js'
 import { apiFetch } from '../../utils/apiUrl.js'
 import { normalizeAsk } from './aiMessages.js'
-import { encodeStreamRequest, decodeStreamEvent, clearSession, safe } from '../secureChannel.js'
+import { encodeStreamRequest, decodeStreamEvent, resetSession, safe, SECURE_UNAVAILABLE } from '../secureChannel.js'
 import { classScopeKey } from '../../utils/classScope.js'
 import { nextTick } from 'vue'
 
 // 流式思维链在时间轴里的临时步骤 id：本轮思考结束前用它占位，后端下发完整
 // reason 步骤时就地替换（位置不动、不新增），随后换回后端真实 id。
 const LIVE_REASON_ID = '_live_reason'
+
+// 过程块（思考链）的自动展开：只在「正文还没开始输出」且「用户没手动收起过」时生效。
+//
+// ★ 为什么不能无条件置 true：后端每轮是先流完正文、再补发这一轮的「思考」步骤
+//   （ai.conversations.js 里 step 在 delta 之后）。无条件展开就等于「回答写完了，
+//   把刚收起的思考链又弹开」，紧接着 done 再收起 —— 回复末尾总会闪一次「展开又关闭」。
+//   同理，收尾的 commit_process / 子助手轨迹也不该把已收起的块重新弹开。
+function autoOpenProcess(m) {
+  if (!m || m._procUserClosed || m._answerStarted) return
+  m.processOpen = true
+}
+
+// 网络层的失败要翻成人话：浏览器只会给 "Failed to fetch" / "NetworkError"，
+// 后端没起来、连接被掐、代理不通在用户眼里都是同一句话。这类失败重试往往有效，
+// 所以只换文案、不屏蔽重试（与余额不足/密钥失效相反）。
+export function describeStreamError(err) {
+  const raw = String((err && err.message) || '')
+  if (/failed to fetch|networkerror|load failed|net::err|connection (closed|reset)/i.test(raw)) {
+    return { code: 'network_error', message: '连接本地 AI 转发服务失败，请重启软件或到性能面板重启后端后重试。' }
+  }
+  if (/aborted|timeout|timed? ?out|超时/i.test(raw)) {
+    return { code: 'network_error', message: '等待本地 AI 转发服务响应超时，请重启软件或到性能面板重启后端后重试。' }
+  }
+  return { code: '', message: raw || '请求失败' }
+}
+
+// 连接阶段的重试次数。为什么只重试「连接」：这时候还没拿到流，重发不会产生重复内容；
+// 一旦开始吐字再重试，用户就会看到同一段话出现两遍。
+export const CONNECT_TOTAL = 3
+
+function abortedError() {
+  const e = new Error('已取消')
+  e.name = 'AbortError'
+  return e
+}
+
+// 退避等待，但随时可以被打断（用户点「中断」不该再等完这一跳）
+function retryDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(abortedError())
+    const onAbort = () => { clearTimeout(id); reject(abortedError()) }
+    const id = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+// 发请求直到拿到流：网络失败（fetch 抛错）与 5xx（后端刚起/正在重启）都值得再试，
+// 4xx 是配置/参数问题，重试没用。onAttempt 把「第几次」报出去，界面才能显示 1/3 这种进度。
+export async function connectWithRetry(doSend, { total = CONNECT_TOTAL, signal, onAttempt, delay = retryDelay } = {}) {
+  let resp = null
+  for (let attempt = 1; attempt <= total; attempt++) {
+    if (onAttempt) onAttempt(attempt)
+    try {
+      resp = await doSend()
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw e
+      // 安全通道建不起来（已拦下、不会以明文发出）：重发只会再撞同一堵墙
+      if (e && e.code === SECURE_UNAVAILABLE && e.retryable === false) throw e
+      if (attempt >= total) throw e
+      await delay(500 * attempt, signal)
+      continue
+    }
+    if (resp && resp.ok && resp.body) return resp
+    if (!resp || resp.status < 500 || attempt >= total) return resp
+    await delay(500 * attempt, signal)
+  }
+  return resp
+}
+
+// 批量回退/重做后，把被跳过的记录整理成弹窗数据。空则不打扰（保持提示条即可）。
+// skipped 既可能是后端的 {label, reason}，也可能是本地的「此类改动不支持撤销」字符串。
+function collectRollbackResult(ctx, action, flipped, skipped) {
+  const list = (skipped || []).map((s) => (typeof s === 'string'
+    ? { label: s, reason: '这类改动无法自动还原' }
+    : { label: s.label || '（未命名改动）', reason: s.reason || '无法还原' }))
+  if (!list.length) return
+  ctx.rollbackResult.value = { action, undone: (flipped || []).length, skipped: list }
+}
 
 // send / _streamReply / interrupt / retry / rollback / ask 相关的方法组（原 Options API mixin，现为 ctx 闭包 composable）。
 // ctx 契约：状态 ref 用 .value 访问，跨模块方法经 ctx 运行时解析。
@@ -140,7 +221,7 @@ export function useAiChat(ctx) {
     // 先存完整快照，供「撤销回退 / 重做回退」在两种状态间来回切（undoRollback / redoRollback）。
     async rollbackFrom(i) {
       if (ctx.busy.value || !ctx.isRollbackable(i)) return
-      // 回退要逐个 await undoById / 删消息 / 落库，期间必须占住 busy：
+      // 回退要 await 批量撤销 / 删消息 / 落库，期间必须占住 busy：
       // 否则用户能再发消息或再点回退，两轮并发操作同一批 undoIds → 重复撤回/乱序。
       // 与 send 一样用 finally 统一释放，异常路径也不留死 busy（#40）。
       ctx.busy.value = true
@@ -172,7 +253,12 @@ export function useAiChat(ctx) {
         firstQuestion: (turn.find((m) => m.role === 'user' && !ctx._isAutoMessage(m)) || {}).content || '',
       }
       try {
-        // 1) 还原这段里所有已执行且未撤回的数据改动（逆序，批量新增按相反顺序删除）
+        // 1) 还原这段里所有已执行且未撤回的数据改动。
+        // 跨消息跨提案收集全部 undo id，**一次**批量提交：后端在一个 SAVEPOINT 里整批撤销，
+        // 已撤销/失效的自动跳过。逐条 undoById 的做法会撞上一条「已无可撤销」400 就中断，
+        // 留下「前面撤了、后面没撤、消息也没删」的半截状态 —— 正是批量工具回退「炸表」的根因。
+        const allUndoIds = []
+        const localSkipped = []
         for (const m of turn) {
           const p = m.proposal
           if (!p || !p.executed || p.reverted) continue
@@ -181,20 +267,28 @@ export function useAiChat(ctx) {
             snap.frontUndos.push({ ...p.frontUndo })
             p.reverted = true
           } else if (p.undoIds && p.undoIds.length) {
-            for (const id of p.undoIds.slice().reverse()) {
-              const { data } = await undoById(id)
-              if (!data || !data.ok) throw new Error((data && data.error) || '还原失败')
-              // 撤一条就从队列里划掉一条：整段失败时已成功的那些不能再撤第二次，
-              // 否则重试会对同一笔改动二次撤回（审查 v4 · B10-07）。
-              p.undoIds = p.undoIds.filter((x) => x !== id)
-              snap.undoIds.push(id)
-            }
-            p.reverted = true
+            allUndoIds.push(...p.undoIds)
           } else if (p.kind === 'snapshot_restore' || p.kind === 'skill') {
             // 这两类不登记撤销记录，本来就撤不回来，明确记下来给用户看
-            snap.skipped.push(p.label || p.kind)
+            localSkipped.push(p.label || p.kind)
           }
         }
+        let batchSkipped = []
+        if (allUndoIds.length) {
+          const { data } = await batchFlip(allUndoIds, 'undo')
+          if (!data || !data.ok) throw new Error((data && data.error) || '还原失败')
+          // 只对真正翻转成功的 id 做后悔药：跳过的（已撤/失效）不能重做，否则会二次应用。
+          snap.undoIds = (data.flipped || []).map((f) => f.id)
+          batchSkipped = data.skipped || []
+          // 提案上划掉已撤销的 id，整段失败时不会二次撤回（审查 v4 · B10-07）
+          const done = new Set(snap.undoIds)
+          for (const m of turn) {
+            const p = m.proposal
+            if (p && p.undoIds) p.undoIds = p.undoIds.filter((x) => !done.has(x))
+          }
+        }
+        snap.skipped = [...batchSkipped.map((s) => s.label || s.reason), ...localSkipped]
+        collectRollbackResult(ctx, '回退', snap.undoIds, [...batchSkipped, ...localSkipped])
         // 2) 按落库 id 精确删除这段消息，再清出内存
         const ids = turn.map((m) => m._id).filter((v) => v != null)
         if (ctx.conversationId.value && ids.length) {
@@ -232,10 +326,15 @@ export function useAiChat(ctx) {
       if (!ctx._rollbackUsable(snap.start)) { ctx.dismissRollback(); useNotification().error('回退后已产生新消息，无法再撤销'); return }
       try {
         ctx.busy.value = true
-        // 1) 数据重做：按撤销顺序的逆序 redo（后端 flip 0→1）；前端设置应用 after
-        for (const id of snap.undoIds.slice().reverse()) {
-          const { data } = await redoById(id)
+        // 1) 数据重做：一次批量 redo（后端正序 flip 0→1，内部同 SAVEPOINT）；前端设置应用 after
+        let redoSkipped = []
+        if (snap.undoIds.length) {
+          const { data } = await batchFlip(snap.undoIds, 'redo')
           if (!data || !data.ok) throw new Error((data && data.error) || '重做失败')
+          redoSkipped = data.skipped || []
+          // 只保留实际重做成功的 id，下一次「重做回退」才能精确撤销
+          snap.undoIds = (data.flipped || []).map((f) => f.id)
+          collectRollbackResult(ctx, '撤销回退', snap.undoIds, redoSkipped)
         }
         for (const f of snap.frontUndos) ctx._setFrontSetting(useThemeStore(), f.key, f.after)
         // 2) 消息重新落库：id 会变，逐条换掉快照里的 _id，供重做时精确删除
@@ -268,10 +367,14 @@ export function useAiChat(ctx) {
       if (!ctx._rollbackUsable(snap.start + snap.messages.length)) { ctx.dismissRollback(); useNotification().error('撤销回退后已产生新消息，无法再重做'); return }
       try {
         ctx.busy.value = true
-        // 1) 数据再撤销（后端 flip 1→0）；前端设置写回 before
-        for (const id of snap.undoIds) {
-          const { data } = await undoById(id)
+        // 1) 数据再撤销：一次批量 undo（后端逆序 flip 1→0）；前端设置写回 before
+        let undoSkipped = []
+        if (snap.undoIds.length) {
+          const { data } = await batchFlip(snap.undoIds, 'undo')
           if (!data || !data.ok) throw new Error((data && data.error) || '还原失败')
+          undoSkipped = data.skipped || []
+          snap.undoIds = (data.flipped || []).map((f) => f.id)
+          collectRollbackResult(ctx, '重做回退', snap.undoIds, undoSkipped)
         }
         for (const f of snap.frontUndos) ctx._setFrontSetting(useThemeStore(), f.key, f.before)
         // 2) 按当前（重新落库后的）id 删除消息并移出内存
@@ -302,8 +405,9 @@ export function useAiChat(ctx) {
       const isAuto = auto === true
       const cont = target && target.role === 'assistant' ? target : null
       const text = isAuto ? String(feedbackText ?? '').trim() : ctx.input.value.trim()
-      const file = isAuto ? null : ctx.attachedFile.value
-      if (!text && !file) return
+      // 待发送附件（可多个）：图片走多模态，文本类落库成 attachments
+      const files = isAuto ? [] : (ctx.attachedFiles.value || [])
+      if (!text && !files.length) return
       // AI 回复期间用户又写了一句话：不打断、不丢弃，排进等待队列，
       // 等本次回复（含全权限自动执行提案的续跑）整个结束后自动发送。
       if (ctx.busy.value && !isAuto) {
@@ -312,18 +416,18 @@ export function useAiChat(ctx) {
           text,
           // 附件/图片必须随队列一起存：原实现只存 text，排队期间用户附的文件在
           // sendNextQueued 时被丢掉，等轮到它发送已经没有 file 了（#17）。
-          file: file || null,
+          files: files.slice(),
           conversationId: ctx.conversationId.value || 0,
         })
         ctx.input.value = ''
-        ctx.attachedFile.value = null
+        ctx.attachedFiles.value = []
         return
       }
       // 自动反馈轮（全权限自动执行提案后的续跑）在 busy 未复位时也要能发起，
       // 所以这里不能有统一的 busy 闸门；用户手发已在 busy 时转为排队。
       if (!isAuto) {
         ctx.input.value = ''
-        ctx.attachedFile.value = null
+        ctx.attachedFiles.value = []
       }
       try {
         ctx.conversationId.value = await ctx.ensureConversation()
@@ -331,18 +435,18 @@ export function useAiChat(ctx) {
 
       // 构建消息内容和图片列表
       let messageContent = text
-      let images = []
       // 本轮附件（{name, text}）：随用户消息落库，之后每一轮都作为完整上下文的一部分
       // 保留，AI 需要时用 read_document 按需读取（内容不直接塞进消息）
       let attachments = []
-      if (file) {
-        if (file.isImage) {
-          // 图片：走 vision API 多模态
-          images = [file.dataUrl]
-        } else if (file.textContent) {
-          messageContent = `文件「${file.name}」${text ? '\n' + text : ''}`
-          attachments = [{ name: file.name, text: file.textContent }]
-        }
+      // 图片全部交给 vision API（images 一直是数组，请求侧 map 成多个 image_url）；
+      // 文本类附件全部落库。两者可以同时存在，不再二选一。
+      const imageFiles = files.filter((f) => f && f.isImage && f.dataUrl)
+      const docFiles = files.filter((f) => f && !f.isImage && f.textContent)
+      const images = imageFiles.map((f) => f.dataUrl)
+      if (docFiles.length) {
+        // 单个文件时保持原样「文件「x.md」\n正文」，多个时用顿号并列
+        messageContent = `文件${docFiles.map((f) => `「${f.name}」`).join('、')}${text ? '\n' + text : ''}`
+        attachments = docFiles.map((f) => ({ name: f.name, text: f.textContent }))
       }
 
       // 自动反馈消息：落库标记（process.auto + 展示用文案），刷新后据此并入原助手消息的思维链
@@ -357,7 +461,12 @@ export function useAiChat(ctx) {
         cont.isError = false
         cont.loading = false
         cont.processDone = false
-        cont.processOpen = true
+        // 新一轮重新开始：上一轮「正文已开始」与「用户手动收起」的标记都归零，
+        // 交给本轮自己的第一个事件（思考 / 工具步骤）决定要不要展开。
+        // 这里不直接置 processOpen = true —— 若本轮只有正文、没有思考与工具，
+        // 直接展开会在第一个字到达时立刻收起，又变成一次「展开又关闭」的闪动。
+        cont._answerStarted = false
+        cont._procUserClosed = false
         cont._blocks = null
         cont._liveSrc = null
         cont._liveHtml = ''
@@ -382,12 +491,12 @@ export function useAiChat(ctx) {
       // 会话已切换：丢弃不属于当前会话的排队消息，继续找下一条
       if (q.conversationId !== (ctx.conversationId.value || 0)) return ctx.sendNextQueued()
       ctx.input.value = q.text
-      // 恢复排队时一起存下的附件/图片（send 从 attachedFile 读），否则附件丢失
-      ctx.attachedFile.value = q.file || null
+      // 恢复排队时一起存下的附件/图片（send 从 attachedFiles 读），否则附件丢失
+      ctx.attachedFiles.value = q.files || []
       try {
         await ctx.send()
       } catch (e) {
-        // 发送失败不要把用户写的话弄丢：放回队首（附件仍在 q.file 里）
+        // 发送失败不要把用户写的话弄丢：放回队首（附件仍在 q.files 里）
         ctx.queuedMessages.value.unshift(q)
         reportError(e, { action: '发送排队消息' })
       }
@@ -455,10 +564,34 @@ export function useAiChat(ctx) {
           body: JSON.stringify(await encodeStreamRequest(payload)),
           signal: ctx.abortCtrl.value.signal,
         })
-        let resp = await doSend()
+        // 连接阶段带重试：网络抖动、后端刚重启、502/503 都很常见。
+        // 进度写到消息上（phase / connectAttempt），界面才能显示「正在连接…」→「连接重试中… 2/3」，
+        // 而不是从头到尾一句「思考中…」，让人以为已经卡死。
+        if (last) {
+          last.phase = 'connecting'
+          last.connectTotal = CONNECT_TOTAL
+        }
+        let resp = await connectWithRetry(doSend, {
+          total: CONNECT_TOTAL,
+          signal: ctx.abortCtrl.value.signal,
+          onAttempt: (n) => { if (last) last.connectAttempt = n },
+        })
+        if (last) last.phase = 'thinking'
         // 加密会话被动过期（15 分钟）时后端返回 401：清会话、重新握手后重试一次（与 axios 层行为一致）
-        if (resp.status === 401 && safe()) { clearSession(); resp = await doSend() }
-        if (!resp.ok || !resp.body) throw new Error((resp.status === 400 && 'AI 未启用') || '请求失败')
+        // 会话被动过期（重置用 resetSession：不推进代次，别作废其它并发请求在飞的握手）
+        if (resp.status === 401 && safe()) { resetSession(); resp = await doSend() }
+        if (!resp.ok || !resp.body) {
+          // 连上了端口却拿不到流：后端可能刚崩/正在重启，或者 AI 未启用
+          const err = new Error(
+            resp.status === 400
+              ? 'AI 未启用：请先在【设置 → AI 助手】里填写并启用模型。'
+              : resp.status >= 500
+                ? `本地 AI 服务出错（HTTP ${resp.status}）。请重试；持续失败请重启应用。`
+                : `请求失败（HTTP ${resp.status}）。`
+          )
+          err.code = resp.status === 400 ? 'ai_disabled' : (resp.status >= 500 ? 'backend_error' : '')
+          throw err
+        }
         const reader = resp.body.getReader()
         const decoder = new TextDecoder()
         let buf = ''
@@ -480,8 +613,13 @@ export function useAiChat(ctx) {
               last.content += evt.text || ''
               // 每输出完一行就即时渲染该行的 markdown，未完成的行先按纯文本
               ctx._updateLiveRender(last)
-              // 正文开始输出 → 收起处理过程（避免界面跳动）
-              if (last.reasoningStreaming) { last.reasoningStreaming = false; last.processOpen = false }
+              // 正文开始输出 → 收起处理过程（避免界面跳动），并且本次回复不再自动展开。
+              // 只在这一轮的第一个 delta 上做一次：这一轮后续还会补发思考步骤 / 工具步骤，
+              // 若无条件展开就会在回复末尾闪一次「展开又关闭」（见 autoOpenProcess 注释）。
+              if (!last._answerStarted) {
+                last._answerStarted = true
+                if (!last._procUserClosed) last.processOpen = false
+              }
               ctx.scrollBottom()
             } else if (evt.type === 'reasoning') {
               // 思考直接作为时间轴末尾的一条「进行中」步骤实时增长。
@@ -494,8 +632,7 @@ export function useAiChat(ctx) {
                 last.steps.push(live)
               }
               live.text += evt.text || ''
-              last.reasoningStreaming = true
-              last.processOpen = true
+              autoOpenProcess(last)
               ctx.scrollBottom()
             } else if (evt.type === 'step') {
               if (!last.steps) last.steps = []
@@ -504,7 +641,6 @@ export function useAiChat(ctx) {
                 // 本轮思考收尾：后端下发完整步骤 → 原地替换「进行中」的临时步骤，
                 // 位置不动、不新增；换回后端真实 id，下一轮才能再新建一条临时步骤
                 // （沿用临时 id 会让下一轮命中这条已完成的思考，把新文字接到旧文字后面）。
-                last.reasoningStreaming = false
                 const li = last.steps.findIndex((s) => s.id === LIVE_REASON_ID)
                 if (li !== -1) { last.steps.splice(li, 1, evt.step); merged = true }
               }
@@ -514,7 +650,7 @@ export function useAiChat(ctx) {
                 if (si === -1) last.steps.push(evt.step)
                 else last.steps.splice(si, 1, { ...last.steps[si], ...evt.step })
               }
-              last.processOpen = true
+              autoOpenProcess(last)
               ctx.scrollBottom()
             } else if (evt.type === 'sub_step') {
               // 子助手轨迹增量：按主步骤 id 找到 run_subagent 的运行中步骤，按子任务 index 分组追加。
@@ -537,7 +673,7 @@ export function useAiChat(ctx) {
                   g.steps.push({ kind: 'tool', title: evt.title || '' })
                 }
               }
-              last.processOpen = true
+              autoOpenProcess(last)
               ctx.scrollBottom()
             } else if (evt.type === 'commit_process') {
               // 中间轮的草稿文本归入过程块：从正文移出，作为一条过程文本步骤
@@ -545,7 +681,7 @@ export function useAiChat(ctx) {
               last.steps.push({ id: 'pt' + last.steps.length + '_' + Date.now(), kind: 'text', text: evt.text, status: 'done' })
               // 续写时保留基础正文，只清掉本轮的草稿正文
               last.content = last._baseContent ? last._baseContent + '\n\n' : ''
-              last.processOpen = true
+              autoOpenProcess(last)
               ctx.scrollBottom()
             } else if (evt.type === 'proposal') {
               last.proposal = evt.proposal
@@ -569,8 +705,9 @@ export function useAiChat(ctx) {
               last.content = (cont && last._baseContent ? last._baseContent + '\n\n' : '') + (evt.message || '请求失败')
               // 错误消息不再靠「⚠️」文案前缀区分（图标模式下那是彩色 emoji），改用显式字段
               last.isError = true
+              // 账户级/参数级错误（余额不足、密钥失效）重试也没用，记下来供 isRetryable 判掉
+              last.errorCode = evt.code || ''
             } else if (evt.type === 'done') {
-              last.reasoningStreaming = false
               last.processDone = true
               if (Array.isArray(evt.steps)) {
                 // 续写时保留续写前已定的步骤，把本轮步骤追加其后（时间轴连续）
@@ -598,16 +735,19 @@ export function useAiChat(ctx) {
         // AI 导出：流结束后弹出系统保存对话框生成并保存文件 / 排布图
         ctx.triggerPendingExport(last)
         ctx.triggerPendingImage(last)
-        const proc = ctx._buildProc(last)
-        // 正文为空但有过程块（写提案轮 / 提问轮）也落库，刷新后仍能看到步骤
-        if (ctx.conversationId.value && (last.content || proc)) {
-          // 续写：覆盖原助手消息（避免每轮新插入一行、刷新后又被拆成多段）
-          if (cont && last._id) await ctx.updateMessage(last._id, last.content, proc)
-          else last._id = await ctx.persistMessage('assistant', last.content, undefined, proc)
-        }
+        // 空回复兜底要先判定，再决定落不落库 —— 否则「未收到回复」会被当成一条真的助手消息写进历史
         if (last.content === '' && !last.proposal && !last.ask && !last.exportFile && !last.exportImage) {
           last.content = '未收到回复'
           last.isError = true
+        }
+        const proc = ctx._buildProc(last)
+        // 正文为空但有过程块（写提案轮 / 提问轮）也落库，刷新后仍能看到步骤。
+        // 错误回执（模型服务 400 等）例外：它不是模型输出，写进历史后下一轮会被当成
+        // 「上一轮我这么回答的」，思考模式下还会因为缺 reasoning_content 再报一次同样的 400。
+        if (!last.isError && ctx.conversationId.value && (last.content || proc)) {
+          // 续写：覆盖原助手消息（避免每轮新插入一行、刷新后又被拆成多段）
+          if (cont && last._id) await ctx.updateMessage(last._id, last.content, proc)
+          else last._id = await ctx.persistMessage('assistant', last.content, undefined, proc)
         }
         // 后台预计算 markdown HTML（不阻塞 UI）
         ctx._computeHtml(last)
@@ -625,13 +765,18 @@ export function useAiChat(ctx) {
           }
           ctx._computeHtml(last)
         } else {
-          last.content = (cont && last._baseContent ? last._baseContent + '\n\n' : '') + (err.response?.data?.error || err.message || '请求失败')
+          // 网络层的失败（后端没起来 / 连接被掐 / 超时）只有英文原文，翻成人话再上屏
+          const info = describeStreamError(err)
+          last.content = (cont && last._baseContent ? last._baseContent + '\n\n' : '') + (err.response?.data?.error || info.message)
           last.isError = true
+          // 安全通道被拦下（4xx / 拿不到主密钥）重发也是同一结果，不给「重试」按钮
+          last.errorCode = (err && err.code === SECURE_UNAVAILABLE && err.retryable === false)
+            ? 'secure_blocked'
+            : ((err && err.code) || info.code || '')
         }
       } finally {
         ctx.abortCtrl.value = null
         if (last) {
-          last.reasoningStreaming = false
           last.processDone = true
           // 中断 / 异常时后端不会下发收尾步骤，把「进行中」的思考就地标成完成，
           // 否则落库后刷新会看到一条永远转圈的步骤。

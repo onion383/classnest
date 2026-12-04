@@ -88,11 +88,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { reportError } from '../utils/reportError.js'
 import axios from 'axios'
 import Tabs from '../components/base/Tabs.vue'
-import { zhCollator } from '../utils/collator.js'
-import { personKeyOfRecord } from '../utils/dutyPersonKey.js'
 import { useNotification } from '../composables/useNotification.js'
 import { recordCellUndo, recordRowDelete, recordRowInsert, recordRowUpdate, recordRowReorder, recordRowsBatchInsert, newUndoBatchId, flushUndoStatus, useUndoShortcut } from '../composables/useUndo.js'
 import { formatDate, formatDateTime } from '../utils/dateTime.js'
+import { nextHasMoreState, shouldLoadMore } from '../utils/tablePaging.js'
+import { buildLeaveStats, buildLeaveTimeline } from '../utils/leaveSummary.js'
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
 import { refreshOverdueLeaveBadge } from '../composables/useOverdueLeaveBadge.js'
 
@@ -129,6 +129,8 @@ const rowFocusHost = createRowFocusHost(route, router)
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销、重做请假表
 useUndoShortcut('leave_records', {
+  domains: ['leaves'],
+  onDataChanged: () => loadAll(),
   onAfterUndo: (label) => { loadAll(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: (label) => { loadAll(); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })
@@ -141,7 +143,18 @@ const recordsViewOptions = [
   { value: 'timeline', label: '时间轴' }
 ]
 const students = ref([])
+// leaves = 记录页的游标分页累积（首屏一页、滚到底追加），也是统计/时间轴/导出/撤销的源。
+// todayLeaves = scope=today 单独拉的小集合（请假中 + 今日返校，散布全表），
+//   给今日页 / 铃铛 / 逾期用 —— 这三处要的是全表范围，不能靠记录页第一页顺带。
+// 与加分页同构：一页一页看，统计/导出/跨页定位等要整表的动作才 ensureFull 补成全量。
 const leaves = ref([])
+const todayLeaves = ref([])
+// 统计条 / 时间轴的整表快照：与分页的 leaves 分开，按需要从全量接口拉一次，
+// 不随记录页滚动长大。loadAll 首屏用「今日 scoped ∪ 当前页」兜底，切记录页再补全。
+const allLeaves = ref([])
+const RECORDS_PAGE_SIZE = 50
+const leavePage = reactive({ offset: 0, hasMore: false, loading: false, fullLoaded: false })
+let fullInFlight = null
 const addDialogVisible = ref(false)
 const addDialogMounted = ref(false)
 const editingLeave = ref(null)
@@ -217,10 +230,12 @@ const tabs = [
 ]
 
 const totalStudents = computed(() => students.value.length)
-const activeLeaves = computed(() => leaves.value.filter(l => l.状态 === '请假中'))
+// 今日页 / 铃铛 / 逾期走 todayLeaves（scope=today 的独立小集合，后端按范围取）。
+// 原来从 leaves 全量过滤——分页后 leaves 只是一页，请假中的人可能排在后面会漏。
+const activeLeaves = computed(() => todayLeaves.value.filter(l => l.状态 === '请假中'))
 const todayReturned = computed(() => {
   const todayStr = formatDate(new Date())
-  return leaves.value.filter(l => l.状态 === '已返校' && l.返校时间 && l.返校时间.startsWith(todayStr))
+  return todayLeaves.value.filter(l => l.状态 === '已返校' && l.返校时间 && l.返校时间.startsWith(todayStr))
 })
 // 只读表格行：补 DynamicTable 必需的 _rowKey/_displayIndex，并预算好请假时段文案
 const activeLeaveRows = computed(() => activeLeaves.value.map((l, i) => ({ ...l, _rowKey: l.id, _displayIndex: i + 1, _range: rangeOf(l) })))
@@ -265,51 +280,20 @@ const exportFilename = computed(() => {
 })
 // 请假统计：按**身份**汇总（student_id 优先，姓名只作显示）。
 // 按姓名当 key 会把名册里两个同名学生的假合成一条（v7 §5-4 / #20）。
-const leaveStatRows = computed(() => {
-  const map = new Map()
-  leaves.value.forEach(l => {
-    const key = personKeyOfRecord(l)
-    let row = map.get(key)
-    if (!row) {
-      row = { key, 姓名: String(l.姓名 || '').trim() || '未知', 病假: 0, 事假: 0, 其他: 0, 合计: 0 }
-      map.set(key, row)
-    }
-    if (l.类型 === '病假') row.病假++
-    else if (l.类型 === '事假') row.事假++
-    else row.其他++
-    row.合计++
-  })
-  const rows = [...map.values()]
-  // 同名不同人：补 #id，否则统计表里两行一模一样（请假表没有学号列可用）
-  const nameCount = new Map()
-  for (const r of rows) nameCount.set(r.姓名, (nameCount.get(r.姓名) || 0) + 1)
-  for (const r of rows) {
-    if (nameCount.get(r.姓名) <= 1) continue
-    if (String(r.key).startsWith('id:')) r.姓名 = `${r.姓名}（#${String(r.key).slice(3)}）`
-  }
-  return rows.sort((a, b) => b.合计 - a.合计 || zhCollator.compare(a.姓名, b.姓名))
-})
+// 统计条 / 时间轴从整表快照派生（纯函数可在 Node 下真跑，见 utils/leaveSummary.js）。
+// 不读分页的 leaves —— 否则统计随滚动变化、时间轴漏记录。
+const leaveStatRows = computed(() => buildLeaveStats(allLeaves.value))
 // 统计条长度基准：出现次数最多的学生
 const maxLeaveStat = computed(() => leaveStatRows.value.reduce((m, r) => Math.max(m, r.合计), 0))
-const timelineNodes = computed(() => {
-  const arr = []
-  leaves.value.forEach(l => {
-    const cat = l.类型 || '请假'
-    const name = l.姓名 || ''
-    if (l.created_at) {
-      arr.push({ key: `${l.id}-apply`, type: 'apply', time: l.created_at, text: `${name} 申请请假（${cat}）`, category: cat })
-    }
-    if (l.开始时间) {
-      arr.push({ key: `${l.id}-leave`, type: 'leave', time: l.开始时间, text: `${name} 请假（${cat}）离开校园`, category: cat })
-    }
-    if (l.状态 === '已返校' && l.返校时间) {
-      arr.push({ key: `${l.id}-return`, type: 'return', time: l.返校时间, text: `${name} 返校`, category: cat })
-    }
-  })
-  return arr
-})
+const timelineNodes = computed(() => buildLeaveTimeline(allLeaves.value))
 
 // 懒加载弹窗保活：首次打开后保持挂载，关闭只降 visible，保留退出动画
+// 切到「请假记录」时补全统计条与时间轴的整表快照（首屏不付这个代价）。
+// 只填 allLeaves，不动分页的 leaves —— 表格仍按游标逐页加载。
+watch(activeTab, (tab) => {
+  if (tab === 'records' && !leavePage.fullLoaded) loadStats().catch(() => {})
+})
+
 watch(addDialogVisible, (n) => { if (n) addDialogMounted.value = true })
 watch(exportVisible, (n) => { if (n) exportMounted.value = true })
 watch(importDialogVisible, (n) => { if (n) importMounted.value = true })
@@ -325,7 +309,7 @@ const tabCtx = reactive({
   refreshStats, openStatsExport, openRecordsExport, deleteLeave,
   addNewRowAtBottom, onUpdateNewRow, saveNewRow, cancelNewRow, openImportDialog,
   importDialogVisible, editingCell, leaveTypeOptions,
-  totalStudents, inSchool, activeLeaves, todayReturned,
+  totalStudents, inSchool, activeLeaves, todayReturned, loadMoreRecords,
   activeLeaveFields, activeLeaveRows, returnedLeaveFields, returnedLeaveRows,
   leaveStatRows, statBarWidth, recordsView, recordsViewOptions,
   leaveFields, displayLeaves, newRow, timelineNodes,
@@ -372,8 +356,15 @@ function _applyRowFocus() {
   applyRouteRowFocus(rowFocusHost, {
     parse: (key) => {
       activeTab.value = 'records'
-      if (key.startsWith('tl:')) return key.slice('tl:'.length)
-      return key
+      const id = key.startsWith('tl:') ? key.slice('tl:'.length) : key
+      // 分页只加载了前若干条：目标不在已加载页里就补成全量，并让定位等下一轮重试。
+      // 时间轴节点 key 形如「12-leave」，前段是行 id，同样按 id 判断。
+      const rowId = String(id).split('-')[0]
+      if (!leavePage.fullLoaded && !leaves.value.some(l => String(l.id) === rowId)) {
+        ensureFullLeaves()
+        return null
+      }
+      return id
     }
   })
 }
@@ -409,21 +400,94 @@ function rangeOf(item) {
   _rangeCache.set(item, { s, e, text })
   return text
 }
+// 首屏 / 刷新：students 全量 + 今日 scoped + 记录页第一页（若已补过全量则仍拉全量）。
+// fullLoaded 一旦为真就保持全量口径（同加分管理），不再缩回第一页——统计/导出已按全量算过。
 async function loadAll() {
   try {
-    const [stuRes, leavesRes] = await Promise.all([
+    const today = formatDate(new Date())
+    const full = leavePage.fullLoaded
+    const [stuRes, todayRes, leavesRes] = await Promise.all([
       axios.get(`${API}/students`),
-      axios.get(`${API}/leaves`)
+      axios.get(`${API}/leaves`, { params: { scope: 'today', date: today } }),
+      full
+        ? axios.get(`${API}/leaves`)
+        : axios.get(`${API}/leaves`, { params: { limit: RECORDS_PAGE_SIZE, offset: 0 } }),
     ])
     students.value = stuRes.data.data || []
-    leaves.value = leavesRes.data.data || []
-    // 标题栏铃铛直接吃这份刚拉回来的数据，不额外发请求
-    refreshOverdueLeaveBadge(leaves.value)
+    todayLeaves.value = todayRes.data.data || []
+    const rows = leavesRes.data.data || []
+    leaves.value = rows
+    Object.assign(leavePage, full
+      ? { offset: rows.length, hasMore: false, loading: false, fullLoaded: true }
+      : nextHasMoreState({ mode: 'replace', loaded: rows.length, hasMore: leavesRes.data.hasMore }))
+    fullInFlight = null
+    // 统计兜底：今日 scoped ∪ 当前页去重，首屏不额外拉全量；切到记录页再 loadStats 补全
+    if (!leavePage.fullLoaded) {
+      const byId = new Map()
+      for (const l of todayLeaves.value) byId.set(l.id, l)
+      for (const l of rows) byId.set(l.id, l)
+      allLeaves.value = [...byId.values()]
+    }
+    // 铃铛吃今日 scoped（请假中 + 今日返校），与今日页同源、不额外发请求
+    refreshOverdueLeaveBadge(todayLeaves.value)
     return true
   } catch (err) {
     notifyError('加载失败')
     return false
   }
+}
+
+// 滚到底追加下一页（DynamicTable 的 scroll-end）。单飞：loading 中或无更多直接跳过。
+async function loadMoreRecords() {
+  if (!shouldLoadMore(leavePage)) return false
+  leavePage.loading = true
+  try {
+    const res = await axios.get(`${API}/leaves`, { params: { limit: RECORDS_PAGE_SIZE, offset: leavePage.offset } })
+    const rows = res.data.data || []
+    const known = new Set(leaves.value.map(r => r.id))
+    leaves.value = leaves.value.concat(rows.filter(r => !known.has(r.id)))
+    Object.assign(leavePage, nextHasMoreState({ mode: 'append', loaded: leaves.value.length, hasMore: res.data.hasMore }))
+    return true
+  } catch (err) {
+    notifyError('加载失败')
+    return false
+  } finally {
+    leavePage.loading = false
+  }
+}
+
+// 撤销快照 / 跨页排序 / 跨页定位 / 导出要整表——把 leaves 补成全量。
+// 在途单飞：同一轮并发调用共享一个 Promise；补过后 fullLoaded 常驻，后续 loadAll 也走全量。
+// 同时填 allLeaves（统计/时间轴也就能用这份全量）。
+function ensureFullLeaves() {
+  if (leavePage.fullLoaded) return Promise.resolve(true)
+  if (fullInFlight) return fullInFlight
+  const task = (async () => {
+    try {
+      const res = await axios.get(`${API}/leaves`)
+      const rows = res.data.data || []
+      leaves.value = rows
+      allLeaves.value = rows
+      Object.assign(leavePage, { offset: rows.length, hasMore: false, loading: false, fullLoaded: true })
+      return true
+    } catch (err) {
+      notifyError('加载失败')
+      return false
+    } finally {
+      fullInFlight = null
+    }
+  })()
+  fullInFlight = task
+  return task
+}
+
+// 统计条 / 时间轴只需整表快照，不该把分页的 leaves 撑成全量（那会让表格一次渲染几千行）。
+// 单独拉一次填 allLeaves；与 ensureFullLeaves 共享在途单飞，避免重复请求。
+async function loadStats() {
+  if (leavePage.fullLoaded) return true
+  const res = await axios.get(`${API}/leaves`)
+  allLeaves.value = res.data.data || []
+  return true
 }
 async function refresh() {
   // 失败时 loadAll 已提示「加载失败」，不能再走成功分支
@@ -678,6 +742,8 @@ function startEdit(row, field) {
 async function saveRowOrder(table, from, to) {
   const subset = table === 'active' ? activeLeaves.value : todayReturned.value
   if (from === to || !subset[from]) return
+  // 整表顺序要先补齐：分页时 leaves 只有前几页，拿它算 ids 会把没加载的行丢掉
+  if (!await ensureFullLeaves()) return notifyError('加载失败')
   // 动作前的整表顺序：排序落库后与动作后的顺序比对登记撤销
   const before = leaves.value.map(l => ({ ...l }))
   const moved = subset[from]
@@ -817,8 +883,9 @@ function openExportToday() {
   exportKind.value = 'today'
   exportVisible.value = true
 }
-// 导出请假记录：无数据时直接提示，不弹导出选项弹窗
-function openRecordsExport() {
+// 导出请假记录：导出要整表，先补成全量再开弹窗（分页时 leaves 只有前几页）
+async function openRecordsExport() {
+  if (!await ensureFullLeaves()) return
   if (leaves.value.length === 0) return notifyInfo('暂无请假记录可导出')
   exportKind.value = 'records'
   exportVisible.value = true
@@ -833,11 +900,12 @@ function statBarWidth(row) {
 // 原来那个 catch 是死代码，失败时会同时弹「加载失败」和「已刷新 请假统计 数据」。
 // 与同文件 refresh() 的写法保持一致。
 async function refreshStats() {
-  if (!await loadAll()) return
-  notifySuccess('已刷新 请假统计 数据')
+  try { await loadStats(); notifySuccess('已刷新 请假统计 数据') }
+  catch (_) { notifyError('加载失败') }
 }
-// 导出请假统计：无数据时直接提示
-function openStatsExport() {
+// 导出请假统计：要整表汇总，先补成全量快照（不碰表格分页）
+async function openStatsExport() {
+  try { await loadStats() } catch (_) { return notifyError('加载失败') }
   if (leaveStatRows.value.length === 0) return notifyInfo('暂无请假统计可导出')
   exportKind.value = 'stats'
   exportVisible.value = true

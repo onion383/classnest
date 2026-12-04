@@ -10,19 +10,20 @@
       <input
         v-model.trim="keyword"
         type="text"
-        placeholder="按学生姓名筛选"
-        class="px-3 py-1.5 text-sm rounded-lg bg-surface-hover border border-border focus:outline-none focus:border-primary w-48" aria-label="按学生姓名筛选"/>
+        :placeholder="searchPlaceholder"
+        class="px-3 py-1.5 text-sm rounded-lg bg-surface-hover border border-border focus:outline-none focus:border-primary w-48" :aria-label="searchPlaceholder"/>
       <div class="w-32"><AppSelect v-model="filterType" aria-label="请假类型筛选" :options="filterTypeOptions" /></div>
       <div class="w-32"><AppSelect v-model="filterNode" aria-label="事件类型筛选" :options="filterNodeOptions" /></div>
     </div>
 
     <!-- 时间轴 -->
-    <div class="timeline" v-if="visibleNodes.length" :style="fillHeight ? null : { maxHeight: maxHeight + 'px' }">
+    <div ref="listEl" class="timeline" v-if="visibleNodes.length" :style="timelineStyle">
       <div
-        v-for="node in visibleNodes"
+        v-for="(node, idx) in visibleNodes"
         :key="node.key"
         :data-row-id="node.key"
         class="timeline-row content-visibility-auto"
+        :style="{ animationDelay: Math.min(idx, 10) * 30 + 'ms' }"
       >
         <div class="timeline-marker" :style="markerStyle(node)"></div>
         <!-- 右侧对齐模式（加分/扣分标签与操作按钮放右侧） -->
@@ -95,7 +96,8 @@
 <script setup vapor>
 import AppSelect from './AppSelect.vue'
 import { zhCollator } from '../../utils/collator.js'
-import { ref, computed, watch } from 'vue'
+import { replayCssAnimations } from '../../utils/replayCssAnimations.js'
+import { ref, computed, watch, nextTick } from 'vue'
 
 defineOptions({ name: 'LeaveTimeline' })
 
@@ -106,10 +108,15 @@ const props = defineProps({
   typeOptions: { type: Array, default: () => [] },
   // 标题
   title: { type: String, default: '请假时间轴' },
+  // 搜索框占位：默认沿用请假页文案；活动页传「搜索活动」。
+  // 搜索本身是全字段索引（节点所有字段 + 状态标签 + searchExtras），并非只搜姓名。
+  searchPlaceholder: { type: String, default: '按学生姓名筛选' },
   // 右侧对齐：把类型标签与操作按钮放到右侧（业务时间轴如加分/扣分使用）
   alignRight: { type: Boolean, default: false },
   // 时间轴列表最大高度（px），默认 420，业务方可按需调高
   maxHeight: { type: Number, default: 420 },
+  // 固定窗格：用 maxHeight 的数值当固定高度，搜索过滤时窗格不缩（少结果留白、多结果内部滚动）
+  fixedHeight: { type: Boolean, default: false },
   // 撑满外层容器高度：外层给固定高度时，卡片与时间轴区域一起填满（用于和表格同高切换）
   fillHeight: { type: Boolean, default: false },
   // 「一条记录都没有」时的提示文案。默认值与改造前写死的那句一致，老调用方不受影响。
@@ -141,6 +148,21 @@ const props = defineProps({
 const keyword = ref('');
 const filterType = ref('');
 const filterNode = ref('');
+const listEl = ref(null);
+
+// 固定高度时既不跟随内容缩，也不能让 scoped 的 max-height:420px 截掉：显式写 maxHeight:none。
+const timelineStyle = computed(() => {
+  if (props.fillHeight) return null
+  return props.fixedHeight
+    ? { height: props.maxHeight + 'px', maxHeight: 'none' }
+    : { maxHeight: props.maxHeight + 'px' }
+})
+
+// 与设置搜索 / 数据管理搜索同款：稳定 key 下 DOM 复用，CSS 动画不会自动重播，
+// 每次关键字变化把已有动画拨回 0，逐条错开的节奏由行内 animation-delay 保留。
+watch(keyword, () => {
+  nextTick(() => replayCssAnimations(listEl.value, 'tlRowIn'))
+})
 
 // 首屏加载是否已经落定（loading 第一次由真变假，或挂载时本来就不在加载）。
 // 只用来决定「加载中…」占位要不要出场：它只该挡首次空白，不该在每次刷新时
@@ -285,10 +307,17 @@ function badgeClass(node) {
   background: var(--color-border, rgba(0, 0, 0, 0.12));
   border-radius: var(--radius-xs);
 }
+/* 与设置搜索同款逐条浮入：延迟由行内 animation-delay 控制（30ms 错开） */
+@keyframes tlRowIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 .timeline-row {
+  /* 行定位/圆点布局 */
   position: relative;
   display: flex;
   align-items: center;
+  animation: tlRowIn 0.2s ease-out both;
   /* 行内留出左侧内边距：行带 content-visibility:auto（绘制裁剪），
      圆点外圈描边必须落在行盒子内，否则会被裁掉 */
   padding: 0 0 18px 6px;

@@ -56,6 +56,7 @@
           @cancelNewRow="ctx.cancelNewRow"
           @contextmenu.prevent="() => {}"
           @selectionChange="() => {}"
+          @scroll-end="ctx.loadMoreRecords()"
           empty-import-text="从表格批量导入"
           @empty-import="ctx.openImportDialog()"
         >

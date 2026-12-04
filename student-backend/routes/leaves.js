@@ -115,7 +115,7 @@ router.post('/', (req, res) => {
     const r = buildInsert('leave_records', data);
     renumber('leave_records');
     return r;
-  }, (result, hint) => ({ ...hint, row: { ...hint, id: result.lastInsertRowid } }));
+  }, (result, hint) => ({ ...hint, table: 'leave_records', row: { ...hint, id: result.lastInsertRowid } }));
   res.json({ id: result.lastInsertRowid, message: '添加请假成功', undoId: result.undoId });
   } catch (err) {
     // 跨字段校验（结束早于开始等）是业务错误 → 400；带 status 的异常按其状态返回

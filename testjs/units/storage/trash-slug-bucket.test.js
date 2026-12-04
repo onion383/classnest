@@ -86,3 +86,27 @@ test('变异反证：去掉 slug 分桶后，两班同 id 同名归档到同一�
   assert.equal(pathA, pathB, '无分桶时两班同 id 同名照片归档到同一路径 → 后删覆盖先删')
   assert.equal(pathA, legacyTrashPathFor(photo), '变异后应与无分桶的旧路径一致')
 })
+
+// ---- V11.2-02：写侧桶名与读侧同一套白名单 ----
+test('V11.2-02 行为：写侧复用 trashDirFor，非法 slug 直接抛不静默落桶', () => {
+  // @pin student-backend/albumOps.js#trashPathFor
+  const photo = { id: 3, file_name: 'p.jpg', file_path: '/x/p.jpg' }
+  dbManager.currentSlug = () => '@good1234567'
+  const good = trashPathFor(photo)
+  assert.ok(good.includes('@good1234567'), '合法 slug 仍按班分桶')
+  assert.equal(path.dirname(good), dbManager.trashDirFor('@good1234567'), '写侧目录必须就是读侧那个函数')
+
+  dbManager.currentSlug = () => 'bad/slug'
+  assert.throws(() => trashPathFor(photo), /非法的库标识/, '写侧非法 slug 必须抛，不能剔字符静默落桶')
+})
+
+test('V11.2-02 变异反证：写侧改回自算桶名后，非法 slug 不再抛（口径分裂复现）', () => {
+  const mutated = loadMutated('student-backend/albumOps.js', (s) =>
+    s.replace('path.join(dbManager.trashDirFor(slug), base + name)',
+      "path.join(TRASH_DIR, String(slug).replace(/[^\\w@-]/g, ''), base + name)"))
+  dbManager.currentSlug = () => 'bad/slug'
+  const photo = { id: 3, file_name: 'p.jpg', file_path: '/x/p.jpg' }
+  const p = mutated.trashPathFor(photo)
+  assert.doesNotThrow(() => mutated.trashPathFor(photo), '变异后非法 slug 被剔字符吞掉')
+  assert.ok(!p.includes('bad/slug'), '变异后落到一个被剔过的桶（与读侧 safeSlug 分裂）')
+})

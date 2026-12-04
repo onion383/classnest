@@ -29,9 +29,13 @@ try { fs.mkdirSync(TRASH_DIR, { recursive: true }); } catch (_) {} // best-effor
 function trashPathFor(photo) {
   const base = photo && photo.id != null ? `${photo.id}_` : '';
   const name = (photo && photo.file_name) || 'file';
-  const slug = String(dbManager.currentSlug() || '').replace(/[^\w@-]/g, '');
+  const slug = String(dbManager.currentSlug() || '');
+  // 与读取侧 retentionStore.bucketDir 同一套目录函数与 slug 白名单（V11.2-02）：
+  // 写侧此前自带 .replace(/[^\w@-]/g,'') 剔字符，读侧走 safeSlug 非法拒入——两套实现，
+  // 规则漂移时写侧落桶、读侧拒收，归档在空间管理里消失。统一走 trashDirFor → safeSlug。
+  // 非法 slug 直接抛（读侧吞成 null 当空桶），不静默落到别的桶。
   return slug
-    ? path.join(TRASH_DIR, slug, base + name)
+    ? path.join(dbManager.trashDirFor(slug), base + name)
     : path.join(TRASH_DIR, base + name);
 }
 

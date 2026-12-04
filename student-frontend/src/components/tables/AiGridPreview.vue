@@ -4,10 +4,15 @@
     <div v-if="loading" class="px-2 py-1.5 text-xs text-text-muted">正在整理网格预览…</div>
     <!-- 无法还原成网格：由调用方回退到其它展示方式（此处仅提示） -->
     <div v-else-if="error" class="rounded-lg border border-border px-3 py-2 text-xs text-text-muted">{{ error }}</div>
+    <!-- 值日表按模式存两份数据，预览必须写明看的是哪一份（否则 daily/big 会被当成劳动项目）。
+         注意这里不能给 GridView 写 v-else：那会和这条 v-if 绑定，值日表反而永远不渲染网格。 -->
+    <div v-if="isDuty && !loading && !error" class="px-2 py-1 text-[11px] text-text-muted">
+      {{ activeMode === 'big' ? '大扫除' : '日常值日' }}
+    </div>
     <!-- 只读网格：直接复用各页面同款 GridView 组件 -->
     <!-- maxHeight=0：本组件总是出现在弹窗/面板里（外层自带滚动），再限高会形成嵌套滚动条 -->
     <GridView
-      v-else
+      v-if="!loading && !error"
       readonly
       :colHeaders="colHeaders"
       :rows="rows"
@@ -27,7 +32,7 @@ import { registerUserScopedReset } from '../../utils/userScopedCache.js'
 // 带账号代次的进程内缓存（换号时连在途响应一起作废）；见该文件头部的泄漏事故说明
 import { createSequencedCache } from '../../utils/sequencedCache.js'
 
-// 日期表头兜底（课表/值日缺省时）
+// 日期表头兜底（课表缺省时；值日表的兜底在 utils/dutyGridPreview.js）
 const DEFAULT_DAYS = ['周一', '周二', '周三', '周四', '周五']
 // 课表时段分组名称与顺序（与课程表页保持一致）
 const SECTION_NAMES = { morning: '上午', noon: '中午', afternoon: '下午', evening: '傍晚', night: '晚上' }
@@ -79,10 +84,12 @@ registerUserScopedReset(() => studentMapCache.invalidate())
 
 <script setup vapor>
 import GridView from './GridView/GridView.vue'
+import { dutyModeFromLabel, pickDutyPreviewMode } from '../../utils/dutyColumns.js'
+import { buildDutyGrid } from '../../utils/dutyGridPreview.js'
 import { generateColHeaders, buildSeatLikeRows } from '../../composables/useSeatGrid.js'
 // 组件内「只认最后一次请求」的序号守卫（换表/换 override 时丢弃旧响应）
 import { createLatest } from '../../utils/latestOnly.js'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 // AI 网格预览：按表名取当前行（id=1），还原成 GridView 的 colHeaders + rows 只读展示。
 // override 用于提案预览——用「将要写入的新值」覆盖当前行对应列后再还原。
@@ -91,8 +98,14 @@ defineOptions({ name: 'AiGridPreview' })
 const props = defineProps({
   table: { type: String, required: true },
   override: { type: Object, default: null },
+  // 值日表用：提案标题（「日常值日表 / 大扫除」）与显式模式共同决定预览哪一份；
+  // 都不给时沿用值日页当前模式，和用户在页面上看到的一致。
+  label: { type: String, default: '' },
+  mode: { type: String, default: '' },
 })
 
+const isDuty = computed(() => props.table === 'duty_layout' || props.table === 'duty_template')
+const activeMode = ref('daily')
 const loading = ref(true)
 const error = ref('')
 const colHeaders = ref([])
@@ -104,12 +117,17 @@ const showPeriodColumn = ref(false)
 
 watch(() => props.table, load)
 watch(() => props.override, load)
+watch(() => [props.mode, props.label], load)
 
 // 列值可能是 JSON 文本（取数接口原样返回），也可能已是对象（提案里的新值）
 function parse(v, fallback) {
   if (v == null) return fallback
   if (typeof v === 'object') return v
   try { return JSON.parse(v) } catch (e) { return fallback }
+}
+// 值日页把当前模式存在 localStorage；预览跟着它走，跟用户页面上的选择保持一致。
+function readDutyMode() {
+  try { return localStorage.getItem('class-duty-mode') || 'daily' } catch (e) { return 'daily' }
 }
 function applyStyle(o) {
   colHeaders.value = o.colHeaders
@@ -225,30 +243,15 @@ function buildSchedule(row) {
 }
 // 值日：cells 形如 {项目:{星期:[人名]}}，每个项目按人数拆成多行，首行跨行合并显示项目名
 function buildDuty(row) {
-  const cells = parse(row.cells, {}) || {}
-  const settings = parse(row.settings, {}) || {}
-  const items = Object.keys(cells)
-  if (!items.length) return null
-  let days = (settings.days && settings.days.length) ? settings.days : []
-  if (!days.length) {
-    const seen = []
-    items.forEach((it) => Object.keys(cells[it] || {}).forEach((d) => { if (!seen.includes(d)) seen.push(d) }))
-    days = seen.length ? seen : DEFAULT_DAYS
-  }
-  const rows = []
-  items.forEach((name) => {
-    const perDay = cells[name] || {}
-    let n = 1
-    days.forEach((d) => { const arr = perDay[d]; if (Array.isArray(arr)) n = Math.max(n, arr.length) })
-    for (let k = 0; k < n; k++) {
-      rows.push({
-        _rowKey: `${name}_${k}`, label: name, _isReadonly: true,
-        _rowHeaderRowSpan: k === 0 ? n : 0,
-        cells: days.map((d) => ({ course: (perDay[d] && perDay[d][k]) || '' })),
-      })
-    }
-  })
-  return { colHeaders: days, rows, hideMetaColumns: true, showRowNumber: true, rowHeaderLabel: '劳动项目', showPeriodColumn: false }
+  // cells/settings 都按 {daily,big} 分键存，不能直接当项目表读。
+  // 模式优先级：显式 mode > 提案标题 > 值日页当前模式；目标模式为空时退回另一份有数据的。
+  const cellsField = parse(row.cells, {}) || {}
+  const settingsField = parse(row.settings, {}) || {}
+  const mode = pickDutyPreviewMode(cellsField, props.mode || dutyModeFromLabel(props.label) || readDutyMode())
+  const built = buildDutyGrid(cellsField, settingsField, mode)
+  if (!built) return null
+  activeMode.value = built.mode
+  return { ...built, hideMetaColumns: true, showRowNumber: true, rowHeaderLabel: '劳动项目', showPeriodColumn: false }
 }
 
 // 请求序号挂实例上：Options API 没有 setup 作用域；序号不参与渲染，不必进 data

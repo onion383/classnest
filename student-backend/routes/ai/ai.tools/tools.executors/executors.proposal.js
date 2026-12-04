@@ -3,7 +3,7 @@
 const { getFields } = require('../../../../db');
 const aiStore = require('../../../../services/aiStore');
 const { tableColumns, normColVal } = require('../../ai.helpers');
-const { WRITE_TABLES, JSON_WRITE_TABLES } = require('../../ai.constants');
+const { WRITE_TABLES, JSON_WRITE_TABLES, aiDeniedColumns } = require('../../ai.constants');
 const { FRONT_SETTINGS, BATCH_ROW_TABLES, MAX_BATCH_OPS } = require('../tools.schema');
 const { sanitizeField } = require('../../../../services/sanitize');
 const { previewSeatNames } = require('../../../../services/seatWrite');
@@ -113,7 +113,12 @@ function normalizeJsonProposal({ table, id, values, label }) {
   const cols = tableColumns(table);
   const row = aiStore.findRow(table, rid);
   if (!row) return { error: `表中没有 id=${rid} 的行，请先用 query 读取现有数据` };
-  // 仅保留该表真实列（剔除 id 与不存在的键），避免写入非法字段
+  // 仅保留该表真实列（剔除 id 与不存在的键），避免写入非法字段。
+  // 字段级黑名单在提案阶段就挡：路径/软件列表不该出现在给用户确认的提案里，
+  // 否则「确认页显示无害、实际会改启动路径」的越界就被用户亲手放行。
+  const denied = aiDeniedColumns(table);
+  const attempted = denied.filter((k) => values[k] !== undefined);
+  if (attempted.length) return { error: `列「${attempted.join('、')}」不允许 AI 修改，请在设置页手动调整` };
   const keys = Object.keys(values).filter((k) => k !== 'id' && cols.includes(k) && values[k] !== undefined);
   if (!keys.length) return { error: '要写入的列名不在该表字段中，请先用 query 确认列名' };
   const next = {};
@@ -253,7 +258,8 @@ function normalizeBatchOps({ ops, label }) {
       if (!Number.isInteger(id) || id <= 0) return { error: `${at}：删除必须提供有效的 id` };
       const row = aiStore.findRow(table, id);
       if (!row) return { error: `${at}：要删除的记录不存在（${table} id=${id}）` };
-      normalized.push({ action: 'delete', table, id });
+      // 提案预览要展示「将被删掉的完整一行」；执行仍只看 action/table/id。
+      normalized.push({ action: 'delete', table, id, before: row });
       continue;
     }
     if (action === 'update') {
@@ -276,7 +282,10 @@ function normalizeBatchOps({ ops, label }) {
           return { error: `${at}：字段「${k}」取值不合法：${e.message}` };
         }
       }
-      normalized.push({ action: 'update', table, id, changes: cleanChanges });
+      // 带 before/diff 给确认页做「旧值划线 → 新值」；执行仍只看 changes。
+      const d = buildUpdateDiff(table, id, cleanChanges);
+      if (d.error) return { error: `${at}：${d.error}` };
+      normalized.push({ action: 'update', table, id, changes: cleanChanges, before: row, diff: d.diff });
       continue;
     }
     // add：以库真实列为准，剔除未知字段与 id（id 由数据库自增，避免与既有记录冲突）

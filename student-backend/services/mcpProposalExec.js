@@ -18,7 +18,7 @@
 const { db } = require('../db');
 const aiStore = require('./aiStore');
 const { sanitizeField } = require('./sanitize');
-const { validateRow } = require('./businessRules');
+const { validateRow, assertCadreTree } = require('./businessRules');
 const { getFields } = require('../db');
 const { WRITE_TABLES } = require('../routes/ai/ai.constants');
 // 执行时的只读复核也走 MCP 那一份：老师在「MCP 数据权限」里设的只读，
@@ -157,6 +157,11 @@ function runBatch(ops) {
     records.push(r);
     // 回执只留定位信息：整批的 before/after 回给外部 AI 没意义，只会撑爆上下文
     done.push({ action: r.action, table: r.table, id: r.id });
+  }
+  // 整批写完后对最终职务树验环（V11.2-03）：逐行 validateRow 基于改前快照，
+  // 同事务批量互改父级可能漏判；这里读最终态再验一遍，成环即整批回滚。
+  if (list.some((op) => op && op.table === 'cadres')) {
+    assertCadreTree(aiStore.listCadresForCycleCheck());
   }
   return { ok: true, count: done.length, ops: done, _records: records };
 }

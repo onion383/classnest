@@ -1,7 +1,7 @@
 // ===== AI 工具执行：查询 / 聚合 / 找人 / 跨表检索 =====
 // 纯代码搬运自 ../executors.js，行为不变。门面装配见 tools.js。
 const aiStore = require('../../../../services/aiStore');
-const { READ_TABLES } = require('../../ai.constants');
+const { READ_TABLES, READ_TABLE_LABELS } = require('../../ai.constants');
 const { readScope } = require('../../../../services/aiReadScope');
 const { tableColumns } = require('../../ai.helpers');
 const { AGG_FNS } = require('../tools.schema');
@@ -223,28 +223,24 @@ function runResolveStudent({ query, limit }) {
 // ===== list_changes 工具：撤销栈可见（列出 AI 自己仍可撤销的更改）=====
 function runListChanges(args) {
   const undo = require('../../../undo/undo');
-  if (typeof undo.listAiChanges !== 'function') return { error: '撤销功能不可用' };
-  const list = undo.listAiChanges(args && args.limit);
+  // 展示用 listVisibleChanges（助手 + MCP），撤销仍只认 listAiChanges/lastAiOrigin。
+  // step 只对 undoable=true 的批次有效 —— 别让模型拿 MCP 的 step 去调 undo_change。
+  if (typeof undo.listVisibleChanges !== 'function') return { error: '撤销功能不可用' };
+  const list = undo.listVisibleChanges(args && args.limit);
   if (!list.length) return { ok: true, count: 0, changes: [], note: '你此前没有可撤销的更改' };
   return {
     ok: true,
     count: list.length,
-    changes: list.map((b) => ({ step: b.step, label: b.label, count: b.count, keys: b.keys, ts: b.ts })),
-    note: 'step 从 1 起（1 = 你最近一次更改）；要回退最近 N 次更改，调用 undo_change 并传 steps=N',
+    changes: list.map((b) => ({
+      step: b.step, label: b.label, count: b.count, keys: b.keys, ts: b.ts,
+      source: b.source, undoable: b.undoable,
+    })),
+    note: 'step 从 1 起（1 = 最近一次更改）；只有 undoable=true 的条目能用 undo_change(steps) 回退，source=mcp 是外部通道写入，仅供核对、不可由你撤销',
   };
 }
 
 // ===== search_all 工具：跨表检索某人在本库各处的痕迹（查哪几张表由 tables 入参决定） =====
 // 单表检索器注册表：每个检索器接收上下文 ctx（q/matched/names/ids/idName/hit），返回该表命中的明细数组
-const SEARCH_TABLE_LABELS = {
-  students: '学生档案',
-  score_records: '加减分记录',
-  leave_records: '请假记录',
-  cadre_members: '班干部任职',
-  group_members: '分组名册',
-  seat_layout: '座位表',
-  duty_layout: '值日表',
-};
 const SEARCH_TABLE_SEARCHERS = {
   students: (ctx) => ctx.matched.map((s) => ({
     id: s.id, 学号: s['学号'], 姓名: s['姓名'], 年级: s['年级'], 班级: s['班级'],
@@ -296,6 +292,11 @@ const SEARCH_TABLE_SEARCHERS = {
     return out;
   },
 };
+// 跨表检索的分组标题中文名一律取权限面板真源（曾手抄「学生档案/加减分记录/分组名册/座位表/值日表」，
+// 与面板叫法不一致）。放在 SEARCHERS 之后，键集直接派生、不手抄。
+const SEARCH_TABLE_LABELS = Object.fromEntries(
+  Object.keys(SEARCH_TABLE_SEARCHERS).map((key) => [key, READ_TABLE_LABELS[key].label])
+);
 function runSearchAll({ query, limit, tables } = {}) {
   const q = String(query == null ? '' : query).trim();
   if (!q) return { error: '缺少要搜索的内容（query），请给出学生姓名、拼音或学号片段' };

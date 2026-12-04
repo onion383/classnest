@@ -16,6 +16,7 @@
 // =========================================================================
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
 const { abs } = require('#testjs/paths')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
 
@@ -117,4 +118,34 @@ test('V9-I-75 反向：标签里不许有规格之外的幽灵表', () => {
   for (const key of Object.keys(constants.READ_TABLES)) {
     assert.ok(specKeys.has(key), `可读表里多出一张规格里没有的表「${key}」`)
   }
+})
+
+// 事故（2026-12-04）：AI 写座位表时反问老师「mode 取值和 types 里 0/1 是什么意思」。
+// 这些口径早已在业务层定死，只是没进系统提示；模型查库看到 mode='single'、types 与 seats
+// 列数不齐就误以为是未知格式。提示词必须把几何口径写全，避免用 ask_user 问已定死的事。
+const checkSeatGeometryPrompt = (text) => {
+  for (const phrase of [
+    '走廊是真实列',
+    'seats 与 types 同下标',
+    'cols 是网格总列数（含走廊，不是座位列数）',
+    '0=座位、1=走廊、2=空位',
+    'single 单人桌 / double 双人桌 / mixed 混合桌',
+    '不能只改 seats 不改 types',
+    '权重没读到或计算失败就不许回写几何',
+  ]) {
+    assert.ok(text.includes(phrase), `系统提示缺座位几何口径：${phrase}`)
+  }
+}
+
+test('座位几何口径已进系统提示：模型不该再问 mode/types 含义', () => {
+  checkSeatGeometryPrompt(llm.SYSTEM_PROMPT)
+  // 几何不用问，但截图认出的姓名仍必须逐条确认，不能被这段覆盖掉
+  assert.ok(llm.SYSTEM_PROMPT.includes('seat_name_check'))
+})
+
+test('[变异反证] 摘掉 types 取值口径，判据必须红', () => {
+  const src = fs.readFileSync(abs('student-backend/routes/ai/ai.llm.js'), 'utf8')
+  const broken = src.replace('0=座位、1=走廊、2=空位', '0/1/2 的含义省略')
+  assert.notEqual(broken, src, '变异未命中')
+  assert.throws(() => checkSeatGeometryPrompt(broken), /0=座位、1=走廊、2=空位/)
 })

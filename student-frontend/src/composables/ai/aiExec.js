@@ -3,6 +3,7 @@ import { useNotification } from '../useNotification.js'
 import { recordUndo as recordUndoSpec } from '../../utils/undoRecorder.js'
 import { useThemeStore } from '../../stores/theme.js'
 import { EXEC, DOC_UNDO_KEY } from './aiConstants.js'
+import { domainsForProposal, dispatchDataChanged } from '../../utils/dataChanged.js'
 
 // 提案执行 + undo 登记 + 前端设置读写 相关的方法组（原 Options API mixin，现为 ctx 闭包 composable）。
 // ctx 契约：状态 ref 用 .value 访问，跨模块方法经 ctx 运行时解析。
@@ -86,7 +87,7 @@ export function useAiExec(ctx) {
           // 整块写入（课表/座位/权重/值日等「非行式」表）：按 id 覆盖指定列
           const p = m.proposal
           // payload（before/after）由后端在同事务里用写结果生成，前端不再二次登记。
-          const spec = { key: DOC_UNDO_KEY[p.table] || p.table, type: 'doc_update', label: p.label, payload: {} }
+          const spec = { key: DOC_UNDO_KEY[p.table] || p.table, type: 'doc_update', label: p.label, payload: {}, origin }
           const resp = await axios.post('/api/ai/doc', { table: p.table, id: p.id, values: p.values, _undoSpec: spec })
           const d = resp.data || {}
           // 存下写入前的原始行：供「改动总结」统计被覆盖掉的原有非空格数，并在明细抽屉里对照
@@ -149,7 +150,10 @@ export function useAiExec(ctx) {
           let ok = 0
           for (const r of rows) {
             const payload = ctx.cleanPayload(r)
-            const spec = { key: end.undoKey, type: 'row_insert', label: ctx._rowName(payload), payload }
+            // origin 必须随 spec 一起发给后端：同事务登记走 takeUndoSpec → writeWithUndo，
+            // 后端据此判来源。漏带时前端 _pushUndo 虽有 origin，但已有 undoId 会跳过二次 POST，
+            // origin 永远补不回去 → 这批记录被判成手改、不折叠。
+            const spec = { key: end.undoKey, type: 'row_insert', label: ctx._rowName(payload), payload, origin }
             const res = await axios.post(end.url, { ...payload, _undoSpec: spec })
             const added = { id: res.data?.id ?? res.data?.row?.id, ...payload }
             if (added.id != null) {
@@ -171,7 +175,7 @@ export function useAiExec(ctx) {
           const deletedRows = []
           for (const id of ids) {
             const oldRow = await ctx._fetchRow(end.undoKey, id)
-            const spec = oldRow ? { key: end.undoKey, type: 'row_delete', label: ctx._rowName(oldRow), payload: { table: end.undoKey, row: oldRow } } : null
+            const spec = oldRow ? { key: end.undoKey, type: 'row_delete', label: ctx._rowName(oldRow), payload: { table: end.undoKey, row: oldRow }, origin } : null
             const res = await axios.delete(`${end.url}/${id}`, { data: spec ? { _undoSpec: spec } : {} })
             if (oldRow) {
               deletedRows.push(oldRow)
@@ -189,7 +193,10 @@ export function useAiExec(ctx) {
         } else {
           if (operation === 'add') {
             const payload = ctx.cleanPayload(data)
-            const spec = { key: end.undoKey, type: 'row_insert', label: ctx._rowName(payload), payload }
+            // origin 必须随 spec 一起发给后端：同事务登记走 takeUndoSpec → writeWithUndo，
+            // 后端据此判来源。漏带时前端 _pushUndo 虽有 origin，但已有 undoId 会跳过二次 POST，
+            // origin 永远补不回去 → 这批记录被判成手改、不折叠。
+            const spec = { key: end.undoKey, type: 'row_insert', label: ctx._rowName(payload), payload, origin }
             const res = await axios.post(end.url, { ...payload, _undoSpec: spec })
             const added = { id: res.data?.id ?? res.data?.row?.id, ...payload }
             if (added.id != null) {
@@ -205,14 +212,14 @@ export function useAiExec(ctx) {
             // 撤销快照必须与实际写入一致：只用清洗后的 changes，别把 id/position/student_id
             // 这类内部列带进 newRow——否则撤销回放会把它们当业务字段写回去（V9-F04-01）。
             const newRow = { ...oldRow, ...changes }
-            const spec = { key: end.undoKey, type: 'row_update', label: ctx._rowName(newRow), payload: { table: end.undoKey, rowId: data.id, oldRow, newRow } }
+            const spec = { key: end.undoKey, type: 'row_update', label: ctx._rowName(newRow), payload: { table: end.undoKey, rowId: data.id, oldRow, newRow }, origin }
             const res = await axios.put(`${end.url}/${data.id}`, { ...changes, _undoSpec: spec })
             const uid = await ctx._pushUndo('row_update', end.undoKey, ctx._rowName(newRow), { table: end.undoKey, rowId: data.id, oldRow, newRow }, origin, res.data?.undoId)
             if (uid != null) undoIds.push(uid)
           } else if (operation === 'delete') {
             // 先取整条记录，再删除，撤销时可整条恢复
             const oldRow = await ctx._fetchRow(end.undoKey, data.id)
-            const spec = oldRow ? { key: end.undoKey, type: 'row_delete', label: ctx._rowName(oldRow), payload: { table: end.undoKey, row: oldRow } } : null
+            const spec = oldRow ? { key: end.undoKey, type: 'row_delete', label: ctx._rowName(oldRow), payload: { table: end.undoKey, row: oldRow }, origin } : null
             const res = await axios.delete(`${end.url}/${data.id}`, { data: spec ? { _undoSpec: spec } : {} })
             m.proposal.deletedRows = oldRow ? [oldRow] : []
             if (oldRow) {
@@ -239,6 +246,8 @@ export function useAiExec(ctx) {
         m.proposal.executed = partial
         m.proposal.partial = partial
         m.proposal.dismissed = !partial
+        // 逐项写入中途失败也要刷新：已成功落盘的那几项同样把页面数据改了
+        dispatchDataChanged(domainsForProposal(m.proposal))
         const msg = err.response?.data?.error || err.message || '未知错误'
         notifyError('执行失败：' + msg)
         await ctx._sendFeedback(
@@ -248,6 +257,9 @@ export function useAiExec(ctx) {
         )
         return
       }
+      // 落盘后通知页面重拉：KeepAlive 缓存的页不会重新 onMounted，没人通知就一直显示旧数据
+      // （用户亲眼看着 AI 改了课表，却要自己点刷新）。订阅方按域过滤，无关页不动。
+      dispatchDataChanged(domainsForProposal(m.proposal))
       // 无论成功或失败都接着发起下一轮：把结果写入思维链并作为用户消息发回，让 AI 继续，工具不结束对话
       // 明确告诉模型「该项已落盘」：提案轮的助手正文与工具调用不会进入后续上下文，
       // 若不点明已完成，模型会因看不到自己的提案记录而反复重复生成同一提案（尤其新建技能后再被报「已存在」）
@@ -286,18 +298,10 @@ export function useAiExec(ctx) {
         case 'iconStyle': store.setIconStyle(String(value)); break
         case 'topbarColor': store.setTopbarColor(String(value)); break
         case 'animations': store.setAnimationsEnabled(!!value); break
-        case 'bgMaskOpacity': {
-          // 直接 Number(value) 会把 'abc' 变成 NaN：CSS 变量写成 NaN 后透明度设置失效，
-          // 且 NaN 会被 localStorage 持久化，下次启动只能靠 readNum 兜底。先校验再设。
-          const n = Number(value)
-          if (Number.isFinite(n)) store.setBgMaskOpacity(n)
-          break
-        }
-        case 'glassOpacity': {
-          const n = Number(value)
-          if (Number.isFinite(n)) store.setGlassOpacity(n)
-          break
-        }
+        // clamp 收口在主题 store 的两个 setter（utils/numSetting.js#clampNumSetting）：
+        // 这里不要再写一份 Number.isFinite —— 规则分叉时 AI 传 1.5 会绕过 clamp。
+        case 'bgMaskOpacity': { store.setBgMaskOpacity(Number(value)); break }
+        case 'glassOpacity': { store.setGlassOpacity(Number(value)); break }
         case 'mergeNotifications': localStorage.setItem('mergeNotifications', value ? '1' : '0'); break
       }
     },

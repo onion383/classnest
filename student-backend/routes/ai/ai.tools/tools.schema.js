@@ -1,6 +1,6 @@
 // ===== AI 工具 schema（下发给模型的工具定义，纯数据、无副作用） =====
 // 仅含 *Tool 常量与它们引用的共享常量；执行逻辑见 tools.executors/executors.js，装配与派发见 tools.js。
-const { READ_TABLES, WRITE_TABLES, JSON_WRITE_TABLES } = require('../ai.constants');
+const { READ_TABLES, READ_TABLE_LABELS, WRITE_TABLES, JSON_WRITE_TABLES } = require('../ai.constants');
 const { AI_SEARCH_TABLES } = require('../../../schema/tableRegistry');
 
 // 各 propose_* 工具通用的可选参数说明：来源标记（供撤销记录区分「哪批是子助手带来的」）
@@ -459,7 +459,7 @@ const listChangesTool = {
   type: 'function',
   function: {
     name: 'list_changes',
-    description: '列出你自己（AI 助手）此前对数据做出的、目前仍可撤销的更改，按最近在前排列（step 1 = 最近一次）。用于回答「你刚才都改了什么」「能退到哪一步」，或在一次回退多步前先确认撤销栈；需要回退最近 N 次时再配合 undo_change（steps=N）。',
+    description: '列出近期数据更改，按最近在前排列（step 1 = 最近一次）。包含你自己（AI 助手）的更改与 MCP 外部通道的更改（source=mcp，仅供核对、不可由你撤销，undoable=false）。用于回答「你刚才都改了什么」「能退到哪一步」，或在回退多步前先确认撤销栈；需要回退最近 N 次时再配合 undo_change（steps=N），且只可对 undoable=true 的条目使用。',
     parameters: {
       type: 'object',
       properties: {
@@ -588,7 +588,12 @@ const batchUpdateTool = {
 // ===== propose_batch 工具：跨表一次性提案（一次确认、全部成功或全部失败）=====
 // 行式表（含分组/职务成员表）走 add/update/delete；整块 JSON 表走 doc 整块列写入。
 // 后端在单事务里执行，任一步失败整体回滚，避免「转学生」这类跨表写入留下半截数据。
-const BATCH_ROW_TABLES = { ...WRITE_TABLES, group_members: '小组成员', cadre_members: '职务成员' };
+// 跨表批量的两张成员表中文名也取权限面板真源，不再手抄（曾写作「职务成员」，与面板「班干部任职」两种叫法）
+const BATCH_ROW_TABLES = {
+  ...WRITE_TABLES,
+  group_members: READ_TABLE_LABELS.group_members.label,
+  cadre_members: READ_TABLE_LABELS.cadre_members.label,
+};
 const MAX_BATCH_OPS = 30;
 
 const batchOpsTool = {

@@ -20,11 +20,12 @@ const { loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 const loadPipeline = () => import(pathToFileURL(abs('student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.pipeline.js')).href)
 
 // 造一个最小可用的 ctx（组件里是 ref，这里用 { value } 形状模拟）
-function makeCtx(roster, groupCount, stages) {
+function makeCtx(roster, groupCount, stages, perGroupLimit = 0) {
   const ctx = {
     roster: { value: roster },
     groups: { value: Array.from({ length: groupCount }, (_, i) => ({ name: '组' + (i + 1) })) },
     stages: { value: stages },
+    perGroupLimit: { value: perGroupLimit },
     satisfaction: { value: {} },
     // 与组件里的 trackSatisfaction 同签名：记「达成数 / 总数」
     trackSatisfaction(key, done, total) {
@@ -45,9 +46,9 @@ function makeRoster(boys, girls, others = 0) {
 
 const GENDER_STAGE = (mode = 'single') => [{ type: 'gender', mode, key: 'gender' }]
 
-async function assign(roster, G, stages) {
+async function assign(roster, G, stages, perGroupLimit = 0) {
   const { useSmartGroupPipeline } = await loadPipeline()
-  const ctx = makeCtx(roster, G, stages)
+  const ctx = makeCtx(roster, G, stages, perGroupLimit)
   const { buildAssignment } = useSmartGroupPipeline(ctx)
   const res = buildAssignment()
   const placed = res.members.reduce((n, s) => n + s.size, 0)
@@ -304,4 +305,98 @@ test('[变异反证·C-048] 换回线性 find 后，同一性能判据必须超�
   })
   const { ms } = benchRoster({ buildRoster })
   assert.ok(ms >= 60, `线性 find 版应超 60ms（实测 ${ms.toFixed(1)}ms），否则这条判据抓不住 O(n²) 退化`)
+})
+
+// =========================================================================
+// 容量不够时溢出摊平：绝不能把多出来的人全堆到第一组。
+// 旧 distributeInto 用「gi 轮转 + 找到未满组才 gi++」：全满后 gi 卡住，
+// 剩下的人全落进 groupIdxs[gi % len]（第一组）。这里直接喂一个 cap 远小于
+// 人数的池，把那条退化路径钉死。
+// =========================================================================
+const PIPE_REL = 'student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.pipeline.js'
+
+test('容量不够时溢出摊平：distributeInto 不把人堆在第一组', async () => {
+  const { distributeInto } = await loadBundledEsm(PIPE_REL)
+  const members = Array.from({ length: 4 }, () => new Set())
+  distributeInto(members, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 1, 2, 3], 2)
+  const sizes = members.map(s => s.size)
+  assert.deepEqual(sizes, [3, 3, 2, 2], `溢出应摊平到各组，实测 ${JSON.stringify(sizes)}`)
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, '各组人数差不能超过 1')
+})
+
+test('[变异反证·溢出摊平] 回退 gi 轮转写法后，同一判据必须红', async () => {
+  const { distributeInto } = await loadBundledEsm(PIPE_REL, (s) => {
+    const fixed = `  for (const si of studentIdxList) {
+    const open = groupIdxs.filter(g => members[g].size < cap)
+    const pool = open.length ? open : groupIdxs
+    let target = pool[0]
+    for (const g of pool) if (members[g].size < members[target].size) target = g
+    members[target].add(si)
+  }`
+    const legacy = `  let gi = 0
+  for (const si of studentIdxList) {
+    let target = groupIdxs[gi % groupIdxs.length]
+    for (let k = 0; k < groupIdxs.length; k++) {
+      const cand = groupIdxs[(gi + k) % groupIdxs.length]
+      if (members[cand].size < cap) { target = cand; gi += k + 1; break }
+    }
+    members[target].add(si)
+  }`
+    // 仓库里这个文件是 CRLF，变异串按 LF 写：先规范化再替换，避免换行差异造成假红
+    const lf = s.replace(/\r\n/g, '\n')
+    if (!lf.includes(fixed)) throw new Error('变异未匹配：distributeInto 的最小组优先写法变了，需同步更新变异串')
+    return lf.replace(fixed, legacy)
+  })
+  const members = Array.from({ length: 4 }, () => new Set())
+  distributeInto(members, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [0, 1, 2, 3], 2)
+  const sizes = members.map(s => s.size)
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) > 1, `旧轮转写法应把人堆到第一组（实测 ${JSON.stringify(sizes)}），否则这条判据抓不住退化`)
+})
+
+// =========================================================================
+// 「每组人数」是分组规格，不是可超员的建议值：
+// 组数×上限 = 可分配位置，多出来的人不参与本次分组（不出现在任何组里）。
+// =========================================================================
+test('按每组上限截断：55 人 / 6 组 / 每组 4 人 → 只分 24 人，31 人落选', async () => {
+  const roster = makeRoster(55, 0)
+  const { res, placed } = await assign(roster, 6, [], 4)
+  assert.deepEqual(res.members.map((s) => s.size), [4, 4, 4, 4, 4, 4], '每组恰好 4 人，不能超')
+  assert.equal(placed, 24, '只分可分配位置数的人')
+  assert.equal(res.unassigned, 31, '多出来的 31 人不参与分组')
+  assert.equal(res.eligible.size, 24)
+  // 落选的人不在任何组里
+  const inGroups = new Set([...res.members].flatMap((s) => [...s]))
+  for (const si of inGroups) assert.ok(res.eligible.has(si))
+})
+
+test('性别条件排在后面也不会把落选的人重新塞回组', async () => {
+  const roster = makeRoster(20, 20)
+  for (const mode of ['single', 'balanced']) {
+    const { res, placed } = await assign(roster, 3, GENDER_STAGE(mode), 4)
+    // 男女分池后不一定正好用满 12 个位置（池内组数按人数比例算），但绝不超限
+    assert.ok(placed <= 12, `${mode}：不能超过 3 组 × 4 人`)
+    assert.equal(res.unassigned, roster.length - placed, `${mode}：落选人数要与实际进组数对得上`)
+    assert.ok(res.members.every((s) => s.size <= 4), `${mode}：不能有组超上限`)
+  }
+})
+
+test('没设每组人数（0）时维持旧的按组数均分，不误截断', async () => {
+  const roster = makeRoster(10, 2)
+  const { res, placed } = await assign(roster, 3, [], 0)
+  assert.equal(placed, 12)
+  assert.equal(res.unassigned, 0)
+})
+
+test('[变异反证] 去掉按可分配位置截断：同一判据必须红', async () => {
+  const { useSmartGroupPipeline } = await loadBundledEsm(PIPE_REL, (s) => {
+    const lf = s.replace(/\r\n/g, '\n')
+    const anchor = 'const idxs = shuffle(roster.map((_, i) => i)).slice(0, Math.min(total, seats))'
+    if (!lf.includes(anchor)) throw new Error('变异锚点未命中：截断写法变了，需同步更新变异串')
+    return lf.replace(anchor, 'const idxs = shuffle(roster.map((_, i) => i))')
+  })
+  const roster = makeRoster(55, 0)
+  const ctx = makeCtx(roster, 6, [], 4)
+  const res = useSmartGroupPipeline(ctx).buildAssignment()
+  const placed = res.members.reduce((n, s) => n + s.size, 0)
+  assert.notEqual(placed, 24, `去掉截断后应把 55 人全塞进去（实测 ${placed}），否则这条判据抓不住退化`)
 })

@@ -1,6 +1,7 @@
 const { getFields } = require('../../db');
 const aiStore = require('../../services/aiStore');
 const { privacy } = require('../../services/aiPrivacy');
+const { isAiHiddenField } = require('./ai.constants');
 
 // 列值归一化：对象/数组按 JSON 文本、布尔按 1/0、其余按字符串，用于「是否与当前内容相同」的比较。
 // 布尔归一为 1/0 是为了与 sqlite 里 INTEGER 列（如 toolbox_enabled / auto_apply）存的数值一致。
@@ -51,11 +52,12 @@ function toolResultContent(result, slug) {
 }
 
 // 表在列表页「实际展示的列」（与界面保持一致）：优先取 table_meta 中登记的列；
-// 未登记时退回「除 id / position 外的所有列」——避免把 position、外键、created_at 等内部列露出来。
+// 未登记时退回「除内部字段外的所有列」——避免把外键、排序、created_at 等内部列露出来。
+// 回退清单与提案展示共用 ai.constants.AI_HIDDEN_FIELDS，不许各写各的。
 function displayColumns(table) {
   const fields = getFields(table);
   if (fields && fields.length) return fields.map((f) => f.name);
-  return tableColumns(table).filter((c) => c !== 'id' && c !== 'position');
+  return tableColumns(table).filter((c) => !isAiHiddenField(c));
 }
 
 

@@ -29,7 +29,7 @@ function currentSettings() {
 
 // 提供商的默认 base_url / model（用户可自行覆盖）
 const PROVIDER_PRESETS = {
-  deepseek: { base_url: 'https://api.deepseek.com/v1', model: 'deepseek-v4-flash' },
+  deepseek: { base_url: 'https://api.deepseek.com', model: 'deepseek-flash' },
   openai: { base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
   moonshot: { base_url: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
   qwen: { base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },

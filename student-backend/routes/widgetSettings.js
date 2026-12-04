@@ -1,7 +1,7 @@
 const express = require('express');
 const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
-const { cleanPath } = require('../services/sanitize');
+const { cleanPath, normBool } = require('../services/sanitize');
 const widgetSettingsStore = require('../services/widgetSettingsStore');
 const { packJson } = require('../utils/json');
 const dbManager = require('../dbManager/dbManager');
@@ -83,21 +83,21 @@ router.put('/', (req, res) => {
     const sets = [];
     const vals = [];
 
+    // bool 统一归一：truthy 判据会把字符串 "0" 当成开启（用户关掉又被弹回），
+    // 与 AI 写入路径用的 normBool 保持一致；非法值（如 "yes"/2）直接 400 而不是静默改写。
+    // 只写请求里真的出现的字段：点名器单独开关时不能顺带改掉工具箱启用状态。
     if (toolboxEnabled !== undefined) {
       sets.push('toolbox_enabled = ?');
-      vals.push(toolboxEnabled ? 1 : 0);
+      vals.push(normBool(toolboxEnabled, '工具箱开关'));
     }
-
-    // 只写请求里真的出现的字段：点名器单独开关时不能顺带改掉工具箱启用状态
     if (rollcallExcludeAbsent !== undefined) {
       sets.push('rollcall_exclude_absent = ?');
-      vals.push(rollcallExcludeAbsent ? 1 : 0);
+      vals.push(normBool(rollcallExcludeAbsent, '点名排除不在校'));
     }
-
     // 点名器是否包含临时学生：默认关（只点正式学生），与排除不在校同为补丁式写入
     if (rollcallIncludeProvisional !== undefined) {
       sets.push('rollcall_include_provisional = ?');
-      vals.push(rollcallIncludeProvisional ? 1 : 0);
+      vals.push(normBool(rollcallIncludeProvisional, '点名包含临时学生'));
     }
 
     // 保存目录同样禁止「..」上跳与非法字符，避免桌面挂件把文件写到预期之外的位置

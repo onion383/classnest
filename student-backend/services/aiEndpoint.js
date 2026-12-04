@@ -240,6 +240,12 @@ function makeDispatcher(opts = {}) {
           } catch (e) {
             return cb(e)
           }
+          // undici 的 connect.lookup 一律带 all:true 调进来，按 Node 约定此时必须
+          // 回地址数组。原来无条件回单个 (address, family)，net 会把字符串当成
+          // 地址数组用 → ERR_INVALID_IP_ADDRESS → 用户在 UI 只看到「fetch failed」
+          // （模型测试连接 / 发现 / 对话全挂，且错误 cause 被 publicToolError 吞掉）。
+          // 回整组是安全的：上面已逐个校验过，不允许的地址在校验阶段就抛了。
+          if (options && options.all) return cb(null, addrs)
           const first = addrs[0]
           cb(null, first.address, first.family)
         })

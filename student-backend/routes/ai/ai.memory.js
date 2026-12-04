@@ -115,6 +115,40 @@ function buildToolTrace(rows, slug) {
   return privacy.substitute(trace, slug);
 }
 
+// 思考模式下，多轮请求必须把上一轮 assistant 的思维链原样回传，否则上游直接拒收：
+//   400 invalid_request_error: The reasoning_content in the thinking mode must be passed back to the API.
+// 库里没有单独的列，思维链只存在于过程块（process_json）里，所以重建历史时得从那儿回收：
+//   · 新结构：按时间轴里的 reason 步骤拼（一次带工具的轮次可能产生多条思考）
+//   · 老会话：退化为 proc.reasoning 那一整块 blob
+// 为什么要拼成一份：一次请求里每条 assistant（每轮工具调用）各带一份 reasoning_content，
+// 落库却只留一条 assistant 行，回放时合成一份；上游只关心「这条 assistant 有没有带上思考」。
+function reasoningOfRow(row) {
+  if (!row || row.role !== 'assistant' || !row.process_json) return '';
+  let proc = null;
+  try { proc = JSON.parse(row.process_json); } catch (_) { return ''; } // best-effort: 过程块损坏就当这条没思考
+  if (!proc || typeof proc !== 'object') return '';
+  const parts = [];
+  if (Array.isArray(proc.steps)) {
+    for (const st of proc.steps) {
+      if (st && st.kind === 'reason' && typeof st.text === 'string' && st.text.trim()) parts.push(st.text.trim());
+    }
+  }
+  if (parts.length) return parts.join('\n\n');
+  return typeof proc.reasoning === 'string' ? proc.reasoning.trim() : '';
+}
+
+// 界面上的错误回执（「模型服务错误 400: …」这类）不是模型输出，只是当轮没拦住才落进了库。
+// 回放给模型有两层害处：① 模型会把「我上一轮回答的是报错」当成事实；
+// ② 思考模式下这条没有 reasoning_content，还会再触发一次同样的 400（越错越死）。
+// 判据用「没有过程块 + 文案是错误回执」：真回复一定带过程块（ms/tokens/steps），误伤不了正常答案。
+const ERROR_RECEIPT_RE = /^(模型服务错误|请求失败|未收到回复)/;
+function isErrorReceipt(row) {
+  if (!row || row.role !== 'assistant') return false;
+  if (row.process_json) return false; // 有过程块 = 真回复
+  const text = typeof row.content === 'string' ? row.content.trim() : '';
+  return ERROR_RECEIPT_RE.test(text);
+}
+
 // 依据会话 id 从数据库重建「完整上下文」：全量历史消息 + 历史附件 + 工具调用记录，并按已有摘要裁剪较早部分
 //   返回 { summary, upto, lastPromptTokens, messages, attachments, effectiveRows, toolTrace }；会话不存在返回 null
 function loadConversationContext(conversationId, slug) {
@@ -132,9 +166,16 @@ function loadConversationContext(conversationId, slug) {
     }
     // 跳过没有正文的助手消息（提问轮 / 占位），避免模型收到空消息
     if (r.role === 'assistant' && !contentToText(content).trim() && !(Array.isArray(content) && content.length)) continue;
+    if (isErrorReceipt({ role: r.role, content, process_json: r.process_json })) continue;
     effectiveRows.push({ id: r.id, role: r.role, content, process_json: r.process_json, attachments_json: r.attachments_json });
   }
-  const messages = effectiveRows.map((r) => ({ role: r.role, content: r.content }));
+  const messages = effectiveRows.map((r) => {
+    const msg = { role: r.role, content: r.content };
+    // 这一条丢了，整个多轮在思考模式下都会被上游 400 拒收（表现是「上一轮回复消失」）
+    const reasoning = reasoningOfRow(r);
+    if (reasoning) msg.reasoning_content = reasoning;
+    return msg;
+  });
   const attachments = [];
   for (const r of effectiveRows) {
     if (r.role !== 'user' || !r.attachments_json) continue;
@@ -173,5 +214,7 @@ module.exports.CONTEXT_COMPRESS_AT = CONTEXT_COMPRESS_AT;
 module.exports.CONTEXT_KEEP_RECENT = CONTEXT_KEEP_RECENT;
 module.exports.compressingConvs = compressingConvs;
 module.exports.loadConversationContext = loadConversationContext;
+module.exports.reasoningOfRow = reasoningOfRow;
+module.exports.isErrorReceipt = isErrorReceipt;
 module.exports.buildToolTrace = buildToolTrace;
 module.exports.compressConversation = compressConversation;

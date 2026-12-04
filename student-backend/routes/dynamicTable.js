@@ -47,7 +47,18 @@ function createDynamicTableRouter(tableName, options = {}) {
     try {
       // 撤销登记与写入同事务：spec 随请求体来，登记失败连插入一起回滚。
       const spec = takeUndoSpec(req.body);
-      const result = writeWithUndo(spec, () => insertRow(tableName, req.body));
+      // AI 单条写入在写入前拿不到新行 id，随 _undoSpec 传的是「裸行数据」（没有 table/row 包装）。
+      // 若原样落库，撤销记录 payload 缺 table → 用户点「回退」时才报「表无效」。
+      // 同事务里用写入结果补 id、用 s.key 补 table，让 payload 落成执行器认识的格式。
+      const result = writeWithUndo(spec, () => insertRow(tableName, req.body), (writeResult, hint, s) => {
+        if (s.type !== 'row_insert') return hint
+        // 兼容正常路径已传 {table,row} 的 spec（不重复包装）
+        if (hint && hint.table && hint.row) return hint
+        // 用真正落库的 req.body 构造 row，避免 hint 与写入内容不一致。
+        // position 由服务端在插入时分配（tableService.insertRow 回传），req.body 里没有；
+        // 撤销快照必须记下它，回放插回时才能落回原槽位（报告 §3.4）。
+        return { table: tableName, row: { ...req.body, id: writeResult.id, position: writeResult.position } }
+      });
       res.json({ ...result, message: '添加成功' });
     } catch (err) {
       sendError(res, err, req);

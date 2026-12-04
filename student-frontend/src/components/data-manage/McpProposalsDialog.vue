@@ -152,7 +152,7 @@ const tab = ref('pending')
 const pending = ref([])
 const done = ref([])
 // 后端默认 200；先给同一个值，避免下拉在首帧显示成空白
-const prefs = ref({ proposal_keep: 200 })
+const prefs = ref({ proposal_keep: 0 })
 const busy = ref(false)
 const loading = ref(false)
 
@@ -170,15 +170,16 @@ const proposalHelp = [
   '默认要点「确认执行」才真正写入；点「拒绝」丢弃。写入结果会按「退回/撤销」那套登记，事后仍可回退。',
   '在设置里开启「自动执行提案」后，新提案不再进这一栏，直接执行并记入「已处理」。',
   '超过 24 小时未处理的会标记为过期，需让 AI 重新提交。',
-  '已处理只保留最近若干条（可在下方调整）；未处理的不会因这个数字消失。',
+  '已处理默认永久保留，系统不会自己删；可在下方改成只留最近若干条。未处理的不会因这个数字消失。',
 ].join('\n\n')
 
-// 保留档位与后端范围（50~2000）对齐；当前值不在档位里时补一项，别让下拉显示成空
-const KEEP_BASE = [50, 100, 200, 500, 1000, 2000]
+// 保留档位与后端范围对齐：0=永久（默认，系统不擅自删），50~2000 为限量。
+// 当前值不在档位里时补一项，别让下拉显示成空。
+const KEEP_BASE = [0, 50, 100, 200, 500, 1000, 2000]
 const keepOptions = computed(() => {
   const cur = prefs.value.proposal_keep
   const nums = KEEP_BASE.includes(cur) ? KEEP_BASE : [...KEEP_BASE, cur].sort((a, b) => a - b)
-  return nums.map((v) => ({ value: v, label: `${v} 条` }))
+  return nums.map((v) => ({ value: v, label: v === 0 ? '永久' : `${v} 条` }))
 })
 
 // 窗口由步长直接算出（固定行高 → 前缀和退化成 index * step），上下垫片撑住滚动条
@@ -278,7 +279,8 @@ async function loadPending() {
 }
 async function loadDone() {
   const r = await axios.get('/api/mcp/proposals', {
-    params: { status: 'done', limit: prefs.value.proposal_keep },
+    // 0=永久保留（不裁剪）；界面仍只显示最近 200 条（列表后端 cap），保持既有口径
+    params: { status: 'done', limit: prefs.value.proposal_keep || 200 },
   })
   done.value = r.data.proposals || []
 }
@@ -337,7 +339,11 @@ async function decide(id, decision) {
 </script>
 
 <style scoped>
-.mcp-dialog { width: min(40rem, 92vw); max-height: min(80vh, 680px); }
+/* 弹窗固定尺寸：width/height 都写死（不再用 max-height）。
+   两栏共用同一个滚动容器（下面 flex-1 min-h-0 overflow-y-auto），未处理卡片高度随 diff 变、
+   已处理是定高 110px 卡片——若面板高度随内容伸缩，切「未处理/已处理」时窗口就会跳一下。
+   固定高度后切换只有内容区重绘，外框一动不动。窄屏退到 92vw / 88vh 仍留边距。 */
+.mcp-dialog { width: min(40rem, 92vw); height: min(80vh, 680px); max-height: none; }
 /* 已处理卡片定高：行虚拟滚动靠 index * step 算位置，高度浮动就会错行。
    内容超出由 overflow-hidden 裁掉（ops 区本身已是 3 行定高）。
    110 = 上下 padding 20 + 边框 2 + 标题 18 + 间距 4 + ops 48 + 底部 16 + 余量 2 */

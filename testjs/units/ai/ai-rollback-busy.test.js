@@ -15,7 +15,7 @@ const fs = require('node:fs')
 
 const SRC = abs('student-frontend/src/composables/ai/aiChat.js')
 
-function loadRollback(src = fs.readFileSync(SRC, 'utf8'), undoResult = { data: { ok: true } }) {
+function loadRollback(src = fs.readFileSync(SRC, 'utf8'), batchResult = { data: { ok: true, flipped: [{ id: 'u1' }], skipped: [] } }) {
   const calls = { undo: [], busyDuringUndo: [], notes: [], errors: [], loads: 0 }
   const busy = { value: false }
   const list = [
@@ -32,6 +32,7 @@ function loadRollback(src = fs.readFileSync(SRC, 'utf8'), undoResult = { data: {
     conversationId: { value: 'c1' },
     rollbackSnapshot: { value: null },
     rollbackUndone: { value: false },
+    rollbackResult: { value: null },
     composer: { value: null },
     isRollbackable: () => true,
     _isAutoMessage: () => false,
@@ -44,11 +45,12 @@ function loadRollback(src = fs.readFileSync(SRC, 'utf8'), undoResult = { data: {
     ctx,
     useNotification: () => ({ success: (m) => calls.notes.push(m), error: () => {} }),
     useThemeStore: () => ({}),
-    undoById: async (id) => {
-      calls.undo.push(id)
+    batchFlip: async (ids, mode) => {
+      calls.undo.push(...ids)
       calls.busyDuringUndo.push(busy.value) // 在 await 里观察锁有没有占住
-      return undoResult
+      return batchResult
     },
+    collectRollbackResult: () => {},
     axios: { post: async () => ({}) },
     nextTick: (fn) => fn(),
     reportError: (e, c) => calls.errors.push(c),

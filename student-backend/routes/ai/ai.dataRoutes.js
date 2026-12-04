@@ -7,13 +7,13 @@ const { db, getFields } = require('../../db');
 const aiStore = require('../../services/aiStore');
 const store = require('../../services/slotStore');
 const { sanitizeField } = require('../../services/sanitize');
-const { validateRow } = require('../../services/businessRules');
+const { validateRow, assertCadreTree } = require('../../services/businessRules');
 const { purgeStudentRelations } = require('../../services/studentRelations');
 const { renameStudentRefs } = require('../../services/studentRename');
 const { applyRowStudentRef } = require('../../services/provisionalStudents');
 const { resolveNameCellsDetailed } = require('../../services/seatWrite');
 const dbManager = require('../../dbManager/dbManager');
-const { READ_TABLES, JSON_WRITE_TABLES } = require('./ai.constants');
+const { READ_TABLES, JSON_WRITE_TABLES, aiDeniedColumns } = require('./ai.constants');
 const { writeScope } = require('../../services/aiWriteScope');
 const { readScope } = require('../../services/aiReadScope');
 const { tableColumns, displayColumns, serializeColVal, clearTableColumnsCache } = require('./ai.helpers');
@@ -133,6 +133,11 @@ function applyDocWrite(table, id, values) {
   // ① 先按列级业务规则清洗（JSON 形状 / 枚举 / 数值 / 日期 / 路径），不合法直接拒绝、不落库
   const cleaned = {};
   try {
+    // 字段级黑名单的第二道闸：提案阶段（tools.executors.proposal）已挡一次，
+    // 这里是真正落库的入口，必须独立再挡 —— AI 可直接 POST /api/ai/doc 绕过提案。
+    const denied = aiDeniedColumns(table);
+    const attempted = denied.filter((k) => values[k] !== undefined);
+    if (attempted.length) return { error: `列「${attempted.join('、')}」不允许 AI 修改，请在设置页手动调整` };
     for (const k of Object.keys(values)) {
       if (k === 'id' || !cols.includes(k) || values[k] === undefined) continue;
       // 用该列在 table_meta 登记的真实类型兜底：写死 '文字' 会让数值/日期列
@@ -338,6 +343,11 @@ router.post('/apply-batch', (req, res) => {
           throw clientError(`${at}：未知操作类型「${action}」`);
         }
       }
+      // 整批写完后提交前对最终职务树验环（V11.2-03）：逐行 validateRow 基于改前快照，
+      // 同事务批量互改父级时可能漏判；这里读最终态再验一遍，成环即整批回滚。
+      if (ops.some((op) => op && op.table === 'cadres')) {
+        assertCadreTree(aiStore.listCadresForCycleCheck());
+      }
       // 撤销登记与整批写入同事务（V9-2-5）：前端传 _undoSpecs（与 ops 一一对应），
       // 后端用 results 生成 payload 并在同一事务 push。任一步失败整批回滚。
       const { undoStore, validSpec } = undoDeps()
@@ -382,7 +392,9 @@ router.post('/snapshot/restore', async (req, res) => {
     try { lockResult = await require('../../scanWorker').lockDb(slug); }
     catch (_) { /* best-effort: 子进程未启动 / 模块加载失败：没有在飞扫描，照旧还原 */ }
     if (lockResult && lockResult.ok === false) {
-      throw new Error(`扫描子进程未确认停止，还原已中止（${lockResult.reason || '无回执'}）`);
+      // 400 业务校验：让 lockResult.reason（worker-not-started / 超时 / 被拒）随响应回前端。
+      // 此前抛普通 Error 被 sendError 当 500 换成「服务器内部错误」，用户看不出是扫描未停（V11.2-05）。
+      throw clientError(`扫描子进程未确认停止，还原已中止（${lockResult.reason || '无回执'}）`);
     }
     dbManager.evictConn(slug, { force: true });
     fs.copyFileSync(src, target);

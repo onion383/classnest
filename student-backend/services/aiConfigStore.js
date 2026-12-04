@@ -80,13 +80,14 @@ function setMcpEnabled(on) {
 
 // MCP 提案的保留与执行设置。proposal_keep 只作用于「已处理」那一栏 —— 未处理的是
 // 老师还没看的确认队列，任何情况下都不能被裁剪掉（裁掉等于偷偷丢提案）。
-// 默认 200：一周通常几十条，200 条够回看；这张表的 payload 存的是真名真号码，不宜无限留。
-// 范围 50~2000，且**不提供「永久」**：和访问记录不同，这里每一条都是一份数据副本。
+// 默认永久（0=不裁剪）：用户理念是「只要用户不删，系统绝不擅自删」——提案是操作记录，
+// 悄悄裁掉等于替用户丢历史。想要限量的用户可显式选 50~2000 条。
+// trimDone 对 keep<=0 直接返回 0（不删），所以 0 天然表示永久，无需改执行器。
 //
 // auto_confirm：外部 AI 的提案不再等老师点，建完立刻执行（含删除）。
 // 默认关，且必须由用户显式打开——它拆掉的是整条链路上唯一的人工闸门。
-const MCP_PREFS_DEFAULTS = { proposal_keep: 200, auto_confirm: false }
-const MCP_KEEP_MIN = 50
+const MCP_PREFS_DEFAULTS = { proposal_keep: 0, auto_confirm: false }
+const MCP_KEEP_MIN = 0   // 0 = 永久不裁剪
 const MCP_KEEP_MAX = 2000
 
 function clampProposalKeep(v) {

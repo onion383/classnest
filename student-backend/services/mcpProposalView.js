@@ -10,7 +10,7 @@
 // =========================================================================
 
 const aiStore = require('./aiStore');
-const { READ_TABLE_LABELS, WRITE_TABLES } = require('../routes/ai/ai.constants');
+const { READ_TABLE_LABELS, WRITE_TABLES, isAiHiddenField } = require('../routes/ai/ai.constants');
 
 const OP_LABELS = { add: '新增', update: '修改', delete: '删除' };
 
@@ -49,7 +49,7 @@ function fieldsOf(op, existing, cols) {
     for (const c of ID_COLS) if (cols.includes(c) && !pick.includes(c)) pick.push(c);
     for (const c of cols) {
       if (pick.length >= ID_COL_COUNT) break;
-      if (c !== 'id' && !pick.includes(c)) pick.push(c);
+      if (!isAiHiddenField(c) && !pick.includes(c)) pick.push(c);
     }
     return pick.map((c) => ({ col: c, before: disp(existing[c]), after: null }));
   }
@@ -57,7 +57,9 @@ function fieldsOf(op, existing, cols) {
   const data = op.data && typeof op.data === 'object' ? op.data : {};
   const out = [];
   for (const k of Object.keys(data)) {
-    if (k === 'id') continue;
+    // 内部字段（外键/排序/时间戳/技术标记）不在确认卡里露脸，业务列照常显示。
+    // 过滤放在改动判定之前：只有内部字段变化时，卡片显示「没有可显示的字段」而不是空白。
+    if (isAiHiddenField(k)) continue;
     // 只认真实列（拼错 / 多余字段在执行时会被 runRowOp 丢掉，预览里也不该出现）
     if (cols.length && !cols.includes(k)) continue;
     const before = existing ? existing[k] : null;

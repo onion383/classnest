@@ -84,9 +84,15 @@ test('变异反证：真源码删掉失败分支后，错误路径会登记撤�
   const { calls, invoke } = runApply((s) => {
     // 用 \r?\n 兼容 CRLF：Windows（含 CI）git 会把源码 checkout 成 CRLF，
     // 写死 '\n' 会让变异在 CI 上匹配不到、反证假红。
-    const out = s.replace(/    if \(!ok\) return\r?\n/, '')
-    if (out === s) throw new Error('变异没匹配到失败分支')
-    return out
+    // 只变异 applySmartArrangement 里的那一处：SeatView 现在还有别的 `if (!ok) return`
+    // （挖洞 / 导入 / 模板复制），全文 replace 会删错分支，反证变成假红。
+    const start = s.indexOf('async function applySmartArrangement')
+    const end = s.indexOf('// 导入确认弹窗', start)
+    assert.ok(start >= 0 && end > start, '变异锚点未命中')
+    const body = s.slice(start, end)
+    const outBody = body.replace(/    if \(!ok\) return\r?\n/, '')
+    if (outBody === body) throw new Error('变异没匹配到失败分支')
+    return s.slice(0, start) + outBody + s.slice(end)
   })
   await invoke()
   assert.equal(calls.undo, 1, '守卫失效后错误路径照样登记撤销')

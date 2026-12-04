@@ -97,11 +97,13 @@ test('提案两栏：已处理可查、保留条数只裁历史', async (t) => {
     assert.ok(!left.some((r) => r.proposal_id === pendingA || r.proposal_id === pendingB))
   })
 
-  await t.test('保留条数：范围 50~2000，非法值回落默认 200', () => {
-    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 10 }).proposal_keep, 50, '低于下限夹到 50')
+  await t.test('保留条数：0=永久（默认），范围 0~2000，非法值回落默认 0', () => {
+    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 10 }).proposal_keep, 10, '0~2000 之间原样保留')
+    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 0 }).proposal_keep, 0, '0=永久不裁剪')
+    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: -5 }).proposal_keep, 0, '负数夹到 0（永久）')
     assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 99999 }).proposal_keep, 2000, '高于上限夹到 2000')
-    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 'abc' }).proposal_keep, 200, '非法值回落默认')
-    assert.equal(aiConfigStore.readMcpPrefs().proposal_keep, 200, '落库后读回来一致')
+    assert.equal(aiConfigStore.setMcpPrefs({ proposal_keep: 'abc' }).proposal_keep, 0, '非法值回落默认永久')
+    assert.equal(aiConfigStore.readMcpPrefs().proposal_keep, 0, '落库后读回来一致')
   })
 
   await t.test('已处理视图不回读：没有 fields，只给表名/操作/id', () => {
@@ -115,6 +117,56 @@ test('提案两栏：已处理可查、保留条数只裁历史', async (t) => {
     assert.equal(hist.ops[0].table_label, '学生名单')
     assert.equal(hist.status, 'confirmed')
     assert.equal(hist.payload, undefined, '内部结构不下发')
+  })
+
+  await t.test('确认卡只显示业务字段：外键/排序/时间戳/技术标记一律不露脸', () => {
+    const view = backendRequire(path.join(BACKEND, 'services/mcpProposalView.js'))
+    const be = backendRequire(path.join(BACKEND, 'routes/ai/ai.constants.js'))
+    assert.deepEqual(be.AI_HIDDEN_FIELDS, [
+      'id', 'position', 'sort_order', 'student_id', 'parent_id',
+      'cadre_id', 'group_id', 'dimension_id', 'album_id',
+      'is_provisional', 'created_at', 'source', '__v',
+    ], '内部字段清单变更要显式确认，别悄悄增删')
+    // 直接喂一条「业务列 + 内部列」的提案给 describe，验证输出而非源码形态
+    const row = {
+      proposal_id: 9001, status: 'pending', kind: 'row_write', table: 'students', operation: 'update',
+      payload: { id: 7, data: {
+        姓名: '李四', 备注: '换了座位', student_id: 7, position: 3,
+        is_provisional: 0, created_at: '2026-01-01', __v: 2,
+      } },
+    }
+    const fields = view.describe(row).ops[0].fields.map((f) => f.col)
+    assert.deepEqual(fields, ['姓名', '备注'], '业务列要保留、内部列要全部屏蔽')
+    // 全内部字段改动：字段列表为空，前端会说「没有可显示的字段」，不是一片空白
+    const onlyInternal = view.describe({ ...row, payload: { id: 7, data: { position: 9, created_at: 'x' } } })
+    assert.deepEqual(onlyInternal.ops[0].fields, [])
+    // 删除预览的兜底列也不能捞到内部字段
+    const delView = view.describe({ ...row, operation: 'delete', payload: { id: 7, data: {} } })
+    assert.ok(delView.ops[0].fields.every((f) => !be.isAiHiddenField(f.col)), '删除兜底列混进了内部字段')
+  })
+
+  await t.test('删除预览：displayColumns 回退也按同一清单屏蔽内部列', () => {
+    const helpers = backendRequire(path.join(BACKEND, 'routes/ai/ai.helpers.js'))
+    const { db } = backendRequire(path.join(BACKEND, 'db.js'))
+    // 一张没有 table_meta 登记的表 → 走 PRAGMA 回退分支
+    db.exec('CREATE TABLE IF NOT EXISTS _t_display_probe (id INTEGER PRIMARY KEY, student_id INTEGER, position INTEGER, created_at TEXT, 姓名 TEXT, 备注 TEXT)')
+    const cols = helpers.displayColumns('_t_display_probe')
+    assert.deepEqual(cols, ['姓名', '备注'], '回退分支把内部列也露出来了')
+    db.exec('DROP TABLE _t_display_probe')
+  })
+
+  await t.test('[变异反证] 去掉 isAiHiddenField 过滤，内部字段立刻冒出来', () => {
+    const viewSrc = fs.readFileSync(path.join(BACKEND, 'services/mcpProposalView.js'), 'utf8')
+    const check = (src) => {
+      const fn = src.slice(src.indexOf('function fieldsOf('), src.indexOf('\nfunction describeOp('))
+      // @pin student-backend/services/mcpProposalView.js#fieldsOf
+      assert.match(fn, /isAiHiddenField\(k\)/)
+      return fn
+    }
+    const fn = check(viewSrc)
+    const mutated = fn.replace(/if \(isAiHiddenField\(k\)\) continue;/, 'if (k === \'id\') continue;')
+    assert.notEqual(mutated, fn, '变异未命中')
+    assert.doesNotMatch(mutated, /isAiHiddenField\(k\)/, '旧逻辑只挡 id，其余内部字段会漏出')
   })
 
   await t.test('弹窗两栏：有未处理/已处理，且已处理卡片没有确认按钮', () => {
@@ -153,9 +205,13 @@ test('已处理栏走行虚拟滚动，未处理栏不走', () => {
   const src = fs.readFileSync(DIALOG, 'utf8')
   // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#onScroll
   assert.match(src, /@scroll="onScroll"/, '滚动容器要接滚动事件')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   assert.match(src, /doneView\.padTop/, '上方垫片')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   assert.match(src, /doneView\.padBottom/, '下方垫片')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   assert.match(src, /\.prop-card \{ height: \d+px; \}/, '卡片必须定高（虚拟滚动的先决条件）')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   assert.match(src, /visibleFixedRows\(/, '计算走共享纯函数')
 
   // 未处理区块不许出现垫片：那一段要全量渲染
@@ -164,4 +220,21 @@ test('已处理栏走行虚拟滚动，未处理栏不走', () => {
   assert.ok(pStart > 0 && dStart > pStart, '找不到未处理区块')
   const block = src.slice(pStart, dStart)
   assert.ok(!/padTop|padBottom/.test(block), '未处理栏不该有垫片')
+
+  // 弹窗固定尺寸（2026-12-03 用户报切两栏窗口跳）：两栏内容高度不同，面板必须给固定 height，
+  // 滚动交给内层 flex-1 容器。max-height 会让面板随内容伸缩 —— 切 tab 就跳一下。
+  // 与上面同一用例（同读一个 .vue 文件），不单开纯读用例。
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
+  const rule = src.match(/\.mcp-dialog\s*\{[^}]*\}/)
+  assert.ok(rule, '找不到 .mcp-dialog 样式')
+  // max-height 里也含 "height:" 子串，必须锚定分号边界，确认是独立的 height 声明
+  assert.match(rule[0], /(?:^|;\s*)height:\s*min\(\d+vh,\s*\d+px\)/, '弹窗高度必须固定，不能随内容伸缩')
+  assert.doesNotMatch(rule[0], /max-height:\s*min\(/, '不能用 max-height——内容少时窗口会缩，切 tab 就跳')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
+  assert.match(src, /ref="scrollEl"[^>]*flex-1 min-h-0 overflow-y-auto/, '滚动容器要吃满剩余高度并可滚动')
+  // 变异反证：把固定高度改回 max-height 后，上面的判据必须红（否则恒绿）
+  const mutated = src.replace(/(height:\s*min\(\d+vh,\s*\d+px\));\s*max-height:\s*none;/, 'max-height: $1;')
+  assert.notEqual(mutated, src, '变异没生效，先检查替换串')
+  const badRule = mutated.match(/\.mcp-dialog\s*\{[^}]*\}/)[0]
+  assert.doesNotMatch(badRule, /(?:^|;\s*)height:\s*min\(/, '改回 max-height 后「固定高度」判据必须红')
 })

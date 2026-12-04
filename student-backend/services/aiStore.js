@@ -127,6 +127,10 @@ function listStudentCandidates() {
 function listCadreMembers() {
   return db.prepare('SELECT id, cadre_id, student_id, student_name FROM cadre_members').all()
 }
+// 职务树验环用（V11.2-03）：整批写入提交前对最终表跑一遍环检测。
+function listCadresForCycleCheck() {
+  return db.prepare('SELECT id, parent_id FROM cadres').all()
+}
 function listGroupMembers() {
   // 带上 student_id：P2-1 之后它才是权威引用，只按 member_name 判「人还在不在」
   // 会把「id 悬空但姓名刚好撞上另一个人」的孤儿判成正常。
@@ -230,6 +234,7 @@ module.exports = {
   listStudentsForChecks,
   listStudentCandidates,
   listCadreMembers,
+  listCadresForCycleCheck,
   listGroupMembers,
   listLeaveRecordsForChecks,
   listScoreRecordsForChecks,

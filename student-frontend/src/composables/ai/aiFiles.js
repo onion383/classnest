@@ -27,6 +27,52 @@ function readAsText(file) {
   })
 }
 
+// ===== 图片瘦身：vision 接口按图计费，消息还要整条落库 =====
+// 手机原图几 MB，base64 后进消息是几百万字符：又贵又慢，还可能撞上消息长度上限
+// （落库一失败，下一轮模型就完全看不到这张图）。长边压到 1600 足够认板书、表格、截图。
+const IMG_MAX_EDGE = 1600
+const IMG_QUALITY = 0.85
+// 小于约 300KB 的图原样返回：小截图压了没收益，白多一次解码
+const IMG_SHRINK_ABOVE = 400 * 1024
+
+export function needsImageShrink(dataUrl) {
+  return typeof dataUrl === 'string' && dataUrl.length >= IMG_SHRINK_ABOVE
+}
+
+function loadImageEl(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('图片解码失败'))
+    img.src = src
+  })
+}
+
+// 失败一律返回原图：压缩是优化，不能因为它把用户要发的图弄丢
+export async function shrinkImage(dataUrl) {
+  if (!needsImageShrink(dataUrl)) return dataUrl
+  try {
+    const img = await loadImageEl(dataUrl)
+    const w = img.naturalWidth || img.width
+    const h = img.naturalHeight || img.height
+    if (!w || !h) return dataUrl
+    const scale = Math.min(1, IMG_MAX_EDGE / Math.max(w, h))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(w * scale))
+    canvas.height = Math.max(1, Math.round(h * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return dataUrl
+    // PNG 的透明区转 JPEG 会变黑，先铺白底
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+    const out = canvas.toDataURL('image/jpeg', IMG_QUALITY)
+    return out.length < dataUrl.length ? out : dataUrl
+  } catch (_) {
+    return dataUrl
+  }
+}
+
 async function uploadAndParse(file) {
   const form = new FormData()
   form.append('file', file)
@@ -54,7 +100,9 @@ export async function readFile(file) {
       isImage: false,
       dataUrl: '',
       textContent: `文件名：${file.name || ''}\n\n错误：读取文件失败（${e.message || '未知错误'}）`,
-      sizeLabel: ''
+      sizeLabel: '',
+      // 原件留着：附件行要能「下载」和按类型预览（office/pdf 没有二进制就什么都做不了）
+      sourceFile: file
     }
   }
 }
@@ -66,10 +114,10 @@ async function readFileInner(file) {
     ? (file.size / 1048576).toFixed(1) + ' MB'
     : (file.size / 1024).toFixed(0) + ' KB'
 
-  // 图片：保持 data URL，用于 vision API
+  // 图片：保持 data URL，用于 vision API（大图先压到长边 1600，见 shrinkImage）
   if (file.type.startsWith('image/')) {
-    const dataUrl = await readAsDataURL(file)
-    return { name, isImage: true, dataUrl, textContent: '', sizeLabel }
+    const dataUrl = await shrinkImage(await readAsDataURL(file))
+    return { name, isImage: true, dataUrl, textContent: '', sizeLabel, sourceFile: file }
   }
 
   // 文本类文件：直接在前端读取
@@ -77,12 +125,12 @@ async function readFileInner(file) {
   if (textExts.includes(ext)) {
     const text = await readAsText(file)
     const truncated = text.length > 100000 ? text.slice(0, 100000) + '\n\n...（文件太长，已截断）' : text
-    return { name, isImage: false, dataUrl: '', textContent: truncated, sizeLabel }
+    return { name, isImage: false, dataUrl: '', textContent: truncated, sizeLabel, sourceFile: file }
   }
 
   // PDF / Excel / Word：上传到后端解析
   const result = await uploadAndParse(file)
-  return { name, isImage: false, dataUrl: '', textContent: result.text, sizeLabel }
+  return { name, isImage: false, dataUrl: '', textContent: result.text, sizeLabel, sourceFile: file }
 }
 
 // ===== AI 导出文件：由 export_file 工具下发规格，前端生成字节并弹系统保存对话框 =====

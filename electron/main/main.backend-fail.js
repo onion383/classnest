@@ -1,0 +1,90 @@
+// =========================================================================
+// main.backend-fail.js —— 「后端起不来」原因归一化（纯函数，不 require electron）
+//
+// 失败页要回答用户两个问题：怎么了、我该做什么。原始 message（spawn ... ENOENT）对
+// 用户毫无意义，但直接丢掉又只剩一句「启动失败」。所以这里只做一件事：
+// 把杂乱的错误归一成**一个可枚举的 kind** + 一行可读 message，交给渲染层做文案映射。
+//
+// 复用边界（2026-12-04 定）：
+//   · 主进程负责「判定」：kind 枚举 + 脱敏后的单行 message（白名单字段，别的一律不传）；
+//   · 渲染层负责「措辞」：kind → 标题/建议/是否需要看日志。
+//   两边不共享文案，避免主进程里出现用户界面语言。
+//
+// 安全：错误串里可能带绝对路径（含 Windows 用户名）、SQL、甚至整段栈。这里统一
+// 只取第一行、剥掉栈帧、把用户目录替换成 %USERPROFILE%，再截断到 200 字——
+// 因为这些字段会进渲染层、也会进「复制诊断信息」。
+// =========================================================================
+
+// kind 的完整枚举。新增一类必须同时：① 这里加一项 ② 渲染层 utils/backendFail.js 补文案
+const KNOWN_KINDS = new Set([
+  'spawn_missing', // 可执行文件不存在（安装不完整 / 被安全软件隔离）
+  'port_in_use', // 端口被占用
+  'file_locked', // 数据文件被占用 / 被锁
+  'disk_full', // 磁盘写满
+  'startup_timeout', // 看门狗超时（进程在，但迟迟不 ready）
+  'crash_loop', // 启动阶段连续崩溃，自动重启次数用尽
+  'backend_exit', // 起来就退出（非信号、非零退出码）
+  'unknown', // 兜底
+])
+
+const MAX_MESSAGE_CHARS = 200
+
+// 文本 → kind 的判定规则。顺序有意义：ENOENT 最具体，先判。
+const TEXT_RULES = [
+  { kind: 'spawn_missing', re: /ENOENT|not recognized as an internal|cannot find the file/i },
+  { kind: 'port_in_use', re: /EADDRINUSE|address already in use|EACCES[\s\S]*bind/i },
+  { kind: 'file_locked', re: /EBUSY|SQLITE_BUSY|database is locked|EPERM[\s\S]*(rename|unlink)/i },
+  { kind: 'disk_full', re: /ENOSPC|no space left/i },
+]
+
+/**
+ * 单行化 + 去栈 + 脱敏 + 截断。
+ * 只保留第一行：Node 的 spawn 错误第一行就够解释问题，后面全是栈。
+ */
+function sanitizeBackendFailMessage(raw) {
+  if (typeof raw !== 'string' || !raw) return ''
+  let text = raw.split(/\r?\n/)[0]
+  // 有些路径会把整段栈塞进同一行（`Error: x    at foo (...)`），一并砍掉
+  text = text.split(/\s+at\s+\S/)[0]
+  // 用户目录脱敏：C:\Users\张三\... → %USERPROFILE%\...
+  text = text.replace(/[A-Za-z]:\\Users\\[^\\\s]+/gi, '%USERPROFILE%')
+  // POSIX 家目录：/home/alice/... → ~/...
+  text = text.replace(/\/home\/[^/\s]+/g, '~')
+  text = text.replace(/\s+/g, ' ').trim()
+  if (text.length > MAX_MESSAGE_CHARS) text = `${text.slice(0, MAX_MESSAGE_CHARS - 1)}…`
+  return text
+}
+
+/** 只看文本判定 kind（message 已脱敏或原始都行）。 */
+function classifyBackendFailMessage(message) {
+  const text = typeof message === 'string' ? message : ''
+  if (!text) return 'unknown'
+  for (const rule of TEXT_RULES) {
+    if (rule.re.test(text)) return rule.kind
+  }
+  return 'unknown'
+}
+
+/**
+ * 归一化一条失败原因。
+ * @param {{ code?: string, message?: string, at?: string }} input
+ *        code 传已知 kind 时直接采信（调用点知道语义，如看门狗超时）；
+ *        否则按 message 文本判定。
+ * @returns {{ kind: string, message: string, at: string } | null}
+ */
+function normalizeBackendFail(input) {
+  if (!input || typeof input !== 'object') return null
+  const rawCode = typeof input.code === 'string' ? input.code.trim() : ''
+  const message = sanitizeBackendFailMessage(input.message)
+  const kind = KNOWN_KINDS.has(rawCode) ? rawCode : classifyBackendFailMessage(message)
+  const at = typeof input.at === 'string' && input.at ? input.at : new Date().toISOString()
+  return { kind, message, at }
+}
+
+module.exports = {
+  KNOWN_KINDS,
+  MAX_MESSAGE_CHARS,
+  sanitizeBackendFailMessage,
+  classifyBackendFailMessage,
+  normalizeBackendFail,
+}

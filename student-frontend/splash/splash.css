@@ -22,15 +22,54 @@
 .app-splash .logo { font-size: 22px; font-weight: 600; color: #1e40af; letter-spacing: 1px; }
 .app-splash .tip { font-size: 13px; color: #6b7280; }
 /* 启动失败兜底：后端一直起不来时，占位页给出文案与「重启后端 / 退出应用」 */
-.app-splash .fail-box { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.app-splash .fail-msg { font-size: 13px; color: #b91c1c; }
+.app-splash .fail-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 24rem; }
+.app-splash .fail-msg { font-size: 14px; font-weight: 600; color: #b91c1c; text-align: center; }
+/* 一句建议：说「现在该做什么」，不放错误码。细节在下面的折叠区。 */
+.app-splash .fail-hint { font-size: 12px; line-height: 1.65; color: #6b7280; text-align: center; }
 .app-splash .fail-row { display: flex; gap: 10px; }
-.app-splash .fail-btn {
-  font-size: 13px; padding: 6px 16px; border-radius: 6px; cursor: pointer;
+/* 圆角口径：按钮、复制按钮、详情块全部取 --radius-control（base 6px / glass 12px / glass2 16px），
+   与应用内所有控件同源。写死 6px 会在玻璃主题下比页面按钮更方，正是「圆角不统一」的来源。
+   兜底 10px 只在主题 CSS 尚未到达时生效（失败页出现时通常早已就位）。 */
+.app-splash .fail-btn,
+.app-splash .fail-copy {
+  font-size: 13px; padding: 6px 16px; border-radius: var(--radius-control, 10px); cursor: pointer;
   border: 1px solid rgba(30, 64, 175, .35); background: #fff; color: #1e40af;
 }
 .app-splash .fail-btn.primary { background: #1e40af; border-color: #1e40af; color: #fff; }
 .app-splash .fail-btn:disabled { opacity: .5; cursor: default; }
+/* 折叠详情：错误码 / 原始信息 / 日志路径。默认收起，避免占满不滚动的全屏占位页。
+   动画走 grid 0fr↔1fr（与全局 .anim-collapse 同曲线 0.14s）：内层必须 min-height:0 + overflow:hidden，
+   否则收起时内容撑住高度、看起来像「点了没反应」。⚠ 不要叫 .collapse —— Tailwind 有同名工具类
+   （visibility:collapse），会让内容整块消失。 */
+.app-splash .fail-detail { width: 100%; max-width: 24rem; font-size: 12px; color: #6b7280; text-align: left; }
+/* 「详细信息」是纯文字开关，不要按钮外观。玻璃/glass2 主题用
+   `:root:is([data-theme]) button`（0,2,1）给所有按钮加 1px 描边 + 荧光 ::before 阴影，
+   会压过 `.app-splash .fail-toggle`（0,2,0）—— 所以这里刻意多带一层 .fail-detail 抬到 (0,3,0)，
+   并把 border / background / box-shadow / ::before 一起清掉（只写 border:none 盖不住阴影）。 */
+.app-splash .fail-detail .fail-toggle {
+  display: block; width: 100%; padding: 2px 0; background: none; border: none; box-shadow: none;
+  font: inherit; font-size: 12px; color: #1e40af; text-align: center; cursor: pointer; user-select: none;
+}
+.app-splash .fail-detail .fail-toggle::before { display: none; }
+.app-splash .fail-detail .fail-toggle:active { transform: none; }
+.app-splash .fail-toggle::after { content: ' ▾'; }
+.app-splash .fail-detail.is-open .fail-toggle::after { content: ' ▴'; }
+.app-splash .fail-fold {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows .14s cubic-bezier(.4, 0, .2, 1);
+}
+.app-splash .fail-detail.is-open .fail-fold { grid-template-rows: 1fr; }
+.app-splash .fail-fold-inner { min-height: 0; overflow: hidden; }
+.app-splash .fail-detail-body {
+  margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-control, 10px);
+  background: rgba(30, 64, 175, .06); max-height: 8.5rem; overflow: auto;
+}
+.app-splash .fail-line { display: flex; gap: 6px; line-height: 1.7; }
+.app-splash .fail-k { flex: 0 0 2.6em; color: #9ca3af; }
+/* 路径优先在 / 与 \ 处换行：break-all 会把 backend.log 拦腰截成 back / end.log。
+   anywhere 只在整段放不下时才在词内断，比 break-all 稳。 */
+.app-splash .fail-v { flex: 1 1 auto; word-break: normal; overflow-wrap: anywhere; }
+.app-splash .fail-copy { margin-top: 8px; width: 100%; padding: 5px 12px; font-size: 12px; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 
 /* ============ 深色模式适配（base / glass / glass2 都有夜间配色，口径见 src/stores/theme.js） ============
@@ -76,7 +115,23 @@
 :root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-msg {
   color: #f87171;
 }
-:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-btn {
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-hint {
+  color: #8b9ab3;
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-detail {
+  color: #8b9ab3;
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-toggle {
+  color: #60a5fa;
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-detail-body {
+  background: rgba(255, 255, 255, .06);
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-k {
+  color: #64748b;
+}
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-btn,
+:root[data-mode="night"]:is([data-theme="base"], [data-theme="glass"], [data-theme="glass2"]) .app-splash .fail-copy {
   background: rgba(255, 255, 255, 0.08);
   border-color: rgba(96, 165, 250, 0.35);
   color: #60a5fa;

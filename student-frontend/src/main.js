@@ -25,7 +25,9 @@ import { installLongTaskMarks } from './utils/inpLongtask'
 import { mark } from './utils/perfMark.js'
 import { readFastStartup } from './utils/fastStartup.js'
 // 数值型设置的唯一解析规则（不能用 `parseFloat(x) || 默认值`：滑块 min=0，0 是合法值）
-import { readNumSetting } from './utils/numSetting.js'
+import { readNumSetting, clampNumSetting } from './utils/numSetting.js'
+// 失败原因 → 失败页文案（纯函数，与主进程 main.backend-fail.js 的 kind 枚举配套）
+import { describeBackendFail } from './utils/backendFail.js'
 import { SEND, INVOKE, RECEIVE } from './electronChannels.js'
 
 // 401 提示条去重：记录最近一次已处理的 401 时间，避免同一瞬间并发 401 重复弹提示
@@ -116,8 +118,8 @@ const themeStylesReady = loadThemeStyles(savedTheme, savedMode)
 // 应用透明度
 // 注意：这里不能用 `parseFloat(x) || 默认值` —— 滑块 min=0，0（完全透明）是合法值，
 // 却会被 `||` 当成"没设置"而回退成默认值。规则统一在 utils/numSetting.js。
-const glassOpacity = readNumSetting(GLASS_KEY, 0.4)
-const bgMaskOpacity = readNumSetting(BG_MASK_KEY, 0.6)
+const glassOpacity = clampNumSetting(readNumSetting(GLASS_KEY, 0.4), 0.4)
+const bgMaskOpacity = clampNumSetting(readNumSetting(BG_MASK_KEY, 0.6), 0.6)
 document.documentElement.style.setProperty('--glass-opacity', glassOpacity)
 document.documentElement.style.setProperty('--bg-mask-opacity', bgMaskOpacity)
 // 应用背景图：glass 用「自选图 ?? 内置默认图」，glass2（新毛玻璃）只用自选图
@@ -216,6 +218,10 @@ app.component('IconGlyph', IconGlyph)
 // 密码框的小眼睛（v-pwd）：登录 / 设置 / 恢复等所有 type=password 输入框通用
 import { vPwd } from './directives/passwordReveal.js'
 app.directive('pwd', vPwd)
+// 流式文本块的滚动跟随（v-follow-scroll）：AI 思考链 / 子助手轨迹等限高小窗，
+// 输出时自动带到最新一行，用户上滑即停、滑回底部再跟随
+import { vFollowScroll } from './directives/followScroll.js'
+app.directive('followScroll', vFollowScroll)
 
 // 用 Pinia 的 themeStore 与 localStorage 同步（仅覆盖变量，不重复设置背景图）
 const themeStore = useThemeStore()
@@ -405,12 +411,18 @@ if (splashEl) {
   // 避免用户被永久卡在「加载中」而没有任何自救手段。
   const tipEl = splashEl.querySelector('.tip')
 
-  const buildFailBox = () => {
+  const buildFailBox = (reason) => {
+    const view = describeBackendFail(reason)
     const box = document.createElement('div')
     box.className = 'fail-box'
+    // 首屏只说两件事：出了什么事、现在做什么。错误码/路径全部收进下面的折叠详情，
+    // 免得一屏红字把「重启后端」按钮挤下去（占位页是 fixed 全屏，不滚动）。
     const msg = document.createElement('div')
     msg.className = 'fail-msg'
-    msg.textContent = '后台启动失败，请点击下面按钮重试或退出应用重试'
+    msg.textContent = view.title
+    const hint = document.createElement('div')
+    hint.className = 'fail-hint'
+    hint.textContent = view.hint
     const row = document.createElement('div')
     row.className = 'fail-row'
     const retryBtn = document.createElement('button')
@@ -431,11 +443,97 @@ if (splashEl) {
     row.appendChild(retryBtn)
     row.appendChild(quitBtn)
     box.appendChild(msg)
+    box.appendChild(hint)
     box.appendChild(row)
+    box.appendChild(buildFailDetail(view))
     return box
   }
 
-  const setBackendFailed = (failed) => {
+  // 折叠详情 + 复制诊断：用户报「打不开」时，这一块能省掉「让他去翻 %APPDATA% 日志」的一整轮。
+  // 全部用 textContent 写入：错误串里可能有 < > 和引号，拼 innerHTML 会破坏结构。
+  // 用 button + grid 0fr↔1fr 代替 <details>：原生展开/收起没有过渡（内容瞬间出现），
+  // 而这里要求与全局 .anim-collapse 同曲线的动画；aria-expanded 保留可访问性语义。
+  const buildFailDetail = (view) => {
+    const wrap = document.createElement('div')
+    wrap.className = 'fail-detail'
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'fail-toggle'
+    toggle.textContent = '详细信息'
+    toggle.setAttribute('aria-expanded', 'false')
+    const fold = document.createElement('div')
+    fold.className = 'fail-fold'
+    // 收起时内容仍在 DOM 里（网格 0fr 只是压扁），不让 Tab 键跑进看不见的按钮
+    fold.inert = true
+    const inner = document.createElement('div')
+    inner.className = 'fail-fold-inner'
+    const body = document.createElement('div')
+    body.className = 'fail-detail-body'
+    for (const [label, value] of view.detail) {
+      const line = document.createElement('div')
+      line.className = 'fail-line'
+      const key = document.createElement('span')
+      key.className = 'fail-k'
+      key.textContent = label
+      const val = document.createElement('span')
+      val.className = 'fail-v'
+      val.textContent = value
+      line.appendChild(key)
+      line.appendChild(val)
+      body.appendChild(line)
+    }
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = 'fail-copy'
+    copyBtn.textContent = '复制诊断信息'
+    copyBtn.onclick = () => copyFailDiagnostics(view.copyText, copyBtn)
+    inner.appendChild(body)
+    // 复制按钮放在滚动区外：日志很长时它不会被滚走（与运行期异常层同一结构）
+    inner.appendChild(copyBtn)
+    fold.appendChild(inner)
+    wrap.appendChild(toggle)
+    wrap.appendChild(fold)
+    toggle.onclick = () => {
+      const open = !wrap.classList.contains('is-open')
+      wrap.classList.toggle('is-open', open)
+      toggle.setAttribute('aria-expanded', String(open))
+      fold.inert = !open
+    }
+    return wrap
+  }
+
+  const copyFailDiagnostics = (text, btn) => {
+    const flash = (ok) => {
+      btn.textContent = ok ? '已复制' : '复制失败，请手动选中上方文字'
+      setTimeout(() => { btn.textContent = '复制诊断信息' }, 1800)
+    }
+    // 兜底：clipboard API 在个别环境（非安全上下文/权限被拒）不可用，退回 execCommand
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = text
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
+        document.body.appendChild(ta)
+        ta.select()
+        const ok = document.execCommand('copy')
+        ta.remove()
+        flash(ok)
+      } catch (_) { flash(false) }
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => flash(true), fallback)
+        return
+      }
+    } catch (_) { /* 走兜底 */ }
+    fallback()
+  }
+
+  // 失败框按「原因内容」做键：状态重复广播时不重建 DOM（避免折叠区被反复弹开），
+  // 原因变了（比如点重启后又换了一种错）才重建。
+  let failBoxKey = ''
+
+  const setBackendFailed = (failed, reason) => {
     backendFailed = !!failed
     if (!splashEl.isConnected) return
     // 失败态已有「重启后端 / 退出应用」两条出路，藏掉常驻的「取消启动」避免两颗按钮并列
@@ -445,10 +543,15 @@ if (splashEl) {
     splashEl.classList.toggle('is-failed', backendFailed)
     const box = splashEl.querySelector('.fail-box')
     if (backendFailed) {
-      if (box) return
+      const view = describeBackendFail(reason)
+      const key = `${view.kind}|${view.title}|${view.detail.map((d) => d[1]).join('|')}`
+      if (box && failBoxKey === key) return
+      if (box) box.remove()
+      failBoxKey = key
       if (tipEl) tipEl.style.display = 'none'
-      splashEl.appendChild(buildFailBox())
+      splashEl.appendChild(buildFailBox(reason))
     } else {
+      failBoxKey = ''
       if (box) box.remove()
       if (tipEl) tipEl.style.display = ''
       // 后端恢复后：若首屏早已就绪，补一次占位移除
@@ -470,11 +573,15 @@ if (splashEl) {
   window.electron?.on(RECEIVE.FROM_MAIN, (msg) => {
     if (!msg) return
     if (msg.type === 'backend-ready') markBackendOk()
-    else if (msg.type === 'backend-failed') setBackendFailed(msg.failed)
+    else if (msg.type === 'backend-failed') setBackendFailed(msg.failed, msg.reason)
   })
   // 兜住「先就绪/先失败、后加载」的竞态
   window.electron?.invoke(INVOKE.BACKEND_STATUS).then((ok) => { if (ok) markBackendOk() }).catch(() => {}) // best-effort: 就绪状态查询失败，由事件监听接管
-  window.electron?.invoke(INVOKE.BACKEND_FAILURE).then((f) => { if (f) setBackendFailed(true) }).catch(() => {}) // best-effort: 失败状态查询失败，由事件监听接管
+  // 失败查询返回 { failed, reason }：reason 可能为 null（旧主进程 / 失败后原因已被清），
+  // 此时页面退回「本地服务没能启动」的兜底文案，不影响按钮。
+  window.electron?.invoke(INVOKE.BACKEND_FAILURE).then((res) => {
+    if (res && res.failed) setBackendFailed(true, res.reason)
+  }).catch(() => {}) // best-effort: 失败状态查询失败，由事件监听接管
 
   // 轮询兜底：实时事件 + 启动时单次查询都可能漏。
   // 实测（2026-10-31，安装后首次启动）后端冷启动 8356ms 才就绪，主进程时间线里明明有
@@ -550,6 +657,10 @@ if (splashEl) {
   // 对着转圈无限等。触发时把三个状态打出来，便于事后定位到底哪条路没走通。
   setTimeout(() => {
     if (dropped || !splashEl.isConnected) return
+    // 失败态不强制移除：此刻占位页上挂的是「重启后端 / 退出应用」和失败原因，
+    // 不是转圈。把它移掉等于把用户唯一能自救的入口删了（只剩一个空壳界面）。
+    // 真失败的场景由失败页自己兜底，不需要这条「别永远挡住界面」的保险。
+    if (backendFailed) return
     dropped = true
     splashEl.remove()
     console.warn(`[startup] 占位页超时强制移除（12s）：backendOk=${backendOk} splashReady=${splashReady} backendFailed=${backendFailed} @${Math.round(performance.timeOrigin + performance.now())}`)

@@ -107,12 +107,31 @@
       </svg>
       <span class="logo">班集</span>
       <div class="fail-box">
-        <div class="fail-msg">后台启动失败，请点击下面按钮重试或退出应用重试</div>
+        <div class="fail-msg">{{ backendFailView.title }}</div>
+        <div class="fail-hint">{{ backendFailView.hint }}</div>
         <div class="fail-row">
           <button class="fail-btn primary" :disabled="reconnectRetrying" @click="retryBackendFromDead">
             {{ reconnectRetrying ? '重启中…' : '重启后端' }}
           </button>
           <button class="fail-btn" @click="quitAppFromDead">退出应用</button>
+        </div>
+        <div class="fail-detail" :class="{ 'is-open': failDetailOpen }">
+          <button
+            type="button"
+            class="fail-toggle"
+            :aria-expanded="String(failDetailOpen)"
+            @click="failDetailOpen = !failDetailOpen"
+          >详细信息</button>
+          <div class="fail-fold" :inert="!failDetailOpen">
+            <div class="fail-fold-inner">
+              <div class="fail-detail-body">
+                <div v-for="row in backendFailView.detail" :key="row[0]" class="fail-line">
+                  <span class="fail-k">{{ row[0] }}</span><span class="fail-v">{{ row[1] }}</span>
+                </div>
+              </div>
+              <button type="button" class="fail-copy" @click="copyBackendFail">复制诊断信息</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -159,15 +178,16 @@
              （theme-glass-night.css / theme-glass2-night.css 的共用块）统一覆盖为深色玻璃
              （与 AI 页面内的对话列表/聊天区等玻璃块保持一致） -->
         <div
-          v-if="assistantOpen"
+          v-if="aiEverOpened"
+          v-show="assistantOpen"
           ref="assistantPanel"
           class="ai-panel ai-glass-panel fixed z-[20001] border border-border rounded-card shadow-2xl flex flex-col overflow-hidden"
           :class="{ 'ai-panel-retracted': assistantRetracted }"
           style="background-color: rgba(255,255,255,0.72); backdrop-filter: blur(28px) saturate(1.5);"
           :style="{
-            width: '36rem',
+            width: panelSize.width + 'px',
             maxWidth: 'calc(100vw - 2rem)',
-            height: 'min(520px, calc(100vh - 6.5rem))',
+            height: panelSize.height + 'px',
             maxHeight: 'calc(100vh - 6rem)',
             left: assistantPos.x != null ? assistantPos.x + 'px' : 'auto',
             right: assistantPos.x == null ? '1.5rem' : 'auto',
@@ -182,7 +202,7 @@
             <span class="font-semibold text-text flex items-center gap-1.5"><IconGlyph name="ai" :size="16" /> AI 助手</span>
             <button
               type="button"
-              @click.stop="assistantOpen = false"
+              @click.stop="closeAssistantByUser()"
               class="dlg-close"
               title="关闭"
             >✕</button>
@@ -190,6 +210,16 @@
           <div class="flex-1 p-4 overflow-hidden">
             <AiAssistant :floating="true" @capture-start="onAssistantCaptureStart" @capture-end="onAssistantCaptureEnd" />
           </div>
+          <!-- 边缘缩放手柄：四边调宽/高，四角同时调。absolute 贴面板内缘，
+               .stop 防止被标题栏「整体拖动」或外部点击收起的逻辑抢走。 -->
+          <div
+            v-for="h in AI_PANEL_HANDLES"
+            :key="h.dir"
+            :data-resize="h.dir"
+            class="ai-resize-handle"
+            :style="{ ...h.style, cursor: h.cursor }"
+            @mousedown.stop.prevent="startPanelResize($event, h.dir)"
+          ></div>
         </div>
       </Transition>
     </Teleport>
@@ -204,11 +234,16 @@ import NotificationToast from './components/base/NotificationToast.vue'
 import ConfirmDialog from './components/base/ConfirmDialog.vue'
 import { useThemeStore } from './stores/theme'
 import { useNotification } from './composables/useNotification'
+import {
+  readAiHumanRequest, requestAiHumanReject,
+} from './composables/ai/aiHumanRequest.js'
 import { useSeatDraft } from './composables/useSeatDraft'
 import { useAlbumTaskResume } from './composables/useAlbumTaskResume'
 import { ref, computed, watch, onMounted, onBeforeMount, onBeforeUnmount, defineAsyncComponent, h } from 'vue'
 import { mark } from './utils/perfMark'
+import { describeBackendFail } from './utils/backendFail.js'
 import { useDisposables } from './utils/disposables.js'
+import { resizePanelRect, AI_PANEL_HANDLES, PANEL_MIN_W, PANEL_MIN_H } from './utils/aiFloatingResize.js'
 import { useRoute, useRouter } from 'vue-router'
 import { prefetchRoutes } from './router'
 import { prefetch } from './utils/dialogPrefetch'
@@ -222,6 +257,7 @@ import { SEND, INVOKE, RECEIVE } from './electronChannels.js'
 import { classScopeKey } from './utils/classScope.js'
 import { refreshOverdueLeaveBadge, startOverdueLeaveBadge } from './composables/useOverdueLeaveBadge.js'
 import { useTodoCenter, startTodoCenter, refreshProvisionalStudents } from './composables/useTodoCenter.js'
+import { requestProvisionalPanel, requestSeatSettings, requestDutySettings, requestGroupSettings } from './utils/todoNavigation.js'
 import { isGlobalSearchShortcut } from './utils/searchShortcut.js'
 import TodoBell from './components/base/TodoBell.vue'
 import TodoCenterDialog from './components/dialogs/TodoCenterDialog.vue'
@@ -295,6 +331,9 @@ const assistantPanel = ref(null)
 const mainScrollRef = ref(null)
 
 const assistantOpen = ref(false)
+// 浮窗一旦首次打开就保持挂载（v-show 显隐），不再因关窗卸载 AiAssistant ——
+// 否则 onUnmounted 里的 abort() 会把正在后台跑的任务掐断。AI 实例只挂载一次。
+const aiEverOpened = ref(false)
 // AI 助手是否已启用（null=尚未查到，先用隐藏态，避免图标闪一下又消失）
 const aiEnabled = ref(null)
 // 设置项：是否在其他页面显示 AI 助手小窗（默认显示，保持旧行为）
@@ -302,6 +341,14 @@ const aiFloatingEnabled = ref(true)
 // 本次运行是否已从图标右键菜单「本次退出」隐藏悬浮图标（不持久化，重启恢复）
 const aiIconHidden = ref(false)
 const assistantPos = ref({ x: null, y: null })
+// 浮窗尺寸：默认 36rem × min(520px, 视口高 − 6.5rem)，与改动前的 CSS 默认值一致；
+// 边缘拖动后只在本次运行内记住（浮窗整段生命周期只挂载一次），不写用户偏好。
+const panelSize = ref({
+  width: Math.max(PANEL_MIN_W, Math.min(576, window.innerWidth - 32)),
+  height: Math.max(PANEL_MIN_H, Math.min(520, window.innerHeight - 104)),
+})
+// 正在缩放：起手几何 + 监听器取消函数；拖动中直接写 DOM，松手才同步响应式。
+const panelResize = ref(null)
 // 浮窗打开中（异步等 AI 内容加载完成，避免连点重复触发）
 const assistantOpening = ref(false)
 // 浮窗贴合图标的一侧（'left'|'right'）：决定浮现动画的缩放锚点
@@ -318,6 +365,12 @@ const shutdownHasToolbox = ref(false)
 const shutdownHasDesktop = ref(false)
 // 运行期后端异常：真挂了才全屏显示启动失败页（蓝色三角 + 蓝字），重连过程静默
 const backendDead = ref(false)
+// 失败原因（主进程白名单字段 { kind, message, at, logPath }）；运行期异常同样要说清「为什么」
+const backendFailReason = ref(null)
+// 详情折叠态：默认收起（与首屏占位页一致），点「详细信息」用 grid 0fr↔1fr 展开
+const failDetailOpen = ref(false)
+// 文案映射与首屏占位页同一份（utils/backendFail.js），避免两处说法不一致
+const backendFailView = computed(() => describeBackendFail(backendFailReason.value))
 // 是否曾经就绪过：只有「启动成功后再异常」才由本页接管，
 // 启动阶段的失败提示归首屏占位页负责，避免两层全屏遮罩叠在一起
 const backendEverReady = ref(false)
@@ -344,8 +397,25 @@ const { items: todoItems, total: todoTotal } = useTodoCenter()
 const todoOpen = ref(false)
 function goToTodo(key) {
   todoOpen.value = false
-  if (key === 'provisional') router.push({ path: '/students', query: { provisional: '1' } }).catch(() => {}) // best-effort: 待办跳转失败不影响当前页
-  else router.push({ path: '/leaves', query: { overdue: '1' } }).catch(() => {})
+  if (key === 'provisional') {
+    // 先发意图再跳：URL 已带 provisional=1 时重复点，router.push 是 duplicated、
+    // query watch 不会触发，弹窗就出不来。意图序号每次递增，班级页 watch 一定响应。
+    requestProvisionalPanel()
+    router.push({ path: '/students', query: { provisional: '1' } }).catch(() => {}) // best-effort: 待办跳转失败不影响当前页
+  } else if (key === 'seat_shortage') {
+    // 先发意图再跳：补座位要改的是临时表（实行表）的行列数，直接弹它的设置最省事；
+    // 已在座位页时 router.push 判 duplicated，靠序号照样能弹出来。
+    requestSeatSettings()
+    router.push({ path: '/seats' }).catch(() => {}) // best-effort: 跳转失败不影响当前页
+  } else if (key === 'duty_shortage') {
+    // 补值日槽位要改项目人数 / 天数，直接弹值日设置；已在值日页重复点也靠序号兜住
+    requestDutySettings()
+    router.push({ path: '/duty' }).catch(() => {})
+  } else if (key === 'group_shortage') {
+    // 补分组容量要改组数 / 每组人数，直接弹当前维度设置；已在分组页重复点靠序号兜住
+    requestGroupSettings()
+    router.push({ path: '/group-manage' }).catch(() => {})
+  } else router.push({ path: '/leaves', query: { overdue: '1' } }).catch(() => {})
 }
 
 // 非响应式实例状态
@@ -482,10 +552,56 @@ function stopUnitDrag() {
   iconTranslate.value = { x: d.curIconX, y: d.curIconY }
   if (d.panel) assistantPos.value = { x: d.curPanelX, y: d.curPanelY }
 }
+
+// ---- 浮窗边缘缩放 ----
+// 与整体拖动分开：缩放只改变面板自己的尺寸，不移动悬浮图标。
+// 起手读真实 DOM 几何（此时 CSS 宽度、响应式状态和实际显示一致），拖动中只写 style，
+// 松手再落到响应式状态，避免每帧触发根组件重渲染。
+function startPanelResize(e, dir) {
+  if (e.button !== 0 || panelResize.value) return
+  const el = assistantPanel.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const d = {
+    dir,
+    startX: e.clientX,
+    startY: e.clientY,
+    rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+    current: null,
+    stop: null,
+  }
+  const cancelMove = disposables.listen(document, 'mousemove', onPanelResize, { capture: true })
+  const cancelUp = disposables.listen(document, 'mouseup', stopPanelResize, { capture: true })
+  d.stop = () => { cancelMove(); cancelUp() }
+  panelResize.value = d
+}
+function onPanelResize(e) {
+  const d = panelResize.value
+  const el = assistantPanel.value
+  if (!d || !el) return
+  const next = resizePanelRect({ dir: d.dir, ...d.rect }, e.clientX - d.startX, e.clientY - d.startY,
+    { width: window.innerWidth, height: window.innerHeight })
+  d.current = next
+  el.style.width = next.width + 'px'
+  el.style.height = next.height + 'px'
+  el.style.left = next.left + 'px'
+  el.style.top = next.top + 'px'
+  el.style.right = 'auto'
+}
+function stopPanelResize() {
+  const d = panelResize.value
+  if (!d) return
+  d.stop?.()
+  panelResize.value = null
+  if (d.current) {
+    panelSize.value = { width: d.current.width, height: d.current.height }
+    assistantPos.value = { x: d.current.left, y: d.current.top }
+  }
+}
 // 图标点击：拖动超过阈值则不触发；否则切换浮窗打开/关闭
 function onIconClick() {
   if (_iconMoved) { _iconMoved = false; return }
-  if (assistantOpen.value) assistantOpen.value = false
+  if (assistantOpen.value) closeAssistantByUser()
   else openAssistant()
 }
 // 图标右键：呼出原生菜单（与工具箱一致，含「本次退出」）
@@ -494,14 +610,30 @@ function onAiContextMenu() {
 }
 // 点击浮窗/图标以外的区域自动收起（与工具箱一致）。AI 自身被 Teleport 到 body 的
 // 弹出层（截屏遮罩、权限挡位菜单等）带 data-ai-float-keep，视为浮窗内部，不触发收起。
+// DialogShell 系弹窗（回退/删除/权限确认）没有那个标记，但带 role="dialog" —— 点了
+// 它们的按钮（如回退「确定」）同样不能收起浮窗，否则确认动作执行完浮窗就没了。
 function onDocMouseDown(e) {
   if (!assistantOpen.value) return
   const t = e.target
-  if (t && typeof t.closest === 'function' && t.closest('[data-ai-float-keep]')) return
+  if (t && typeof t.closest === 'function' &&
+      (t.closest('[data-ai-float-keep]') || t.closest('[role="dialog"]'))) return
   const panel = assistantPanel.value
   const icon = aiIcon.value
   if (panel && panel.contains(t)) return
   if (icon && icon.contains(t)) return
+  // 任务在等人工决策时，点外部不关窗 —— 否则等于误点一次就把请求拒了。
+  // 要拒绝走 × / 图标，那里有明确的「拒绝」语义。
+  if (readAiHumanRequest()) {
+    useNotification().warning('请先处理AI的请求')
+    return
+  }
+  assistantOpen.value = false
+}
+
+// 用户主动关窗（× / 图标）：若当前有人工请求，视为拒绝，让后台任务继续跑而不是卡住。
+function closeAssistantByUser() {
+  if (!assistantOpen.value) return
+  if (readAiHumanRequest()) requestAiHumanReject()
   assistantOpen.value = false
 }
 // 打开浮窗：先等 AI 内容加载完成，再定位、下一帧显示（对齐工具箱「内容就位后再出现」的延迟策略），
@@ -510,6 +642,7 @@ async function openAssistant() {
   if (assistantOpening.value || assistantOpen.value) return
   const scopeAtStart = classScopeKey.value
   assistantOpening.value = true
+  aiEverOpened.value = true   // 首次挂载后再不卸载，关窗只是隐藏，保住进行中的流
   try { await loadAiAssistant() } catch (_) {} // best-effort: AI 助手加载失败不阻断启动，下面有班级切换守卫
   // 加载期间切了班：这份内容属于上一个班，不能在新班弹出来
   if (classScopeKey.value !== scopeAtStart) { assistantOpening.value = false; return }
@@ -623,6 +756,15 @@ async function retryBackendFromDead() {
 function quitAppFromDead() {
   window.electron?.send(SEND.QUIT_APP)
 }
+// 复制诊断：与首屏占位页同一段文本（时间/类型/错误/日志路径），用户直接贴给开发者
+async function copyBackendFail() {
+  try {
+    await navigator.clipboard.writeText(backendFailView.value.copyText)
+    useNotification().success('已复制')
+  } catch (_) {
+    useNotification().error('复制失败，请手动选中详细信息')
+  }
+}
 
 // 取走主进程暂存的待展示提示（如数据库迁移完成）。迁移会重建主窗口，
 // 提示无法在迁移时推送到尚未加载的渲染层，故由主窗口加载后主动取走再弹提示条。
@@ -643,11 +785,13 @@ async function checkSeatDraft() {
   if (seatDraftChecked.value || !getToken()) return
   seatDraftChecked.value = true
   const scopeAtStart = classScopeKey.value
-  const { draft, fetchDraft } = useSeatDraft()
-  await fetchDraft()
+  // 临时表 / 模板表各有一份草稿：任一份存在都提示（内容在打开对应智能排表时恢复）
+  const active = useSeatDraft('active')
+  const master = useSeatDraft('master')
+  await Promise.all([active.fetchDraft(), master.fetchDraft()])
   // 草稿属于发起查询时的班级：期间切班就别在新班弹「恢复草稿」
   if (classScopeKey.value !== scopeAtStart) return
-  if (draft.exists) seatDraftPromptVisible.value = true
+  if (active.draft.exists || master.draft.exists) seatDraftPromptVisible.value = true
 }
 
 // 拉取 AI 助手启用状态：未启用时隐藏右下角悬浮按钮
@@ -759,6 +903,7 @@ function setupShutdownIpc() {
     if (data.type === 'backend-ready') {
       backendEverReady.value = true
       backendDead.value = false
+      backendFailReason.value = null
       reconnectRetrying.value = false
       // 非关键请求延后到首屏可见 + 空闲（见 maybeRunStartupTasks）
       maybeRunStartupTasks()
@@ -770,6 +915,7 @@ function setupShutdownIpc() {
       // 这时必须由本页接管，否则用户会卡在骨架屏上、没有任何「重启后端 / 退出」入口。
       if (!backendEverReady.value && document.querySelector('.app-splash')) return
       backendDead.value = !!data.failed
+      backendFailReason.value = data.failed ? (data.reason || null) : null
       return
     }
     if (data.type === 'shutdown-menu') {
@@ -821,6 +967,15 @@ watch(classScopeKey, () => {
   // 换班后待办数字必须按新库重算，别留着上一个班的人数
   refreshOverdueLeaveBadge()
   refreshProvisionalStudents()
+})
+
+// 后台任务跑到需要人工决策（提问 / 写提案）时，自动弹出浮窗 + 一次提示条。
+// AI 助手页本身就有完整界面，用户就在那儿，不必弹浮窗（模板里那页也不渲染悬浮按钮）。
+watch(readAiHumanRequest, (req) => {
+  if (!req || !aiEnabled.value || !aiFloatingEnabled.value) return
+  if (route.path === '/ai-assistant' || route.path === '/login') return
+  if (!assistantOpen.value) openAssistant()
+  useNotification().warning('请先处理AI的请求')
 })
 
 // 切页时保持浮窗状态（用户可边操作边问）；若切换到 AI 助手页则收起浮窗
@@ -939,15 +1094,44 @@ onBeforeUnmount(() => {
   font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 .backend-overlay .logo { font-size: 22px; font-weight: 600; color: #1e40af; letter-spacing: 1px; }
-.backend-overlay .fail-box { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.backend-overlay .fail-msg { font-size: 13px; color: #b91c1c; }
+.backend-overlay .fail-box { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 24rem; }
+.backend-overlay .fail-msg { font-size: 14px; font-weight: 600; color: #b91c1c; text-align: center; }
+.backend-overlay .fail-hint { font-size: 12px; line-height: 1.65; color: #6b7280; text-align: center; }
 .backend-overlay .fail-row { display: flex; gap: 10px; }
-.backend-overlay .fail-btn {
+.backend-overlay .fail-btn,
+.backend-overlay .fail-copy {
   font-size: 13px; padding: 6px 16px; border-radius: var(--radius-control); cursor: pointer;
   border: 1px solid rgba(30, 64, 175, .35); background: #fff; color: #1e40af;
 }
 .backend-overlay .fail-btn.primary { background: #1e40af; border-color: #1e40af; color: #fff; }
 .backend-overlay .fail-btn:disabled { opacity: .5; cursor: default; }
+/* 折叠详情：与首屏占位页同款结构与动画（grid 0fr↔1fr，0.14s 同曲线），
+   默认收起；圆角与按钮共用 --radius-control，避免信息块比按钮更「方」。 */
+.backend-overlay .fail-detail { width: 100%; max-width: 24rem; font-size: 12px; color: #6b7280; text-align: left; }
+/* 同 splash.css：主题的 `:root:is([data-theme]) button`（0,2,1）会给按钮加描边 + 荧光阴影，
+   纯文字开关必须多带一层选择器（0,3,0）并把边框/背景/阴影/::before 全部清掉。 */
+.backend-overlay .fail-detail .fail-toggle {
+  display: block; width: 100%; padding: 2px 0; background: none; border: none; box-shadow: none;
+  font: inherit; font-size: 12px; color: #1e40af; text-align: center; cursor: pointer; user-select: none;
+}
+.backend-overlay .fail-detail .fail-toggle::before { display: none; }
+.backend-overlay .fail-detail .fail-toggle:active { transform: none; }
+.backend-overlay .fail-toggle::after { content: ' ▾'; }
+.backend-overlay .fail-detail.is-open .fail-toggle::after { content: ' ▴'; }
+.backend-overlay .fail-fold {
+  display: grid; grid-template-rows: 0fr;
+  transition: grid-template-rows .14s cubic-bezier(.4, 0, .2, 1);
+}
+.backend-overlay .fail-detail.is-open .fail-fold { grid-template-rows: 1fr; }
+.backend-overlay .fail-fold-inner { min-height: 0; overflow: hidden; }
+.backend-overlay .fail-detail-body {
+  margin-top: 8px; padding: 8px 10px; border-radius: var(--radius-control);
+  background: rgba(30, 64, 175, .06); max-height: 8.5rem; overflow: auto;
+}
+.backend-overlay .fail-line { display: flex; gap: 6px; line-height: 1.7; }
+.backend-overlay .fail-k { flex: 0 0 2.6em; color: #9ca3af; }
+.backend-overlay .fail-v { flex: 1 1 auto; word-break: normal; overflow-wrap: anywhere; }
+.backend-overlay .fail-copy { margin-top: 8px; width: 100%; padding: 5px 12px; font-size: 12px; }
 
 /* 无边框自绘标题栏：拖拽区 + 右侧窗口控制按钮。
    用全局样式而非 scoped，确保对登录页与主体布局一致生效。 */
@@ -1102,5 +1286,14 @@ onBeforeUnmount(() => {
 }
 :root[data-theme="base"] .bg-surface[class*="min-h-[4.5rem]"] input ~ span.text-text-muted svg {
   color: var(--base-input-aux, #475569) !important;
+}
+
+/* AI 浮窗边缘缩放手柄：透明命中区贴在面板内缘，不用可见控件破坏玻璃外观。
+   touch-action:none 避免触控板/触屏拖动时页面跟着滚。 */
+.ai-resize-handle {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
 }
 </style>

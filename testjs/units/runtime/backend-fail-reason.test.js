@@ -1,0 +1,253 @@
+// =========================================================================
+// backend-fail-reason.test.js —— 启动失败页的「原因」链路
+//
+// 事故（2026-12-04）：后端起不来时占位页只有一句「后台启动失败」，真正的原因
+// （spawn ENOENT / EADDRINUSE / SQLite 锁）只写在 backend.log 里。用户报「打不开」，
+// 只能让他去 %APPDATA% 翻日志。
+//
+// 修法分两段，测试也分两段：
+//   A. 主进程 electron/main/main.backend-fail.js —— 把杂乱错误归一成白名单 kind + 单行脱敏 message
+//   B. 渲染层 utils/backendFail.js —— kind → 标题/建议/详情/可复制文本
+//   C. 接线守卫：失败广播与失败查询真的带上了 reason（改回单参数就红）
+//
+// 变异反证：
+//   · 去掉脱敏 → 「用户目录被替换」用例变红；
+//   · 去掉单行化 → 「栈不进页面」用例变红；
+//   · 删掉某个 kind 的文案 → 「kind 集合不漂移」用例变红。
+// =========================================================================
+const fs = require('node:fs')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { abs } = require('#testjs/paths')
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const {
+  KNOWN_KINDS,
+  MAX_MESSAGE_CHARS,
+  sanitizeBackendFailMessage,
+  classifyBackendFailMessage,
+  normalizeBackendFail,
+} = require(abs('electron/main/main.backend-fail'))
+
+const FE = abs('student-frontend/src')
+
+// ---------- A. 主进程：文本 → kind ----------
+
+test('ENOENT 归为「文件缺失」', () => {
+  const r = normalizeBackendFail({ message: 'spawn D:\\app\\electron.exe ENOENT' })
+  assert.equal(r.kind, 'spawn_missing')
+})
+
+test('EADDRINUSE 归为「端口被占用」', () => {
+  assert.equal(classifyBackendFailMessage('listen EADDRINUSE: address already in use 127.0.0.1:38120'), 'port_in_use')
+})
+
+test('SQLite 锁 / EBUSY 归为「文件被占用」', () => {
+  assert.equal(classifyBackendFailMessage('SqliteError: database is locked'), 'file_locked')
+  assert.equal(classifyBackendFailMessage('rename failed, EBUSY'), 'file_locked')
+})
+
+test('ENOSPC 归为「磁盘满」', () => {
+  assert.equal(classifyBackendFailMessage('write failed: ENOSPC: no space left on device'), 'disk_full')
+})
+
+test('调用点已知语义的 code 直接采信，不被文本覆盖', () => {
+  assert.equal(normalizeBackendFail({ code: 'startup_timeout', message: '' }).kind, 'startup_timeout')
+  assert.equal(normalizeBackendFail({ code: 'crash_loop', message: '连续崩溃 10 次' }).kind, 'crash_loop')
+  assert.equal(normalizeBackendFail({ code: 'backend_exit', message: '进程退出，码 1' }).kind, 'backend_exit')
+})
+
+test('未知文本回落 unknown，不抛', () => {
+  assert.equal(classifyBackendFailMessage('something odd happened'), 'unknown')
+  assert.equal(classifyBackendFailMessage(''), 'unknown')
+  assert.equal(normalizeBackendFail(null), null)
+  assert.equal(normalizeBackendFail('ENOENT'), null, '非对象入参一律当没有，避免把字符串当原因传下去')
+})
+
+test('栈与换行不进失败页（只留第一行）', () => {
+  const raw = 'Error: connect failed\n    at Socket.<anonymous> (D:\\app\\server.js:10:3)\n    at process.tick'
+  const msg = sanitizeBackendFailMessage(raw)
+  assert.equal(msg, 'Error: connect failed')
+  assert.ok(!msg.includes('at Socket'), '栈帧不能出现在页面/复制文本里')
+  assert.ok(!msg.includes('\n'))
+})
+
+test('同一行里的栈帧也要剥掉', () => {
+  const msg = sanitizeBackendFailMessage('boom    at foo (bar.js:1:2)')
+  assert.equal(msg, 'boom')
+})
+
+test('用户目录脱敏：Windows 与 POSIX 家目录都不带用户名', () => {
+  const win = sanitizeBackendFailMessage('cannot open C:\\Users\\张三\\AppData\\Roaming\\classnest\\data\\app.db')
+  assert.ok(win.includes('%USERPROFILE%'), 'Windows 用户目录要替换成 %USERPROFILE%')
+  assert.ok(!win.includes('张三'), '用户名不能进页面，也不能进复制文本')
+  const posix = sanitizeBackendFailMessage('cannot open /home/alice/.config/classnest/app.db')
+  assert.ok(!posix.includes('alice'))
+})
+
+test('超长 message 截断到上限，不把整段 SQL 糊到页面上', () => {
+  const msg = sanitizeBackendFailMessage('x'.repeat(MAX_MESSAGE_CHARS + 50))
+  assert.equal(msg.length, MAX_MESSAGE_CHARS)
+  assert.ok(msg.endsWith('…'))
+})
+
+test('归一化结果只含白名单字段（不把 err 对象整个带出去）', () => {
+  const r = normalizeBackendFail({ code: 'spawn_missing', message: 'ENOENT', at: '2026-12-04T05:00:00.000Z', stack: 'SECRET' })
+  assert.deepEqual(Object.keys(r).sort(), ['at', 'kind', 'message'])
+  assert.ok(!JSON.stringify(r).includes('SECRET'))
+})
+
+// ---------- B. 渲染层：kind → 文案 ----------
+
+let fe = null
+async function loadFrontend() {
+  if (!fe) fe = await import(pathToFileURL(path.join(FE, 'utils/backendFail.js')).href)
+  return fe
+}
+
+test('每个 kind 都有标题和建议，且不出现「后台进程」这类实现词', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  for (const kind of KNOWN_KINDS) {
+    const v = describeBackendFail({ kind, message: '', at: '2026-12-04T05:00:00.000Z' })
+    assert.ok(v.title && v.title.length >= 4, `${kind} 缺标题`)
+    assert.ok(v.hint && v.hint.length >= 6, `${kind} 缺建议`)
+    for (const banned of ['后台', 'backend', 'undefined', 'null']) {
+      assert.ok(!v.title.includes(banned), `${kind} 标题出现实现词 ${banned}`)
+      assert.ok(!v.hint.includes(banned), `${kind} 建议出现实现词 ${banned}`)
+    }
+  }
+})
+
+test('kind 集合不漂移：主进程新增 kind 必须同时补文案', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  for (const kind of KNOWN_KINDS) {
+    if (kind === 'unknown') continue
+    const v = describeBackendFail({ kind })
+    assert.notEqual(v.title, '本地服务没能启动', `kind「${kind}」没有专属文案，落到了兜底`)
+  }
+})
+
+test('未知 / 空原因回落兜底文案，页面不空白', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  for (const reason of [null, undefined, {}, { kind: 'not_a_kind' }]) {
+    const v = describeBackendFail(reason)
+    assert.equal(v.kind, 'unknown')
+    assert.equal(v.title, '本地服务没能启动')
+    assert.ok(v.hint.includes('重启后端'))
+  }
+})
+
+test('详情包含时间/类型，日志路径存在时一并带上', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  const v = describeBackendFail({
+    kind: 'port_in_use',
+    message: 'listen EADDRINUSE 127.0.0.1:38120',
+    at: '2026-12-04T05:00:00.000Z',
+    logPath: 'C:\\Users\\x\\AppData\\Roaming\\classnest\\data\\logs\\backend.log',
+  })
+  const map = Object.fromEntries(v.detail)
+  assert.equal(map['类型'], '端口被占用')
+  assert.match(map['时间'], /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal(map['错误'], 'listen EADDRINUSE 127.0.0.1:38120')
+  assert.ok(map['日志'].endsWith('backend.log'))
+  assert.ok(v.copyText.includes('backend.log'), '复制文本要带日志路径，用户直接贴给开发者')
+  assert.ok(v.copyText.includes('端口被占用'))
+})
+
+test('没有日志路径时不产生空行残留（详情只放有值的项）', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  const v = describeBackendFail({ kind: 'startup_timeout' })
+  assert.deepEqual(v.detail.map((d) => d[0]), ['类型'], '无时间/错误/日志时详情只留类型')
+})
+
+// ---------- C. 接线守卫：reason 真的走通了 ----------
+
+test('失败广播与失败查询都带上 reason', () => {
+  const backend = fs.readFileSync(abs('electron/main/main.backend.js'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(backend, /broadcast\(\{ type: 'backend-failed', failed, reason \}\)/, '广播必须带 reason')
+  assert.match(backend, /CH\.BACKEND_FAILURE, \(\) => \(\{ failed: backendFailed, reason:/, '失败查询要返回 { failed, reason }')
+  assert.match(backend, /noteBackendFail\('startup_timeout'/, '看门狗超时要登记原因')
+  assert.match(backend, /noteBackendFail\('crash_loop'/, '连续崩溃要登记原因')
+  assert.match(backend, /Channel closed/, 'Channel closed 是副作用，必须有过滤')
+})
+
+test('占位页与运行期异常页都消费 reason（不是只显示一句通用文案）', () => {
+  const splash = fs.readFileSync(abs('student-frontend/src/main.js'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(splash, /setBackendFailed\(msg\.failed, msg\.reason\)/, '事件要透传 reason')
+  assert.match(splash, /res\.failed\) setBackendFailed\(true, res\.reason\)/, '查询兜底也要透传 reason')
+  assert.match(splash, /describeBackendFail/, '文案必须走公共映射')
+
+  const app = fs.readFileSync(abs('student-frontend/src/App.vue'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(app, /backendFailReason\.value = data\.failed \? \(data\.reason \|\| null\) : null/, '运行期异常页也要记录原因')
+  assert.match(app, /describeBackendFail\(backendFailReason\.value\)/)
+})
+
+test('失败页不拼 innerHTML（错误串里可能带尖括号）', () => {
+  const splash = fs.readFileSync(abs('student-frontend/src/main.js'), 'utf8').replace(/\r\n/g, '\n')
+  const start = splash.indexOf('const buildFailBox')
+  const end = splash.indexOf('const setBackendFailed')
+  assert.ok(start > 0 && end > start, '定位失败页构造段失败')
+  const seg = splash.slice(start, end)
+  assert.ok(!/\.innerHTML\s*=/.test(seg), '失败页必须用 textContent 写入')
+})
+
+test('12s 强制移除占位页时必须让开失败态', () => {
+  // 事故（2026-12-04 实测）：失败页 2.4s 出现，12s 的「别永远挡住界面」保险把整块占位页
+  // 连同「重启后端 / 退出应用」一起移除，用户最后只剩空壳界面，没有任何自救入口。
+  const splash = fs.readFileSync(abs('student-frontend/src/main.js'), 'utf8').replace(/\r\n/g, '\n')
+  const at = splash.indexOf('占位页超时强制移除（12s）')
+  assert.ok(at > 0, '找不到 12s 兜底段')
+  const seg = splash.slice(Math.max(0, at - 900), at)
+  assert.match(seg, /if \(backendFailed\) return/, '失败态必须跳过 12s 强制移除')
+})
+
+test('圆角统一取主题令牌，写死 6px 会让详情块比按钮更方', () => {
+  const css = fs.readFileSync(abs('student-frontend/splash/splash.css'), 'utf8').replace(/\r\n/g, '\n')
+  const btnRule = css.slice(css.indexOf('.app-splash .fail-btn,'), css.indexOf('.app-splash .fail-btn.primary'))
+  assert.match(btnRule, /border-radius: var\(--radius-control, 10px\)/, '按钮圆角必须跟主题控件一致')
+  const bodyRule = css.slice(css.indexOf('.app-splash .fail-detail-body'), css.indexOf('.app-splash .fail-line'))
+  assert.match(bodyRule, /border-radius: var\(--radius-control, 10px\)/, '详情块圆角必须与按钮同源')
+
+  const app = fs.readFileSync(abs('student-frontend/src/App.vue'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(app, /\.backend-overlay \.fail-detail-body[\s\S]{0,160}border-radius: var\(--radius-control\)/)
+})
+
+test('「详细信息」必须走 grid 0fr↔1fr 过渡（原生 details 没有动画）', () => {
+  const css = fs.readFileSync(abs('student-frontend/splash/splash.css'), 'utf8').replace(/\r\n/g, '\n')
+  assert.match(css, /\.fail-fold \{[\s\S]{0,120}grid-template-rows: 0fr;/)
+  assert.match(css, /\.fail-detail\.is-open \.fail-fold \{ grid-template-rows: 1fr; \}/)
+  assert.match(css, /\.fail-fold-inner \{ min-height: 0; overflow: hidden; \}/, '内层缺 min-height:0 会收不干净')
+  assert.match(css, /transition: grid-template-rows \.14s/, '曲线要与全局折叠一致（0.14s）')
+  // 两处都不许再用原生 details（它的展开没有过渡）
+  assert.ok(!/<details/.test(css))
+  const splash = fs.readFileSync(abs('student-frontend/src/main.js'), 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(!/createElement\('details'\)/.test(splash), '占位页不许用原生 details')
+  const app = fs.readFileSync(abs('student-frontend/src/App.vue'), 'utf8').replace(/\r\n/g, '\n')
+  assert.ok(!/<details/.test(app), '运行期异常层不许用原生 details')
+  assert.match(app, /class="fail-fold" :inert="!failDetailOpen"/, '收起时内容要 inert，Tab 不能跑进看不见的按钮')
+})
+
+test('「详细信息」是纯文字开关，主题按钮皮肤不能给它描边', () => {
+  // 玻璃主题给所有 button 加 1px 蓝框 + ::before 荧光描边；`.fail-toggle` 只有 (0,2,0)
+  // 会被压过，必须多带一层 .fail-detail（0,3,0）并把四项皮肤一起清掉。
+  const check = (src, prefix, where) => {
+    const re = new RegExp(`${prefix} \\.fail-detail \\.fail-toggle \\{[\\s\\S]*?\\}`)
+    const rule = src.match(re)?.[0]
+    assert.ok(rule, `${where} 缺高特异性开关规则`)
+    for (const prop of ['background: none', 'border: none', 'box-shadow: none']) {
+      assert.ok(rule.includes(prop), `${where} 未清除 ${prop}`)
+    }
+    const before = src.match(new RegExp(`${prefix} \\.fail-detail \\.fail-toggle::before \\{[^}]*\\}`))?.[0]
+    assert.match(before || '', /display: none/, `${where} 未清除 ::before 荧光描边`)
+  }
+  const css = fs.readFileSync(abs('student-frontend/splash/splash.css'), 'utf8').replace(/\r\n/g, '\n')
+  const app = fs.readFileSync(abs('student-frontend/src/App.vue'), 'utf8').replace(/\r\n/g, '\n')
+  check(css, '.app-splash', '首屏占位页')
+  check(app, '.backend-overlay', '运行期异常层')
+
+  // 变异反证：把高特异性降级成裸 .fail-toggle，主题按钮皮肤会重新套上边框
+  const broken = css.replace('.app-splash .fail-detail .fail-toggle {', '.app-splash .fail-toggle {')
+  assert.notEqual(broken, css, '变异未生效')
+  assert.throws(() => check(broken, '.app-splash', '变异体'), /缺高特异性开关规则/)
+})

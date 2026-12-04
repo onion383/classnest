@@ -532,7 +532,7 @@ IPC.on(CH.AI_CONTEXT_MENU, (event) => {
 // backend.js 在 startBackend 里自行监听子进程 stdout 并做滚动缓冲 + 子串匹配，此处不再保留副本。
 
 // ========== 版本更新（自建：GitHub Releases + 用户手动安装）==========
-// 见 updater.js：registerUpdateIpc（get-app-version / update-check / update-install）/ runUpdateFlow
+// 见 updater.js：registerUpdateIpc（get-app-version / update-check / update-download / update-install）/ checkForUpdate
 
 app.whenReady().then(() => {
   startupTimer.mark('app.whenReady 就绪')
@@ -681,14 +681,9 @@ app.whenReady().then(() => {
       // 故并入全局而不是保留一个「低配模式」。锚点是占位页移除（startupTimer 定稿）。
       // 安全性：这 5 组是 USB / 版本更新 / 文件对话框 / 常用软件 / 性能面板，全是用户交互
       // 或定时触发，晚可用不影响启动。
-      // ⚠️ backend-status / backend-failure / widgets-ready 等通道**也在这批延后注册里**
-      // （registerDeferredIpc 内的 backend.registerBackendIpc / widget.registerWidgetIpc），
-      // 不是顶层注册 —— 旧注释把这句写反了。
-      // 由此带出一个已知竞态：渲染层「占位页移除 → 同步广播 app-visible → 发 widgets-ready」
-      // 与主进程「收到同一条 console-message → onFinal → 注册通道」是两场比赛，
-      // 前者是同步 dispatch，后者要先跨进程投递几毫秒，所以 widgets-ready 可能落在通道注册之前。
-      // 桌面组件默认关闭、工具箱需手动开，目前未在实机暴露；启用小组件前必须先修这里
-      // （把 widgets-ready 单独提到顶层注册，或让渲染层等一个显式 ack）。
+      // backend-status / backend-failure / widgets-ready 等通道随 backend.registerBackendIpc
+      // 与 widget.registerWidgetIpc 在模块顶层注册（见上方），不在这批延后注册里 ——
+      // 因此渲染层「占位页移除 → 发 widgets-ready」不会早于这两个通道存在。
       // 最坏情况：占位页因后端失败永不移除时，12s 的 settleProvisional 也会触发 onFinal，
       // 只是这 5 组功能晚可用，不会永久失效。
       startupTimer.onFinal(() => { registerDeferredIpc() })
@@ -708,9 +703,9 @@ app.whenReady().then(() => {
     // 不再单开提示窗口；都未命中时走原路径——主窗口立即创建，不增加任何串行等待。
     proceedStartup()
 
-    // 版本更新：启动后延迟做一次「检查 + 下载」（避开首屏关键路径，仅打包环境）
+    // 版本更新：启动后延迟只做一次「检查」，不主动下载（避开首屏关键路径，仅打包环境）
     if (isPackaged) {
-      setTimeout(() => { getUpdater().runUpdateFlow() }, 8000)
+      setTimeout(() => { getUpdater().checkForUpdate() }, 8000)
     }
 
     // 启动时间线落盘：必须等锚点定稿（占位页移除）之后再写。

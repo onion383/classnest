@@ -28,6 +28,8 @@ const startupTimer = require('./main.startup-timer')
 const perf = require('./main.perf')
 const { getMasterKey, resolveDataDir, resolveLogsDir, getDbMasterKey, resolveCompileCacheDir, resolveRuntimePortPath } = require('./main.config')
 const { sweepStaleWriteProbes } = require('./main.write-probe')
+// 失败原因归一化（纯函数，不 require electron，可单测）
+const { normalizeBackendFail } = require('./main.backend-fail')
 const { sweepExportTmp } = require('../../student-backend/services/exportCleanup')
 const ports = require('../../config/ports.cjs')
 const contract = require('./main.ipc-contract')
@@ -57,6 +59,28 @@ let backendFailed = false
 let backendFailTimer = null
 // 看门狗时长：SIM_BACKEND_FAIL 为测试开关（故意让后端起不来），用短超时便于快速看到失败提示
 const BACKEND_FAIL_TIMEOUT = process.env.SIM_BACKEND_FAIL ? 3000 : 30000
+
+// 最近一次「后端起不来」的原因，只保留白名单字段 { kind, message, at }（见 main.backend-fail.js）。
+// 失败页据此显示「怎么了 / 该怎么处理」，不再只有一句「启动失败」。
+// 每次 startBackend 复位：一次启动尝试对应一条原因，避免把上一轮的陈年错误当成这一轮的。
+let lastBackendFailReason = null
+
+/** 记一条失败原因（只保留第一条有效原因时抛出的那条，后来的只补 message 不覆盖 kind）。 */
+function noteBackendFail(code, message) {
+  const next = normalizeBackendFail({ code, message })
+  if (!next) return
+  // 已经有具体原因（ENOENT / EADDRINUSE）时，后续的「退出码 1」「超时」不再覆盖：
+  // 那些是结果不是原因，覆盖会把真正可解释的信息冲掉。
+  if (lastBackendFailReason && lastBackendFailReason.kind !== 'unknown') return
+  lastBackendFailReason = next
+}
+
+/** 对外暴露的原因（附日志路径，便于用户复制给开发者）。失败态之外返回 null。 */
+function getBackendFailReason() {
+  if (!backendFailed && !lastBackendFailReason) return null
+  const base = lastBackendFailReason || { kind: 'unknown', message: '', at: new Date().toISOString() }
+  return { ...base, logPath: getBackendLogPath() }
+}
 
 // 后端日志文件：位于用户数据目录，用于持久化记录后端启动/崩溃原因，方便排查无需再抓终端
 let backendLogStream = null
@@ -296,11 +320,21 @@ async function compileBackendProcess() {
     const msg = `后端启动失败(error): ${err?.message || err}\n`
     backendLog(`[fatal] ${msg}`)
     console.error('[main]', msg)
+    // 「Channel closed」不是启动失败原因，而是进程已退出后仍往断开的 IPC 写的副作用
+    // （2026-12 排查过：真因在它前一行）。记进失败页会把 ENOENT 这类真原因盖掉。
+    const text = String(err?.message || '')
+    if (err?.code === 'ERR_IPC_CHANNEL_CLOSED' || /Channel closed/i.test(text)) return
+    noteBackendFail(err?.code, text)
   }
   const onExit = (code, signal) => {
     const msg = `后端进程退出，码: ${code}, signal: ${signal} @ ${new Date().toISOString()}\n`
     backendLog(`[exit] ${msg}`)
     console.log(`[main] ${msg}`)
+    // 启动阶段非零退出（没起来就退了）也算一种原因；被信号杀掉通常是主动 stop，不记。
+    // 主动重启会在随后的 startBackend 里复位，不会残留到失败页。
+    if (!backendReady && !app.isQuitting && typeof code === 'number' && code !== 0) {
+      noteBackendFail('backend_exit', `进程退出，码 ${code}`)
+    }
   }
   const onDisconnect = () => {
     const msg = `后端进程已断开连接 @ ${new Date().toISOString()}\n`
@@ -418,11 +452,14 @@ async function compileBackendProcess() {
 // createSingleFlight 保证任务体的**同步副作用**（置 backendReady、广播）仍在调用当场发生。
 const startBackend = createSingleFlight(async () => {
   try {
+    // 一次启动尝试 = 一条原因：先清掉上一轮，再让本次的真实错误写进来
+    lastBackendFailReason = null
     // 重启保护：仅当应用仍在运行时才重启，且限制最多 10 次，避免无限崩溃循环刷屏
     if (backendRestartCount >= 10) {
       const msg = `后端在启动阶段连续崩溃 ${backendRestartCount} 次，已停止自动重启。请查看日志：${getBackendLogPath()}\n`
       backendLog(`[fatal] ${msg}`)
       console.error(`[main] ${msg}`)
+      noteBackendFail('crash_loop', `连续崩溃 ${backendRestartCount} 次`)
       // 自动重启用尽：直接进入失败态，让用户能手动重试或退出，而不是静默卡在加载页
       markBackendFailed()
       return
@@ -569,8 +606,8 @@ function scheduleBackendRestart() {
 // 场景一：后端进程不退出但始终起不来（如端口被占，后端自身在无限重试）→ 靠看门狗超时判定。
 // 场景二：后端反复崩溃、自动重启次数用尽（见 startBackend）→ 直接判定。
 // 判定后广播 backend-failed，启动占位页显示「重启后端 / 退出应用」；后端恢复时广播 failed:false。
-function broadcastBackendFailed(failed) {
-  broadcast({ type: 'backend-failed', failed })
+function broadcastBackendFailed(failed, reason = null) {
+  broadcast({ type: 'backend-failed', failed, reason })
 }
 
 function markBackendFailed() {
@@ -579,13 +616,17 @@ function markBackendFailed() {
   clearTimeout(backendFailTimer)
   backendFailTimer = null
   backendLog('[main] 后端启动失败（超时或自动重启用尽），已提示用户重试或退出\n')
+  const reason = getBackendFailReason()
+  // 原因同时写一条日志：失败页只有用户看得到，日志要能对上「页面显示的那句话」
+  backendLog(`[main] 失败原因: ${reason.kind}${reason.message ? ` — ${reason.message}` : ''}\n`)
   setBootStatus('本地服务启动失败')
-  broadcastBackendFailed(true)
+  broadcastBackendFailed(true, reason)
 }
 
 function clearBackendFailure() {
   clearTimeout(backendFailTimer)
   backendFailTimer = null
+  lastBackendFailReason = null
   if (!backendFailed) return
   backendFailed = false
   broadcastBackendFailed(false)
@@ -595,6 +636,8 @@ function armBackendFailWatchdog() {
   clearTimeout(backendFailTimer)
   backendFailTimer = setTimeout(() => {
     if (app.isQuitting || backendReady) return
+    // 超时是「结果」：只有在没有更具体原因（ENOENT / 端口占用）时才用它兜底
+    noteBackendFail('startup_timeout', '')
     markBackendFailed()
   }, BACKEND_FAIL_TIMEOUT)
 }
@@ -835,8 +878,10 @@ function registerBackendIpc(opts = {}) {
     return { ok: true }
   }))
 
-  // 失败态查询：兜住「主进程先失败、窗口后加载」的竞态
-  IPC.handle(CH.BACKEND_FAILURE, () => backendFailed)
+  // 失败态查询：兜住「主进程先失败、窗口后加载」的竞态。
+  // 返回 { failed, reason }（reason 已白名单化，见 main.backend-fail.js）：
+  // 只给布尔会让后加载的窗口拿到失败态却拿不到原因，页面只能显示通用的「启动失败」。
+  IPC.handle(CH.BACKEND_FAILURE, () => ({ failed: backendFailed, reason: backendFailed ? getBackendFailReason() : null }))
 
   // 渲染层上报「请求没拿到响应」（连接被拒/中断）时调用：立刻做一次健康探测。
   // 把用户的每一次失败操作变成探针，不必等下一个 30s 心跳周期才发现后端不可达。

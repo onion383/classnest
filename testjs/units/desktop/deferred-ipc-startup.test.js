@@ -113,7 +113,12 @@ test('判定模块与旧单测文件已删除', () => {
 // ==================== 回归防线 ====================
 test('更新检查 8s 与 U 盘 0ms 恢复原值（低配的 30s / 6000ms 已撤）', () => {
   const src = codeOf(MAIN)
-  assert.ok(!/checkForUpdate\(\)[\s\S]{0,40}8000/.test(src), '更新只手动检查，不自动下载')
+  // 启动 8s 只「检查版本」（checkForUpdate），绝不自动下载（runUpdateFlow）——
+  // 下载必须由用户在弹窗点「点击下载」触发（V11.2-10 的新契约）。
+  // @pin electron/main/main.js#checkForUpdate
+  assert.match(src, /setTimeout\(\(\) => \{ getUpdater\(\)\.checkForUpdate\(\) \}, 8000\)/, '启动应只自动检查版本')
+  // @pin electron/main/main.js#*
+  assert.ok(!/getUpdater\(\)\.runUpdateFlow\(\)/.test(src), '启动后不许自动下载安装包')
   assert.match(src, /getUsb\(\)\.startUsbWatch\(\)[\s\S]{0,80}\}\s*,\s*0\)/)
   // 用单词边界：main.js 别处有 60000（ttl 上限），直接 includes('6000') 会误命中
   assert.ok(!/\b30000\b/.test(src) && !/\b6000\b/.test(src), '不许残留低配延迟常量')

@@ -145,3 +145,62 @@ test('右键只对可编辑输入框发请求，其余区域一律不弹', () =>
   ))
   assert.deepEqual(policy['show-native-context-menu'], ['main'], '只允许主窗口调用')
 })
+
+
+// ---------------------------------------------------------------------------
+// V11.2-17：原判据全程 read 源码 + assert.match 正则守 goToAlbumPhoto 的 ?photo 跳转、
+// revokeBlobUrl 的释放时机。函数体被掏空但模板文本还在就假绿。
+// 改为抽这两个函数体真跑，注入假 router / albumPhotoId / URL：
+//   · 有照片 id → 跳 /album?photo=<id>（卡片读头那条链路的末端）；
+//   · 没图 → 跳 /album?action=add；有图无 id → 跳普通 /album；
+//   · revokeBlobUrl 只释放 blob: URL，普通字符串不碰。
+// 断言对象是真跑的跳转/释放副作用，不是源码文本。
+// ---------------------------------------------------------------------------
+const { read: readRaw, extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+
+const dashSrc = readRaw('student-frontend/src/views/DashboardView.vue').replace(/\r\n/g, '\n')
+
+function runGoToAlbumPhoto({ id = '', photo = 'blob:x' } = {}, declOverride = null) {
+  const decl = declOverride || extractFunctionDecl(dashSrc, 'goToAlbumPhoto')
+  const pushed = []
+  const deps = {
+    albumPhotoId: { value: id },
+    albumPhoto: { value: photo },
+    router: { push: (to) => pushed.push(to) },
+  }
+  const fn = new Function(...Object.keys(deps), `${decl}\nreturn goToAlbumPhoto;`)(...Object.values(deps))
+  return { fn, pushed }
+}
+
+test('V11.2-17 真跑：有照片 id 时带 ?photo 跳转（读头链路末端）', () => {
+  const r = runGoToAlbumPhoto({ id: 'abc123' })
+  r.fn()
+  assert.deepEqual(r.pushed, [{ path: '/album', query: { photo: 'abc123' } }], '必须带 ?photo=<id> 跳相册')
+})
+
+test('V11.2-17 变异反证：去掉 query 后跳转丢失照片定位', () => {
+  const src = extractFunctionDecl(dashSrc, 'goToAlbumPhoto').replace('query: { photo: String(id) }', 'query: {}')
+  assert.notEqual(src, extractFunctionDecl(dashSrc, 'goToAlbumPhoto'), '变异锚点没命中')
+  const r = runGoToAlbumPhoto({ id: 'abc123' }, src)
+  r.fn()
+  assert.deepEqual(r.pushed, [{ path: '/album', query: {} }], '变异后不带 photo → 证明判据真跑')
+})
+
+test('V11.2-17 真跑：无图跳 add、有图无 id 跳普通相册', () => {
+  const add = runGoToAlbumPhoto({ id: '', photo: '' })
+  add.fn()
+  assert.deepEqual(add.pushed, [{ path: '/album', query: { action: 'add' } }])
+  const plain = runGoToAlbumPhoto({ id: '', photo: 'blob:x' })
+  plain.fn()
+  assert.deepEqual(plain.pushed, ['/album'])
+})
+
+test('V11.2-17 真跑：revokeBlobUrl 只释放 blob: URL，普通字符串不碰', () => {
+  const decl = extractFunctionDecl(dashSrc, 'revokeBlobUrl')
+  const revoked = []
+  const URLStub = { revokeObjectURL: (u) => revoked.push(u) }
+  const fn = new Function('URL', `${decl}\nreturn revokeBlobUrl;`)(URLStub)
+  fn('blob:https://x/1')
+  fn('/api/photo/1')
+  assert.deepEqual(revoked, ['blob:https://x/1'], '非 blob URL 不能被误释放')
+})

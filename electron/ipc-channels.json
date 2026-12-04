@@ -85,6 +85,7 @@
     "get-app-version",
     "get-mcp-launch-info",
     "update-check",
+    "update-download",
     "set-content-protection",
     "copy-sensitive-text"
   ],

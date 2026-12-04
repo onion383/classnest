@@ -273,6 +273,9 @@
   "update-check": [
     "main"
   ],
+  "update-download": [
+    "main"
+  ],
   "set-content-protection": [
     "main"
   ],

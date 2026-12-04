@@ -98,6 +98,7 @@ const CH = Object.freeze({
   GET_APP_VERSION: 'get-app-version',
   GET_MCP_LAUNCH_INFO: 'get-mcp-launch-info',
   UPDATE_CHECK: 'update-check',
+  UPDATE_DOWNLOAD: 'update-download',
   SET_CONTENT_PROTECTION: 'set-content-protection',
   COPY_SENSITIVE_TEXT: 'copy-sensitive-text',
   // ---- receive —— 主进程 → 渲染层（推送） ----

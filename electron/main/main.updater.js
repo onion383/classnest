@@ -3,15 +3,15 @@
 //
 // 已移除 electron-updater，改为自建三段式流程：
 //   1) 检查：请求 GitHub releases/latest，比较 tag 与当前版本；
-//   2) 下载：把 release 里的 Inno 安装包资产下到 userData 临时目录（边下边报进度）；
-//   3) 安装：update-install 只做安装前复核，再用 shell.openPath 打开安装包，
-//      交给 Windows 正常安装向导（UAC / SmartScreen 由用户确认），程序不静默执行、不退出。
-//      这样安装包即使未签名，也不会在后台绕过用户提示直接运行（V8 C-6 的中间态）。
+//   2) 下载：用户在弹窗里点「点击下载」后，才把 Inno 安装包下到 userData 临时目录（边下边报进度）；
+//   3) 安装：update-install 只做安装前复核，然后在文件管理器中定位安装包，
+//      由用户自己双击完成安装（UAC / SmartScreen 由用户确认），程序不执行、不退出。
+//      这样即使安装包未签名，程序也不会替用户运行下载的 exe。
 // 主进程是更新状态的唯一权威来源，渲染层通过 from-main{type:'update-state'} 订阅。
 //
 // dev 无发布包时：设 CLASSNEST_UPDATE_MOCK_BASE=http://127.0.0.1:18499 可让本地 mock
-// Release 服务替代 GitHub（仅 dev 生效，且只认回环地址）；此时「安装」改为在文件管理器
-// 里定位安装包——绝不执行下载的假 exe，流程仍可完整触发。见 testjs/tools/dev-update-mock.cjs。
+// Release 服务替代 GitHub（仅 dev 生效，且只认回环地址）；「安装」同样只在文件管理器里
+// 定位安装包——绝不执行下载的假 exe，流程仍可完整触发。见 testjs/tools/dev-update-mock.cjs。
 //
 // 依赖注入：状态广播只发给主窗口，用 sendToMain(payload) 由 main.js 提供
 // （内部自带 mainWindow 空判与 isDestroyed 判空，本模块不直接持有窗口引用）。
@@ -106,8 +106,13 @@ let downloadedInstallerPath = null
 // 所以安装前必须拿同一份凭据**再算一遍哈希**，对不上就拒绝安装。
 let downloadedInstallerDigest = null
 let downloadedInstallerSize = 0
+// 已下载安装包对应的版本：重新检查时若版本没变，直接回到 downloaded，
+// 避免用户关掉二级弹窗后再点「检查更新」又要重下一遍。
+let downloadedInstallerVersion = ''
 // 流程互斥：避免重复检查 / 并发下载
 let updateFlowRunning = false
+// 最近一次检查到的新版本发布信息（仅内存）：用户点「下载」时复用，避免重复请求 GitHub。
+let pendingRelease = null
 
 // 状态广播出口：由 registerUpdateIpc 注入（main.js 提供，内部判空 mainWindow）
 let sendToMain = () => {}
@@ -222,23 +227,6 @@ function pickSetupAsset(release) {
   return assets.find((a) => String((a && a.name) || '') === name) || null
 }
 
-// 开发/调试路径：仅直连探测 GitHub Releases，不下载、不安装
-async function checkUpdateViaGitHub(endpoints = resolveUpdateEndpoints()) {
-  setUpdateState({ status: 'checking', error: null, percent: 0 })
-  try {
-    const data = await fetchLatestRelease(endpoints)
-    const latest = String((data && data.tag_name) || '').replace(/^v/i, '')
-    const current = app.getVersion()
-    if (latest && compareVersions(latest, current) > 0) {
-      setUpdateState({ status: 'available', latestVersion: latest, error: null })
-    } else {
-      setUpdateState({ status: 'not-available', latestVersion: latest || current, percent: 0, error: null })
-    }
-  } catch (err) {
-    setUpdateState({ status: 'error', error: friendlyUpdateError(err) })
-  }
-}
-
 // 把发布资产的原始文件名归一化成「可安全落盘的文件名」（审查 v4 · B01-11）
 //
 // 资产名来自 GitHub API（外部输入），必须归一化：
@@ -327,17 +315,18 @@ async function downloadInstaller(asset, version, endpoints = resolveUpdateEndpoi
     downloadedInstallerPath = null
     downloadedInstallerDigest = null
     downloadedInstallerSize = 0
+    downloadedInstallerVersion = ''
     throw err
   } finally {
     clearTimeout(timer)
   }
 }
 
-// 完整流程：checking → （无更新）not-available / （有更新）available → downloading → downloaded。
-// 打包环境恒跑；dev 仅配置的 mock 源可跑（否则保持原来的「只探测不下载」）。
-async function runUpdateFlow(endpoints = resolveUpdateEndpoints()) {
-  if ((!isPackaged && !endpoints.allowLocalMock) || updateFlowRunning) return
-  updateFlowRunning = true
+// 只检查：checking → （无更新）not-available / （有更新）available。
+// 下载改为用户在弹窗里点「点击下载」后触发，检查阶段绝不主动下载。
+async function checkForUpdate(endpoints = resolveUpdateEndpoints()) {
+  // 下载进行中不重复检查：否则会把 downloading 覆盖成 checking，进度条直接消失
+  if (updateFlowRunning) return { ...updateState }
   // 同步先推 checking（在首个 await 之前，保证 update-check 返回的快照即 checking）
   setUpdateState({ status: 'checking', error: null, percent: 0 })
   try {
@@ -345,26 +334,58 @@ async function runUpdateFlow(endpoints = resolveUpdateEndpoints()) {
     const latest = String((release && release.tag_name) || '').replace(/^v/i, '')
     const current = app.getVersion()
     if (!latest || compareVersions(latest, current) <= 0) {
+      pendingRelease = null
       setUpdateState({ status: 'not-available', latestVersion: latest || current, percent: 0, error: null })
-      return
+      return { ...updateState }
     }
-    setUpdateState({ status: 'available', latestVersion: latest, error: null, percent: 0 })
-    const asset = pickSetupAsset(release)
+    // 留住本次检查结果，供用户点「下载」时直接使用
+    pendingRelease = release
+    // 同一版本已经下载且文件还在：保持 downloaded，别再让用户重下一遍
+    const alreadyDownloaded = latest === downloadedInstallerVersion
+      && downloadedInstallerDigest
+      && downloadedInstallerPath
+      && fs.existsSync(downloadedInstallerPath)
+    setUpdateState(alreadyDownloaded
+      ? { status: 'downloaded', latestVersion: latest, percent: 100, error: null }
+      : { status: 'available', latestVersion: latest, error: null, percent: 0 })
+  } catch (err) {
+    pendingRelease = null
+    setUpdateState({ status: 'error', error: friendlyUpdateError(err) })
+  }
+  return { ...updateState }
+}
+
+// 用户点击「点击下载」后：downloading → downloaded。
+// 打包环境恒可跑；dev 仅配置的 mock 源可跑（否则不下载）。
+async function downloadUpdate(endpoints = resolveUpdateEndpoints()) {
+  if ((!isPackaged && !endpoints.allowLocalMock) || updateFlowRunning) return { ...updateState }
+  // 没有检查结果（例如检查失败后直接点下载）：先补一次检查，仍没有就保持原状态
+  if (!pendingRelease) {
+    await checkForUpdate(endpoints)
+    if (!pendingRelease) return { ...updateState }
+  }
+  updateFlowRunning = true
+  try {
+    const latest = String((pendingRelease && pendingRelease.tag_name) || '').replace(/^v/i, '')
+    const asset = pickSetupAsset(pendingRelease)
     if (!asset) {
       setUpdateState({ status: 'error', error: '未找到安装包（发布资产中缺少 Setup 安装程序）' })
-      return
+      return { ...updateState }
     }
+    setUpdateState({ status: 'downloading', percent: 0, error: null })
     await downloadInstaller(asset, latest, endpoints)
+    downloadedInstallerVersion = latest
     setUpdateState({ status: 'downloaded', latestVersion: latest, percent: 100, error: null })
   } catch (err) {
     setUpdateState({ status: 'error', error: friendlyUpdateError(err) })
   } finally {
     updateFlowRunning = false
   }
+  return { ...updateState }
 }
 
-// 启动时清理 update-cache：安装包下载完就交给 Inno 安装器并退出本进程，退出前没机会删它，
-// 于是每次更新都会在 userData 里留下一个上百 MB 的安装包（文件名带版本号，会逐版本累积）。
+// 启动时清理 update-cache：现在安装由用户在文件管理器里双击完成，程序不会退出，
+// 安装包也不会自己删除；文件名带版本号，会逐版本累积上百 MB。
 // 更新状态只存在内存里（重启后必然重新检查并按需重下），故启动时清空整个目录是安全的。
 function pruneUpdateCache() {
   try {
@@ -383,11 +404,6 @@ function pruneUpdateCache() {
   } catch (_) { /* best-effort: 清理失败不影响更新功能 */ }
 }
 
-// 安装动作纯函数：打包环境恒「打开」；只有 dev + 显式 mock 才「定位」假包（绝不执行）。
-function resolveInstallAction({ dev = isDev, allowLocalMock = false } = {}) {
-  return dev && allowLocalMock ? 'reveal' : 'open'
-}
-
 // 注册版本更新相关的 IPC 通道。send(payload) 由 main.js 提供，用于向主窗口推 update-state。
 function registerUpdateIpc(send) {
   if (typeof send === 'function') sendToMain = send
@@ -396,21 +412,21 @@ function registerUpdateIpc(send) {
 
   IPC.handle(CH.GET_APP_VERSION, () => app.getVersion())
 
-  // 检查更新：进入「关于」页 / 手动点击触发；立即返回当前状态快照，后续变化走 from-main 广播
+  // 检查更新：进入「关于」页 / 手动点击触发；只查版本，绝不主动下载。
+  // 返回当前状态快照，后续变化仍走 from-main 广播。
   IPC.handle(CH.UPDATE_CHECK, safeReject(async () => {
-    const endpoints = resolveUpdateEndpoints()
-    if (isPackaged || endpoints.allowLocalMock) {
-      // 打包 / dev mock：后台走完整「检查 + 下载」流程（立即返回，结果靠事件推送）
-      runUpdateFlow(endpoints)
-      return { ...updateState }
-    }
-    // dev 未配置 mock：仅直连探测，不下载、不安装
-    await checkUpdateViaGitHub(endpoints)
-    return { ...updateState }
+    return await checkForUpdate(resolveUpdateEndpoints())
   }))
 
-  // 用户点「打开安装包」后：复核 → 打开安装包交用户手动装。
-  // 不静默 spawn、不停后端、不退出应用：未签名包也绕不过 Windows 的 UAC / SmartScreen。
+  // 用户点「点击下载」后触发；打包 / dev mock 才真正下载，dev 未配置 mock 时直接忽略。
+  IPC.handle(CH.UPDATE_DOWNLOAD, safeReject(async () => {
+    const endpoints = resolveUpdateEndpoints()
+    if (!isPackaged && !endpoints.allowLocalMock) return { ...updateState }
+    return await downloadUpdate(endpoints)
+  }))
+
+  // 用户点「定位安装包」后：复核 → 在文件管理器中选中安装包，由用户自己双击安装。
+  // 不执行下载的 exe、不停后端、不退出应用；未签名包由用户自行判断来源。
   // 复核仍保留：下载时校验过 ≠ 此刻文件还是那个文件（TOCTOU）；对不上就清掉并要求重下。
   // 互斥锁仍保留：哈希复核是异步的，双击会在窗口期重复触发两次打开。
   let installBusy = false
@@ -439,6 +455,7 @@ function registerUpdateIpc(send) {
         try { fs.rmSync(resolved, { force: true }) } catch (_) { /* best-effort: digest 不符时删可疑文件，删除失败也不安装它 */ }
         downloadedInstallerPath = null
         downloadedInstallerDigest = null
+        downloadedInstallerVersion = ''
         setUpdateState({ status: 'error', error: '安装包校验失败（文件已改变），请重新下载' })
         return
       }
@@ -446,6 +463,7 @@ function registerUpdateIpc(send) {
         try { fs.rmSync(resolved, { force: true }) } catch (_) { /* best-effort: 大小不符时删可疑文件，删除失败也不安装它 */ }
         downloadedInstallerPath = null
         downloadedInstallerDigest = null
+        downloadedInstallerVersion = ''
         setUpdateState({ status: 'error', error: '安装包校验失败（大小不符），请重新下载' })
         return
       }
@@ -455,19 +473,9 @@ function registerUpdateIpc(send) {
       setUpdateState({ status: 'error', error: '安装包校验失败，请重新下载' })
       return
     }
-      if (resolveInstallAction({ allowLocalMock: endpoints.allowLocalMock }) === 'reveal') {
-        // dev mock：假 exe 绝不执行，只在文件管理器里定位，让流程可见且零执行风险
-        try { shell.showItemInFolder(resolved) } catch (_) { /* best-effort: 定位失败不影响状态 */ }
-      } else {
-        // 交给 Windows 正常安装向导；openPath 返回非空字符串表示失败
-        const openError = await shell.openPath(resolved)
-        if (openError) {
-          // resolved 是本机绝对路径，不广播给渲染层；用户可从下载目录自己找到安装包。
-          console.error('[updater] 打开安装包失败：', resolved, openError)
-          setUpdateState({ status: 'error', error: '打开安装包失败，请手动在下载目录运行' })
-          return
-        }
-      }
+      // 只定位、不执行：在文件管理器中选中安装包，由用户确认后自己双击安装。
+      // 这样程序永远不会替用户运行下载的 exe（正式版与 dev mock 一致）。
+      try { shell.showItemInFolder(resolved) } catch (_) { /* best-effort: 定位失败不影响状态 */ }
       setUpdateState({ status: 'opened', percent: 100, error: null })
     } finally {
       installBusy = false
@@ -476,7 +484,7 @@ function registerUpdateIpc(send) {
 }
 
 module.exports = {
-  registerUpdateIpc, runUpdateFlow, normalizeAssetFileName,
-  resolveUpdateEndpoints, resolveInstallAction, friendlyUpdateError,
+  registerUpdateIpc, checkForUpdate, downloadUpdate, normalizeAssetFileName,
+  resolveUpdateEndpoints, friendlyUpdateError,
   fetchTrustDigest, GITHUB_TRUST_URLS,
 }

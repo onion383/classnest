@@ -26,7 +26,7 @@ async function main() {
   const origin = await mock.listen()
 
   console.log(`[dev-update-mock] mock Release：${origin}/releases/latest`)
-  console.log('[dev-update-mock] 进「关于软件 → 版本更新」触发；「打开安装包」只定位假包，不执行。')
+  console.log('[dev-update-mock] 进「关于软件 → 版本更新」触发；「定位安装包」只定位假包，不执行。')
 
   // Windows 上 npm 是 .cmd，必须经 shell 才找得到；POSIX 上不需要 shell ——
   // 去掉后 npm 就是直接子进程，配合 detached（自成进程组）让 killTree 能整组收掉。

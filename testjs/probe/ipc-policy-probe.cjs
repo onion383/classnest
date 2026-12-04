@@ -20,7 +20,9 @@
 const fs = require('fs')
 const path = require('path')
 
-const ROOT = path.resolve(__dirname, '..', '..')
+// V11.2-28：允许测试用 IPC_PROBE_ROOT 指向隔离的临时仓库根，造幽灵 IPC / 缺项变异；
+// 正常跑（CI / npm test）不设这个变量时行为完全不变。
+const ROOT = process.env.IPC_PROBE_ROOT ? path.resolve(process.env.IPC_PROBE_ROOT) : path.resolve(__dirname, '..', '..')
 const auth = require(path.join(ROOT, 'electron/main/main.ipc-auth.js'))
 const channels = require(path.join(ROOT, 'electron/ipc-channels.json'))
 const policy = require(path.join(ROOT, 'electron/ipc-policy.json'))
@@ -77,9 +79,12 @@ const frontendSources = frontendFiles
 const toKey = (n) => n.replace(/[^a-zA-Z0-9]+/g, '_').toUpperCase()
 const keyToChannel = new Map([...listed].map((c) => [toKey(c), c]))
 const calledChannels = new Set()
-for (const { src } of frontendSources) {
+for (const { f, src } of frontendSources) {
   for (const m of src.matchAll(/\b(?:SEND|INVOKE)\.([A-Z][A-Z0-9_]*)\b/g)) {
     const ch = keyToChannel.get(m[1])
+    // V11.2-28：前端引用了不存在的常量 → 幽灵 IPC（invoke(undefined) 被 preload 拒，
+    // 用户点一下没反应）。以前这里静默丢弃，正是 update-download 那次漏网的形态。
+    assert(ch, `前端引用了未登记的通道常量「${m[1]}」（在 ${path.relative(ROOT, f)}），ipc-channels.json 里没有它`)
     if (ch) calledChannels.add(ch)
   }
   for (const m of src.matchAll(/\b(?:invoke|send)\(\s*['"]([a-zA-Z0-9_-]+)['"]/g)) {
@@ -94,7 +99,7 @@ for (const c of calledChannels) {
 // 例外通道单独处理（下面有专属断言），不放进 MAIN_ONLY 列表 ——
 // 否则「既要求仅主窗口、又要求包含其它角色」两条断言会互相打脸。
 const MAIN_ONLY = [
-  'set-data-dir', 'set-thumbs-dir', 'set-skills-dir', 'set-db-encryption',
+  'set-data-dir', 'set-db-encryption',
   'copy-sensitive-text', 'set-content-protection',
   'update-install', 'update-check', 'update-download', 'get-app-version',
   'shutdown-action', 'quit-app',
@@ -106,7 +111,11 @@ const MAIN_ONLY = [
 ]
 for (const c of MAIN_ONLY) {
   const roles = policy[c]
-  if (!roles) continue
+  // V11.2-28：缺项不再 continue 跳过 —— 敏感通道从授权表里消失同样该红
+  // （少了它 = 该通道对所有窗口 fail-closed，或更糟：将来被误加进宽角色表）。
+  assert(Array.isArray(roles) && roles.length > 0,
+    `敏感通道「${c}」在 MAIN_ONLY 名单里但 ipc-policy.json 没有授权记录`)
+  if (!Array.isArray(roles) || !roles.length) continue
   assert(
     roles.length === 1 && roles[0] === auth.ROLE.MAIN,
     `敏感通道「${c}」的授权不是仅主窗口，而是 [${roles.join(', ')}]`

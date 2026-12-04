@@ -3,12 +3,12 @@
 //
 // 背景：V8 C-6（更新链信任根）未施工，安装包没有发布者签名。原实现下载完
 // 直接 spawn exe + /SILENT 静默安装，完全绕过 Windows 的 UAC / SmartScreen。
-// 新方案：主进程只做安装前复核，然后 shell.openPath 把安装包交给用户手动装；
-// dev mock 场景绝不执行假包，只在文件管理器里定位。
+// 新方案：主进程只做安装前复核，然后在文件管理器里定位安装包，由用户自己双击；
+// 正式版与 dev mock 都不执行下载的 exe。
 //
-// 判据：①纯函数真跑（源解析 / 安装动作选择）；②抽出真实 UPDATE_INSTALL
-// handler 的 body 注入假依赖执行，验证两条路径与失败分支；③静态确认静默
-// 安装线索清零。全部为执行判据，不是「文件读完」式假绿。
+// 判据：①纯函数真跑（源解析）；②抽出真实 UPDATE_INSTALL
+// handler 的 body 注入假依赖执行，验证定位路径与失败分支；③静态确认
+// 静默安装 / 直接执行安装包的线索清零。全部为执行判据，不是「文件读完」式假绿。
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
@@ -54,13 +54,6 @@ test('resolveUpdateEndpoints：仅 dev + 回环 http 走 mock，打包环境恒 
   assert.equal(updater.resolveUpdateEndpoints({ CLASSNEST_UPDATE_MOCK_BASE: 'https://evil.example' }, true).allowLocalMock, false)
 })
 
-test('resolveInstallAction：只有 dev + mock 才定位假包，打包环境永远打开', () => {
-  assert.equal(updater.resolveInstallAction({ dev: true, allowLocalMock: true }), 'reveal')
-  assert.equal(updater.resolveInstallAction({ dev: true, allowLocalMock: false }), 'open')
-  assert.equal(updater.resolveInstallAction({ dev: false, allowLocalMock: true }), 'open', '即使误配 mock，打包环境也不能定位假包')
-  assert.equal(updater.resolveInstallAction({ dev: false, allowLocalMock: false }), 'open')
-})
-
 // ---------------- 真跑安装 handler ----------------
 
 function extractInstallBody(code) {
@@ -82,7 +75,6 @@ async function runInstall({
   allowLocalMock = false,
   tampered = false,
   sizeMismatch = false,
-  openError = '',
 } = {}) {
   const body = extractInstallBody(CODE)
   const states = []
@@ -98,9 +90,7 @@ async function runInstall({
     sha256File: async () => (tampered ? 'b'.repeat(64) : GOOD_DIGEST),
     setUpdateState: (patch) => states.push(patch),
     resolveUpdateEndpoints: () => ({ allowLocalMock }),
-    resolveInstallAction: updater.resolveInstallAction,
     shell: {
-      openPath: async () => { calls.push('openPath'); return openError },
       showItemInFolder: () => { calls.push('showItemInFolder') },
     },
     isPackaged: packaged,
@@ -109,27 +99,28 @@ async function runInstall({
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   const fn = new AsyncFunction('deps', `
     const { app, fs, path, sha256File, setUpdateState, resolveUpdateEndpoints,
-      resolveInstallAction, shell, isPackaged, state } = deps
+      shell, isPackaged, state } = deps
     let installBusy = false
     let downloadedInstallerPath = state.path
     let downloadedInstallerDigest = state.digest
     let downloadedInstallerSize = state.size
+    let downloadedInstallerVersion = ''
     ${body}
   `)
   await fn(deps)
   return { states, calls, last: states[states.length - 1] || {} }
 }
 
-test('打包环境：复核通过后 openPath 打开安装包，不执行、不退出、状态 opened', async () => {
+test('打包环境：复核通过后只定位安装包，不执行、不退出、状态 opened', async () => {
   const r = await runInstall({ packaged: true })
-  assert.deepEqual(r.calls, ['openPath'], '必须交给 Windows 安装向导，且不能静默执行')
+  assert.deepEqual(r.calls, ['showItemInFolder'], '正式版也不能替用户执行下载的 exe')
   assert.equal(r.last.status, 'opened')
   assert.equal(r.last.error, null)
 })
 
-test('dev mock：只定位假包，绝不 openPath / 执行', async () => {
+test('dev mock：同样只定位假包，不执行', async () => {
   const r = await runInstall({ packaged: false, allowLocalMock: true })
-  assert.deepEqual(r.calls, ['showItemInFolder'], '假 exe 绝不能被 openPath 执行')
+  assert.deepEqual(r.calls, ['showItemInFolder'], '假 exe 绝不能被直接执行')
   assert.equal(r.last.status, 'opened')
 })
 
@@ -146,26 +137,13 @@ test('大小不符：报错，绝不打开', async () => {
   assert.match(r.last.error, /大小不符/)
 })
 
-test('openPath 失败：报错但应用不退出，用户仍留在界面里', async () => {
-  const r = await runInstall({ openError: 'no app associated' })
-  assert.deepEqual(r.calls, ['openPath'])
-  assert.equal(r.last.status, 'error')
-  assert.match(r.last.error, /打开安装包失败/)
-  // V10-E02-02：安装包绝对路径不能广播给渲染层，避免泄漏本机用户名/目录结构。
-  // @pin electron/main/main.updater.js#UPDATE_INSTALL
-  assert.doesNotMatch(r.last.error, /fake-userData|update-cache|ClassNest-Setup/,
-    '错误文案里不能拼安装包绝对路径')
-})
-
-test('静态：静默安装线索清零（child_process / SILENT / app.quit / stopBackend）', () => {
+test('静态：静默安装与直接执行安装包的线索清零', () => {
   // 只查代码行：注释里保留「历史漏洞为什么危险」的说明是必要的，不算回退。
   const codeLines = CODE.split('\n').filter((line) => !line.trimStart().startsWith('//'))
-  for (const dead of ['child_process', '/SILENT', '/CLOSEAPPLICATIONS', 'app.quit(', 'stopBackend']) {
+  for (const dead of ['child_process', '/SILENT', '/CLOSEAPPLICATIONS', 'app.quit(', 'stopBackend', 'openPath']) {
     // @pin electron/main/main.updater.js#UPDATE_INSTALL
-    assert.ok(!codeLines.some((line) => line.includes(dead)), `不应再出现静默安装线索：${dead}`)
+    assert.ok(!codeLines.some((line) => line.includes(dead)), `不应再出现执行安装包的线索：${dead}`)
   }
-  // @pin electron/main/main.updater.js#UPDATE_INSTALL
-  assert.match(CODE, /shell\.openPath\(resolved\)/)
   // @pin electron/main/main.updater.js#UPDATE_INSTALL
   assert.match(CODE, /shell\.showItemInFolder\(resolved\)/)
 })

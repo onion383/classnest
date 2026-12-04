@@ -11,10 +11,16 @@ const undoStore = require('../../services/undoStore')
 const { executors } = require('./undo.executors')
 const { withGridCache } = require('./undo.helpers')
 const {
-  pushRecord, flip, rewindTo, undoCellOnly, undoOriginBatch, redoOriginBatch, undoAiChange, undoAiChanges, listAiChanges,
+  pushRecord, flip, rewindTo, undoCellOnly, undoOriginBatch, redoOriginBatch, flipByIds, undoAiChange, undoAiChanges, listAiChanges, listVisibleChanges,
   staleReason, getRecord,
 } = require('./undo.records')
 const { sweepPendingFileCompensation, filePending } = require('./undo.recovery')
+// 表中文名与「AI/MCP 数据权限」面板同源：都从 ai.constants 的 READ_TABLE_SPECS 派生。
+// 撤销面板以前自己写死一份（学生表/收费记录/成绩记录），同一张表在两处两种叫法。
+const { READ_TABLE_LABELS } = require('../ai/ai.constants')
+const TABLE_LABELS = Object.fromEntries(
+  Object.entries(READ_TABLE_LABELS).map(([key, spec]) => [key, spec.label])
+)
 
 const router = express.Router()
 
@@ -32,7 +38,29 @@ router.get('/', async (req, res) => {
   // 比启动时更准（启动只能猜「上次用过的那个库」，隐私库那时还解不开）。
   // 收敛失败不影响列表：面板照常打开，只是这次没修好，计数会体现在 pendingFile 里。
   try { await sweepPendingFileCompensation() } catch (_) { /* best-effort: 收敛失败不影响列表 */ }
-  const rows = undoStore.listAll()
+  // 分页可选：传 ?limit= 走分页（按最新在前取一页，多回 total/limit/offset），
+  // 不传则整表返回（行为不变，兼容其它调用方）。上限 5000 防一次要爆内存。
+  const rawLimit = req.query.limit
+  const paging = rawLimit != null
+  let total = 0
+  let pageLimit = 0
+  let pageOffset = 0
+  let rows
+  if (paging) {
+    pageLimit = Number(rawLimit)
+    if (!Number.isInteger(pageLimit) || pageLimit <= 0 || pageLimit > 5000) {
+      return res.status(400).json({ error: 'limit 必须是 1~5000 的整数' })
+    }
+    pageOffset = Number(req.query.offset == null ? 0 : req.query.offset)
+    if (!Number.isInteger(pageOffset) || pageOffset < 0) {
+      return res.status(400).json({ error: 'offset 必须是非负整数' })
+    }
+    const page = undoStore.listPage(pageLimit, pageOffset)
+    rows = page.rows
+    total = page.total
+  } else {
+    rows = undoStore.listAll()
+  }
   const groups = []
   const map = new Map()
   for (const r of rows) {
@@ -60,7 +88,9 @@ router.get('/', async (req, res) => {
   // 用户点「重试」走 POST /pending/retry。0 是常态，不占界面。
   let pendingFile = 0
   try { pendingFile = filePending.countOpen() } catch (_) { /* best-effort: 计数读不到就不提示，不影响列表 */ }
-  res.json({ groups, pendingFile })
+  res.json(paging
+    ? { groups, pendingFile, tableLabels: TABLE_LABELS, total, limit: pageLimit, offset: pageOffset }
+    : { groups, pendingFile, tableLabels: TABLE_LABELS })
 })
 
 // 手动重试文件补偿待办（V9-I-30）：dead 的重新放回 pending 再扫一遍。
@@ -199,6 +229,31 @@ router.post('/origin/:origin/redo', async (req, res) => {
   res.json({ ok: true, label: batchLabel(b), batch: b.count })
 })
 
+// 按显式 id 列表整批回退/重做：消息「回退」专用（一次回退跨多条提案、多个 origin）。
+// 已翻方向的记录跳过、含文件操作的跳过，其余在一个 SAVEPOINT 里整批执行，
+// 任一条失败整批回滚 —— 不会像逐条 /:id/undo 那样中途 400 留下半撤状态。
+// body: { ids: number[], mode: 'undo' | 'redo' }
+router.post('/batch-flip', async (req, res) => {
+  const mode = req.body && req.body.mode === 'redo' ? 'redo' : 'undo'
+  const ids = req.body && Array.isArray(req.body.ids) ? req.body.ids : []
+  try {
+    const r = await flipByIds(ids, mode)
+    if (!r.ok) return res.status(400).json({ error: r.error, skipped: r.skipped })
+    res.json({
+      ok: true,
+      mode,
+      flipped: r.flipped,
+      skipped: r.skipped,
+      label: mode === 'undo'
+        ? (r.flipped.length > 1 ? `已回退 ${r.flipped.length} 项改动` : (r.flipped[0]?.label || ''))
+        : (r.flipped.length > 1 ? `已重做 ${r.flipped.length} 项改动` : (r.flipped[0]?.label || '')),
+      change: { type: 'full_reload' },
+    })
+  } catch (err) {
+    sendError(res, err)
+  }
+})
+
 // 路径里的 :id 收敛成正整数。
 // Number('abc') → NaN、Number('1.5') → 1.5、Number('') → 0：这些值绑进 SQL 不会抛错
 // （better-sqlite3 允许 NaN），只是查不到记录 → 表现为「记录不存在」。
@@ -284,5 +339,6 @@ router.delete('/', (req, res) => {
 router.undoAiChange = undoAiChange
 router.undoAiChanges = undoAiChanges
 router.listAiChanges = listAiChanges
+router.listVisibleChanges = listVisibleChanges
 
 module.exports = router

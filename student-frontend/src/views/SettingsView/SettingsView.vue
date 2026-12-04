@@ -356,8 +356,10 @@
                  左侧竖线 + 圆点表达「先后」：实心点 = 这条仍生效，空心点 = 已撤销。
                  回退语义是「退到这条为止、连同它之后」，所以列表从新到旧读下来，
                  越往下越早；圆点由实变空的位置就是当前停在的时间点。 -->
-            <ul ref="undoListRef" class="undo-tl h-full overflow-y-auto app-custom-scroll">
-              <li v-for="ent in undoActiveGroup.entries" :key="ent.key" class="undo-tl-row transition-theme">
+            <ul ref="undoListRef" class="undo-tl h-full overflow-y-auto app-custom-scroll" @scroll="onUndoTlScroll">
+              <!-- 虚拟滚动上下垫片：撑出真实总高，滚动条长度不随窗口跳动 -->
+              <li v-if="undoVirtual.padTop" class="undo-vpad" :style="{ height: undoVirtual.padTop + 'px' }" aria-hidden="true"></li>
+              <li v-for="ent in undoRenderEntries" :key="ent.key" :data-undo-key="ent.key" class="undo-tl-row transition-theme">
                 <span class="undo-tl-gutter">
                   <span class="undo-tl-dot" :class="{ 'is-undone': ent.dir === 0 }"></span>
                 </span>
@@ -378,19 +380,29 @@
                       @click="toggleUndoExpand(ent.key)"
                     >{{ isUndoExpanded(ent.key) ? '收起' : `展开 ${ent.members.length} 条` }}</button>
                   </div>
-                  <ul v-if="(ent.members || []).length > 1 && isUndoExpanded(ent.key)" class="undo-members">
-                    <li v-for="m in ent.members" :key="m.id" class="undo-member">
-                      <span class="text-xs truncate" :class="m.dir === 0 ? 'text-text-muted' : 'text-text'">{{ m.label }}</span>
-                      <button
-                        v-if="m.canOnly && m.dir === 1"
-                        type="button"
-                        class="undo-only flex-shrink-0"
-                        :disabled="busyUndo || !!m.stale"
-                        :title="m.stale || ''"
-                        @click="undoMember(m)"
-                      >{{ m.stale ? '已失效' : '只撤这一条' }}</button>
-                    </li>
-                  </ul>
+                  <Transition name="undo-expand" @after-enter="scrollUndoRowToTop(ent.key)">
+                    <div v-if="(ent.members || []).length > 1 && isUndoExpanded(ent.key)" class="undo-expand-wrap">
+                      <!-- 内层负责展开动画裁剪；明细 ul 限高滚动，100 行也能滚着看完 -->
+                      <div class="undo-expand-inner">
+                        <ul class="undo-members">
+                          <!-- 批次明细按正式行排版：时间 + 来源标签 + 内容 + 单条按钮，前面缩进表示归属 -->
+                          <li v-for="m in ent.members" :key="m.id" class="undo-member">
+                            <span class="text-xs text-text-muted flex-shrink-0">{{ fmtTs(m.ts) }}</span>
+                            <span class="src-chip flex-shrink-0" :class="sourceBadgeClass(ent.source)">{{ sourceLabel(ent.source) }}批量</span>
+                            <span class="text-sm truncate min-w-0 flex-1" :class="m.dir === 0 ? 'text-text-muted' : 'text-text'">{{ m.label }}</span>
+                            <button
+                              v-if="m.canOnly && m.dir === 1"
+                              type="button"
+                              class="undo-only flex-shrink-0"
+                              :disabled="busyUndo || !!m.stale"
+                              :title="m.stale || ''"
+                              @click="undoMember(m)"
+                            >{{ m.stale ? '已失效' : '撤销这一条' }}</button>
+                          </li>
+                        </ul>
+                      </div>
+                    </div>
+                  </Transition>
                 </div>
                 <div class="flex-shrink-0">
                   <button
@@ -408,6 +420,7 @@
                   >重做到此</button>
                 </div>
               </li>
+              <li v-if="undoVirtual.padBottom" class="undo-vpad" :style="{ height: undoVirtual.padBottom + 'px' }" aria-hidden="true"></li>
             </ul>
           </div>
         </div>
@@ -943,7 +956,7 @@
     </div>
 
     <!-- 账号数据管理：空间管理区「管理」入口打开（默认永久，删除全部需显式点击） -->
-    <AccountDataDialog v-model:visible="accountDataVisible" @view="openDataManageFromSettings" @view-snapshots="openSnapshotPickerFromSettings" @view-trash="openTrashPreview" @changed="loadDiskUsage(true)" />
+    <AccountDataDialog v-model:visible="accountDataVisible" @view="openDataManageFromSettings" @view-snapshots="openSnapshotPickerFromSettings" @view-trash="openTrashPreview" @changed="onAccountDataChanged" />
     <TrashPreviewDialog v-if="trashPreviewKind" :visible="true" :kind="trashPreviewKind" :z-index="10014" @close="trashPreviewKind = ''" @changed="loadDiskUsage(true)" />
     <!-- 四层：管理 10012 → 选择/数据管理 10014 → 具体快照管理 10016 → 内部确认 10017 -->
     <DataManageDialog v-if="dataManageOpened" v-model:visible="dataManageOpen" :z-index="10014" />
@@ -1079,7 +1092,7 @@
 
 <script setup vapor>
 import { getCurrentUser } from '../../utils/authStorage.js'
-import { ref, reactive, computed, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppHelp from '../../components/base/AppHelp.vue'
 import DialogShell from '../../components/base/DialogShell.vue'
@@ -1104,11 +1117,13 @@ import { resourceUrl } from '../../utils/apiUrl'
 import { settingsClassDialogOpen } from '../../utils/classScope.js'
 import { readFastStartup } from '../../utils/fastStartup.js'
 import { useDisposables } from '../../utils/disposables.js'
+import { replayCssAnimations } from '../../utils/replayCssAnimations.js'
 import { prefetch } from '../../utils/dialogPrefetch'
 import { pinyinHit } from '../../utils/pinyinSearch.js'
 import '../../styles/dialog-transition.css'
 import { useSettingsSearch } from './SettingsView.search.js'
-import { useSettingsData } from './SettingsView.data.js'
+import { useSettingsData, undoRowScrollTarget } from './SettingsView.data.js'
+import { undoVirtualWindow } from '../../utils/undoVirtual.js'
 import { useSettingsAppearance } from './SettingsView.appearance.js'
 import { RECEIVE } from '../../electronChannels.js'
 import { useNotification } from '../../composables/useNotification.js'
@@ -1349,6 +1364,9 @@ const busyDataDir = ref(false)
 const securityLevel = ref('')
 const securityLevelLoading = ref(true)
 const busySecurityLevel = ref(false)
+// 逐班安全态（V11.2-08/09）：账号级聚合为 plain/privacy 时，界面要能按班说清，
+// 不把「某班明文」说成全账号明文、也不把「某班加密但未开隐私」说成只能恢复词找回。
+const classSecurity = ref([])
 // 登录保持天数（按账号）：后端是唯一判定方，这里只放展示值 + 可选项
 const loginPolicyDays = ref(30)
 const loginPolicyOptions = ref([])
@@ -1361,6 +1379,30 @@ const recoveryMounted = ref(false)
 watch(() => privacyPhrase.value, (v) => { if (v) recoveryMounted.value = true })
 // 撤销记录
 const undoGroups = ref([])
+// 分页懒加载（学生管理页同款）：undoRecords 是已加载的扁平记录（新→旧），
+// 每次拉完从它重算 groups，跨页同批次自动合并。undoPage 存游标，undoPaging 可关（拉全量）。
+const undoRecords = ref([])
+const undoPageSize = 50
+const undoPaging = true
+const undoPage = reactive({ offset: 0, total: 0, hasMore: false, loading: false })
+// 虚拟滚动：实测行高（key→px）+ 版本号触发重算；scrollTop/viewport 由滚动与 ResizeObserver 喂。
+const undoRowHeights = new Map()
+const undoHeightsRev = ref(0)
+const undoScrollTop = ref(0)
+const undoViewportH = ref(300)
+let undoResizeObs = null
+// 测当前 DOM 里所有已渲染行的高度（含展开后的），喂给虚拟窗口。
+function measureUndoRows() {
+  const box = undoListRef.value
+  if (!box) return
+  let changed = false
+  for (const el of box.querySelectorAll('li[data-undo-key]')) {
+    const key = el.getAttribute('data-undo-key')
+    const h = el.getBoundingClientRect().height
+    if (h > 0 && undoRowHeights.get(key) !== h) { undoRowHeights.set(key, h); changed = true }
+  }
+  if (changed) undoHeightsRev.value++
+}
 // 还没收尾的文件补偿条数（撤销/重做照片时文件搬了、索引没写回）。
 // 后端在列表请求里已经自动扫过一遍，所以这里 >0 就是「自动修不掉，要人看一眼」。
 const undoPendingFile = ref(0)
@@ -1389,6 +1431,27 @@ const undoActiveGroup = computed(() => {
   if (!list.length) return null
   return list.find(g => g.key === undoActiveKey.value) || list[0]
 })
+// 虚拟滚动窗口：当前表的折叠行做窗口化，行高不固定（展开会变高）用实测 Map + 估算兜底。
+const undoVirtual = computed(() => {
+  void undoHeightsRev.value // Map 本身非响应式，靠这个版本号触发重算
+  return undoVirtualWindow({
+    rows: (undoActiveGroup.value && undoActiveGroup.value.entries) || [],
+    heights: undoRowHeights,
+    estH: 40,
+    scrollTop: undoScrollTop.value,
+    viewportH: undoViewportH.value,
+    overscan: 6,
+    virtualFrom: 60,
+  })
+})
+// 真正渲染的行：窗口化时是切片，否则整表（零拷贝）。
+const undoRenderEntries = computed(() => {
+  const all = (undoActiveGroup.value && undoActiveGroup.value.entries) || []
+  const w = undoVirtual.value
+  return w.active ? all.slice(w.start, w.end) : all
+})
+// 行渲染/翻页后测一次高度（requestAnimationFrame 等 DOM 落定），行高变化驱动虚拟窗口重算。
+watch(undoRenderEntries, () => requestAnimationFrame(measureUndoRows))
 // 标签行右侧的合计：口径与标签上的数字一致（都是「步」，不是「条」），随来源筛选一起变
 const undoTotalSteps = computed(() =>
   filteredUndoGroups.value.reduce((s, g) => s + (g.entries || []).filter(e => e.dir === 1).length, 0)
@@ -1398,6 +1461,8 @@ const undoListRef = ref(null)
 const busyUndo = ref(false)
 // 撤销列表首屏：空列表和「还在读」是两件事，不能都显示「暂无记录」（会闪一下假空态）
 const undoLoading = ref(true)
+// KeepAlive 首次激活紧跟 onMounted，已经拉过一次；标记让 onActivated 跳过首次、只在其后切回时重拉。
+let undoMountedOnce = false
 // 展开「一次改动（N 项）」里的逐条明细：只有同一批次（同一次保存）改了多格时才有意义。
 // 展开后每条自带「只撤这一条」——值日/座位这类单格记录可以跳过后面的记录单独退
 // （整块快照类型不给这个按钮，后端也会拒绝）。
@@ -1405,8 +1470,38 @@ const undoExpanded = reactive({})
 function toggleUndoExpand(key) {
   undoExpanded[key] = !undoExpanded[key]
 }
+// 展开动画结束后由 <Transition @after-enter> 调用：此时 DOM 高度已就位，
+// scrollHeight 才包含明细，定位不会被钳住；瞬时赋值避免 smooth 与动画抢布局卡住。
+function scrollUndoRowToTop(key) {
+  measureUndoRows() // 展开后行高变了，先测再定位（虚拟窗口才能算准）
+  const box = undoListRef.value
+  const row = box && box.querySelector(`[data-undo-key="${CSS.escape(key)}"]`)
+  const top = undoRowScrollTarget(box, row)
+  if (top != null) box.scrollTop = top
+}
 function isUndoExpanded(key) {
   return !!undoExpanded[key]
+}
+// 账号数据管理弹窗改了保留档位/删了数据：重扫占用，并刷新撤销列表
+// （撤销记录可能被删，面板要跟着更新）。
+function onAccountDataChanged() {
+  loadDiskUsage(true)
+  ctx.loadUndo({ silent: true, mode: 'full' })
+}
+
+// 滚到列表底部附近加载下一页（学生管理页同款 nearBottom + armed 去重）。
+// 到底后继续滚会持续触发 scroll，没有 armed 标志会刷出一串请求。
+let undoScrollArmed = true
+function onUndoTlScroll() {
+  const el = undoListRef.value
+  if (!el) return
+  undoScrollTop.value = el.scrollTop // 虚拟窗口定位
+  const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120
+  if (nearBottom) {
+    if (undoScrollArmed) { undoScrollArmed = false; ctx.loadMoreUndo() }
+  } else {
+    undoScrollArmed = true
+  }
 }
 // 点标签切表：内容整体换掉，滚动位置必须回到顶部，
 // 否则新表会停在上一张表留下的中间位置，看着像「没切过去」。
@@ -1415,6 +1510,8 @@ function selectUndoGroup(key) {
   undoActiveKey.value = key
   const el = undoListRef.value
   if (el) el.scrollTop = 0
+  undoScrollTop.value = 0 // 虚拟窗口跟着回顶
+  undoScrollArmed = true
   // 失效状态只算当前这张表：切表再取，不在进入页面时把所有表都算一遍
   ctx.loadUndoStale(key)
 }
@@ -1486,7 +1583,12 @@ const securityLevelOptions = computed(() => {
 const securityLevelHint = computed(() => {
   if (securityLevelLoading.value) return '加载中…'
   if (busySecurityLevel.value) return '切换中…'
-  if (securityLevel.value === 'plain') return '当前为明文，可升级为加密'
+  if (securityLevel.value === 'plain') {
+    // 列出明文班（V11.2-08）：只说「当前为明文」用户不知道是哪几个班要补加密。
+    const plain = classSecurity.value.filter((c) => c.encrypted === false)
+    if (plain.length) return `以下班级为明文：${plain.map((c) => c.className || c.slug).join('、')}`
+    return '当前为明文，可升级为加密'
+  }
   return ''
 })
 // 登录保持的右侧提示：只表达状态，天数本身已经在左侧下拉里
@@ -1537,11 +1639,14 @@ const securityNewPwdHint = computed(() => (
     ? '恢复词只显示一次，务必先下载保存；密码与恢复词同时丢失将无法恢复数据。'
     : '请记牢：忘记密码可在原机走「忘记密码 → 使用本机信息恢复」；换机后无法找回。'
 ))
-const changePwdHint = computed(() => (
-  securityLevel.value === 'privacy'
-    ? '改完请记牢：超级隐私模式忘记密码只能用恢复词找回。'
-    : '忘记密码可以点击下面的按钮尝试恢复。'
-))
+const changePwdHint = computed(() => {
+  if (securityLevel.value !== 'privacy') return '忘记密码可以点击下面的按钮尝试恢复。'
+  // 混合态（V11.2-09）：任一班开隐私 → 账号级显示 privacy，但另有 encrypted=1/protect=0
+  // 的班仍可由本机主密钥解锁，不能一刀切说「只能用恢复词找回」。
+  const nonPrivacy = classSecurity.value.filter((c) => c.encrypted === true && c.protect === false)
+  if (nonPrivacy.length) return '部分班级仍由本机主密钥保护，可在原机恢复；开启超级隐私的班级忘记密码只能用恢复词找回。'
+  return '改完请记牢：超级隐私模式忘记密码只能用恢复词找回。'
+})
 // 主题下拉与主题选择器共用 store 的 allThemes，避免两处列表漂移
 const themeOptions = computed(() => {
   return allThemes.value.map(t => ({ value: t.id, label: t.name }))
@@ -1615,9 +1720,11 @@ const bgImagePreviewUrl = computed(() => {
 const hasUndoRecords = computed(() => {
   return undoGroups.value.length > 0
 })
-const _undoKeyLabels = computed(() => {
-  return { students: '学生表', fee_records: '收费记录', leave_records: '请假记录', score_records: '成绩记录', group_manage: '分组管理', album: '班级相册' }
-})
+// 表中文名由后端 /api/undo 下发，与 AI/MCP 权限表同源（READ_TABLE_LABELS）。
+// 前端不再写第二份映射——以前这里写死「学生表/收费记录/成绩记录」，
+// 和权限表的「学生名单/班费收支/加分扣分」对不上，同一张表两种叫法。
+// 不在映射里的历史分组名（如「班干部」）原样显示。
+const undoTableLabels = ref({})
 // 性能面板：全局存活状态——三个目标全部存活才算「正常」，否则「部分未启动」
 const perfAllAlive = computed(() => {
   const a = perfAlive.value
@@ -1695,7 +1802,7 @@ const ctx = {
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
   screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
-  securityDialog, privacyPhrase, undoGroups, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, selectedThemeId, mergeNotifications,
+  securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, selectedThemeId, mergeNotifications,
   bgImageUrl, bgImageFileName, perfProcs, perfTopRatio, perfAlive, perfTotal, perfAvg, perfMax,
   perfFront, perfBackend, perfOther, perfStartupTotal, fastStartup, busyGc, busyRestartBackend, busyRestartWidget,
   busyRestartAll, _perfTimer, diskUsage, diskUsageError, busyDisk, busyPurgeThumbs, busySweepThumbs, busyVacuum, vacuumDialog, busyLogs, busyCache,
@@ -1708,7 +1815,7 @@ const ctx = {
   loginPolicyDays, loginPolicyOptions, loginPolicyHint, loginPolicyLoading, busyLoginPolicy,
   securityDialogMessage, themeOptions, isGlassTheme, settingsSearchResults, semesterOptions, activeSemester,
   deleteSemesterMessage, semesterWeeks, semesterDateError, semesterDatesDirty, bgImagePreviewUrl,
-  hasUndoRecords, _undoKeyLabels, perfAllAlive, perfRows, perfMaxKB, diskSegments,
+  hasUndoRecords, perfAllAlive, perfRows, perfMaxKB, diskSegments,
   // store / router（普通对象）
   themeStore, route, router,
   // 模板 ref
@@ -1761,7 +1868,12 @@ function onLocalRecoverDone() {
 // 懒加载弹窗保活：首次打开后保持挂载，关闭只降 visible，保留退出动画
 watch(() => dialog.value.visible, (n) => { if (n) dialogMounted.value = true })
 // 关键字变化时高亮回到第一条（回车默认跳第一个）
-watch(settingsSearch, () => { searchActiveIndex.value = 0 })
+watch(settingsSearch, () => {
+  searchActiveIndex.value = 0
+  // 结果行 :key 保持 item.id（V4-B08-05：掺搜索词会每击键全量重挂载 DOM），
+  // 所以复用节点的浮入动画不会自动重播；把动画拨回 0，逐条错开的节奏照旧。
+  nextTick(() => replayCssAnimations(settingsSearchPopup.value, 'settingsSearchRowIn'))
+})
 // 跨页定位：其他页面（如标题栏全局搜索）跳转到 /settings?focus=... 时定位到目标设置
 watch(() => route.query.focus, () => { ctx._applyRouteFocus() })
 
@@ -1798,6 +1910,16 @@ onMounted(() => {
   bgImageUrl.value = themeStore.backgroundImage
   mergeNotifications.value = (localStorage.getItem('mergeNotifications') ?? '1') === '1'
   ctx.loadUndo()
+  undoMountedOnce = true
+  // 虚拟滚动：观察容器可视高度；行高在列表渲染后测（ResizeObserver 会随展开收起自动回调）。
+  if (typeof ResizeObserver !== 'undefined') {
+    undoResizeObs = new ResizeObserver(() => {
+      const box = undoListRef.value
+      if (box) undoViewportH.value = box.clientHeight || 300
+      measureUndoRows()
+    })
+    if (undoListRef.value) undoResizeObs.observe(undoListRef.value)
+  }
   ctx.loadSemesterSettings()
   ctx.loadWidgetSettings()
   // 班级列表：账号信息区的「当前班级」和危险区的删班入口都要用，进页面拉一次。
@@ -1820,6 +1942,17 @@ onMounted(() => {
 // 必须在这里停掉轮询，否则离开设置页后仍会每 1.8s 采样一次（常驻开销）。
 onActivated(() => {
   ctx._startPerfPolling()
+  // 页面被 KeepAlive 缓存：MCP / AI / 另一个窗口在页面停留期间写的数据，
+  // 切回来时静默重拉一次撤销列表（onMounted 已拉过首次，这里跳过避免重复请求）。
+  // 类似 AI 消息的增量补新：但撤销会因 dir 翻转需要整体重算，所以全量重拉 +
+  // 保住滚动位置，做到无感——用户看着还是原来那一行，新记录自己冒出来。
+  if (undoMountedOnce) {
+    const box = undoListRef.value
+    const keepTop = box ? box.scrollTop : 0
+    Promise.resolve(ctx.loadUndo({ silent: true, mode: 'full' })).then(() => {
+      if (box && box.isConnected) box.scrollTop = keepTop
+    })
+  } else undoMountedOnce = true
   // 从别的页面切回来时库文件可能已经变大，重扫一次（20s 节流在方法内）
   ctx.loadDiskUsage()
   // 关闭菜单里的「下次不再提示」勾选框写的是同一个 key：切回来时重读一次，
@@ -1841,6 +1974,7 @@ onDeactivated(() => {
   cancelAnimationFrame(ctx._flashRaf)
 })
 onBeforeUnmount(() => {
+  if (undoResizeObs) { undoResizeObs.disconnect(); undoResizeObs = null }
   ctx.syncPrivacyPhraseGuard(false)
   ctx.clearDeleteTimer()
   ctx._stopPerfPolling()
@@ -1994,11 +2128,18 @@ onBeforeUnmount(() => {
 .undo-tl {
   padding: 6px 0;
 }
+/* 虚拟滚动垫片：只撑高度，不画时间轴竖线 */
+.undo-vpad {
+  list-style: none;
+  flex-shrink: 0;
+}
 .undo-tl-row {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 9px 16px 9px 0;
+  /* 展开后滚到顶时留一点上边距，别让行紧贴容器顶（同设置项搜索的 scroll-margin 思路） */
+  scroll-margin-top: 6px;
 }
 .undo-tl-gutter {
   position: relative;
@@ -2055,25 +2196,53 @@ onBeforeUnmount(() => {
 .undo-expand:hover {
   background: color-mix(in srgb, var(--color-info, #3b82f6) 12%, transparent);
 }
+/* 批次展开的明细：跟正式撤销行同等字号与行高，不因「被折叠过」就缩成附注。
+   前面缩进 + 竖线表明「这几条属于上面那一步」，但排版按正式行来。 */
+/* 收起/展开过渡：grid 0fr→1fr 能自适应内容高度，不用写死 max-height。
+   内层 min-height:0 + overflow:hidden 才能让 0fr 真的把内容收没。 */
+.undo-expand-wrap {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.12s ease, opacity 0.12s ease;
+}
+.undo-expand-enter-from,
+.undo-expand-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.undo-expand-enter-to,
+.undo-expand-leave-from {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.undo-expand-wrap > :deep(.undo-expand-inner) {
+  min-height: 0;
+  overflow: hidden;
+}
 .undo-members {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 3px 0 1px;
+  gap: 1px;
+  margin: 6px 0 2px;
+  /* 一批几十上百行时明细自己限高滚动，外层 .undo-tl 仍是主滚动容器；
+     overscroll-behavior 让明细滚到底不带动外层。 */
+  max-height: 12rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .undo-member {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 1px 0 1px 10px;
-  /* 虚竖线表明这几条属于上面那一步（缩进比时间轴浅一档） */
-  border-left: 1px dashed var(--color-border, #e5e7eb);
+  padding: 4px 0 4px 16px;
+  /* 竖线 + 缩进：这几条属于上面那一步；实线比虚线更像正式的时间轴延续 */
+  border-left: 2px solid color-mix(in srgb, var(--color-border-strong, #d1d5db) 70%, transparent);
 }
 .undo-only {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
-  padding: 0 7px;
+  padding: 1px 9px;
   border-radius: 999px;
   border: 1px solid var(--color-border, #e5e7eb);
   background: var(--color-surface, #fff);

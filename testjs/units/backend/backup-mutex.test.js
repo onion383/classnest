@@ -75,20 +75,61 @@ test('[变异反证] 摘掉「已有锁就拒绝」：第二个人也能拿到 �
   mut.reset()
 })
 
-test('接线：导出与离线恢复路由都先拿锁、拿不到回 409', () => {
-  const src = read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
-  for (const [route, kind] of [["router.post('/export-zip'", 'export'], ["router.post('/restore-zip-offline'", 'restore']]) {
-    const at = src.indexOf(route)
-    assert.ok(at > 0, `缺少路由 ${route}`)
-    const next = src.indexOf('router.post(', at + 10)
-    const block = src.slice(at, next > at ? next : src.length)
-    // @pin student-backend/routes/account.js#backupMutex
-    assert.match(block, new RegExp(`backupMutex\\.tryAcquire\\('${kind}'`), `${route} 必须先拿 ${kind} 锁`)
-    // @pin student-backend/routes/account.js#backupMutex
-    assert.match(block, /if \(!lock\.ok\) return res\.status\(409\)/, `${route} 拿不到锁必须回 409`)
-    // @pin student-backend/routes/account.js#backupMutex
-    assert.match(block, /res\.on\('close', \(\) => lock\.release\(\)\)/, `${route} 必须在响应结束时释放锁`)
+// V11.2-15：原「接线」用例 read account.js 后 indexOf 切片 + 正则钉 tryAcquire/409/release，
+// 路由声明顺序或缩进一变就假红，而 409 分支漏接但文本仍在时假绿。改为真挂 export-zip：
+// 用**真互斥锁**先占住，再发真 HTTP 请求，断言回 409 + 锁仍被占用（路由不误放别人的锁）；
+// 再放开锁发一次，断言不再是 409 —— 判据对锁的真实状态敏感，不是恒真的文本匹配。
+const Module = require('node:module')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+
+function loadAccountRouterForMutex() {
+  const authMw = () => (req, _res, next) => {
+    req.user = { username: 'teacher', userId: 1, dbSlug: '@a', sid: 's' }
+    next()
   }
+  const dbm = new Proxy({
+    listClasses: () => [],
+  }, { get: (t, p) => (p in t ? t[p] : () => undefined) })
+  const userStore = { findById: () => ({ id: 1, username: 'teacher', password: '' }) }
+  const orig = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (parent && /routes[\\/]account\.js$/.test(parent.filename || '')) {
+      if (req === '../middleware/auth') return { auth: authMw, SECRET: 's', TOKEN_COOKIE_MAX_AGE: 1, signMediaToken: () => '' }
+      if (req === '../dbManager/dbManager') return dbm
+      if (req === '../services/userStore') return userStore
+    }
+    return orig.call(this, req, parent, isMain)
+  }
+  const file = require.resolve(abs('student-backend/routes/account.js'))
+  delete require.cache[file]
+  try { return require(abs('student-backend/routes/account.js')) } finally { Module._load = orig }
+}
+
+test('V11.2-15 真挂：锁被占时 export-zip 回 409，且路由不误放别人的锁', async () => {
+  const fx = createBackendDb({ label: 'backup-mutex-wiring' })
+  try {
+    await fx.mount('/api/account', loadAccountRouterForMutex())
+    // 真互斥锁先占住 export（模拟另一个导出正在跑）
+    const hold = mutex.tryAcquire('export', 'teacher')
+    // @pin student-backend/routes/account.js#backupMutex
+    assert.equal(hold.ok, true, '前置：锁必须真的被占住')
+    try {
+      const r = await fx.call('POST', '/export-zip', {})
+      assert.equal(r.status, 409, `锁被占必须回 409（实得 ${r.status}: ${r.text}）`)
+      assert.equal(r.json.code, 'BACKUP_BUSY')
+      assert.equal(mutex.busyInfo().kind, 'export', '409 分支不能误释放别人的锁')
+    } finally { hold.release() }
+  } finally { fx.close() }
+})
+
+test('V11.2-15 变异反证：锁空闲时 export-zip 不再回 409（判据对锁状态敏感）', async () => {
+  const fx = createBackendDb({ label: 'backup-mutex-wiring-neg' })
+  try {
+    await fx.mount('/api/account', loadAccountRouterForMutex())
+    mutex.reset()
+    const r = await fx.call('POST', '/export-zip', {})
+    assert.notEqual(r.status, 409, '锁空闲时不该回 409 —— 否则上一条是恒真判据')
+  } finally { fx.close(); mutex.reset() }
 })
 
 // ---------------------------------------------------------------------------

@@ -24,14 +24,22 @@ const dbManager = require('../dbManager/dbManager')
 
 // kind → SQL 表名（受信任常量，绝不接受前端传表名）。
 // conversations 映射到 ai_conversations，但删除额外限定「空壳」，见 sqlWhere。
-const SQL_TABLES = { messages: 'ai_messages', history: 'domain_history', conversations: 'ai_conversations' }
+const SQL_TABLES = {
+  messages: 'ai_messages', history: 'domain_history', conversations: 'ai_conversations',
+  undo: 'undo_history',
+}
+// 时间列：undo_history 用 ts，其余 SQL 表用 created_at。判超期的 WHERE 要按列来，
+// 不能统一写 created_at（undo 表没这列）。
+const SQL_TIME_COL = { undo: 'ts' }
+const timeColOf = (kind) => SQL_TIME_COL[kind] || 'created_at'
 const SQL_KINDS = Object.keys(SQL_TABLES)
 const FILE_KINDS = ['albumTrash', 'receiptTrash']
 const KINDS = [...SQL_KINDS, ...FILE_KINDS]
-// 策略只是显示/偏好；'forever' 是唯一默认值。新加的 conversations 同样是 forever。
+// 策略只是显示/偏好；'forever' 是唯一默认值。新增的 undo 同样默认永久，
+// 系统绝不自己删撤销记录（撤销是后悔药，删了就退不回去了）。
 const POLICIES = ['forever', '7d', '30d', '180d']
 const DEFAULTS = {
-  messages: 'forever', history: 'forever', conversations: 'forever',
+  messages: 'forever', history: 'forever', conversations: 'forever', undo: 'forever',
   albumTrash: 'forever', receiptTrash: 'forever'
 }
 
@@ -189,10 +197,15 @@ function stats(slug = DEFAULT_SLUG) {
     FROM ai_conversations
     WHERE 1 = 1 ${SHELL_ONLY}
   `).get()
+  const undo = db.prepare(`
+    SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(payload) + LENGTH(label)), 0) AS bytes
+    FROM undo_history
+  `).get()
   const out = {
     messages: { count: messages.n, bytes: messages.bytes },
     history: { count: history.n, bytes: history.bytes },
     conversations: { count: shells.n, bytes: shells.bytes },
+    undo: { count: undo.n, bytes: undo.bytes },
   }
   for (const k of FILE_KINDS) {
     const files = collectFiles(k, null, slug)
@@ -225,6 +238,13 @@ function list(kind, limit = 50, slug = DEFAULT_SLUG) {
              created_at AS createdAt, updated_at AS updatedAt
       FROM ai_conversations WHERE 1 = 1 ${SHELL_ONLY}
       ORDER BY id DESC LIMIT ?
+    `).all(n)
+  }
+  if (kind === 'undo') {
+    return db.prepare(`
+      SELECT id, key, type, label, source, dir,
+             LENGTH(payload) AS bytes, ts AS createdAt
+      FROM undo_history ORDER BY id DESC LIMIT ?
     `).all(n)
   }
   if (FILE_KINDS.includes(kind)) {
@@ -261,7 +281,7 @@ function preview(patch, slug = DEFAULT_SLUG) {
       continue
     }
     out[k] = db.prepare(
-      `SELECT COUNT(*) AS n FROM ${SQL_TABLES[k]} WHERE created_at < ? ${sqlWhere(k)}`
+      `SELECT COUNT(*) AS n FROM ${SQL_TABLES[k]} WHERE ${timeColOf(k)} < ? ${sqlWhere(k)}`
     ).get(cutoffFor(days)).n
   }
   return out
@@ -281,12 +301,12 @@ function applyNow(patch, slug = DEFAULT_SLUG) {
     if (FILE_KINDS.includes(k)) {
       fileWork.push({ k, cutoff: Date.now() - days * 86400000 })
     } else {
-      sqlWork.push({ k, table: SQL_TABLES[k], where: sqlWhere(k), cutoff: cutoffFor(days) })
+      sqlWork.push({ k, table: SQL_TABLES[k], col: timeColOf(k), where: sqlWhere(k), cutoff: cutoffFor(days) })
     }
   }
   db.transaction(() => {
     for (const w of sqlWork) {
-      out[w.k] = db.prepare(`DELETE FROM ${w.table} WHERE created_at < ? ${w.where}`).run(w.cutoff).changes
+      out[w.k] = db.prepare(`DELETE FROM ${w.table} WHERE ${w.col} < ? ${w.where}`).run(w.cutoff).changes
     }
   })()
   for (const w of fileWork) {

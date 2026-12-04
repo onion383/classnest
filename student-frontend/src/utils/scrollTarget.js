@@ -17,6 +17,12 @@ export function setScrollTop(el, top) {
   el.scrollTo({ top, behavior: 'instant' })
 }
 
+/* 横向滚动条版本：同理，直接赋 scrollLeft 会被 scroll-behavior: smooth 接管成动画。 */
+export function setScrollLeft(el, left) {
+  if (!el || typeof el.scrollTo !== 'function') return
+  el.scrollTo({ left, behavior: 'instant' })
+}
+
 /* 把滑块位置夹进 [inset, inset + maxTop]。inset 是有上下箭头时留给按钮的高度。 */
 export function clampThumbTop(top, inset, maxTop) {
   return Math.min(inset + maxTop, Math.max(inset, top))

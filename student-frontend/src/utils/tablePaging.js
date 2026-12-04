@@ -39,3 +39,26 @@ export function nextPageState({ mode, loaded, total = 0 }) {
   const n = Number(total) || loaded
   return { offset: loaded, total: n, hasMore: loaded < n, fullLoaded: false }
 }
+
+/**
+ * 请假/加分这类后端的游标：响应直接给 hasMore（多取一条判定，不回 total）。
+ * 与 nextPageState 同形状，便于两处列表共用同一套 pageState 读写。
+ * @param {object} o
+ * @param {'replace'|'append'|'full'} o.mode 本次响应怎么应用
+ * @param {number} o.loaded 应用后的已加载行数
+ * @param {boolean} o.hasMore 后端回传的是否还有下一页（full 模式忽略）
+ * @returns {{offset:number,hasMore:boolean,fullLoaded:boolean}}
+ */
+export function nextHasMoreState({ mode, loaded, hasMore = false }) {
+  if (mode === 'full') return { offset: loaded, hasMore: false, fullLoaded: true }
+  return { offset: loaded, hasMore: !!hasMore, fullLoaded: false }
+}
+
+/**
+ * 滚到底触发追加前的单飞判定。
+ * @param {object} st {loading,hasMore}
+ * @returns {boolean} 该不该发下一页请求
+ */
+export function shouldLoadMore(st) {
+  return !!(st && !st.loading && st.hasMore)
+}

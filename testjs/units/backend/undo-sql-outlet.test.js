@@ -96,20 +96,9 @@ test('V9-U01-08 真跑：push 写 8 列 / source 分类正确 / claimDir 只认�
   assert.notEqual(bad.source, 'manual', '列顺序写反后 source 存进 ts 列 → 原判据确实在防这件事')
 })
 
-test('V9-U01-08 变异反证：每 key 上限被摘掉后记录无限增长', () => {
-  const normal = freshUndoStore()
-  for (let i = 0; i < 55; i++) normal.push({ key: 'many', type: 't', label: 'l', payload: {}, origin: '' })
-  const normalCount = normal.listAll().filter((r) => r.key === 'many').length
-  assert.equal(normalCount, 50, '每 key 上限必须 50')
-
-  const broken = loadMutated('student-backend/services/undoStore.js', (s) => s.replace(
-    "const over = db.prepare('SELECT id FROM undo_history WHERE key = ? ORDER BY id DESC LIMIT -1 OFFSET ?').all(key, MAX_KEYS)",
-    'const over = []'
-  ))
-  for (let i = 0; i < 55; i++) broken.push({ key: 'many', type: 't', label: 'l', payload: {}, origin: '' })
-  assert.ok(broken.listAll().filter((r) => r.key === 'many').length > 50,
-    '摘掉淘汰后记录无限增长 → 原判据确实在防这件事')
-})
+// 撤销保留策略已改「默认永久、系统不自动删」，旧的「每 key 50 条 + LIMIT -1 OFFSET」
+// 判据已失效（见 undo-retention.test.js：60 条全留 + retentionStore 默认 forever）。
+// 本文件只守 SQL 出口，不再重复保留策略的语义断言。
 
 test('undoStore 承担记录表与执行器动作的语句', () => {
   const st = sqlOf('student-backend/services/undoStore.js')
@@ -120,8 +109,11 @@ test('undoStore 承担记录表与执行器动作的语句', () => {
   // expected 校验读当前行也必须走 store（不许在 records/expected 里写裸 SQL）
   assert.ok(findFunction(analyze(read('student-backend/services/undoStore.js')).ast, 'findRowById'),
     'undoStore 应提供 findRowById(table, id)')
-  // 每 key 上限：面板不分页完全建立在这条上
-  assert.match(st, /LIMIT -1 OFFSET \?/)
+  // 新写入前清掉所有 redo（撤销时间线只能单向分叉）；保留策略由 retentionStore 管，
+  // 不再在这里裁剪。旧断言 LIMIT -1 OFFSET ? 已随永久化移除，见 undo-retention.test.js。
+  // @pin student-backend/services/undoStore.js#push
+  assert.match(st, /DELETE FROM undo_history WHERE dir = 0/)
+  assert.doesNotMatch(st, /LIMIT -1 OFFSET \?/, '撤销记录默认永久，push 不应再自动淘汰')
 })
 
 test('执行器的复合动作必须真的经 store', () => {

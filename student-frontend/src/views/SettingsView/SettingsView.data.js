@@ -3,7 +3,7 @@
 import { getCurrentUser, setCurrentUser, clearAuth, markLoggingOut } from '../../utils/authStorage.js'
 import { reportError } from '../../utils/reportError.js'
 import axios from 'axios'
-import { listUndo, listUndoStale, rewindTo, replayTo, clearUndo, undoOnly, undoBatch, undoById, retryPendingFile } from '../../api/undo'
+import { listUndo, listUndoStale, rewindTo, replayTo, clearUndo, undoOnly, undoBatch, redoBatch, undoById, retryPendingFile } from '../../api/undo'
 import { pad2, localDateStr } from '../../utils/dateTime.js'
 import { invalidateSemesterStart } from '../../utils/semesterStart.js'
 import { clearMediaToken } from '../../utils/apiUrl'
@@ -16,6 +16,8 @@ import { resetUserScopedCaches } from '../../utils/userScopedCache.js'
 import { bumpClassScope } from '../../utils/classScope.js'
 import { useNotification } from '../../composables/useNotification.js'
 import { rewindNotice, replayNotice, undoStepNotice, undoMemberNotice, apiErrorNotice } from './undoNotices.js'
+// 分页状态机与学生管理页共用同一套纯函数（first-page / append / full 口径一致）
+import { nextPageState } from '../../utils/tablePaging.js'
 
 // 这里不再自己读 Blob：响应错误拦截器（utils/blobError.js）已把失败体还原成对象，
 // 统一从 friendlyError 取文案，避免每个 blob 调用点各写一份解析。
@@ -45,19 +47,23 @@ function toMember(rec) {
 }
 
 function foldUndoEntries(records) {
+  // 按 origin 固定成一行：同一次提交（AI 一批、MCP 一次确认、手动一次批量）永远聚在一起，
+  // 不因其中几条被撤销（dir 翻转）而裂开、跑到别的位置。用户要的就是「批次固定」。
+  // 行级 dir 取「全部成员都在 redo 侧才算已撤销」——部分撤销仍显示生效，按钮继续撤余下的。
+  const byOrigin = new Map()
   const entries = []
   for (const rec of records || []) {
-    const last = entries[entries.length - 1]
-    if (rec.origin && last && last.origin === rec.origin && last.dir === rec.dir) {
-      last.ids.push(rec.id)
-      last.count += 1
-      last.members.push(toMember(rec))
+    if (rec.origin && byOrigin.has(rec.origin)) {
+      const e = byOrigin.get(rec.origin)
+      e.ids.push(rec.id)
+      e.count += 1
+      e.members.push(toMember(rec))
       // 批次是原子的：成员里只要有一条失效，整批都退不了
-      last.stale = last.stale || rec.stale || ''
+      e.stale = e.stale || rec.stale || ''
       continue
     }
-    entries.push({
-      key: rec.origin ? `o-${rec.origin}-${rec.dir}` : `r-${rec.id}`,
+    const e = {
+      key: rec.origin ? `o-${rec.origin}` : `r-${rec.id}`,
       origin: rec.origin || '',
       // 来源标签：同 origin 的批次必然同源，取首条即可
       source: rec.source || 'manual',
@@ -68,15 +74,40 @@ function foldUndoEntries(records) {
       count: 1,
       stale: rec.stale || '',
       members: [toMember(rec)]
-    })
+    }
+    entries.push(e)
+    if (rec.origin) byOrigin.set(rec.origin, e)
   }
   return entries.map((e) => {
+    // 部分撤销的行仍是「生效」：全部成员 dir=0 才算这一批已撤销。
+    const dir = e.members.every((m) => m.dir === 0) ? 0 : 1
     // 单条 + 可隔离类型，才是「能只撤这一条」的一步：
     // 整块快照退一条会把后面几条的改动一起抹掉，所以只能连带退回。
     const canOnly = e.count === 1 && e.members.every((m) => m.canOnly)
     // 多条时统一文案：逐格 label 拼起来太长，只给条数
-    return { ...e, canOnly, label: e.count > 1 ? `一次改动（${e.count} 项）` : e.label }
+    return { ...e, dir, canOnly, label: e.count > 1 ? `一次改动（${e.count} 项）` : e.label }
   })
+}
+
+// 后端按 key 分组返回；摊平成带 key 的记录数组，供跨页累积。
+// 每条记录补 key 字段，这样翻页追加后能按 key 重新分组、同 origin 的批次跨页也能合在一起。
+export function flattenGroups(groups) {
+  const out = []
+  for (const g of groups || []) {
+    for (const r of g.records || []) out.push({ ...r, key: g.key })
+  }
+  return out
+}
+
+// 累积的扁平记录（展示顺序新→旧）→ 按 key 分组 + 折叠成 entries。
+// 跨页的同 key / 同 origin 会自然聚到一起（foldUndoEntries 用 Map 按 origin 聚合，不要求连续）。
+export function buildUndoGroups(records, fold) {
+  const byKey = new Map()
+  for (const r of records || []) {
+    if (!byKey.has(r.key)) byKey.set(r.key, [])
+    byKey.get(r.key).push(r)
+  }
+  return [...byKey.entries()].map(([key, recs]) => ({ key, records: recs, entries: fold(recs) }))
 }
 
 // 面板当前摊开的是哪张表：选中的 key 被来源筛选筛掉时回落到第一张（与 undoActiveGroup 同口径）
@@ -85,6 +116,19 @@ function activeUndoKey(ctx) {
   if (!list.length) return ''
   const picked = list.find(g => g.key === ctx.undoActiveKey.value)
   return (picked || list[0]).key
+}
+
+// 展开批次后把该行滚到容器顶部：返回目标 scrollTop（行顶相对容器视口顶的偏移）。
+// 纯计算，便于单测真跑；传入的 box/row 只需 getBoundingClientRect 与 scrollTop。
+// margin：顶部留白（对应 CSS scroll-margin-top），让行别紧贴容器顶。
+// 空间够（整批已完整落在可视区内）→ 返回 null 不滚，避免无谓的画面跳动。
+// 行已在容器上方时钳到 0，避免负 scrollTop。
+export function undoRowScrollTarget(box, row, margin = 6) {
+  if (!box || !row) return null
+  const boxRect = box.getBoundingClientRect()
+  const rowRect = row.getBoundingClientRect()
+  if (rowRect.top >= boxRect.top && rowRect.bottom <= boxRect.bottom) return null
+  return Math.max(0, box.scrollTop + (rowRect.top - boxRect.top) - margin)
 }
 
 export function useSettingsData(ctx) {
@@ -224,20 +268,55 @@ export function useSettingsData(ctx) {
       }
     },
     // ==================== 撤销记录 ====================
-    async loadUndo() {
-      ctx.undoLoading.value = true
+    // 分页懒加载：首屏只拉一页（mode='replace'），滚到底追加下一页（mode='append'），
+    // 与学生管理页 useTableCRUD 同口径。silent=true 切回页面时不闪 loading 文案。
+    // 每页返回按 id DESC（新→旧）；累积的 undoRecords 已按该顺序排列，直接 fold。
+    async loadUndo({ silent = false, mode = 'replace' } = {}) {
+      if (!silent) ctx.undoLoading.value = true
+      const paged = ctx.undoPaging && mode !== 'full'
+      const reqPaging = paged ? { limit: ctx.undoPageSize, offset: mode === 'append' ? ctx.undoPage.offset : 0 } : null
       try {
-        const { data } = await listUndo()
-        ctx.undoGroups.value = (data.groups || []).map(g => ({ ...g, entries: foldUndoEntries(g.records) }))
+        const { data } = await listUndo(reqPaging)
+        const incoming = flattenGroups(data.groups)
+        let all
+        if (mode === 'append' && paged) {
+          const known = new Set(ctx.undoRecords.value.map(r => r.id))
+          all = [...ctx.undoRecords.value, ...incoming.filter(r => !known.has(r.id))]
+        } else {
+          // 全量（不分页）后端是 id ASC，摊平后要 reverse 成新→旧；分页后端已是 DESC。
+          all = paged ? incoming : incoming.reverse()
+        }
+        ctx.undoRecords.value = all
+        ctx.undoGroups.value = buildUndoGroups(all, foldUndoEntries)
+        // 表中文名：后端与权限表同源下发，撤销面板不再自己写一份（避免两种翻译）
+        if (data.tableLabels) ctx.undoTableLabels.value = data.tableLabels
+
+        if (paged) {
+          const next = nextPageState({ mode: mode === 'append' ? 'append' : 'replace', loaded: all.length, total: data.total })
+          ctx.undoPage.offset = next.offset
+          ctx.undoPage.total = next.total
+          ctx.undoPage.hasMore = next.hasMore
+        } else {
+          ctx.undoPage.offset = all.length
+          ctx.undoPage.total = all.length
+          ctx.undoPage.hasMore = false
+        }
         // 后端在这次列表请求里已经先扫过一遍文件补偿待办：这个数字是「收不掉的」，
         // 不是「待收敛的」—— 文件在原位的大多当场就补好了，不该打扰用户。
         ctx.undoPendingFile.value = Number(data.pendingFile) || 0
-      } catch { } finally { // best-effort: 撤销分组读不到时按空列表展示，loading 仍会结束
+      } catch { } finally { // best-effort: 读不到时按空列表展示，loading 仍会结束
         ctx.undoLoading.value = false
+        ctx.undoPage.loading = false
       }
       // 列表先铺开，再单独算「当前这张表」的失效 —— 没算完也不挡渲染，
       // 顶多晚一帧才出现「已失效」标。
       ctx.loadUndoStale(activeUndoKey(ctx))
+    },
+    // 滚到底加载下一页。单飞：loading 中或无更多时直接返回（同 useTableCRUD.loadMore）。
+    async loadMoreUndo() {
+      if (!ctx.undoPaging || ctx.undoPage.loading || !ctx.undoPage.hasMore) return false
+      ctx.undoPage.loading = true
+      return await ctx.loadUndo({ silent: true, mode: 'append' })
     },
     // 文件补偿重试：用户看到「N 条文件操作未收尾」后，修好磁盘/权限再点一次。
     // 收不掉的条数与原因都由后端回（400 也带 pendingFile），界面据此更新提示。
@@ -314,7 +393,8 @@ export function useSettingsData(ctx) {
     undoActionLabel(entry) {
       if (!entry) return ''
       if (entry.canOnly) return '撤销这一条'
-      if (entry.origin && entry.count > 1) return '撤销这一步'
+      // 批次行：一批多条，展开后每条可单独退，父按钮退整批 → 文案说清「全部」
+      if (entry.origin && entry.count > 1) return '撤销全部'
       return '退回此前'
     },
     // 同一次保存改了多格：按 origin 整批退，只退这一步，不动其它步骤。
@@ -349,9 +429,12 @@ export function useSettingsData(ctx) {
     async redoEntry(entry) {
       if (ctx.busyUndo.value || !entry) return
       ctx.busyUndo.value = true
-      const anchor = Math.min(...entry.ids)
       try {
-        const { data } = await replayTo(anchor)
+        // 批次按 origin 重做：批次可能跨表且部分撤销，全局 replayTo 会连带重做更早的改动。
+        // 无 origin 的单条才走时间线 replay（保持原语义）。
+        const { data } = entry.origin
+          ? await redoBatch(entry.origin)
+          : await replayTo(Math.min(...entry.ids))
         if (data.ok) useNotification().success(replayNotice(data))
       } catch (err) {
         useNotification().error(apiErrorNotice(err, '重做失败'))
@@ -412,7 +495,9 @@ export function useSettingsData(ctx) {
       }[source] || 'src-manual'
     },
     groupLabel(key) {
-      return ctx._undoKeyLabels.value[key] || key
+      // 中文名由后端从 READ_TABLE_LABELS 下发（与 AI/MCP 权限表同一份真源），
+      // 没有本地第二份翻译；不在映射里的是历史分组名（如「班干部」）或未知表，原样显示。
+      return ctx.undoTableLabels.value[key] || key
     },
     // 口径是「步」而不是「条」：一次动作（批次）只算一步，与 Ctrl+Z 一致
     undoableCount(group) {

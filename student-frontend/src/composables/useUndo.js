@@ -7,6 +7,7 @@ import { registerUserScopedReset } from '../utils/userScopedCache.js'
 import {
   recordUndo, configureUndoRecorder, warnUndoFailed,
 } from '../utils/undoRecorder.js'
+import { DATA_CHANGED_EVENT, shouldRefresh } from '../utils/dataChanged.js'
 
 // Ctrl+Z 的「已失效跳过」名单：只活在这一次会话里。
 // 失效是**现算**的（把那次改动撤回去，这条就会重新可用），所以既不能落库，
@@ -339,10 +340,21 @@ export function performUndo(redo = false) {
 // 避免多表互相干扰：多个页面同时挂载时，只有最近注册（focus 激活）的那个生效。
 // key 可为字符串（表 key），也可为返回字符串的函数（单个页面含多张表时按需动态切换，如班级活动/倒计时）。
 export function useUndoShortcut(key, options = {}) {
-  const { onAfterUndo, onAfterRedo } = options
+  const { onAfterUndo, onAfterRedo, onDataChanged, domains = [] } = options
   // 数值型"页面身份"，避免两张同页表共享一个字符串 key 时互相覆盖激活态
   const myId = ++pageCounter
   const resolveKey = () => (typeof key === 'function' ? key() : key)
+
+  // AI 写入后的数据失效由 aiExec 广播；页面挂载期间都听，KeepAlive 取消激活不摘
+  // （后台页也要更新，否则切回去还是旧数据）。域不匹配不动，避免无谓重拉。
+  function onDataChangedEvent(e) {
+    if (!onDataChanged) return
+    if (!shouldRefresh(e && e.detail && e.detail.domains, domains)) return
+    try {
+      const p = onDataChanged(e.detail.domains)
+      if (p && typeof p.catch === 'function') p.catch(() => { /* best-effort: 刷新失败不影响原页面 */ })
+    } catch (_) { /* best-effort: 刷新失败不影响原页面 */ }
+  }
 
   function onKeydown(e) {
     if (!activeCtx || activeCtx.pageId !== myId) return
@@ -380,7 +392,11 @@ export function useUndoShortcut(key, options = {}) {
   // d.add(clearActive)：卸载时把「当前激活视图」也交还出去（原来写在 onUnmounted 里）。
   // 只删监听是不够的 —— activeCtx 是模块级单例，留着会指向已销毁的页面。
   d.add(clearActive)
-  onMounted(() => { setActive(); d.listen(window, 'keydown', onKeydown) })
+  onMounted(() => {
+    setActive()
+    d.listen(window, 'keydown', onKeydown)
+    d.listen(window, DATA_CHANGED_EVENT, onDataChangedEvent)
+  })
   onActivated(setActive)
   onDeactivated(clearActive)
 

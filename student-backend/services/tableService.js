@@ -97,6 +97,7 @@ function insertRow(tableName, data) {
   });
 
   let insertId;
+  let finalPosition;
 
   // 让位 + 插入 + 重排必须是一个原子动作：中间失败会留下 position 空洞（后续 renumber 只是事后补救）。
   db.transaction(() => {
@@ -116,9 +117,13 @@ function insertRow(tableName, data) {
 
     insertId = db.prepare(`INSERT INTO ${tableName} (${columns}) VALUES (${placeholders})`).run(...values).lastInsertRowid;
     renumber(tableName);
+    // position 是服务端算出来的，调用方（尤其撤销登记的 buildPayload）拿不到。
+    // 回读 renumber 后的真值一起回传：撤销快照必须记住这一行当时的槽位，
+    // 否则回放插回时按 DEFAULT 落到 1，整批顺序错乱（AI越界与回退测试报告 §3.4）。
+    finalPosition = db.prepare(`SELECT position FROM ${tableName} WHERE id = ?`).get(insertId).position;
   })();
 
-  return { id: insertId };
+  return { id: insertId, position: finalPosition };
 }
 
 function updateRow(tableName, id, data) {

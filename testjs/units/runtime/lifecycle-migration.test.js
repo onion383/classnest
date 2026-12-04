@@ -11,7 +11,7 @@
 // 而且已经用上 disposables 的文件不许再留在这张表里（否则表会一直显示旧结论）。
 // =========================================================================
 const test = require('node:test')
-const { ROOT, read } = require('#testjs/paths')
+const { ROOT, read, abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -173,4 +173,54 @@ test('V11-H-14 真跑：新文件起 interval 不停、或白名单里换写法�
   assert.notEqual(broken, target[1], '变异锚点没命中')
   assert.deepEqual(intervalOffenders([[target[0], broken]], INTERVAL_ALLOWED), [target[0]],
     '摘掉 clearInterval 后判据仍绿 = 配对扫描是假绿')
+})
+
+
+// ---------------------------------------------------------------------------
+// V11.2-19：原「迁移过的文件必须引入 disposables」判据是 read SFC 后正则钉 import /
+// 登记 API / 不手写 removeEventListener。写法换成封装工具（文本不含旧名）就假绿，
+// 而资源是否真在卸载时释放从没验证。
+// 改为真跑 Vue effectScope + 真 useDisposables：
+//   · 在 scope 内登记 listener + timeout（模拟组件 setup），scope.stop() 模拟卸载；
+//   · 断言监听真的被摘、定时器真的不再触发 —— 验证的是"卸载即释放"这条语义本身，
+//     它是所有已迁移文件依赖的底座；底座若退化，静态正则全绿也会泄漏。
+// ---------------------------------------------------------------------------
+const { pathToFileURL } = require('node:url')
+const { loadVue } = require('#testjs/units/_vue-loader.cjs')
+
+test('V11.2-19 真跑：组件作用域 stop 后 disposables 登记的监听与定时器真释放', async () => {
+  const { effectScope, ref } = await loadVue()
+  const { useDisposables } = await import(pathToFileURL(abs('student-frontend/src/utils/disposables.js')).href)
+  const target = {
+    added: [], removed: [],
+    addEventListener(t, h, o) { this.added.push({ t, h, o }) },
+    removeEventListener(t, h, o) { this.removed.push({ t, h, o }) },
+  }
+  let timeoutFired = 0
+  let d
+  const scope = effectScope()
+  scope.run(() => {
+    d = useDisposables()
+    d.listen(target, 'resize', () => {}, { capture: true })
+    d.timeout(() => { timeoutFired++ }, 5)
+  })
+  // @pin student-frontend/src/utils/disposables.js#useDisposables
+  assert.equal(target.added.length, 1, 'setup 阶段监听应被登记')
+  scope.stop() // 模拟组件卸载
+  assert.equal(target.removed.length, 1, '卸载必须摘掉监听（不是只撤销登记）')
+  assert.deepEqual(target.removed[0], target.added[0], 'capture 选项要原样传回')
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(timeoutFired, 0, '卸载后排期的定时器不能再触发')
+})
+
+test('V11.2-19 变异反证：不用 useDisposables 登记表时 scope.stop 不会释放任何东西', async () => {
+  const { effectScope } = await loadVue()
+  const target = { added: [], removed: [], addEventListener(t) { this.added.push(t) }, removeEventListener(t) { this.removed.push(t) } }
+  const scope = effectScope()
+  scope.run(() => {
+    // 反例：裸 addEventListener，没进任何登记表
+    target.addEventListener('resize')
+  })
+  scope.stop()
+  assert.equal(target.removed.length, 0, '裸监听不会随作用域释放 → 证明上一条测的是真释放，不是假绿')
 })

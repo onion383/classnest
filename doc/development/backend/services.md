@@ -160,7 +160,7 @@ classnest/
 
 #### [`services/slotStore.js`](../../../student-backend/services/slotStore.js) · 槽位存储
 - **定位**：课表 / 值日 / 座位三域「单例槽位表」的统一读写层。
-- 物理表：`schedule_slots`（current / master）、`duty_slots`（settings / current / template / weight / draft）、`seat_slots`（current / template / draft / weight）；三域历史快照合并为 `domain_history`。
+- 物理表：`schedule_slots`（current / master）、`duty_slots`（settings / current / template / weight / draft）、`seat_slots`（current / template / draft / draft_master / weight）；三域历史快照合并为 `domain_history`。
 - 逻辑表名（`schedule` / `duty_layout` / `seat_template` 等）保持不变：读走 `schema`（表结构）里的只读 `view`（数据库视图，不能直接写入），写统一走本模块（视图不可写）。
 - **导出**：`isDoc`、`columnsOf`、`getDoc`、`setDoc` 等；可写列以 `SPEC` 的 `columns` 为准。
 - **调用方**：AI 数据路由、各网格路由。
@@ -392,7 +392,7 @@ classnest/
 | [`services/scoreStore.js`](../../../student-backend/services/scoreStore.js) | `score_records`：全量/分页列表、学生定位、导入、首页摘要 | `readAll`、`list`、`findStudentById`、`insertMany`、`dashboardSummary` |
 | [`services/leaveStore.js`](../../../student-backend/services/leaveStore.js) | `leave_records` + 今日到班列顺序：全量与分页列表、学生带出、三态写、导入、列顺序替换 | `readList`、`findWindow`、`markReturned`、`markUnreturned`、`markCanceled`、`insertMany`、`listTodayColumns`、`replaceTodayColumns` |
 | [`services/cadreStore.js`](../../../student-backend/services/cadreStore.js) | `cadres` / `cadre_members`：树形层级、排序、级联删除、按名查重 | `allCadres`、`membersOf`、`insertCadre`、`deleteCadreCascade`、`moveCadre`、`moveMember`、`findStudentIdsByName` |
-| [`services/groupDim.js`](../../../student-backend/services/groupDim.js) | 分组维度 / 小组 / 成员：CRUD 与复合事务操作（改组数、删维度带快照、移动成员、智能分组写回、导入） | `createDimension`、`updateDimension`、`deleteDimension`、`moveDimension`、`addMember`、`moveMember`、`importMembers` |
+| [`services/groupDim.js`](../../../student-backend/services/groupDim.js) | 分组维度 / 小组 / 成员：CRUD 与复合事务操作（改组数、删维度带快照、移动成员、智能分组写回、导入）；容量现算 `capacityOf` 与写回的单组上限同源，供常驻提醒用；上限常量唯一来源 | `createDimension`、`updateDimension`、`deleteDimension`、`moveDimension`、`addMember`、`moveMember`、`importMembers`、`perGroupLimitOf`、`capacityOf` |
 | [`services/semesterStore.js`](../../../student-backend/services/semesterStore.js) | `semesters`：列表、增删改、切换当前；**「当前学期」的唯一判定**（无标记时回退最新一条） | `list`、`findCurrent`、`findById`、`create`、`setCurrent`、`update`、`updateRange`、`remove` |
 | [`services/searchQuery.js`](../../../student-backend/services/searchQuery.js) | 全局搜索的查询实现：各数据源 SQL 与内存 JSON 源、分页、展示文案 | `runSearch` |
 | [`services/userStore.js`](../../../student-backend/services/userStore.js) | `users`：登录取凭据、改用户名、改密码、恢复哈希 | `findById`、`findCredentials`、`updateUsername`、`updatePassword`、`updateRecoveryHash` |

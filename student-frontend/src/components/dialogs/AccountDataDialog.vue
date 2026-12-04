@@ -18,7 +18,7 @@
       <div v-else>
         <div class="space-y-3">
           <!-- AI 聊天记录：一行一个档位选择器 + 管理 + 删除全部 -->
-          <div class="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-text">AI 聊天记录</div>
               <div class="text-xs text-text-muted">{{ fmtBytes(stats.messages.bytes) }} · {{ stats.messages.count }} 条</div>
@@ -42,7 +42,7 @@
           </div>
 
           <!-- AI 会话空壳：消息被清后遗留的无消息会话，只清空壳（删会话会 CASCADE 删消息） -->
-          <div class="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-text">AI 会话空壳</div>
               <div class="text-xs text-text-muted">{{ fmtBytes(stats.conversations.bytes) }} · {{ stats.conversations.count }} 个</div>
@@ -62,7 +62,7 @@
           </div>
 
           <!-- 历史快照：与 AI 行同构（名称+占用 / 档位 / 管理 / 删除全部） -->
-          <div class="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-text">历史快照</div>
               <div class="text-xs text-text-muted">{{ fmtBytes(stats.history.bytes) }} · {{ stats.history.count }} 条</div>
@@ -85,8 +85,28 @@
             >删除全部</button>
           </div>
 
+          <!-- 撤销记录：后悔药，默认永久；不设「管理」入口（它就在「更改审查」面板里） -->
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-medium text-text">撤销记录</div>
+              <div class="text-xs text-text-muted">{{ fmtBytes(stats.undo.bytes) }} · {{ stats.undo.count }} 条</div>
+            </div>
+            <AppSelect
+              aria-label="撤销记录保留期"
+              :model-value="draft.undo"
+              :options="POLICY_OPTIONS"
+              compact
+              class="w-20 flex-shrink-0"
+              @change="(v) => draft.undo = v"
+            />
+            <button
+              @click="askDelete('undo', '撤销记录')"
+              class="flex-shrink-0 text-sm px-4 py-1.5 rounded border border-border bg-surface hover:bg-surface-hover text-danger transition-theme"
+            >删除全部</button>
+          </div>
+
           <!-- 回收站：文件目录（非 SQL 表），同款档位 + 管理 + 删除全部；恢复在管理弹窗内 -->
-          <div class="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-text">相册回收站</div>
               <div class="text-xs text-text-muted">{{ fmtBytes(stats.albumTrash.bytes) }} · {{ stats.albumTrash.count }} 个文件</div>
@@ -108,7 +128,7 @@
               class="flex-shrink-0 text-sm px-4 py-1.5 rounded border border-border bg-surface hover:bg-surface-hover text-danger transition-theme"
             >删除全部</button>
           </div>
-          <div class="flex items-center gap-3 rounded-lg border border-border bg-bg px-3 py-2.5">
+          <div class="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 subpanel-glass">
             <div class="min-w-0 flex-1">
               <div class="text-sm font-medium text-text">收据回收站</div>
               <div class="text-xs text-text-muted">{{ fmtBytes(stats.receiptTrash.bytes) }} · {{ stats.receiptTrash.count }} 个文件</div>
@@ -187,21 +207,21 @@ const POLICY_OPTIONS = [
   { value: '180d', label: '半年' },
   { value: 'forever', label: '永久' },
 ]
-const ALL_KINDS = ['messages', 'conversations', 'history', 'albumTrash', 'receiptTrash']
+const ALL_KINDS = ['messages', 'conversations', 'history', 'undo', 'albumTrash', 'receiptTrash']
 const loading = ref(false)
 const error = ref('')
 const stats = reactive({
   messages: { bytes: 0, count: 0 }, conversations: { bytes: 0, count: 0 },
-  history: { bytes: 0, count: 0 },
+  history: { bytes: 0, count: 0 }, undo: { bytes: 0, count: 0 },
   albumTrash: { bytes: 0, count: 0 }, receiptTrash: { bytes: 0, count: 0 },
 })
 const policy = reactive({
-  messages: 'forever', conversations: 'forever', history: 'forever',
+  messages: 'forever', conversations: 'forever', history: 'forever', undo: 'forever',
   albumTrash: 'forever', receiptTrash: 'forever'
 })
 // 用户选择先落在 draft，点「确定」才提交；「取消」还原成 policy。
 const draft = reactive({
-  messages: 'forever', conversations: 'forever', history: 'forever',
+  messages: 'forever', conversations: 'forever', history: 'forever', undo: 'forever',
   albumTrash: 'forever', receiptTrash: 'forever'
 })
 const dirty = computed(() => ALL_KINDS.some(k => draft[k] !== policy[k]))
@@ -339,7 +359,7 @@ async function doDelete() {
     const { data } = await axios.post('/api/retention/clear', { kind: confirm.kind })
     if (!data || !data.ok) throw new Error((data && data.error) || '删除失败')
     Object.assign(stats, data.stats)
-    // 回收站两类删的是文件，其余三类删的是记录行（V10-F02-02）。
+    // 回收站两类删的是文件，其余四类删的是记录行（V10-F02-02）。
     const unit = confirm.kind === 'albumTrash' || confirm.kind === 'receiptTrash' ? '个文件' : '条'
     notify.success(`已删除 ${data.deleted} ${unit}`)
     emit('changed')

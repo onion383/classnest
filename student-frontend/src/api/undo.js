@@ -17,8 +17,18 @@ export function undoBatch(origin) {
   return axios.post(`/api/undo/origin/${encodeURIComponent(origin)}/undo`)
 }
 
-// 拉取全部撤销记录（设置页「更改审查」列表，按表分组返回）
-export function listUndo() {
+// 按批次整批重做（origin 同上）：批次可能跨表，重做也得按 origin 走而非全局时间线。
+export function redoBatch(origin) {
+  return axios.post(`/api/undo/origin/${encodeURIComponent(origin)}/redo`)
+}
+
+// 拉取撤销记录（设置页「更改审查」列表，按表分组返回）。
+// 传 { limit, offset } 走分页（按最新在前取一页，后端多回 total/limit/offset）；
+// 不传则整表返回（兼容其它调用方）。
+export function listUndo(paging = null) {
+  if (paging && paging.limit > 0) {
+    return axios.get('/api/undo', { params: { limit: paging.limit, offset: paging.offset || 0 } })
+  }
   return axios.get('/api/undo')
 }
 
@@ -27,6 +37,14 @@ export function listUndo() {
 // 失效要读值日/座位/行数据逐条比，只算当前正在看的那张表。
 export function listUndoStale(key) {
   return axios.get('/api/undo/stale', { params: { key } })
+}
+
+// 按 id 列表整批撤销/重做：消息「回退」专用（一次回退跨多条提案、多个 origin）。
+// 后端跳过已翻方向/含文件操作/失效的记录，其余放一个 SAVEPOINT 整批执行，
+// 任一失败整批回滚 —— 不会像逐条 undoById 那样中途 400 留下半撤状态。
+// mode: 'undo' | 'redo'；返回 { ok, flipped:[{id,label}], skipped:[{id,label,reason}], label }。
+export function batchFlip(ids, mode = 'undo') {
+  return axios.post('/api/undo/batch-flip', { ids, mode })
 }
 
 // 按记录 id 撤销一条（行类记录会先比对该行快照：这行后来又被改过就拒绝）

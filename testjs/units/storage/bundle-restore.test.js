@@ -1316,3 +1316,102 @@ test('INCR-10 变异反证：不重包 mnemonic 时旧词仍可通过', () => {
     '修复前的行为下旧词仍有效 → 判据确实在防这件事')
   assert.equal(verifyRestoreHash(normalizePhrase(NEW), untouchedHash), false)
 })
+
+
+// ---------------------------------------------------------------------------
+// V11.2-24：原「接线」两条用例 read account.js 后 slice + 正则钉 applyVerifiedAccountBundle
+// 出现次数 / verifyKeysOnly 文本，重构改名即假红、内联等价语句可漏红。
+// 改为真挂 precheck 路由 + 真 receiveAndVerify 解真包，stub applyVerifiedAccountBundle
+// 记录调用参数（不真落盘）：断言路由确实走共享 service，且预检那趟带 verifyKeysOnly:true。
+// 断言对象是真 HTTP 请求触发的 service 调用，不是源码文本。
+// ---------------------------------------------------------------------------
+const Module = require('node:module')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+
+function loadRestoreRouter(calls, zipPath) {
+  // stub multer：backupUploadMw()().single('file') 返回的中间件直接塞一个假上传文件
+  const fakeMulter = () => ({
+    single: () => (req, _res, next) => {
+      req.file = { path: dir('upload') + '/v11224.zip', originalname: 'backup.zip' }
+      fs.copyFileSync(zipPath, req.file.path)
+      next()
+    },
+  })
+  // 路由里 multer 是惰性 require（首次请求才加载），Module._load 那时已恢复 ——
+  // 直接把 multer 的模块缓存换成假的，让惰性加载也拿到它；用完还原。
+  const jwtPath = backendRequire.resolve('jsonwebtoken')
+  const hadJwt = Object.prototype.hasOwnProperty.call(require.cache, jwtPath)
+  const oldJwt = require.cache[jwtPath]
+  require.cache[jwtPath] = { id: jwtPath, filename: jwtPath, loaded: true, exports: { sign: () => 'token' } }
+  const restoreJwt = () => { if (hadJwt) require.cache[jwtPath] = oldJwt; else delete require.cache[jwtPath] }
+  const multerPath = backendRequire.resolve('multer')
+  const hadMulter = Object.prototype.hasOwnProperty.call(require.cache, multerPath)
+  const oldMulter = require.cache[multerPath]
+  require.cache[multerPath] = { id: multerPath, filename: multerPath, loaded: true, exports: fakeMulter }
+  const restoreMulter = () => {
+    if (hadMulter) require.cache[multerPath] = oldMulter
+    else delete require.cache[multerPath]
+  }
+  // stub bundleRestore 的落盘与清理，只记录调用（预检不该真落盘）
+  const bundlePath = require.resolve(abs('student-backend/services/bundleRestore.js'))
+  delete require.cache[bundlePath]
+  const realBundle = require(bundlePath)
+  const stubBundle = {
+    ...realBundle,
+    applyVerifiedAccountBundle: async (args) => {
+      calls.apply.push(args)
+      return { username: '张三', ok: true, classes: [{ slug: '@aaaaaaaaaaaa' }] }
+    },
+    dropTmp: (...a) => { calls.dropped.push(a) },
+  }
+  const orig = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (parent && /routes[\\/]account\.js$/.test(parent.filename || '')) {
+      if (req === 'multer') return fakeMulter
+      if (req === '../services/bundleRestore') return stubBundle
+      if (req === '../middleware/auth') return { auth: () => (q, _r, n) => n(), SECRET: 's', TOKEN_COOKIE_MAX_AGE: 1, signMediaToken: () => 'media' }
+      if (req === '../services/sessions') return { create: () => 'sid' }
+      if (req === '../services/secureChannel') return { bindAuth: () => {} }
+      if (req === '../services/authPolicy') return { signOptsFor: () => ({}) }
+      if (req === '../dbManager/dbManager') return { registryFindBySlug: () => null, accountFindByUsername: () => ({ id: 1 }) }
+    }
+    return orig.call(this, req, parent, isMain)
+  }
+  const routePath = require.resolve(abs('student-backend/routes/account.js'))
+  delete require.cache[routePath]
+  try { return { router: require(abs('student-backend/routes/account.js')), restoreMulter: () => { restoreMulter(); restoreJwt() } } } finally { Module._load = orig }
+}
+
+test('V11.2-24 真挂：预检走共享 service 且 verifyKeysOnly:true（不落盘）', async () => {
+  const calls = { apply: [], dropped: [] }
+  const zipPath = await makeBundle({ account: { username: '张三', passwordHashOmitted: true, role: 'teacher' } })
+  const { router, restoreMulter } = loadRestoreRouter(calls, zipPath)
+  const fx = createBackendDb({ label: 'bundle-restore-wiring' })
+  try {
+    await fx.mount('/api/account', router)
+    // @pin student-backend/routes/account.js#applyVerifiedAccountBundle
+    const r = await fx.call('POST', '/restore-zip-offline/precheck', {})
+    assert.equal(r.status, 200, JSON.stringify(r.json))
+    assert.equal(calls.apply.length, 1, '预检必须且只调一次共享 service')
+    assert.equal(calls.apply[0].verifyKeysOnly, true, '预检那趟不能落盘')
+  } finally { fx.close(); restoreMulter() }
+})
+
+test('V11.2-24 变异反证：真正恢复那趟不带 verifyKeysOnly（判据能区分两趟）', async () => {
+  const calls = { apply: [], dropped: [] }
+  // 明文档：跳过设新密码与恢复词草稿，只验「恢复趟走 service 且不带预检标记」
+  const zipPath = await makeBundle({
+    encrypted: false,
+    account: { username: '张三', level: 'plain', passwordHashOmitted: true, role: 'teacher' },
+    registry: { protect: 0, class_name: '测试班' },
+  })
+  const { router, restoreMulter } = loadRestoreRouter(calls, zipPath)
+  const fx = createBackendDb({ label: 'bundle-restore-restore-calls' })
+  try {
+    await fx.mount('/api/account', router)
+    const r = await fx.call('POST', '/restore-zip-offline', { confirm: true })
+    assert.equal(r.status, 200, JSON.stringify(r.json))
+    assert.equal(calls.apply.length, 1, '恢复必须调一次共享 service')
+    assert.equal(calls.apply[0].verifyKeysOnly, undefined, '真正恢复不能带预检标记（否则不落盘）')
+  } finally { fx.close(); restoreMulter() }
+})

@@ -191,6 +191,78 @@ async function redoOriginBatch(origin) {
   return runAtomicBatch(rows.map((r) => getRecord(r.id)), 'redo', 0, 1)
 }
 
+// ========== 按 id 列表整批回退（消息「回退」专用） ==========
+// 与 origin / rewind 两种批量的差别：那些靠「同 origin」或「时间线边界」选行，
+// 消息里的改动来自多条提案、可能跨多个 origin，只能按显式 id 列表回退。
+//
+// 为什么不能让前端逐条调 /:id/undo：一批里只要有了一条已被手动撤过（dir 已翻），
+// 那条会返回「该条已无可撤销」400，前端 await 链当场中断 —— 前面的撤了、后面的没撤、
+// 连消息都没删，用户看到的就是「撤销表炸了」。所以过滤 + 整批执行都收在后端：
+//   · dir 已不在 fromDir（此前已被手动撤/重做）→ 跳过并记原因，不让它拖垮整批；
+//   · 执行器不支持 / 含异步文件操作 / validate 不过 → 跳过并记原因；
+//   · 剩下的在同一个 SAVEPOINT 里按序执行，逐条跑 expected 校验（链式记录在
+//     前一条撤完后才满足），任一条抛错整批回滚，绝不留下半撤状态。
+// 返回 { ok, flipped:[{id,label}], skipped:[{id,label,reason}] }。
+function precheckOne(rec) {
+  const ex = executors[rec.type]
+  if (!ex) return `不支持的记录类型: ${rec.type}`
+  if (ex.undo?.constructor.name === 'AsyncFunction' || ex.redo?.constructor.name === 'AsyncFunction') {
+    return `「${rec.label || rec.type}」包含文件操作，无法整批回退`
+  }
+  const v = ex.validate ? ex.validate(rec.payload) : null
+  return v || ''
+}
+
+async function flipByIdsImpl(ids, mode) {
+  const fromDir = mode === 'undo' ? 1 : 0
+  const toDir = mode === 'undo' ? 0 : 1
+  // undo 逆序（后做的先退）、redo 正序（先做的先回），与 origin 批次同口径。
+  const desc = mode === 'undo'
+  const uniq = []
+  for (const raw of (Array.isArray(ids) ? ids : [])) {
+    const id = Number(raw)
+    if (!Number.isInteger(id) || id <= 0 || uniq.includes(id)) continue
+    uniq.push(id)
+  }
+  const candidates = []
+  const skipped = []
+  for (const id of uniq) {
+    const rec = getRecord(id)
+    if (!rec) { skipped.push({ id, label: '', reason: '记录不存在' }); continue }
+    if (rec.dir !== fromDir) {
+      skipped.push({ id, label: rec.label, reason: mode === 'undo' ? '这条改动此前已被撤销' : '这条改动此前已被重做' })
+      continue
+    }
+    const why = precheckOne(rec)
+    if (why) { skipped.push({ id, label: rec.label, reason: why }); continue }
+    candidates.push(rec)
+  }
+  candidates.sort((a, b) => desc ? b.id - a.id : a.id - b.id)
+  const flipped = []
+  if (!candidates.length) return { ok: true, flipped, skipped }
+  const sp = undoStore.beginRewind()
+  try {
+    for (const rec of candidates) {
+      const res = await flip(rec.id, fromDir, toDir, mode)
+      if (res.error) { skipped.push({ id: rec.id, label: rec.label, reason: res.error }); continue }
+      flipped.push({ id: rec.id, label: res.label || rec.label })
+    }
+    undoStore.commitRewind(sp)
+  } catch (err) {
+    try { undoStore.rollbackRewind(sp) }
+    catch (rbErr) { console.error('[undo] 按 id 批量回退失败:', rbErr.message) }
+    return { ok: false, error: publicToolError(err.message), count: flipped.length, labels: flipped.map((f) => f.label), skipped }
+  }
+  return { ok: true, flipped, skipped }
+}
+
+// 与 runAtomicBatch 共用串行化锁：SAVEPOINT 是连接级的，两个并发批次会互相嵌套。
+function flipByIds(ids, mode) {
+  const run = rewindTail.then(() => flipByIdsImpl(ids, mode))
+  rewindTail = run.then(() => {}, () => {})
+  return run
+}
+
 // 撤销「AI 助手」此前做出的最近一次数据更改（同一批次整批回退）。
 //   key 可选：限定只撤销该资源（表名 / 分组名）上的最近一次 AI 更改。
 //   只处理 origin 非空的记录，不会误撤销老师手动编辑产生的撤销记录。
@@ -226,6 +298,38 @@ function listAiChanges(limit) {
     ts: b.ts,
     id: Math.max(...b.ids),
     origin: b.origin,
+  }))
+}
+
+// list_changes 专用：展示 AI 助手 + MCP 的近期更改，按 origin 分批并标来源。
+// 只看不撤 —— undo_change 仍走 listAiChanges / latestAiOrigin（仅 ai_assistant），
+// 否则外部工具的写入会被 AI 代撤。每批带 undoable 字段让模型明确权限边界。
+function listVisibleChanges(limit) {
+  const rows = undoStore.listVisibleRows(limit)
+  const batches = []
+  const map = new Map()
+  for (const r of rows) {
+    let b = map.get(r.origin)
+    if (!b) {
+      b = { origin: r.origin, source: r.source, labels: [], keys: [], ids: [], ts: r.ts }
+      map.set(r.origin, b); batches.push(b)
+    }
+    b.labels.push(r.label || '')
+    if (!b.keys.includes(r.key)) b.keys.push(r.key)
+    b.ids.push(r.id)
+  }
+  const lim = Math.min(Math.max(Number(limit) || 10, 1), 30)
+  return batches.slice(0, lim).map((b, i) => ({
+    step: i + 1,
+    label: b.labels.filter(Boolean).join('；') || '（无描述）',
+    count: b.labels.length,
+    keys: b.keys,
+    ts: b.ts,
+    id: Math.max(...b.ids),
+    origin: b.origin,
+    source: b.source,
+    // step 只对 ai_assistant 有效；mcp 条目展示出来供核对，但 undo_change 不能撤它。
+    undoable: b.source === 'ai_assistant',
   }))
 }
 
@@ -306,7 +410,9 @@ module.exports = {
   staleReason,
   undoOriginBatch,
   redoOriginBatch,
+  flipByIds,
   undoAiChange,
   listAiChanges,
+  listVisibleChanges,
   undoAiChanges,
 }

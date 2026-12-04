@@ -102,10 +102,10 @@ function seed() {
   return c
 }
 
-test('默认策略：五类都是永久（反证锚点）', () => {
+test('默认策略：六类都是永久（反证锚点）', () => {
   fx.reset()
   assert.deepEqual(retention.readPolicy(), {
-    messages: 'forever', history: 'forever', conversations: 'forever',
+    messages: 'forever', history: 'forever', conversations: 'forever', undo: 'forever',
     albumTrash: 'forever', receiptTrash: 'forever',
   })
 })
@@ -114,7 +114,7 @@ test('坏配置/非法值一律退回永久，绝不意外开启自动删', () =
   const c = fx.reset()
   c.prepare("UPDATE ai_settings SET retention_json = ? WHERE id = 1").run('{oops')
   assert.deepEqual(retention.readPolicy(), {
-    messages: 'forever', history: 'forever', conversations: 'forever',
+    messages: 'forever', history: 'forever', conversations: 'forever', undo: 'forever',
     albumTrash: 'forever', receiptTrash: 'forever',
   })
   c.prepare("UPDATE ai_settings SET retention_json = ? WHERE id = 1").run('{"messages":"1d","history":"forever"}')

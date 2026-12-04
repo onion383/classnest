@@ -67,6 +67,15 @@ function listAll() {
   return db.prepare('SELECT * FROM undo_history ORDER BY id ASC').all()
 }
 
+// 分页（撤销面板懒加载）：按 id 倒序取「最新的第 offset 条起的 limit 条」，
+// 与面板展示的「新→旧」方向一致。total 是全表条数，供前端算 hasMore。
+// 不传 limit 的调用方仍走 listAll，行为不变。
+function listPage(limit, offset) {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM undo_history').get().n
+  const rows = db.prepare('SELECT * FROM undo_history ORDER BY id DESC LIMIT ? OFFSET ?').all(limit, offset)
+  return { rows, total }
+}
+
 function findById(id) {
   return db.prepare('SELECT * FROM undo_history WHERE id = ?').get(id)
 }
@@ -87,23 +96,18 @@ function latestByKey(key, dir, full = false) {
   return db.prepare(`SELECT ${cols} FROM undo_history WHERE key = ? AND dir = ? ORDER BY id DESC LIMIT 1`).get(key, dir)
 }
 
-// 新增记录：**清空全部 redo → 插入 → 每 key 超限淘汰最旧**，三步必须同事务。
-// 只清本 key 会在跨 key 批次里留下「另一半还能重做」的残尾；淘汰不是原子则可能多删/漏删。
+// 新增记录：**清空全部 redo → 插入**，两步必须同事务。
+// 只清本 key 会在跨 key 批次里留下「另一半还能重做」的残尾。
+// 保留策略（老的每 key 50 条 + 30 天自动删）已移除：撤销记录改由 retentionStore 统一管理，
+// 默认永久、系统绝不自动删——后悔药被悄悄删掉就退不回去了。清理由设置页用户显式触发。
 function push({ key, type, label, payload, origin, source }) {
   const ts = new Date().toISOString()
   const src = source || sourceOfOrigin(origin)
   return db.transaction(() => {
     db.prepare('DELETE FROM undo_history WHERE dir = 0').run()
-    // 顺带清超龄记录：只按 key 条数淘汰时，长期不再编辑的 key 会永久保留（K05-04）
-    db.prepare('DELETE FROM undo_history WHERE ts < ?').run(new Date(Date.now() - MAX_AGE_MS).toISOString())
     const info = db.prepare(
       'INSERT INTO undo_history (key, type, label, payload, dir, origin, source, ts) VALUES (?, ?, ?, ?, 1, ?, ?, ?)'
     ).run(key, type, label, packJson(payload, 'undo_payload'), origin || '', src, ts)
-    const over = db.prepare('SELECT id FROM undo_history WHERE key = ? ORDER BY id DESC LIMIT -1 OFFSET ?').all(key, MAX_KEYS)
-    if (over.length) {
-      const del = db.prepare('DELETE FROM undo_history WHERE id = ?')
-      for (const r of over) del.run(r.id)
-    }
     return info.lastInsertRowid
   })()
 }
@@ -173,6 +177,16 @@ function latestAiOrigin(key) {
 // AI 助手更改的可撤销记录（面板 step 分组用，最新在前）
 function listAiRows() {
   return db.prepare("SELECT id, key, label, origin, source, ts FROM undo_history WHERE dir = 1 AND source = 'ai_assistant' ORDER BY id DESC").all()
+}
+
+// list_changes 的「可见范围」：AI 助手 + MCP 外部通道，最新在前。
+// 与 listAiRows 分开是刻意的：list_changes 的 step 同时被 undo_change 用来选批次，
+// 把 mcp 混进去会让 AI 代撤外部工具写的数据。这里只展示、不授权撤销。
+function listVisibleRows(limit) {
+  const cap = Math.min(Math.max(Number(limit) || 30, 1), 60)
+  return db.prepare(
+    "SELECT id, key, label, origin, source, ts FROM undo_history WHERE dir = 1 AND source IN ('ai_assistant','mcp') ORDER BY id DESC LIMIT ?"
+  ).all(cap)
 }
 
 // 按主键读真实表的当前整行（expected 快照校验用）。
@@ -604,6 +618,7 @@ module.exports = {
   MAX_AGE_MS,
   // 记录表
   listAll,
+  listPage,
   // 访问时间线用：按来源/时间下推，只取折叠所需列
   listForAccess,
   findById,
@@ -620,6 +635,7 @@ module.exports = {
   idsByKey,
   latestAiOrigin,
   listAiRows,
+  listVisibleRows,
   sourceOfOrigin,
   findRowById,
   clear,

@@ -3,7 +3,7 @@
   <!-- 文档预览打开时收起主面板：灯箱在上层，若主面板仍挂着 DialogShell，
        它的 Tab 陷阱会与灯箱抢焦点 -->
   <DialogShell :visible="visible && !docItem" :z-index="10001" @overlay="close">
-        <div class="receipt-card bg-surface rounded-lg border border-border shadow-card dialog-card flex flex-col p-5">
+        <div ref="cardRef" class="receipt-card bg-surface rounded-lg border border-border shadow-card dialog-card flex flex-col p-5">
           <div class="flex items-center justify-between mb-3 flex-shrink-0">
             <h3 class="text-lg font-bold">收据管理</h3>
             <button class="rc-close" title="关闭" @click="close">✕</button>
@@ -119,6 +119,7 @@ import { useNotification } from '../../composables/useNotification'
 import { renderMarkdown } from '../../composables/ai/aiMarkdown.js'
 import { createLatest } from '../../utils/latestOnly.js'
 import { useModalFocus } from '../../composables/useModalFocus.js'
+import { useCardHeightAnimation } from '../../composables/useCardHeightAnimation.js'
 import { INVOKE } from '../../electronChannels.js'
 import '../../styles/dialog-transition.css'
 import '../../styles/media-viewer.css'
@@ -134,6 +135,11 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'change'])
 
 const { success: notifySuccess, error: notifyError, info: notifyInfo } = useNotification()
+
+// 弹窗高度过渡：增删收据时「查看收据」整块出现/消失，高度会瞬跳。
+// 交给 ResizeObserver 跟卡片自身高度（与 ExportExcel 同款公用动画）。
+const cardRef = ref(null)
+useCardHeightAnimation(cardRef)
 
 // 与后端 services/uploadSignatures.js 的 KINDS 保持一致
 const ACCEPT = [

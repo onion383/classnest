@@ -136,6 +136,7 @@ import {
 } from '../../config/searchData.js'
 import { createLatest } from '../../utils/latestOnly.js'
 import { useDisposables } from '../../utils/disposables.js'
+import { replayCssAnimations } from '../../utils/replayCssAnimations.js'
 import { useThemeStore } from '../../stores/theme'
 import IconGlyph from '../../components/base/IconGlyph.vue'
 import CustomScrollbar from './CustomScrollbar.vue'
@@ -275,6 +276,9 @@ watch(keyword, () => {
   activeIndex.value = 0
   activeGroup.value = ''
   scheduleRemoteSearch()
+  // 结果行 :key 必须是稳定 id（V4-B08-05），不能靠掺搜索词重挂载来重播动画；
+  // 复用 DOM 时 CSS 动画不会自动重启，这里把已有动画拨回 0，错开节奏照旧。
+  nextTick(() => replayCssAnimations(listEl.value, 'titleSearchRowIn'))
 })
 
 // 打开弹窗（visible 由 false 变为 true）：清空关键字重新开始，列全部可搜项并聚焦输入框
@@ -294,7 +298,11 @@ function onOpened() {
   keyword.value = ''
   activeIndex.value = 0
   ensurePinyin()
-  nextTick(() => inputEl.value?.focus())
+  nextTick(() => {
+    inputEl.value?.focus()
+    // 首次打开（keyword 已经是空）时 watcher 不会触发；初始展示的全部结果行也走一遍浮入。
+    replayCssAnimations(listEl.value, 'titleSearchRowIn')
+  })
 }
 
 // 懒加载拼音库：仅在首次打开搜索时动态 import（独立 chunk，不进初始包），

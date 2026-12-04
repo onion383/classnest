@@ -14,6 +14,8 @@ classnest/
         │   │   ├── aiChat.js  # SSE 流式对话与中断控制（fetch + AbortController）
         │   │   ├── aiConstants.js  # 前端 AI 常量：权限键与模式（AI_PERMISSION_KEY / AI_PERMISS…
         │   │   ├── aiConversations.js  # 会话/消息 CRUD 与加载更多
+        │   │   ├── aiLiveMirror.js  # 进行中任务的只读镜像：主页面发布、悬浮窗接管
+        │   │   ├── aiHumanRequest.js  # 人工请求信号：pending ask/proposal 弹窗 + 关窗拒绝 + 待处理锁住
         │   │   ├── aiExec.js  # 提案执行：确认后调用既有 CRUD、登记撤销、回填消息
         │   │   ├── aiFiles.js  # 附件上传与文件列表管理
         │   │   ├── aiMarkdown.js  # Markdown 渲染：懒加载 marked + dompurify，模块级单例
@@ -27,6 +29,7 @@ classnest/
         │   ├── useAccessLog.js  # 「数据访问记录」的唯一前端实现，按 source 区分 AI 与 MCP
         │   ├── useAlbumScan.js  # 扫描轮询
         │   ├── useAlbumTaskResume.js  # 断点续扫
+        │   ├── useCadreTreeDrag.js  # 班干部职务树指针拖拽（块级让位 + FLIP 落位）
         │   ├── useCardHeightAnimation.js  # 卡片高度过渡
         │   ├── useDashboardData.js  # 首页聚合
         │   ├── useElasticScroll.js  # 橡皮筋滚动
@@ -37,13 +40,13 @@ classnest/
         │   ├── usePrivacyConfig.js  # AI 与 MCP 两份数据保护配置的唯一前端实现：乐观更新、回滚与序号守卫
         │   ├── useRowFocus.js  # 跨页行定位
         │   ├── useRowSortDrag.js  # 行排序拖拽
-        │   ├── useSeatDraft.js  # 座位草稿
+        │   ├── useSeatDraft.js  # 座位草稿（临时表 / 模板表各一份）
         │   ├── useSeatGrid.geometry.js  # 座位网格几何（纯函数）
         │   ├── useSeatGrid.js  # 座位/网格
         │   ├── useSyncStudentNames.js  # 人名自动补建
         │   ├── useTableCRUD.js  # 动态列 CRUD（增删改查）
         │   ├── useThumbBatch.js  # 缩略图批量预取
-        │   ├── useTodoCenter.js  # 标题栏待办汇总：销假与临时学生两类数据按需刷新，换号即清空
+        │   ├── useTodoCenter.js  # 标题栏待办汇总：销假 / 临时学生 / 座位不足 / 值日不足四类数据按需刷新，换号即清空
         │   ├── useUndo.js  # 撤销/重做
         │   ├── watchVisibleHydrate.js  # 懒挂载弹窗「首次打开即初始化」（immediate 兜住）
         │   ├── useViewerPan.js  # 查看器缩放后拖动平移
@@ -54,7 +57,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-37 个文件：根目录 30 个 + `ai/` 子目录 7 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
+41 个文件：根目录 32 个 + `ai/` 子目录 9 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
 
 ---
 
@@ -71,7 +74,7 @@ classnest/
 ### 表格与网格
 
 #### [`useTableCRUD.js`](../../../student-frontend/src/composables/useTableCRUD.js) · 动态列 CRUD（增删改查）
-| [`useTodoCenter.js`](../../../student-frontend/src/composables/useTodoCenter.js) | 标题栏待办汇总：销假与临时学生两类数据按需刷新，换号即清空 |
+| [`useTodoCenter.js`](../../../student-frontend/src/composables/useTodoCenter.js) | 标题栏待办汇总：销假 / 临时学生 / 座位不足 / 值日不足四类数据按需刷新，换号即清空；座位容量走 `GET /api/seats/capacity` 与保存校验同源，值日容量走 `GET /api/duty/capacity`（daily/big 两份），缺位按 1 条问题计入铃铛（不把缺的人数混进人数口径），AI 写入的 `data-changed` 也触发刷新 |
 - **签名**：`useTableCRUD(apiBase, defaultFields, options)`（表格增删改查组合式函数；`apiBase`（接口基址）、`defaultFields`（默认字段）、`options`（选项））；`options = { requiredField, protectedColumns, enableRenameColumn, customValidate, undoTableKey }`（必填字段 / 受保护列 / 是否允许重命名列 / 自定义校验 / 撤销表键）。
 - 返回（关键）：`rows / fields / newRow / editingCell / loadError / contextMenu / dialog / columnForm / sortField / sortOrder / searchField / searchKeyword / searchKeywordDebounced / searchNoResult / selectedCount / selectedRowKeys / clipboard / displayRows / displayIndexes / visibleFields / allBusinessFields / importDialogVisible / dedupeDialogVisible / fetchRows`，以及 `startEditCell / saveCell / addNewRowAtBottom / insertRowAbove / insertRowBelow / saveNewRow / cancelNewRow / moveRow / deleteRow / deleteColumn / addColumn / renameColumn / moveColumn / importRows / dedupe / toggleSort / setSearch / applyUndoChange / showAlert / showConfirm / onDialogConfirm` 等。
 - **内部时序**：所有写操作先记 `rowsSnapshot`（行快照）→ 调接口 → 成功后就地更新 → `recordCellUndo` / `recordRow*` 登记 `/api/undo`；搜索用 `debounce`（防抖，停止输入一段后才执行）；`perfMark`（性能打点）记录耗时。
@@ -87,7 +90,7 @@ classnest/
 
 #### [`useSeatGrid.geometry.js`](../../../student-frontend/src/composables/useSeatGrid.geometry.js) · 座位网格几何（纯函数）
 - **定位**：座位网格的全部纯计算。单独成文件是为了能在 node 下单测（`seat-geometry` / `seat-aisle-row` / `seat-hole-paint` 等），避免一 import 就把 axios 与路径别名带进单测环境。
-- **导出**：`CELL`（`SEAT=0` / `AISLE=1` / `BLANK=2`）、`SEAT_MAX_ROWS` / `SEAT_MAX_GRID_COLS`（与后端 `services/sanitize.js` 同值）、`normalizeTypes`、`columnKinds` / `columnLabels` / `seatColumnIndices` / `rowIsAisle`、`generateColHeaders` / `buildSeatLikeRows` / `applyEditedRows` / `reshapeGeometry`、`usableSeatCount` / `toggleHole` / `clearHoles`、`insertAisleRow` / `removeGridRow` / `insertAisleColumn` / `removeGridColumn`。
+- **导出**：`CELL`（`SEAT=0` / `AISLE=1` / `BLANK=2`）、`SEAT_MAX_ROWS` / `SEAT_MAX_GRID_COLS`（与后端 `services/sanitize.js` 同值）、`normalizeTypes`、`columnKinds` / `columnLabels` / `seatColumnIndices` / `rowIsAisle`、`generateColHeaders` / `buildSeatLikeRows` / `applyEditedRows` / `reshapeGeometry`、`usableSeatCount` / `toggleHole` / `forceHole`（确认后连学生一起清掉）/ `clearHoles`、`insertAisleRow` / `removeGridRow` / `insertAisleColumn` / `removeGridColumn`。
 - **数据模型**：`seats` 与 `types` 同下标 `rows×cols`；`cols` 是**网格总列数**（含走廊列），不是座位列数。旧的 `getDisplayColCount` / `isAisleCol` / `displayColOfReal` 一套「显示列 ↔ 真实列」换算已随模型整体删除，需要座位列序号时用 `seatColumnIndices()` 现算。
 - **注意事项**：上限常量与后端必须成对修改；真正的形状权威在后端，这里只做「别让用户白操作一次」的前置拦截。
 
@@ -111,8 +114,8 @@ classnest/
 - **注意事项**：`parse` 依赖的页签/数据未就绪时会重试，不要在调用点再包一层定时器。
 
 #### [`useSeatDraft.js`](../../../student-frontend/src/composables/useSeatDraft.js) · 座位排表草稿
-- **导出**：`useSeatDraft()` → `{ draft, fetchDraft, saveDraft, clearDraft }`。
-- **调用方**：`SeatView` / `SmartArrangementDialog`（排表草稿的读取、保存与清除）。
+- **导出**：`useSeatDraft(target = 'active')` → `{ draft, fetchDraft, saveDraft, clearDraft }`；草稿按临时表 / 模板表分两份独立状态，模板表走 `?target=master` 独立槽位；换号时两份一起清、在途请求一起作废。
+- **调用方**：`App`（启动提示任一份存在）、`SmartArrangementDialog`（按 `arrangeTarget` 读写对应草稿）。
 
 #### [`useRowSortDrag.js`](../../../student-frontend/src/composables/useRowSortDrag.js) · 行排序拖拽
 - **签名**：`useRowSortDrag({ items, dragIdx, overIdx, attr, rowClass, onMoved })` → `{ handleDown, clear, onScroll, enterAt, leaveAt }`。
@@ -124,6 +127,13 @@ classnest/
 - **导出**：`clearShift(root)`、`computeRowReorder(geom, from, to)`、`applyRowShift(rows, from, to, geom, fallback, counterOf)`、`computeColReorder(geom, from, to)`、`applyColShift(colEls, from, to, geom, fallback, counterOf)`、`applyRowTops(rows, targetTops, geom, counterOf, skipIdx)`。
 - **调用方**：`DynamicTable`、`GridView` 的拖拽逻辑。
 - **备注**：纯计算函数，便于单测；位移量由被拖行自身高度决定。
+
+#### [`useCadreTreeDrag.js`](../../../student-frontend/src/composables/useCadreTreeDrag.js) · 班干部职务树指针拖拽
+- **签名**：`useCadreTreeDrag({ onDrop, getScroller = null })` → `{ startDrag }`；`onDrop(plan)` 落库后由调用方重绘树。
+- **纯函数导出**：`measurePitch(rects)`（用相邻块 top 差算块在流里占的高度，末块补中位间距）、`insertIndexAt(items, y, prevP, dead)`（带 ±5px 滞回死区的插入位）、`layoutBlockTops(items, from, to)`（块级连续铺开）、`planCadreTarget(geom, pt, prev)`、`targetPayload(geom, plan)`。
+- **内部时序**：手柄走 `mousedown` 指针拖拽而非原生 HTML5 drag —— Chromium 在原生 drag 会话期间不推进 CSS transition，做不到平滑让位。按下时缓存几何，拖动中纯数值比较（不再问 `elementFromPoint`，否则让位后指针底下换成别的行会抽搐）；按**块**（职务行 + 子容器）让位，拖进 `data-child-zone` 成为下级；松手 `await onDrop` → `nextTick` 后一次性清位移，再按视觉位置补 FLIP。监听器经 `utils/disposables.js` 登记，卸载真取消。
+- **调用方**：`CadreManage.vue`；`CadreTreeList.vue` 提供 `data-cadre-sort` / `data-cadre-item` / `data-child-zone` 标记。
+- **注意事项**：树里同级行之间夹着整棵子树，一行的高度 ≠ 它在流里占的高度，不能复用表格的 `applyRowShift`（按行高算会越拖越偏）；让位链路上不能用视觉位置判定，落位行不能用 `el.animate()`。判据见 `testjs/units/student/cadre-tree-drag.test.js`。
 
 #### [`useSyncStudentNames.js`](../../../student-frontend/src/composables/useSyncStudentNames.js) · 人名自动补建
 - **导出**：`extractNamesFromRows(rows)`、`syncStudentNames(namesArr, scope)`、`syncStudentNamesFromRows(rows, scope)`。
@@ -233,6 +243,12 @@ classnest/
 - **调用方**：`ExportExcel`（导出选项弹窗）。
 - **注意事项**：用 `ResizeObserver` 而不是让调用方 `watch` 状态，是因为弹窗的高度变化常来自**插槽内容**（勾选开关多出两个输入框），组件内部看不到那些状态。改这里必须跑 `testjs/probe/card-height-anim-probe.cjs`；用 `show: false` 的隐藏窗口测会得到「动画瞬间到终点」的假结论（合成器不跑）。登录页 `Login.vue` 另有一份**状态驱动**的高度动画（`watch` + WAAPI），两者触发源不同，暂未合并。
 
+#### [`useButtonSwapWidth.js`](../../../student-frontend/src/composables/useButtonSwapWidth.js) · 按钮文案切换宽度过渡
+- **签名**：`useButtonSwapWidth(btnRef, labels, busy, remeasureOn?)` → `{ style, measure }`；`labels()` 返回 `[idle, busy]` 两段文案（busy 传最长那版，如 `导出中 100%`），`busy()` 返回当前是否 busy 态。
+- **做法**：CSS 不能 transition `width:auto`，所以 canvas 按按钮实际字体量两段文案的像素宽（含左右 padding + 2），显式写 `width` + 内联 `transition`（0.22s cubic-bezier(0.22,0.61,0.36,1)，与 ExportExcel 原实现一致），两个方向都平滑。内联是必要的：主题层给 button 写了颜色过渡，靠工具类会被覆盖。未量到时返回空 style，首帧保留原生宽度。
+- **调用方**：`ExportExcel`（导出 ↔ 导出中 N%）、`DataExportPanel`（全部导出 ↔ 导出筛选的 N 张）。两者 busy 文案都按**上限**量（全部表数 / 100%），计数变化时宽度不抖；`remeasureOn` 传可见性或表数，字体/内容异步到位后重算（回调收到 `false` 时跳过，可见性关闭那次不量）。
+- **注意**：`html.no-animations` 的全局 `!important` 已把时长压到 0，这里不用另判；与 `useCardHeightAnimation` 管的是两个维度（宽 vs 高），不合并。
+
 ### AI 组合式（`composables/ai/`）
 
 | 文件 | 定位 / 关键导出 |
@@ -241,6 +257,8 @@ classnest/
 | [`aiMessages.js`](../../../student-frontend/src/composables/ai/aiMessages.js) | 消息解析与展示辅助：`parseMessages`、`lastAssistant`、`buildProc`、`isAutoMessage` 等 |
 | [`aiChat.js`](../../../student-frontend/src/composables/ai/aiChat.js) | SSE 流式对话与中断控制（`fetch` + `AbortController`） |
 | [`aiConversations.js`](../../../student-frontend/src/composables/ai/aiConversations.js) | 会话/消息 CRUD 与加载更多 |
+| [`aiLiveMirror.js`](../../../student-frontend/src/composables/ai/aiLiveMirror.js) | 进行中任务的只读镜像：主页面发布活跃 `messages`，悬浮窗挂载时接管，解决答复未落库只看得到用户消息 |
+| [`aiHumanRequest.js`](../../../student-frontend/src/composables/ai/aiHumanRequest.js) | 人工请求信号：待回答/待确认提案时通知宿主弹浮窗 + 提示条；关窗发 reject 让任务按「拒绝」继续；待处理时点外部锁住 |
 | [`aiExec.js`](../../../student-frontend/src/composables/ai/aiExec.js) | 提案执行：确认后调用既有 CRUD、登记撤销、回填消息 |
 | [`aiFiles.js`](../../../student-frontend/src/composables/ai/aiFiles.js) | 附件上传与文件列表管理 |
 | [`aiMarkdown.js`](../../../student-frontend/src/composables/ai/aiMarkdown.js) | Markdown 渲染：懒加载 `marked` + `dompurify`，模块级单例 |

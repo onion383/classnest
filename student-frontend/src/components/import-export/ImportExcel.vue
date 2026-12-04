@@ -64,6 +64,7 @@
           :rows="visibleRows"
           emptyActionText=""
           hideEditButton
+          hideAddRow
           :editingCell="editingCell"
           @startEdit="startEditCell"
           @saveCell="saveCell"

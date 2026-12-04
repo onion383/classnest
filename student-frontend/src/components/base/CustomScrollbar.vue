@@ -3,7 +3,7 @@
     v-show="visible"
     ref="rootRef"
     class="custom-scrollbar"
-    :class="{ 'is-compact': compact, 'is-fixed': fixed, 'is-idle': isIdle }"
+    :class="{ 'is-compact': compact, 'is-fixed': fixed, 'is-horizontal': horizontal, 'is-idle': isIdle }"
     :style="rootStyle"
     @pointerdown.prevent="onTrackPointerDown"
     @pointerenter="onBarEnter"
@@ -14,7 +14,7 @@
       v-if="arrows"
       type="button"
       class="custom-scrollbar-btn is-up"
-      title="向上滚动"
+      :title="horizontal ? '向左滚动' : '向上滚动'"
       @pointerdown.stop
       @click.stop="scrollByStep(-1)"
     >
@@ -33,7 +33,7 @@
       v-if="arrows"
       type="button"
       class="custom-scrollbar-btn is-down"
-      title="向下滚动"
+      :title="horizontal ? '向右滚动' : '向下滚动'"
       @pointerdown.stop
       @click.stop="scrollByStep(1)"
     >
@@ -47,7 +47,7 @@
 <script setup vapor>
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
-import { setScrollTop, clampThumbTop, thumbTopFromPointer, scrollTopFromThumb } from '../../utils/scrollTarget.js'
+import { setScrollTop, setScrollLeft, clampThumbTop, thumbTopFromPointer, scrollTopFromThumb } from '../../utils/scrollTarget.js'
 
 /* 轨道宽度必须与 <style> 里的 .custom-scrollbar / .is-compact 保持一致：
    fixed 模式要靠它算 left（right - 轨道宽）。 */
@@ -61,6 +61,8 @@ const props = defineProps({
   arrows: { type: Boolean, default: true },
   /* 细滑块变体：8px 轨道、透明底、无箭头（下拉候选 / AI 列表 / 页面内小列表） */
   compact: { type: Boolean, default: false },
+  /* 横向滚动条：贴着目标容器底边绘制，箭头改左右，滑块映射 scrollLeft */
+  horizontal: { type: Boolean, default: false },
   /* 悬停淡入：平时隐藏，鼠标靠近目标右缘、滚动或拖拽时淡入 */
   autoHide: { type: Boolean, default: false },
   /* 目标用 position: fixed 定位（如 Teleport 到 body 的下拉菜单）：
@@ -106,12 +108,24 @@ const isIdle = computed(() => (
   props.autoHide && !hoverBar.value && !hoverTarget.value && !dragging.value && !scrolling.value
 ))
 
-const thumbStyle = computed(() => ({
-  height: `${thumbHeight.value}px`,
-  transform: `translateY(${thumbTop.value}px)`,
-}))
+const thumbStyle = computed(() => (
+  props.horizontal
+    ? { width: `${thumbHeight.value}px`, transform: `translateX(${thumbTop.value}px)` }
+    : { height: `${thumbHeight.value}px`, transform: `translateY(${thumbTop.value}px)` }
+))
 
 const rootStyle = computed(() => {
+  if (props.horizontal) {
+    /* 横向：长度取目标可视宽度，贴着目标底边；left/top 用 offset 定位 */
+    const style = {
+      left: `${offsetLeft.value}px`,
+      top: `${offsetTop.value}px`,
+      width: `${trackHeight.value}px`,
+      height: `${trackWidth()}px`,
+    }
+    if (props.zIndex > 0) style.zIndex = `${props.zIndex}`
+    return style
+  }
   const style = { top: `${offsetTop.value}px`, height: `${trackHeight.value}px` }
   if (props.fixed) style.left = `${offsetLeft.value}px`
   if (props.zIndex > 0) style.zIndex = `${props.zIndex}`
@@ -145,22 +159,32 @@ function updateThumb() {
   // 先一次性读完所有布局值，再统一写回。
   let top = 0
   let left = 0
+  const thickness = trackWidth()
   if (props.fixed) {
-    /* fixed 目标（Teleport 菜单）：offsetTop 相对视口，left 贴住目标右缘 */
+    /* fixed 目标（Teleport 菜单）：用视口坐标定位，贴住目标右缘 / 底边 */
     const rect = el.getBoundingClientRect()
-    top = rect.top
-    left = rect.right - trackWidth()
+    if (props.horizontal) {
+      left = rect.left
+      top = rect.bottom - thickness
+    } else {
+      top = rect.top
+      left = rect.right - thickness
+    }
+  } else if (props.horizontal) {
+    /* 横向：与目标滚动容器同级，父级必须 relative；贴目标底边 */
+    left = el.offsetLeft
+    top = el.offsetTop + el.clientHeight - thickness
   } else {
-    /* 覆盖层与目标滚动容器是同级元素，父级必须是 position: relative；
+    /* 纵向：覆盖层与目标滚动容器是同级元素，父级必须是 position: relative；
        offsetTop 相对这个父级计算，高度直接取滚动容器的可视高度。 */
     top = el.offsetTop
   }
-  const view = el.clientHeight
-  const content = el.scrollHeight
-  const scrollTop = el.scrollTop
+  const view = props.horizontal ? el.clientWidth : el.clientHeight
+  const content = props.horizontal ? el.scrollWidth : el.scrollHeight
+  const pos = props.horizontal ? el.scrollLeft : el.scrollTop
 
   setIfChanged(offsetTop, top)
-  if (props.fixed) setIfChanged(offsetLeft, left)
+  if (props.fixed || props.horizontal) setIfChanged(offsetLeft, left)
   setIfChanged(trackHeight, view)
 
   if (view <= 0 || content <= view + 1) {
@@ -176,19 +200,19 @@ function updateThumb() {
   }
 
   setIfChanged(visible, true)
-  const thumbH = Math.min(
+  const thumbSize = Math.min(
     available,
     Math.max(props.minThumb, available * (view / content)),
   )
-  setIfChanged(thumbHeight, thumbH)
-  const maxTop = available - thumbH
+  setIfChanged(thumbHeight, thumbSize)
+  const maxTop = available - thumbSize
   const maxScroll = content - view
   /* 拖动中不反算滑块位置：pointermove 已经把「鼠标位移」直接映射成 thumbTop，
      这里再按 scrollTop 反算一次，会因为取整差异和 rAF 延迟把滑块往回拽一像素
      （手上就是「粘一下」）。松开后由 pointerup 里的 scheduleUpdate 校准。 */
   if (dragging.value) return
   setIfChanged(thumbTop, maxScroll > 0
-    ? inset + (scrollTop / maxScroll) * maxTop
+    ? inset + (pos / maxScroll) * maxTop
     : inset)
 }
 
@@ -225,13 +249,15 @@ function onTargetScroll() {
   scheduleUpdate()
 }
 
-/* 只在鼠标靠近目标右缘时淡入，避免「鼠标一进入列表滚动条就冒出来」 */
+/* 只在鼠标靠近目标右缘（横向：底缘）时淡入，避免「鼠标一进入列表滚动条就冒出来」 */
 function onTargetPointerMove(e) {
   if (!props.autoHide) return
   const el = props.target
   if (!el) return
   const rect = el.getBoundingClientRect()
-  hoverTarget.value = e.clientX >= rect.right - 18
+  hoverTarget.value = props.horizontal
+    ? e.clientY >= rect.bottom - 18
+    : e.clientX >= rect.right - 18
 }
 
 function onTargetPointerLeave() {
@@ -285,7 +311,10 @@ function unbind() {
 function scrollByStep(direction) {
   const el = props.target
   if (!el) return
-  el.scrollBy({ top: direction * props.scrollStep, behavior: 'smooth' })
+  const delta = direction * props.scrollStep
+  el.scrollBy(props.horizontal
+    ? { left: delta, behavior: 'smooth' }
+    : { top: delta, behavior: 'smooth' })
 }
 
 /* 滚轮落在滚动条覆盖层上时，转交给目标容器。
@@ -295,17 +324,26 @@ function onWheel(e) {
   if (!el) return
   // deltaMode 必须换算：1=行、2=页（Firefox 与部分鼠标/触控板驱动会用它）。
   // 直接 += deltaY 时一次滚轮只动 1~3px，表现为「滚不动」（审查 v4 · B08-10）。
+  const axisSize = props.horizontal ? el.clientWidth : el.clientHeight
   const unit = e.deltaMode === 1
     ? 16
-    : (e.deltaMode === 2 ? (el.clientHeight || 100) : 1)
-  setScrollTop(el, el.scrollTop + e.deltaY * unit)
+    : (e.deltaMode === 2 ? (axisSize || 100) : 1)
+  if (props.horizontal) {
+    // 横向条优先吃 deltaX；触控板/鼠标只给 deltaY 时也转成横向滚动
+    setScrollLeft(el, el.scrollLeft + (e.deltaX || e.deltaY) * unit)
+  } else {
+    setScrollTop(el, el.scrollTop + e.deltaY * unit)
+  }
 }
 
 function onThumbPointerDown(e) {
   if (e.button !== 0) return
   const el = props.target
   if (!el) return
-  dragState = { y: e.clientY, top: thumbTop.value }
+  dragState = {
+    from: props.horizontal ? e.clientX : e.clientY,
+    offset: thumbTop.value,
+  }
   dragging.value = true
   e.preventDefault()
   cancelDrag = [
@@ -318,21 +356,25 @@ function onThumbPointerMove(e) {
   const el = props.target
   if (!el || !dragState) return
   const { reserved, inset } = metrics()
-  const available = el.clientHeight - reserved
+  const available = (props.horizontal ? el.clientWidth : el.clientHeight) - reserved
   const maxTop = available - thumbHeight.value
   if (maxTop <= 0) return
   const nextTop = thumbTopFromPointer({
-    startTop: dragState.top,
-    startY: dragState.y,
-    clientY: e.clientY,
+    startTop: dragState.offset,
+    startY: dragState.from,
+    clientY: props.horizontal ? e.clientX : e.clientY,
     inset,
     maxTop,
   })
-  const maxScroll = el.scrollHeight - el.clientHeight
+  const maxScroll = (props.horizontal ? el.scrollWidth : el.scrollHeight) - (props.horizontal ? el.clientWidth : el.clientHeight)
   // 滑块位置就地跟着鼠标走，不走「scroll 事件 → rAF → Vue 更新」那一圈：
   // 那一圈至少晚一帧，加上 scroll 事件本身的异步投递，手上就是「拖不动、粘着鼠标」。
   setIfChanged(thumbTop, nextTop)
-  setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  if (props.horizontal) {
+    setScrollLeft(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  } else {
+    setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  }
 }
 
 function onThumbPointerUp() {
@@ -350,13 +392,19 @@ function onTrackPointerDown(e) {
   const root = rootRef.value
   if (!el || !root) return
   const { reserved, inset } = metrics()
-  const available = root.clientHeight - reserved
+  const rect = root.getBoundingClientRect()
+  const available = (props.horizontal ? rect.width : rect.height) - reserved
   const maxTop = available - thumbHeight.value
   if (maxTop <= 0) return
-  const clickTop = e.clientY - root.getBoundingClientRect().top - inset - thumbHeight.value / 2
+  const pointerPos = (props.horizontal ? e.clientX - rect.left : e.clientY - rect.top) - inset
+  const clickTop = pointerPos - thumbHeight.value / 2
   const nextTop = clampThumbTop(clickTop, inset, maxTop)
-  const maxScroll = el.scrollHeight - el.clientHeight
-  setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  const maxScroll = (props.horizontal ? el.scrollWidth : el.scrollHeight) - (props.horizontal ? el.clientWidth : el.clientHeight)
+  if (props.horizontal) {
+    setScrollLeft(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  } else {
+    setScrollTop(el, scrollTopFromThumb({ thumbTop: nextTop, inset, maxTop, maxScroll }))
+  }
 }
 
 onMounted(() => {
@@ -493,5 +541,56 @@ onBeforeUnmount(() => {
 
 .custom-scrollbar:hover .custom-scrollbar-thumb {
   background: var(--sidebar-thumb-hover, rgba(71, 85, 105, 0.55));
+}
+
+/* ==================== 横向变体 ====================
+   几何旋转 90°：轨道贴目标底边（left/top/width/height 由内联样式给），
+   箭头改左右（按钮占 14px 宽），滑块用 translateX 移动。 */
+.custom-scrollbar.is-horizontal {
+  right: auto;
+  width: auto;
+  border-radius: 6px;
+}
+
+.custom-scrollbar.is-horizontal.is-compact {
+  border-radius: 4px;
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-btn {
+  left: auto;
+  top: 0;
+  width: 14px;
+  height: 100%;
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-btn.is-up {
+  left: 0;
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-btn.is-down {
+  right: 0;
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-btn.is-up .custom-scrollbar-arrow {
+  transform: rotate(-90deg);
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-btn.is-down .custom-scrollbar-arrow {
+  transform: rotate(90deg);
+}
+
+.custom-scrollbar.is-horizontal .custom-scrollbar-thumb {
+  left: 0;
+  top: 2px;
+  width: auto;
+  height: calc(100% - 4px);
+  border-radius: 4px;
+}
+
+.custom-scrollbar.is-horizontal.is-compact .custom-scrollbar-thumb {
+  left: 0;
+  top: 1px;
+  height: calc(100% - 2px);
+  border-radius: 3px;
 }
 </style>

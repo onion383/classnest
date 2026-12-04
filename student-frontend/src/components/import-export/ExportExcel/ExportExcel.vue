@@ -64,7 +64,8 @@
 </template>
 
 <script setup vapor>
-import { ref, computed, watch, toRef, onMounted, nextTick } from 'vue'
+import { ref, computed, watch, toRef } from 'vue'
+import { useButtonSwapWidth } from '../../../composables/useButtonSwapWidth.js'
 import AppSelect from '../../base/AppSelect.vue'
 import DialogShell from '../../base/DialogShell.vue'
 import { useNotification } from '../../../composables/useNotification';
@@ -166,36 +167,16 @@ function reportProgress(pct) {
   exportProgress.value = Math.max(0, Math.min(100, Math.round(n)))
 }
 
-// 导出按钮：默认保持「导出」的原生宽度；导出时用显式宽度 + CSS transition 双向平滑展开/收起
+// 导出按钮：文案在「导出 ↔ 导出中 N%」切换，宽度用公用 composable 量好后平滑展开/收起。
+// busy 那版按最长的「导出中 100%」量一次，进度数字变化时宽度不再抖。
 const exportBtnRef = ref(null)
 const exportBtnLabel = computed(() => (exporting.value ? `导出中 ${exportProgress.value}%` : '导出'))
-const idleWidth = ref(0)
-const busyWidth = ref(0)
-const exportBtnStyle = computed(() => {
-  if (!idleWidth.value || !busyWidth.value) return {}
-  return {
-    width: `${exporting.value ? busyWidth.value : idleWidth.value}px`,
-    // 内联 transition：避免被主题的全局 button 过渡规则覆盖
-    transition: 'width 0.22s cubic-bezier(0.22, 0.61, 0.36, 1), opacity 0.2s ease, background-color 0.2s ease, color 0.2s ease'
-  }
-})
-// 用 canvas 按按钮实际字体量两段文案宽度，不依赖隐藏节点是否参与布局
-let measureCanvas = null
-function measureExportWidths() {
-  const el = exportBtnRef.value
-  if (!el) return
-  const cs = getComputedStyle(el)
-  const pad = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
-  if (!measureCanvas) measureCanvas = document.createElement('canvas')
-  const c2d = measureCanvas.getContext('2d')
-  if (!c2d) return
-  c2d.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-  idleWidth.value = Math.ceil(c2d.measureText('导出').width + pad) + 2
-  busyWidth.value = Math.ceil(c2d.measureText('导出中 100%').width + pad) + 2
-}
-onMounted(() => { nextTick(measureExportWidths) })
-// 弹窗从隐藏变可见时重新量一次（懒加载/主题切换后字体度量可能变化）
-watch(effectiveVisible, (v) => { if (v) nextTick(measureExportWidths) })
+const { style: exportBtnStyle } = useButtonSwapWidth(
+  exportBtnRef,
+  () => ['导出', '导出中 100%'],
+  () => exporting.value,
+  effectiveVisible,
+)
 
 // 跨模块共享的上下文：状态为 ref（模块内 .value 访问），通知函数与方法直接挂上；
 // useExportFormats 的返回方法与本组件方法在下方 Object.assign 回填

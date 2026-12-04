@@ -73,7 +73,12 @@
          或占位 → 表格都不会有高度跳动。 -->
     <div v-else-if="emptyPending" class="dt-empty-pending" aria-hidden="true"></div>
 
-    <table v-else class="w-full border-separate border-spacing-0 mt-0">
+    <table
+      v-else
+      class="w-full border-separate border-spacing-0 mt-0"
+      :class="{ 'dt-nowrap-cells': minTableWidth > 0 }"
+      :style="minTableWidth > 0 ? { minWidth: minTableWidth + 'px' } : null"
+    >
       <thead>
         <tr ref="theadRow">
           <TransitionGroup :name="colAnimDone ? 'col-flip' : 'static-col'" tag="">
@@ -106,10 +111,12 @@
             ]"
             class="col-header"
           >
-            <div class="flex items-center justify-center gap-1">
+            <!-- 列名标准居中：拖柄与筛选入口绝对定位到两侧，不参与 flex 居中；
+                 px-4 预留两侧图标的位置，长列名也不会压到图标上 -->
+            <div class="relative flex items-center justify-center px-4">
               <span
                 v-if="!readonly"
-                class="drag-handle cursor-grab text-text-inverse/70 hover:text-text-inverse select-none"
+                class="drag-handle absolute left-0 top-1/2 -translate-y-1/2 cursor-grab hover:text-text-inverse select-none"
                 title="按住拖动列"
                 @mousedown.prevent="onColHandleDown($event, colIndex)"
                 @contextmenu.stop.prevent
@@ -118,23 +125,26 @@
                 type="button"
                 :aria-label="`搜索 ${field.label || field.name}`"
                 @click.stop="$emit('search', field.name)"
-                class="cursor-pointer bg-transparent border-0 p-0 text-inherit font-[inherit]"
+                class="dt-col-name-btn cursor-pointer bg-transparent border-0 p-0 text-inherit font-[inherit]"
               >
                 {{ field.label || (field.name === 'id' ? 'ID' : field.name) }}<span v-if="isProtectedField(field)" class="text-warning ml-0.5" title="核心字段，禁止删除">*</span>
               </button>
               <!-- 筛选入口：未筛选=放大镜，已筛选=漏斗；排序/值筛选都在面板里。
-                   面板是懒加载 chunk，悬停按钮即预取，点开无需等待。 -->
-              <button
-                type="button"
-                class="dt-filter-btn"
-                @mouseenter="prefetch(preloadFilterPanel)"
-                :class="{ 'is-on': isColumnFiltered(field.name) || sortField === field.name }"
-                :title="filterButtonTitle(field.name)"
-                @click.stop="openFilter(field, $event)"
-              >
-                <IconGlyph name="filter" tint="current" glyph v-if="isColumnFiltered(field.name)" :size="13" :stroke-width="2.2" />
-                <IconGlyph name="search" tint="current" glyph v-else :size="13" :stroke-width="2.2" />
-              </button>
+                   面板是懒加载 chunk，悬停按钮即预取，点开无需等待。
+                   外层 span 负责垂直居中，按钮自身的 :active scale 不会把定位冲掉。 -->
+              <span v-if="!hideFilter" class="absolute right-0 top-1/2 -translate-y-1/2">
+                <button
+                  type="button"
+                  class="dt-filter-btn"
+                  @mouseenter="prefetch(preloadFilterPanel)"
+                  :class="{ 'is-on': isColumnFiltered(field.name) || sortField === field.name }"
+                  :title="filterButtonTitle(field.name)"
+                  @click.stop="openFilter(field, $event)"
+                >
+                  <IconGlyph name="filter" tint="current" glyph v-if="isColumnFiltered(field.name)" :size="13" :stroke-width="2.2" />
+                  <IconGlyph name="search" tint="current" glyph v-else :size="13" :stroke-width="2.2" />
+                </button>
+              </span>
             </div>
           </th>
 
@@ -212,8 +222,13 @@
                 v-for="(field, fieldIndex) in fields"
                 :key="field.name"
                 :data-col="field.name"
-                class="border border-border px-2 py-1 text-center relative pl-6"
-                :class="{ 'dt-col-src-hidden': colDragIndex === fieldIndex }"
+                class="border border-border py-1 text-center relative"
+                :class="[
+                  { 'dt-col-src-hidden': colDragIndex === fieldIndex },
+                  // 只有第一列有行拖柄需要留位；左右对称加 padding 才不会把文字挤偏。
+                  // 原来所有列都挂 pl-6（左 24 / 右 8），整表文字看起来都偏右。
+                  fieldIndex === 0 && !hideMoveButtons && !readonly ? 'px-6' : 'px-2'
+                ]"
                 @click="onCellClick($event, row, field)"
               >
                 <!-- 拖拽手柄（按住拖行）。上下移按钮去掉后，**行排序只剩这一个入口**，
@@ -421,6 +436,7 @@ const props = defineProps({
     // 操作列固定宽度（px）：默认 105 容纳「修改 + 删除」；使用 row-actions-extra 增加按钮时可调大
     opColumnWidth: { type: Number, default: 105 },
     hideAddRow: { type: Boolean, default: false },        // 新增：隐藏底部「点击添加一行」
+    hideFilter: { type: Boolean, default: false },        // 只读预览（AI 提案等）：隐藏列头搜索/筛选入口
     noRowDrag: { type: Boolean, default: false },         // 新增：禁用整行拖拽（避免与双击内联编辑冲突）
     editOnClick: { type: Boolean, default: false },       // 新增：单击单元格直接进入编辑（配合失焦保存）
     readonly: { type: Boolean, default: false },          // 新增：纯只读展示（历史快照等）
@@ -448,6 +464,9 @@ const props = defineProps({
     // 隐藏整列勾选框（保留行操作，不需要批量选择时使用）
     noSelect: { type: Boolean, default: false },
     maxHeight: { type: Number, default: 400 },             // 容器最大高度（px），内容超出即纵向滚动
+    // 只读预览表在窄容器里用：给 <table> 一个最小宽度，让外层 wrapper 出横向滚动条，
+    // 而不是把单元格文字挤成单字换行。0 = 关闭（默认行为不变）。
+    minTableWidth: { type: Number, default: 0 },
     protectedColumns: { type: Array, default: () => [] },  // 受保护字段：表头名后加 *，提示不可删除
     // 与 rows 对齐的序号数组（可选）。由数据源统一派生，避免把序号写回行对象而破坏行引用复用。
     displayIndexes: { type: Array, default: null },
@@ -743,6 +762,7 @@ const ctx = {
   hideEditButton: toRef(props, "hideEditButton"),
   opColumnWidth: toRef(props, "opColumnWidth"),
   hideAddRow: toRef(props, "hideAddRow"),
+  hideFilter: toRef(props, "hideFilter"),
   noRowDrag: toRef(props, "noRowDrag"),
   editOnClick: toRef(props, "editOnClick"),
   readonly: toRef(props, "readonly"),
@@ -757,6 +777,7 @@ const ctx = {
   fitContent: toRef(props, "fitContent"),
   noSelect: toRef(props, "noSelect"),
   maxHeight: toRef(props, "maxHeight"),
+  minTableWidth: toRef(props, "minTableWidth"),
   protectedColumns: toRef(props, "protectedColumns"),
   displayIndexes: toRef(props, "displayIndexes"),
   searchActive: toRef(props, "searchActive"),
@@ -1351,6 +1372,9 @@ function toggleAllSelect() {
       }
     }
 function clearSelection() { ctx.selectedRowKeys.value = []; }
+// 供父组件（去重弹窗）显式写入选择态：勾选栏靠 selectedKeySet 读这个值，
+// 直接给组件实例赋 .selectedRowKeys 写不进内部 ref（defineExpose 不暴露裸属性）。
+function setSelection(keys) { ctx.selectedRowKeys.value = [...keys]; }
 function getReceiptCount(row) {
       const raw = row['收据'] || '[]';
       const cached = ctx._receiptCache.get(row);
@@ -1699,6 +1723,7 @@ onBeforeUnmount(() => {
 // 用 getter 暴露 rootEl —— exposed 对象不带 proxyRefs，直接暴露 ref 父侧拿到的是 Ref 而非元素。
 defineExpose({
   beginRowsAnimWindow,
+  setSelection,
   get rootEl() { return rootEl.value },
 })
 
@@ -1759,6 +1784,13 @@ td.col-op::before {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* 只读预览表（minTableWidth>0）：表格已有最小宽度 + 外层横向滚动，
+   单元格恢复单行显示，长内容把表格撑宽而不是被拆成单字竖排。 */
+table.dt-nowrap-cells .data-drag-item td:not(.col-op) > span.dcell {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 /* 数据列头禁止换行：新增行导致列宽变化时列头仍保持单行显示 */
 th.col-header {
   white-space: nowrap;
@@ -1776,11 +1808,21 @@ th.col-header {
   border-radius: var(--radius-xs);
   background: transparent;
   box-shadow: none !important;
-  color: rgba(255, 255, 255, 0.72);
+  /* 纯白：原来的 72% 白在蓝紫表头上偏浅、放大镜看不清 */
+  color: #fff;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
 }
 .dt-filter-btn::before { display: none !important; }
+/* 列名按钮同理：毛玻璃主题给 button 加的皮肤要在文字上方罩出一道 ∩ 弧线。
+   两个来源都要关——glass 的 ::before 渐变描边环，以及 box-shadow 的 inset 顶部高光
+   （深底上圆角处就是弧线，日间浅底看不出、夜间才显形）；glass2 还走 border-color。 */
+.dt-col-name-btn {
+  border: none !important;
+  background: transparent;
+  box-shadow: none !important;
+}
+.dt-col-name-btn::before { display: none !important; }
 .dt-filter-btn:hover {
   color: #fff;
   background: rgba(255, 255, 255, 0.18);

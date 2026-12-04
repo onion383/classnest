@@ -26,6 +26,8 @@
           <span class="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center text-text-muted pointer-events-none"><IconGlyph name="search" :size="16" tint="current" /></span>
         </div>
         <button
+          ref="exportBtnRef"
+          :style="exportBtnStyle"
           class="bg-surface-hover text-text border border-border px-3 py-1.5 rounded text-sm transition-theme disabled:opacity-50 disabled:cursor-not-allowed"
           :disabled="!filteredTables.length"
           @click="openZipDialog(keyword.trim() ? 'filtered' : 'all')"
@@ -38,26 +40,29 @@
       </div>
     </div>
 
-    <!-- 表列表：超过 8 条出现滚动条（8 × 37px），不撑高整个分区 -->
-    <div v-if="loading" class="text-sm text-text-muted py-6 text-center">正在读取数据表…</div>
-    <div v-else class="dm-list app-custom-scroll border border-border rounded-lg overflow-y-auto">
-      <label
-        v-for="t in filteredTables" :key="t.key"
-        class="flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-hover transition-theme cursor-pointer"
-      >
-        <input type="checkbox" :value="t.key" v-model="checked" />
-        <span class="flex-1 min-w-0 text-sm text-text truncate">{{ t.label }}</span>
-        <span class="text-xs text-text-muted shrink-0">{{ t.count }} 行</span>
-        <button
-          class="dm-row-btn shrink-0"
-          :disabled="loadingSingle"
-          @click.prevent.stop="exportSingle(t)"
-        >导出</button>
-      </label>
-      <div v-if="!tables.length" class="text-sm text-text-muted py-6 text-center">没有可导出的数据表</div>
-      <div v-else-if="!filteredTables.length" class="text-sm text-text-muted py-6 text-center">
-        没有匹配「{{ keyword.trim() }}」的表
-      </div>
+    <!-- 表列表：高度固定（8 × 37px）——搜索过滤只换内容不换面板尺寸，避免打字时下方卡片跟着跳 -->
+    <div ref="listEl" class="dm-list app-custom-scroll border border-border rounded-lg overflow-y-auto">
+      <div v-if="loading" class="dm-state text-sm text-text-muted">正在读取数据表…</div>
+      <template v-else>
+        <label
+          v-for="(t, idx) in filteredTables" :key="t.key"
+          class="dm-row flex items-center gap-3 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-hover transition-theme cursor-pointer"
+          :style="{ animationDelay: Math.min(idx, 10) * 30 + 'ms' }"
+        >
+          <input type="checkbox" :value="t.key" v-model="checked" />
+          <span class="flex-1 min-w-0 text-sm text-text truncate">{{ t.label }}</span>
+          <span class="text-xs text-text-muted shrink-0">{{ t.count }} 行</span>
+          <button
+            class="dm-row-btn shrink-0"
+            :disabled="loadingSingle"
+            @click.prevent.stop="exportSingle(t)"
+          >导出</button>
+        </label>
+        <div v-if="!tables.length" class="dm-state text-sm text-text-muted">没有可导出的数据表</div>
+        <div v-else-if="!filteredTables.length" class="dm-state text-sm text-text-muted">
+          没有匹配「{{ keyword.trim() }}」的表
+        </div>
+      </template>
     </div>
 
     <!-- 导出选项弹窗：完全复用 ExportExcel。
@@ -129,7 +134,7 @@
 </template>
 
 <script setup vapor>
-import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, defineAsyncComponent } from 'vue'
 import axios from 'axios'
 import AppHelp from '../base/AppHelp.vue'
 import AppSwitch from '../base/AppSwitch.vue'
@@ -143,6 +148,8 @@ import { blobToBase64 } from '../../utils/base64.js'
 import { localDateStr } from '../../utils/dateTime.js'
 import { useNotification } from '../../composables/useNotification'
 import { pinyinHit } from '../../utils/pinyinSearch.js'
+import { replayCssAnimations } from '../../utils/replayCssAnimations.js'
+import { useButtonSwapWidth } from '../../composables/useButtonSwapWidth.js'
 
 defineOptions({ name: 'DataExportPanel' })
 
@@ -153,6 +160,8 @@ const checked = ref([])
 const keyword = ref('')
 const loading = ref(false)
 const loadingSingle = ref(false)
+const listEl = ref(null)
+const exportBtnRef = ref(null)
 
 // 与设置页顶部搜索同一口径：命中「表名片段」或「拼音首字母」即算匹配（空关键字返回全部）。
 // 这里的结果是**过滤列表**而不是跳转定位 —— 所以没有那套悬浮弹窗与键盘高亮。
@@ -163,6 +172,21 @@ const filteredTables = computed(() => {
   return tables.value.filter(
     (t) => String(t.label || '').toLowerCase().includes(q) || String(t.py || '').includes(q) || pinyinHit(t.label, q)
   )
+})
+
+// 「全部导出 ↔ 导出筛选的 N 张」字数差一截，宽度用公用 composable 量好后平滑切换。
+// busy 按全部表数（筛选结果的上限）量，计数变化时宽度不抖；表列表异步加载完成后再量一次。
+const { style: exportBtnStyle } = useButtonSwapWidth(
+  exportBtnRef,
+  () => ['全部导出', `导出筛选的 ${tables.value.length} 张`],
+  () => !!keyword.value.trim(),
+  () => tables.value.length,
+)
+
+// 结果行 :key 用稳定 t.key（不掺搜索词，避免每击键全量重挂载 DOM）；
+// 与设置搜索同款逐条错开浮入，关键字变化时把动画拨回 0 重播。
+watch(keyword, () => {
+  nextTick(() => replayCssAnimations(listEl.value, 'dmRowIn'))
 })
 
 // 弹窗状态。mode='zip' 打包多表；mode='single' 走 ExportExcel 原生的单文件导出
@@ -356,9 +380,25 @@ async function runZip({ format, filename, reportProgress }) {
 </script>
 
 <style scoped>
-/* 8 条 × 37px：超过就滚动，避免二十张表把整个设置页顶得很长 */
+/* 固定 8 条 × 37px：搜索过滤只换内容不换面板高度，下方「空间管理」不跟着跳；
+   超过 8 条内部滚动，避免二十张表把整个设置页顶得很长 */
 .dm-list {
-  max-height: 296px;
+  height: 296px;
+}
+/* 空态/加载态铺满固定高度并垂直居中，免得文字吊在面板顶上 */
+.dm-state {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 与设置搜索同款逐条浮入：延迟由行内 animation-delay 控制（30ms 错开） */
+.dm-row {
+  animation: dmRowIn 0.2s ease-out both;
+}
+@keyframes dmRowIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 /* 弹窗里的选表区：再高会顶出屏幕，固定 160px 内部滚动 */
 .dm-pick-list {

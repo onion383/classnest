@@ -78,7 +78,13 @@ export function useDynamicTableDrag(ctx) {
       ctx._colGeom = arr;
       ctx._colGeomHeaderTop = ths.length ? ths[0].parentElement.getBoundingClientRect().top : null;
       const tbl = ctx.rootEl.value ? ctx.rootEl.value.querySelector('table') : null;
-      ctx._colGeomTblBottom = tbl ? tbl.getBoundingClientRect().bottom : null;
+      // 底边取最后一个真实数据行，不能取整个 table —— table 还含底部「点击添加一行」，
+      // 用 table bottom 会让落点蓝框把那一行一起框进去（用户反馈）。
+      const dataRows = ctx.rootEl.value ? ctx.rootEl.value.querySelectorAll('tbody tr.data-drag-item') : [];
+      const lastRow = dataRows.length ? dataRows[dataRows.length - 1] : null;
+      ctx._colGeomTblBottom = lastRow
+        ? lastRow.getBoundingClientRect().bottom
+        : (tbl ? tbl.getBoundingClientRect().bottom : null);
       ctx._colGeomContainer = ctx.rootEl.value ? ctx.rootEl.value.getBoundingClientRect() : null;
     },
     // 复制一份跟手虚影作为「落点虚影」：更淡、无阴影、初始隐藏，
@@ -544,8 +550,15 @@ export function useDynamicTableDrag(ctx) {
       {
         const tbl = ctx.rootEl.value.querySelector('table');
         const thsH = tbl ? tbl.querySelectorAll('thead th') : [];
-        const thOff = thOffsetOf(this);
-        const srcTh = thsH[colIndex + thOff] || null;
+        // 用 ctx 取 readonly/noSelect，不依赖模板方法调用里的 this 绑定：
+        // Vapor 下方法经 ctx 展开，this 指向不稳；用 this 取偏移一旦抛错，
+        // 整段虚影创建会静默中断 —— 只剩落点框、没有跟手虚影。
+        const thOff = thOffsetOf(ctx);
+        // 兜底：列下标取不到时（表头结构变化/动态列），从实际按下的拖柄往上找 th
+        let srcTh = thsH[colIndex + thOff] || null;
+        if (!srcTh && event && event.currentTarget && event.currentTarget.closest) {
+          srcTh = event.currentTarget.closest('th');
+        }
         if (srcTh) {
           const colWidth = srcTh.getBoundingClientRect().width;
           const cs = getComputedStyle(srcTh);

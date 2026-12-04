@@ -61,6 +61,14 @@ function focusables(root) {
     .filter((el) => el.getClientRects().length > 0)
 }
 
+// 打开弹窗时的初始聚焦不能落在 ⓘ 上：AppHelp 的 onFocus 走 showNow（无延迟），
+// 焦点一进去气泡立刻弹出来，用户还没看列表就被糊一脸说明。临时学生 / MCP 权限 /
+// 提案 / 令牌 / 访问记录五个弹窗都是「标题 ⓘ 在关闭按钮前面」的结构。
+// 这里只跳过自动聚焦；Tab 陷阱仍用完整的 focusables，键盘用户主动 Tab 到 ⓘ 仍能看到说明。
+function initialFocusTarget(list) {
+  return list.find((el) => !el.classList.contains('app-help')) || null
+}
+
 watch(
   () => props.visible,
   (v) => {
@@ -74,11 +82,11 @@ watch(
     }
     lastFocus = document.activeElement
     pushDialog(self)
-    // 打开后把焦点移进弹窗：优先第一个可聚焦控件，没有就聚焦容器本身（N5-11）
+    // 打开后把焦点移进弹窗：优先第一个非 ⓘ 可聚焦控件，没有就聚焦容器本身（N5-11）
     nextTick(() => {
       const root = overlayEl.value
       if (!root) return
-      const first = focusables(root)[0]
+      const first = initialFocusTarget(focusables(root))
       if (first) first.focus()
       else root.focus()
     })

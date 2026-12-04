@@ -7,8 +7,7 @@
       <template v-if="flatRows.length > 0">
         <div class="flex items-center justify-between mb-2">
           <p class="text-sm text-text">
-            共发现 {{ totalDuplicateRows }} 行重复数据（涉及 {{ groupedRows.length }} 组），
-            每组将自动保留至少一行。
+            共发现 {{ totalDuplicateRows }} 行重复数据（涉及 {{ groupedRows.length }} 组）。
           </p>
           <button
             @click="toggleAllSelect"
@@ -25,6 +24,8 @@
             :rows="flatRows"
             :hideSelectAll="true"
             hideEditButton
+            hideMoveButtons
+            hideAddRow
             emptyActionText=""
             :sortField="sortField"
             :sortOrder="sortOrder"
@@ -70,6 +71,16 @@
         </div>
       </template>
     </div>
+    <ConfirmDialog
+      :visible="askFullDelete"
+      :z-index="10011"
+      title="整组删除确认"
+      message="你同时勾选了一组中的所有数据，继续删除会导致数据丢失，请问要继续吗？"
+      show-cancel
+      confirm-text="继续删除"
+      @confirm="doDeleteRows"
+      @cancel="askFullDelete = false"
+    />
   </DialogShell>
 </template>
 
@@ -78,6 +89,7 @@ import DynamicTable from '../tables/DynamicTable/DynamicTable.vue';
 import { ref, computed, watch, nextTick } from 'vue'
 import '../../styles/dialog-transition.css'
 import DialogShell from '../base/DialogShell.vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
 import IconGlyph from '../base/IconGlyph.vue'
 
 defineOptions({ name: 'DeduplicateDialog' })
@@ -102,6 +114,7 @@ const sortOrder = ref('asc');
 const selectedRowKeys = ref([]);
 const updatingFromTable = ref(false);
 const dupTable = ref(null);
+const askFullDelete = ref(false);
 
 const safeFields = computed(() => {
   if (!props.fields) return [];
@@ -167,18 +180,19 @@ const flatRows = computed(() => {
 const totalDuplicateRows = computed(() => {
   return groupedRows.value.reduce((sum, g) => sum + g.length, 0);
 })
-const deletableIds = computed(() => {
+// 一键「全选可删除行」只选每组第 2 行起（保留首行）——一键去重不误删。
+const duplicateIds = computed(() => {
   const ids = [];
   for (const group of groupedRows.value) {
-    for (let i = 1; i < group.length; i++) {
-      ids.push(group[i].id);
-    }
+    for (let i = 1; i < group.length; i++) ids.push(group[i].id);
   }
   return ids;
 })
+// 手动勾选时所有重复行都可删（含每组首行）：勾整组时 ConfirmDialog 拦一道数据丢失风险。
+const deletableIds = computed(() => groupedRows.value.flat().map(r => r.id))
 const isAllSelected = computed(() => {
-  const allDeletable = deletableIds.value;
-  return allDeletable.length > 0 && allDeletable.every(id => selectedRowKeys.value.includes(id));
+  const quick = duplicateIds.value;
+  return quick.length > 0 && quick.every(id => selectedRowKeys.value.includes(id));
 })
 const selectedCount = computed(() => {
   return selectedRowKeys.value.length;
@@ -199,7 +213,7 @@ function toggleAllSelect() {
   if (isAllSelected.value) {
     selectedRowKeys.value = [];
   } else {
-    selectedRowKeys.value = [...deletableIds.value];
+    selectedRowKeys.value = [...duplicateIds.value];
   }
   syncTableSelection();
 }
@@ -207,13 +221,7 @@ function onSelectionChangeFromTable({ keys }) {
   if (updatingFromTable.value) return;
   const validKeys = keys.filter(k => !String(k).startsWith('sep_'));
   const finalKeys = new Set(validKeys);
-  for (const group of groupedRows.value) {
-    const groupIds = group.map(r => r.id);
-    const selectedInGroup = groupIds.filter(id => finalKeys.has(id));
-    if (selectedInGroup.length === group.length) {
-      finalKeys.delete(group[0].id);
-    }
-  }
+  // 整组全选现在允许了（删除前 ConfirmDialog 拦一道），这里不再强行留首行。
   const newSelected = Array.from(finalKeys);
   if (JSON.stringify(newSelected) !== JSON.stringify(selectedRowKeys.value)) {
     updatingFromTable.value = true;
@@ -227,7 +235,7 @@ function onSelectionChangeFromTable({ keys }) {
 function syncTableSelection() {
   const table = dupTable.value;
   if (!table) return;
-  table.selectedRowKeys = [...selectedRowKeys.value];
+  table.setSelection([...selectedRowKeys.value]);
 }
 function onSwapColumns(fromIndex, toIndex) {
   const arr = [...localFields.value];
@@ -247,11 +255,24 @@ function toggleSort(field, order) {
     sortOrder.value = 'asc';
   }
 }
+function fullGroupSelected() {
+  return groupedRows.value.some(g => g.every(r => selectedRowKeys.value.includes(r.id)))
+}
 function confirmDelete() {
   const deletable = new Set(deletableIds.value);
   const idsToDelete = selectedRowKeys.value.filter(id => deletable.has(id));
   if (idsToDelete.length === 0) return;
+  if (fullGroupSelected()) {
+    askFullDelete.value = true;
+    return;
+  }
   emit('delete-rows', idsToDelete);
+}
+function doDeleteRows() {
+  askFullDelete.value = false;
+  const deletable = new Set(deletableIds.value);
+  const idsToDelete = selectedRowKeys.value.filter(id => deletable.has(id));
+  if (idsToDelete.length) emit('delete-rows', idsToDelete);
 }
 function cancel() {
   emit('cancel');

@@ -210,43 +210,28 @@
         </tbody>
       </table>
 
-      <!--
-        候选弹窗：用 <Teleport to="body"> 把弹窗渲染到 body 下，
-        彻底跳出 .grid-view-container 的 backdrop-filter 包含块。
-        为什么必须 Teleport：毛玻璃主题下 .grid-view-container 有 backdrop-filter: blur(16px)，
-        根据 CSS 规范它会作为 position: fixed 的包含块祖先，使 fixed 不再相对视口。
-        即便坐标用 getBoundingClientRect()（视口坐标）算对了，弹窗位置仍会偏移。
-        Teleport 到 body 后，弹窗没有 backdrop-filter 祖先，fixed 才真正相对视口定位。
-        配合 event.currentTarget 拿到用户实际双击的 td，定位完全准确。
-      -->
-      <Teleport to="body">
-        <div
-          v-if="showCandidatePopup"
-          class="candidate-popup fixed z-[10002] bg-surface border border-info shadow-lg rounded"
-          :style="{ left: candidatePopupX + 'px', top: candidatePopupY + 'px', width: '210px', maxHeight: '200px', overflow: 'auto' }"
-          @mousedown.stop
-        >
-          <div v-if="filteredCandidates.length > 0">
-            <div
-              v-for="(item, idx) in filteredCandidates"
-              :key="item.id"
-              :class="['px-3 py-2 text-sm cursor-pointer hover:bg-info/10 flex items-center gap-2', { 'bg-info/20': idx === candidateHighlightIndex }]"
-              @mousedown.prevent="candidateSelect(item)"
-              @mouseenter="candidateHighlightIndex = idx"
-            >
-              <span class="flex-1 min-w-0 truncate">{{ getCandidateLabel(item) }}</span>
-              <!-- 已入座的学生：标注原位置，点选即把他移到这里（原格自动清空） -->
-              <span v-if="getCandidateSeat(item)" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-info/15 text-info whitespace-nowrap">已排座 {{ getCandidateSeat(item) }}</span>
-              <!-- 临时学生：只是「成员状态」，与正式学生共用同一个 id，这里标出来便于选中它本身而不是重敲一遍 -->
-              <span v-if="item.is_provisional" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
-            </div>
-          </div>
-          <div v-else-if="canCreateProvisional" class="px-3 py-2 text-sm cursor-pointer hover:bg-info/10 text-info" @mousedown.prevent="createProvisional">
-            {{ editingCellData?.course?.trim() }} · 新增临时学生
-          </div>
-          <div v-else class="px-3 py-2 text-sm text-text-muted">无匹配项</div>
-        </div>
-      </Teleport>
+      <!-- 候选弹窗：公共浮层组件。Teleport 到 body 跳出 .grid-view-container 的
+           backdrop-filter 包含块（毛玻璃主题下 fixed 会相对它而非视口定位）。 -->
+      <StudentCandidatePopup
+        :visible="showCandidatePopup"
+        :anchor-el="candidateAnchorEl"
+        :items="filteredCandidates"
+        :highlight-index="candidateHighlightIndex"
+        :position="{ widthMode: 'fixed', fixedWidth: 210, overflowY: 'clamp' }"
+        :provisional-text="canCreateProvisional ? `${editingCellData?.course?.trim()} · 新增临时学生` : ''"
+        empty-text="无匹配项"
+        @select="candidateSelect"
+        @create-provisional="createProvisional"
+        @update:highlight-index="candidateHighlightIndex = $event"
+      >
+        <template #row="{ item }">
+          <span class="flex-1 min-w-0 truncate">{{ getCandidateLabel(item) }}</span>
+          <!-- 已入座的学生：标注原位置，点选即把他移到这里（原格自动清空） -->
+          <span v-if="getCandidateSeat(item)" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-info/15 text-info whitespace-nowrap">已排座 {{ getCandidateSeat(item) }}</span>
+          <!-- 临时学生：只是「成员状态」，与正式学生共用同一个 id，这里标出来便于选中它本身而不是重敲一遍 -->
+          <span v-if="item.is_provisional" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
+        </template>
+      </StudentCandidatePopup>
     </div>
     <CustomScrollbar :target="gridTable" />
   <!-- 布局变动窗口里表格内容淡出，只剩一块玻璃容易被当成卡死：
@@ -269,6 +254,7 @@ import { useDisposables } from '../../../utils/disposables.js';
 import { normSearchText, studentCandidateHit } from '../../../utils/tableSearch.js';
 import { formatStudentLabel } from '../../../utils/studentLabel.js';
 import CustomScrollbar from '../../base/CustomScrollbar.vue';
+import StudentCandidatePopup from '../../base/StudentCandidatePopup.vue';
 
 defineOptions({ name: 'GridView' })
 
@@ -432,8 +418,8 @@ const editingCell = ref(null)
 const editingCellData = ref({ course: '' })
 const candidateHighlightIndex = ref(0)
 const showCandidatePopup = ref(false)
-const candidatePopupX = ref(0)
-const candidatePopupY = ref(0)
+// 定位锚点（用户双击的 td）：公共浮层组件按它量视口坐标；X/Y 由组件内部管。
+const candidateAnchorEl = ref(null)
 const cellRefs = ref({})
 
 // 窗口监听与测量防抖走统一登记表：卸载即释放，动态排期用 defer（自动撤上一次）
@@ -449,7 +435,7 @@ const ctx = {
   selecting, selectionStart, selectionEnd, longPressTimer, longPressActive,
   dragSource, dragTarget, rowDragIdx, rowDragOverIdx, colDragIdx, colDragOverIdx, colLabelOverride,
   firstActivate, rowsAnimEnabled, vScroll, editingCell, editingCellData,
-  candidateHighlightIndex, showCandidatePopup, candidatePopupX, candidatePopupY, cellRefs,
+  candidateHighlightIndex, showCandidatePopup, candidateAnchorEl, cellRefs,
   colHeaders: toRef(props, 'colHeaders'),
   colDates: toRef(props, 'colDates'),
   rows: toRef(props, 'rows'),
@@ -743,18 +729,9 @@ const methods = {
     },
     positionPopupFromEl(cellEl) {
       if (!cellEl) return;
-      // 用 cellEl 的 getBoundingClientRect() 拿视口坐标，pop 用 position: fixed 相对视口定位。
-      // cellEl 是 event.currentTarget（用户实际双击的 td），rect 一定反映该 cell 的真实视口位置。
-      const cellRect = cellEl.getBoundingClientRect();
-      const popupW = 210;
-      const popupH = 200;
-      let x = cellRect.left;
-      let y = cellRect.bottom + 2;
-      // 防止超出视口右/下边缘
-      if (x + popupW > window.innerWidth) x = Math.max(0, window.innerWidth - popupW - 8);
-      if (y + popupH > window.innerHeight) y = Math.max(0, window.innerHeight - popupH - 8);
-      ctx.candidatePopupX.value = x;
-      ctx.candidatePopupY.value = y;
+      // cellEl 是 event.currentTarget（用户实际双击的 td）。只把锚点交给公共浮层组件，
+      // 视口坐标、越界处理统一走 utils/candidatePopupPosition.js（座位表下方放不下贴底）。
+      ctx.candidateAnchorEl.value = cellEl;
     },
     positionPopup(rowIdx, colIdx) { /* 兼容保留：内部已用 event.currentTarget 路径 */ },
     onEditInput(rowIdx, colIdx) {

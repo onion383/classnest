@@ -425,13 +425,21 @@
    AAA 加深后的深蓝、深棕在一排按钮里显得过艳，用户明确要求这几处保持原样。
    只作用于 .opbar，不影响表格操作列、弹窗等其它按钮；夜间层的同名规则
    特异性更高且后加载，会把这几个按钮重新压回夜间玻璃底。 */
+/* 2026-12-03 试调：同排蓝色实色按钮比浅琥珀搜索按钮深一截，整排看着像两套东西；
+   蓝/灰各提亮一点点（白字对比度 4.31 / 约 6.8:1），琥珀保持原色不改。 */
 :root[data-theme="glass2"] .opbar button.bg-primary,
 :root[data-theme="glass2"] .opbar button.bg-info {
-  background-color: var(--color-primary-vivid) !important;
+  background-color: #566feb !important;
   color: #fff !important;
 }
 :root[data-theme="glass2"] .opbar button.bg-warning {
   background-color: var(--color-warning-vivid) !important;
+  color: #fff !important;
+}
+/* 中性灰「取消」按钮：操作栏与表格行内（新增行「保存 / 取消」）用同一档深灰白字，
+   别让表格里的取消落在 --color-text-muted 默认灰上、和旁边亮蓝保存不协调。 */
+:root[data-theme="glass2"]:not([data-mode="night"]) :is(.opbar, table) button.bg-text-muted {
+  background-color: #566078 !important;
   color: #fff !important;
 }
 :root[data-theme="glass2"] button:not(.win-btn):not(:disabled):active {
@@ -456,18 +464,19 @@
 :root[data-theme="glass2"] button.bg-surface-hover:hover {
   background-color: var(--alpha-white-90) !important;
 }
-/* 搜索按钮：沿用暖橙点缀（与搜索面板同排按钮区分） */
+/* 搜索 / 临时学生 / 更多操作：白字要压得住，底色必须比浅琥珀深一大档；
+   取同色系 #a96208（白字 4.73:1，AA 线上），hover / active 再各深一档。 */
 :root[data-theme="glass2"] .btn-search {
-  background-color: #f6c98a !important;
-  color: #6d3a06 !important;
-  border-color: #eebd77 !important;
+  background-color: #a96208 !important;
+  color: #fff !important;
+  border-color: #b0690b !important;
   box-shadow: var(--g2-hl);
 }
 :root[data-theme="glass2"] .btn-search:hover {
-  background-color: #f2bd76 !important;
+  background-color: #9d5b07 !important;
 }
 :root[data-theme="glass2"] .btn-search:active {
-  background-color: #eeb168 !important;
+  background-color: #945407 !important;
 }
 
 /* ------------------------------------------------------------
@@ -586,12 +595,25 @@
   will-change: transform;
   box-shadow: var(--g2-shadow-1), var(--g2-hl), var(--g2-edge);
 }
+/* 底部渐隐雾面条：组件给超高表格挂了一条 rgba(255,255,255,.35) 白渐变，
+   glass2 夜间深底上像一条荧光横带，而且它是 absolute 挂在滚动容器内部，
+   纵向滚动时会跟着内容跑上去（用户 2026-12-03 报的就是这个）。glass2 下直接去掉。 */
+:root[data-theme="glass2"] .table-scroll-wrapper.is-scrollable::after {
+  display: none !important;
+}
 :root[data-theme="glass2"] table {
   border-collapse: separate;
   border-spacing: 0;
   /* 同心：表格贴边填满 .table-scroll-wrapper，圆角与容器一致 */
   border-radius: var(--radius-table);
   overflow: hidden;
+}
+/* 滚动容器内的表格例外：overflow 非 visible 会让 <table> 自己变成滚动容器，
+   表头 thead th 的 position:sticky 就相对这张「永不滚动」的表格定位，首行吸顶失效
+   （glass 主题早有同款例外，glass2 漏了 → 用户报「首行不固定」）。
+   圆角裁切由外层 .table-scroll-wrapper（border-radius + contain:paint）承担，交还给它。 */
+:root[data-theme="glass2"] .table-scroll-wrapper > table {
+  overflow: visible;
 }
 /* 单元格带 border border-border（四边都有）→ 相邻格会双线。
    统一只画右/下，网格线为单线且颜色统一。 */

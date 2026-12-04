@@ -346,16 +346,18 @@
   background-color: rgba(48, 56, 108, 0.56) !important;
   color: #eef1fb !important;
 }
-/* 白色调侧栏：文字/hover/选中改浅色 */
+/* 白色调侧栏：文字/hover/选中改浅色。
+   2026-12-03 提亮：导航 #b7c0d8→#cfd8ea、分组标题 #96a0b9→#b6c0d8，
+   对侧栏底分别约 10:1 / 8:1（原 8:1 / 5.5:1），保持「应用名 > 导航 > 分组」层级。 */
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a,
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar nav a {
-  color: #b7c0d8 !important;
+  color: #cfd8ea !important;
 }
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar .app-name {
   color: #eef1fb !important;
 }
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .sidebar-group-title {
-  color: #96a0b9 !important;
+  color: #b6c0d8 !important;
 }
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-hover,
 :root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
@@ -661,6 +663,38 @@
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .btn-search:hover {
   background-color: rgba(245, 158, 11, 0.4) !important;
   color: #fef3c7 !important;
+}
+/* glass2 的「从表格批量导入 / 导出 Excel」是 button.bg-warning，被 A9b 夜间冻结规则
+   （button.bg-warning{background:var(--color-warning)!important}）钉成实心亮橙，
+   与同排 .btn-search 的深琥珀半透明不一致。glass 主题早有 bg-warning.text-text-inverse
+   夜间半透明配方，glass2 漏了 —— 这里补同款，和 .btn-search 完全同色，一排 toolbar 才统一。
+   选择器 (0,5,1) 高于冻结规则的 (0,4,1)，同为 !important 时胜出；hover 同值钉住不跳色。 */
+:root[data-mode="night"][data-theme="glass2"] button.bg-warning.text-text-inverse {
+  background-color: rgba(245, 158, 11, 0.28) !important;
+  color: #fde68a !important;
+}
+:root[data-mode="night"][data-theme="glass2"] button.bg-warning.text-text-inverse:hover {
+  background-color: rgba(245, 158, 11, 0.4) !important;
+  color: #fef3c7 !important;
+}
+/* 「更多操作」下拉浮层本体：日间 theme-glass2.css 把 .more-menu-popup 钉成 --alpha-white-92，
+   夜间没覆盖 → 深底上一块白纸（与同族候选列表 / AppSelect 下拉的深玻璃不一致）。
+   这里换成与 .candidate-popup / .context-menu-popup 同款深玻璃，菜单项文字色沿用下方规则。 */
+:root[data-mode="night"][data-theme="glass2"] .more-menu-popup {
+  background-color: rgba(42, 50, 76, 0.86) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+/* 主色按钮（值日页「设置 / 智能排表 / 从模板导入」、添加学生等）：A9b 冻结规则
+   原本把它钉成实心 --color-primary(#7c93ff)。换成深玻璃底 + 浅主色字，与 .btn-search /
+   bg-warning 同款；2026-12-03 把字色提到 #e0e7ff（对按钮底 8.06:1，原 #c7d2fe 只有 6.66:1），
+   悬浮只加深底、字色同值不跳变（遵守夜间按钮冻结约定）。 */
+:root[data-mode="night"][data-theme="glass2"] button.bg-primary.text-text-inverse {
+  background-color: rgba(124, 147, 255, 0.28) !important;
+  color: #e0e7ff !important;
+}
+:root[data-mode="night"][data-theme="glass2"] button.bg-primary.text-text-inverse:hover {
+  background-color: rgba(124, 147, 255, 0.4) !important;
+  color: #e0e7ff !important;
 }
 /* ---------- 「更多操作」下拉菜单项夜间适配 ----------
    白天 theme-glass.css:1366 把 danger 菜单项写死成深红 #b91c1c，夜间没有覆盖 →

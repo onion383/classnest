@@ -206,7 +206,7 @@
             <!-- 细滑块与列表同处一个 relative 父级：否则 right:0 会贴到弹窗卡片右缘，
                  而不是这个带边框的列表框内侧。 -->
             <div class="relative flex-1 min-h-0 flex flex-col">
-              <div ref="changelogListRef" class="flex-1 min-h-0 overflow-y-auto rounded-lg border border-border bg-bg p-3 space-y-3 text-sm app-custom-scroll">
+              <div ref="changelogListRef" class="flex-1 min-h-0 overflow-y-auto rounded-lg border border-border p-3 subpanel-glass space-y-3 text-sm app-custom-scroll">
                 <div v-for="c in changelog" :key="c.version">
                   <div class="flex items-baseline gap-2">
                     <span class="text-text font-medium">v{{ c.version }}</span>
@@ -238,7 +238,7 @@
         <div class="px-6 pb-5 flex-1 min-h-0 flex flex-col">
           <div class="text-sm font-semibold text-text mb-2">更新日志</div>
           <div class="relative flex-1 min-h-0 flex flex-col">
-            <div ref="updateNotesRef" class="flex-1 min-h-0 overflow-y-auto rounded-lg border border-border bg-bg p-3 text-sm app-custom-scroll">
+            <div ref="updateNotesRef" class="flex-1 min-h-0 overflow-y-auto rounded-lg border border-border p-3 subpanel-glass text-sm app-custom-scroll">
               <ul v-if="updateNotes.length" class="pl-5 list-disc space-y-1 text-text-secondary">
                 <li v-for="(n, i) in updateNotes" :key="i">{{ n }}</li>
               </ul>

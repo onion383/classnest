@@ -183,15 +183,15 @@
           <template v-if="current === 'notice'">
             <div class="pane">
               <div class="notice-list">
-                <div class="notice-item">
+                <div class="notice-item subpanel-glass">
                   <div class="notice-title">开源许可</div>
                   <p class="notice-desc">本软件依据 MIT License（MIT 许可证）发布，可自由使用、复制、修改、分发，也可用于商业用途；分发时保留版权声明与许可声明即可。完整条款见安装包内《用户协议》与仓库 LICENSE.md。</p>
                 </div>
-                <div class="notice-item">
+                <div class="notice-item subpanel-glass">
                   <div class="notice-title">本地优先，数据安全</div>
                   <p class="notice-desc">所有数据均保存在您的本地设备中，遵循「本地优先」原则；本软件不会采集、上传或分析您的任何数据，仅在您使用 AI 助手、以及检查与下载更新时才会使用网络。</p>
                 </div>
-                <div class="notice-item">
+                <div class="notice-item subpanel-glass">
                   <div class="notice-title">密码提醒</div>
                   <p class="notice-desc">如果您设置了账户的密码并开启了超级隐私模式，请牢牢记住账户密码和 12 词恢复词，一旦两者都丢失将无法恢复。如果担心忘记密码，可以设置无密码账户。</p>
                 </div>
@@ -262,7 +262,7 @@
               <!-- 恢复密钥（仅超级隐私模式出现） -->
               <div v-else class="pane">
                 <p class="f-hint">这是超级隐私模式的恢复词，也是忘记密码时的唯一凭证；请抄写保存，随后输入前 3 个词完成注册。</p>
-                <div class="phrase-box">{{ recovery.phrase }}</div>
+                <div class="phrase-box subpanel-glass">{{ recovery.phrase }}</div>
                 <div class="btn-row">
                   <button type="button" class="btn-ghost" @click="downloadPhrase">下载文本</button>
                   <button type="button" class="btn-ghost" @click="copyPhrase">复制</button>
@@ -314,7 +314,7 @@
                   v-for="t in themeStore.allThemes"
                   :key="t.id"
                   type="button"
-                  class="theme-card"
+                  class="theme-card subpanel-glass"
                   :class="{ 'is-active': themeStore.currentTheme === t.id }"
                   @click="pickTheme(t.id)"
                 >
@@ -334,7 +334,7 @@
                 </div>
                 <span class="mode-hint">{{ nightSupported ? '当前主题支持夜间配色' : '当前主题不支持夜间配色，固定为日间' }}</span>
               </div>
-              <div class="anim-toggle">
+              <div class="anim-toggle subpanel-glass">
                 <span class="anim-toggle-text">
                   <span class="anim-toggle-label">启用动画效果</span>
                   <span class="anim-toggle-desc">关闭后禁用全部过渡与动画。</span>
@@ -368,21 +368,21 @@
               <!-- 三项默认关闭（opt-in）：首次进入不该先被一堆窗口围住 -->
               <!-- 卡片间距与「用户须知」的 .notice-list 保持一致（14px），别让三张卡贴成一块 -->
               <div class="feature-list">
-                <div class="anim-toggle">
+                <div class="anim-toggle subpanel-glass">
                   <span class="anim-toggle-text">
                     <span class="anim-toggle-label">启用工具箱</span>
                     <span class="anim-toggle-desc">屏幕左边的浮标，内含便签、截图与常用软件</span>
                   </span>
                   <AppSwitch :model-value="features.toolbox" aria-label="启用工具箱" @change="onFeatureChange('toolbox', $event)" />
                 </div>
-                <div class="anim-toggle">
+                <div class="anim-toggle subpanel-glass">
                   <span class="anim-toggle-text">
                     <span class="anim-toggle-label">启用桌面小组件</span>
                     <span class="anim-toggle-desc">贴在桌面上显示时钟、便签与常用软件（置底显示，不挡操作）</span>
                   </span>
                   <AppSwitch :model-value="features.desktopWidget" aria-label="启用桌面小组件" @change="onFeatureChange('desktopWidget', $event)" />
                 </div>
-                <div class="anim-toggle">
+                <div class="anim-toggle subpanel-glass">
                   <span class="anim-toggle-text">
                     <span class="anim-toggle-label">插入新 U 盘时自动打开</span>
                     <span class="anim-toggle-desc">用文件资源管理器打开刚插入的 U 盘（仅 Windows）</span>
@@ -1690,7 +1690,6 @@ onBeforeUnmount(() => {
   padding: 12px 14px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-bg);
 }
 .notice-title {
   margin-bottom: 5px;
@@ -1713,7 +1712,6 @@ onBeforeUnmount(() => {
   font-size: 14px;
   line-height: 1.6;
   color: var(--color-text);
-  background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   word-break: break-all;
@@ -1739,13 +1737,20 @@ onBeforeUnmount(() => {
   padding: 9px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-bg);
+  /* 半透明底 + 二级模糊走 .subpanel-glass 公共类（模板上挂） */
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .theme-card.is-active {
   border-color: var(--color-primary);
-  background: var(--color-primary-light);
+  background: var(--color-primary-light) !important;
+}
+/* glass / glass2 才叠二级模糊：14% 半透明主色标识 + 76% 玻璃底。
+   base 主题是色块设计、不做模糊，用上面的实色底。 */
+:root:is([data-theme="glass"], [data-theme="glass2"]) .theme-card.is-active {
+  background:
+    color-mix(in srgb, var(--color-primary) 14%, transparent),
+    color-mix(in srgb, var(--color-bg) 76%, transparent) !important;
 }
 .theme-preview {
   position: relative;
@@ -1825,7 +1830,6 @@ onBeforeUnmount(() => {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-bg);
 }
 .anim-toggle-text {
   display: flex;

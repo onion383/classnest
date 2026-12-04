@@ -193,6 +193,55 @@ test('[静态] N5-11 DialogShell 有 dialog 语义、打开聚焦、Tab 陷阱�
   assert.match(src, /const list = focusables\(root\)/)
 })
 
+// 弹窗里的 ⓘ 按钮聚焦即弹气泡（AppHelp 的 onFocus 走 showNow，无 60ms 延迟）。
+// DialogShell 打开时把焦点给第一个可聚焦控件，若该控件恰好是 ⓘ，用户什么都没做就被
+// 糊一脸说明。临时学生 / MCP 数据权限 / 提案 / 令牌 / 访问记录五个弹窗都是这个结构。
+// 修法：只让「自动聚焦」跳过 ⓘ；Tab 陷阱仍含 ⓘ，键盘用户主动 Tab 过去照样能看到说明。
+const mkHelpEl = (isHelp) => ({ classList: { contains: (c) => isHelp && c === 'app-help' } })
+
+test('[静态·N5-11] 弹窗初始聚焦走 initialFocusTarget，Tab 陷阱仍含 ⓘ', () => {
+  const src = read(SHELL)
+  // @pin student-frontend/src/components/base/DialogShell.vue#initialFocusTarget
+  assert.match(src, /function initialFocusTarget\(list\)/)
+  // @pin student-frontend/src/components/base/DialogShell.vue#initialFocusTarget
+  assert.match(src, /const first = initialFocusTarget\(focusables\(root\)\)/)
+  // @pin student-frontend/src/components/base/DialogShell.vue#initialFocusTarget
+  assert.match(src, /if \(first\) first\.focus\(\)/)
+  // @pin student-frontend/src/components/base/DialogShell.vue#initialFocusTarget
+  assert.match(src, /else root\.focus\(\)/)
+  // trapTab 里仍是完整的 focusables(root)：ⓘ 必须保留在键盘可达链上
+  // @pin student-frontend/src/components/base/DialogShell.vue#trapTab
+  assert.match(src, /const list = focusables\(root\)/)
+})
+
+test('[行为·N5-11] 初始聚焦跳过 ⓘ，落不到可聚焦控件时退回容器', () => {
+  const run = new Function('list', extractFnBody(read(SHELL), 'initialFocusTarget'))
+  const help = mkHelpEl(true)
+  const close = mkHelpEl(false)
+  const input = mkHelpEl(false)
+  assert.equal(run([help, close]), close, 'ⓘ 在关闭按钮前时，必须跳过 ⓘ 聚焦到关闭按钮')
+  assert.equal(run([help]), null, '只有 ⓘ 时返回 null，由调用方退而聚焦容器')
+  assert.equal(run([close, input]), close, '没有 ⓘ 时第一个可聚焦控件不受影响')
+  assert.equal(run([]), null, '空列表返回 null')
+})
+
+test('[变异反证·N5-11] 去掉跳过逻辑，ⓘ 成为首个聚焦 → 判据必须红', () => {
+  const norm = read(SHELL).replace(/\r\n/g, '\n')
+  const mutant = norm.replace(
+    /return list\.find\(\(el\) => !el\.classList\.contains\('app-help'\)\) \|\| null/,
+    'return list[0] || null'
+  )
+  assert.notEqual(mutant, norm, '变异未匹配：initialFocusTarget 源码写法变了')
+  const runGood = new Function('list', extractFnBody(norm, 'initialFocusTarget'))
+  const runBad = new Function('list', extractFnBody(mutant, 'initialFocusTarget'))
+  const probe = (run) => {
+    const help = mkHelpEl(true), close = mkHelpEl(false)
+    return run([help, close]) === close
+  }
+  assert.equal(probe(runGood), true, '正常版必须聚焦到关闭按钮')
+  assert.equal(probe(runBad), false, '变异版聚焦到 ⓘ，判据必须红')
+})
+
 test('[静态] F01-04 MediaViewer 有 dialog 语义、打开聚焦、←/→/Esc 与图片 alt', () => {
   const src = read(VIEWER)
   assert.match(src, /role="dialog"\s+aria-modal="true"\s+aria-label="媒体查看器"/)

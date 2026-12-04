@@ -232,6 +232,13 @@
 :root[data-mode="night"][data-theme="glass"] .table-scroll-wrapper::before {
   border-color: rgba(150, 180, 255, 0.05);
 }
+/* 底部「渐隐雾面条」：组件给超高表格挂了 rgba(255,255,255,.35) 白渐变
+   （DynamicTable.vue 的 .is-scrollable::after），深底上像一条荧光横带，
+   且 absolute 挂在滚动容器内部、纵向滚动时会跟着内容跑上去。
+   glass2 已在主题层整条隐藏，这里给 glass 夜间补同款（日间白玻璃上不刺眼，不动）。 */
+:root[data-mode="night"][data-theme="glass"] .table-scroll-wrapper.is-scrollable::after {
+  display: none !important;
+}
 :root[data-mode="night"][data-theme="glass"] table th,
 :root[data-mode="night"][data-theme="glass"] table td {
   color: #e6ecf5 !important;
@@ -523,10 +530,21 @@
     inset 0 0 0 40px var(--alpha-black-28),
     0 0 18px var(--alpha-black-26) !important;
 }
+/* 中性次按钮（弹窗「取消」、登录「注册」、向导「上一步」等）：夜间统一深灰底白字。
+   模板用 bg-surface-hover 表达「次级按钮」，但日间层给按钮写了 75%/95% 白遮罩；
+   夜间这里原来只压到 alpha-white-10（10% 白），与近白字对比度太低，
+   实际观感就是「一块发白的按钮，字几乎看不见」。与 bg-text-muted 同档钉成
+   #4b5570 + 白字，hover 同值（夜间按钮不变色）。 */
 :root[data-mode="night"][data-theme="glass"] button.bg-surface-hover {
-  background-color: var(--alpha-white-10) !important;
+  background-color: #4b5570 !important;
   border-color: rgba(150, 180, 255, 0.16);
-  color: var(--color-text) !important;
+  color: #ffffff !important;
+}
+:root[data-mode="night"][data-theme="glass"] button.bg-surface-hover:hover {
+  background-color: #4b5570 !important;
+  color: #ffffff !important;
+  /* 夜间按钮不变色，悬浮反馈只靠光标 + 这 1px 轻微上浮（按下时 theme-glass.css 的 :active 会回到 +1px） */
+  transform: translateY(-1px);
 }
 /* ========== 刷新类按钮（.btn-refresh）：夜间淡暖色玻璃 ==========
    与白天同一套思路（见 theme-glass.css 同名段）：去掉 !important、阴影只留一个来源。
@@ -591,18 +609,20 @@
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) button.bg-info {
   background-color: var(--color-info) !important;
 }
-/* 中性灰按钮（弹窗「取消」、表格行内「取消」等）：夜间改成深色玻璃底。
-   模板用 bg-text-muted + text-text-inverse 表达「深灰底白字」，而夜间
-   --color-text-muted 是浅灰(#e3e7ec) —— 沿用变量会翻成「近白底白字」，又亮又看不清。
-   这里钉成半透明白的深色玻璃（与 bg-surface-hover 的夜间观感一致）；
-   悬浮也钉回同值：夜间按钮不变色，反馈只靠光标与阴影。
+/* 中性灰按钮（弹窗「取消」、表格行内「取消」等）：夜间必须是**深灰底白字**。
+   模板用 bg-text-muted + text-text-inverse 表达这个语义，而夜间 --color-text-muted
+   是浅灰(#e3e7ec) —— 沿用变量会翻成「近白底白字」。原来这里写的是 alpha-white-14，
+   在深底上只是把按钮提亮成淡灰、配 --color-text 近白字，对比度塌到几乎看不见。
+   改为与 glass2 夜间同款深灰 #4b5570，白字压得住；悬浮同值（夜间按钮不变色）。
    glass 下排除 .btn-refresh —— 它有自己的淡暖色配方，不能被钉回中性底。 */
 :root[data-mode="night"][data-theme="glass"] button.bg-text-muted:not(.btn-refresh) {
-  background-color: var(--alpha-white-14) !important;
-  color: var(--color-text) !important;
+  background-color: #4b5570 !important;
+  color: #ffffff !important;
 }
 :root[data-mode="night"][data-theme="glass"] button.bg-text-muted:not(.btn-refresh):hover {
-  background-color: var(--alpha-white-14) !important;
+  background-color: #4b5570 !important;
+  color: #ffffff !important;
+  transform: translateY(-1px);
 }
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) button.bg-text-secondary {
   background-color: var(--color-text-secondary) !important;

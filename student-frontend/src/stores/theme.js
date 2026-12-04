@@ -4,7 +4,7 @@ import { resourceUrl, ensureMediaToken } from '../utils/apiUrl'
 import { loadThemeStyles, warmNightMode, isNightWarmEnabled } from '../styles/themeLoader'
 import { performThemeSwap, isThemeSwapInFlight } from '../styles/themeTransition'
 import { createLatest } from '../utils/latestOnly'
-import { readNumSetting } from '../utils/numSetting.js'
+import { readNumSetting, clampNumSetting } from '../utils/numSetting.js'
 import { SEND } from '../electronChannels.js'
 
 const THEME_KEY = 'app-theme'
@@ -356,15 +356,19 @@ export const useThemeStore = defineStore('theme', () => {
     applyTheme()
   }
 
+  // 所有入口（UI 滑块 / AI 提案 / 直接调 store）都在这里 clamp：
+  // 坏值不进内存、不进 localStorage、不进 CSS 变量。0 与 1 是滑块的合法端点。
   const setBgMaskOpacity = (value) => {
-    bgMaskOpacity.value = value
-    localStorage.setItem(BG_MASK_KEY, value)
+    const n = clampNumSetting(value, bgMaskOpacity.value)
+    bgMaskOpacity.value = n
+    localStorage.setItem(BG_MASK_KEY, n)
     applyTheme()
   }
 
   const setGlassOpacity = (value) => {
-    glassOpacity.value = value
-    localStorage.setItem(GLASS_KEY, value)
+    const n = clampNumSetting(value, glassOpacity.value)
+    glassOpacity.value = n
+    localStorage.setItem(GLASS_KEY, n)
     applyTheme()
   }
 

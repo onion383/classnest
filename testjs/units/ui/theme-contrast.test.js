@@ -469,3 +469,83 @@ test('变异反证：glass2 更多菜单改回基色，守卫必须红', () => {
   const c = INK_OVERRIDES.find((x) => x.label === 'glass2 更多菜单 · 危险项')
   assertOverrideBites(broken, c, src)
 })
+
+// ---- glass2 夜间侧栏（白色调顶栏）：导航与分组标题提亮后仍保持层级 ----
+// 这两档曾经是 #b7c0d8 / #96a0b9，对侧栏底只有 7.97 / 5.54:1 —— 分组标题连 AAA 都不到。
+// 判据按 CSS 现读色值算真实对比度，不写死颜色字符串；改回暗色必须红。
+const SIDEBAR_FILE = 'student-frontend/src/styles/theme-glass2-night.css'
+const SIDEBAR_PREFIX = ':root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] '
+const SIDEBAR_SEL = {
+  base: SIDEBAR_PREFIX + '.bg-sidebar',
+  nav: SIDEBAR_PREFIX + '.bg-sidebar nav a',
+  group: SIDEBAR_PREFIX + '.sidebar-group-title',
+}
+function ruleBg(src, selector) {
+  const { body } = ruleColor(src, selector)
+  const m = /(?:^|;)\s*background-color\s*:\s*([^;]+)/.exec(body)
+  assert.ok(m, `${selector} 没有 background-color 声明`)
+  return m[1].trim().replace(/!important\s*$/, '').trim()
+}
+function assertSidebarNightText(src) {
+  const sc = SCENES.find((s) => s.id === 'glass2-night')
+  const vars = collect(sc.files, sc.match)
+  const bg = parseColor(vars['--color-bg'], vars, 0)
+  const surface = blend(parseColor(ruleBg(src, SIDEBAR_SEL.base), vars, 0), bg)
+  const decl = (sel) => parseColor(ruleColor(src, sel).value.replace(/!important\s*$/, '').trim(), vars, 0)
+  const nav = decl(SIDEBAR_SEL.nav)
+  const group = decl(SIDEBAR_SEL.group)
+  // @pin student-frontend/src/styles/theme-glass2-night.css#*
+  assert.ok(ratio(nav, surface) >= 10,
+    `夜间侧栏导航只有 ${ratio(nav, surface).toFixed(2)}:1（应 ≥ 10）`)
+  // @pin student-frontend/src/styles/theme-glass2-night.css#*
+  assert.ok(ratio(group, surface) >= 7.5,
+    `夜间侧栏分组标题只有 ${ratio(group, surface).toFixed(2)}:1（应 ≥ 7.5）`)
+  // @pin student-frontend/src/styles/theme-glass2-night.css#*
+  assert.ok(ratio(nav, surface) - ratio(group, surface) >= 1,
+    '导航与分组标题亮度差不足，层级会糊成一层')
+}
+
+test('glass2 夜间侧栏（白色调顶栏）：导航 ≥10:1、分组标题 ≥7.5:1', () => {
+  assertSidebarNightText(fs.readFileSync(abs(SIDEBAR_FILE), 'utf8'))
+})
+
+test('变异反证：侧栏两档文字改回旧暗色，守卫必须红', () => {
+  const src = fs.readFileSync(abs(SIDEBAR_FILE), 'utf8')
+  const broken = src
+    .replace('color: #cfd8ea !important', 'color: #b7c0d8 !important')
+    .replace('color: #b6c0d8 !important', 'color: #96a0b9 !important')
+  assert.notEqual(broken, src, '变异没匹配到提亮后的颜色')
+  assert.throws(() => assertSidebarNightText(broken), undefined, '改回旧暗色仍绿 = 侧栏亮度守卫是假绿')
+})
+
+// ---- glass2 夜间主色按钮（值日页「设置 / 智能排表 / 从模板导入」等）字色 ----
+// 按钮底是 rgba(124,147,255,.28) 深玻璃；旧字色 #c7d2fe 只有 6.66:1，
+// 提到 #e0e7ff 后 8.06:1（过 AAA）。悬浮字色必须与静止同值，不跳变。
+const PRIMARY_BTN_SEL = ':root[data-mode="night"][data-theme="glass2"] button.bg-primary.text-text-inverse'
+function assertPrimaryButtonText(src) {
+  const sc = SCENES.find((s) => s.id === 'glass2-night')
+  const vars = collect(sc.files, sc.match)
+  const bg = parseColor(vars['--color-bg'], vars, 0)
+  const surface = blend(parseColor(ruleBg(src, PRIMARY_BTN_SEL), vars, 0), bg)
+  const fg = parseColor(ruleColor(src, PRIMARY_BTN_SEL).value.replace(/!important\s*$/, '').trim(), vars, 0)
+  const hover = parseColor(ruleColor(src, `${PRIMARY_BTN_SEL}:hover`).value.replace(/!important\s*$/, '').trim(), vars, 0)
+  // @pin student-frontend/src/styles/theme-glass2-night.css#*
+  assert.ok(ratio(fg, surface) >= 7.5,
+    `夜间主色按钮字色只有 ${ratio(fg, surface).toFixed(2)}:1（应 ≥ 7.5）`)
+  // @pin student-frontend/src/styles/theme-glass2-night.css#*
+  assert.deepEqual(hover, fg, '夜间悬浮字色必须与静止态同值，不能跳变')
+}
+
+test('glass2 夜间主色按钮：字色 ≥7.5:1 且悬浮不跳色', () => {
+  assertPrimaryButtonText(fs.readFileSync(abs(SIDEBAR_FILE), 'utf8'))
+})
+
+test('变异反证：主色按钮字色改回旧暗色，守卫必须红', () => {
+  const src = fs.readFileSync(abs(SIDEBAR_FILE), 'utf8')
+  const broken = src.replace(
+    ':root[data-mode="night"][data-theme="glass2"] button.bg-primary.text-text-inverse {\n  background-color: rgba(124, 147, 255, 0.28) !important;\n  color: #e0e7ff !important;',
+    ':root[data-mode="night"][data-theme="glass2"] button.bg-primary.text-text-inverse {\n  background-color: rgba(124, 147, 255, 0.28) !important;\n  color: #c7d2fe !important;'
+  )
+  assert.notEqual(broken, src, '变异没匹配到提亮后的字色')
+  assert.throws(() => assertPrimaryButtonText(broken), undefined, '改回旧字色仍绿 = 按钮字色守卫是假绿')
+})

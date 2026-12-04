@@ -19,6 +19,15 @@ export const parseNumSetting = (raw, fallback) => {
   return Number.isFinite(v) ? v : fallback
 }
 
+// 数值型设置的唯一 clamp 规则：有限数夹到 [min,max]，非数值回落 fallback。
+// 不透明度滑块是 0~1（0 = 完全透明是合法值），但 AI 提案可以传任意字符串：
+// 1.5 会让背景全遮、-0.2 会被 CSS 丢弃、"abc" 会写进 localStorage —— 三处
+// （启动读取、主题 store setter、AI 执行入口）必须共用这一个函数，规则才不漂移。
+export const clampNumSetting = (value, fallback, min = 0, max = 1) => {
+  const v = parseFloat(value)
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback
+}
+
 // 便捷包装：从 localStorage 读取；存储被禁用时 readStorage 给 null，照常回落默认值
 import { readStorage } from './safeStorage.js'
 export const readNumSetting = (key, fallback) => parseNumSetting(readStorage(key, null), fallback)

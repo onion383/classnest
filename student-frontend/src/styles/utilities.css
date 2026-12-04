@@ -441,3 +441,83 @@ main h3.text-xl {
   display: none !important;
   content: none !important;
 }
+
+/* ==================== 二级实色面板：弹窗/卡片内的成块面板 ====================
+   一级毛玻璃是弹窗面板本身（.dialog-card 的 backdrop-filter）；嵌在里面的
+   「实色子面板」（选项行、提示块、恢复词框、更新日志框等）原本用 --color-bg 实色，
+   把一级模糊整个盖住，看起来是一块平色。改成半透明底 + 自己再采样一次，
+   才是嵌套毛玻璃（与主题卡片同款配置）。
+   用法：只给「静态成块面板」加 .subpanel-glass；输入框、相册格子、进度条、
+   虚拟滚动列表项各自有语义色且数量多，不要加 —— 上百个 backdrop-filter 会拖慢渲染。
+   必须 !important：主题 CSS 在 utilities.css 之后加载且多为属性选择器，
+   不用 !important 会被 .bg-bg / 组件 scoped 规则盖掉（同 .dlg-close 的处理）。
+
+   ★ base 主题（彩色块）不做毛玻璃：它就是实色色块设计，没有一级模糊可叠。
+   只在 glass / glass2 下启用半透明 + blur；base 下保持实色 --color-bg。 */
+.subpanel-glass {
+  background: var(--color-bg) !important;
+}
+:root:is([data-theme="glass"], [data-theme="glass2"]) .subpanel-glass {
+  background: color-mix(in srgb, var(--color-bg) 76%, transparent) !important;
+  /* 只写标准属性：同时写 -webkit- 前缀时构建工具会把标准版去重掉，
+     只留下前缀版，而 Electron 45 的 Chromium 只认标准名 → 探针实测 blur 变 none。 */
+  backdrop-filter: blur(10px) saturate(1.15) !important;
+}
+
+/* ==================== 公共折叠/展开过渡：anim-collapse ====================
+   grid 0fr↔1fr 自适应内容高度，不用写死 max-height（内容长短都能平滑收放）。
+   用法：Vue <Transition name="anim-collapse"> 包住一个 v-if 的 .anim-collapse 外层，
+   状态类 anim-collapse-enter-from / anim-collapse-leave-to 由 Vue 自动加；内层放实际内容：
+     <Transition name="anim-collapse">
+       <div v-if="open" class="anim-collapse"><div class="anim-collapse-inner">…内容…</div></div>
+     </Transition>
+
+   ★ 名字不能短成 .collapse：Tailwind 已有工具类 .collapse{visibility:collapse}，
+     同名会让整个展开区（含思考内容）被 visibility:collapse 隐藏，只剩空白占位。
+     本原语连同 Transition 状态类统一用 anim-collapse 前缀，避免再撞工具类。
+
+   ★ 基线必须是「展开态」1fr / opacity:1，不能是 0fr！
+     Transition 结束时 Vue 会移除 enter-to/leave-from 等状态类，元素回到基线。
+     基线若是 0fr，展开动画一结束就弹回收起态（表现为「展开马上又自己弹回来」）。
+     收起态只由 enter-from / leave-to 临时给出，动画结束元素即被 v-if 移除或回基线。
+     SettingsView .undo-expand 也是这个基线口径（1fr），别改成 0fr。
+
+   内层必须 min-height:0 + overflow:hidden，0fr 才能真正把内容收没；
+   内边距/间距写在 .anim-collapse-inner 里层的内容上，别写在 .anim-collapse 本身，
+   否则收起后 padding 残留撑出一条缝。
+   全局 .no-animations 会把 transition 时长压到 0（自动瞬时化，无需额外处理）。
+   参考既有实现：SettingsView .undo-expand（0.12s ease）、SearchBar .search-panel-collapse
+   （0.14s cubic-bezier）；此处取中间值 0.14s + 统一缓动，集中一处维护。 */
+.anim-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.14s cubic-bezier(0.32, 0.72, 0.24, 1), opacity 0.14s ease;
+}
+.anim-collapse-enter-from,
+.anim-collapse-leave-to {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.anim-collapse-enter-to,
+.anim-collapse-leave-from {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.anim-collapse > .anim-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ==================== 公共高度过渡：anim-height ====================
+   只给「高度由脚本按内容算出来」的元素用 —— 目前就是 AI 输入框自动长高
+   （1 行起步、最多 4 行、再多内部滚动；窗口变窄导致重新折行时也走同一套过渡）。
+   时长与缓动跟 .anim-collapse 完全一致（0.14s + 同一条曲线），改一处两边同步。
+
+   ★ 与 anim-collapse 分工：靠 grid 0fr↔1fr 收放内容用 anim-collapse（不写死高度），
+     这里是元素高度本身就是具体像素值、只需要「旧值→新值」平滑过去。
+   ★ 不能给 height:auto 的元素用 —— 过渡只对具体数值生效，auto 之间没有插值。
+   ★ 全局 .no-animations 会把时长压到 0，关动画时自动瞬时化，无需额外处理。 */
+.anim-height {
+  transition: height 0.14s cubic-bezier(0.32, 0.72, 0.24, 1);
+}

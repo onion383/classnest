@@ -18,7 +18,7 @@
               v-for="t in themeStore.allThemes"
               :key="t.id"
               type="button"
-              class="theme-card"
+              class="theme-card subpanel-glass"
               :class="{ 'is-active': themeStore.currentTheme === t.id }"
               @click="themeStore.setTheme(t.id)"
             >
@@ -32,7 +32,7 @@
           </div>
 
           <!-- 动画效果总开关：立即生效，与系统设置同一控件 -->
-          <div class="anim-toggle">
+          <div class="anim-toggle subpanel-glass">
             <span class="anim-toggle-text">
               <span class="anim-toggle-label">启用动画效果</span>
               <span class="anim-toggle-desc">关闭后禁用全部过渡与动画（含窗口淡入淡出、弹窗与列表动效）</span>
@@ -84,13 +84,21 @@ function onAnimationsChange(value) {
   padding: 9px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-bg);
+  /* 半透明底 + 二级模糊走 .subpanel-glass 公共类（模板上挂），避免两处配置漂移。 */
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 .theme-card.is-active {
   border-color: var(--color-primary);
-  background: var(--color-primary-light);
+  background: var(--color-primary-light) !important;
+}
+/* glass / glass2：选中态不能直接用 --color-primary-light 当底 —— 它在 glass2 下只有
+   0.14 实度（太透，blur 被淹没）。改成两层：固定 14% 半透明主色当标识 + 与未选中
+   同档的 76% 玻璃底，二级模糊可见、蓝色标识也保留。base 主题不叠模糊，用上面的实色。 */
+:root:is([data-theme="glass"], [data-theme="glass2"]) .theme-card.is-active {
+  background:
+    color-mix(in srgb, var(--color-primary) 14%, transparent),
+    color-mix(in srgb, var(--color-bg) 76%, transparent) !important;
 }
 /* 同心嵌套链：预览窗内缩在主题卡片里 → 圆角 = 主题卡片圆角 − 内缩间距；
    窗内的小色块再内缩一层 → 圆角 = 预览窗圆角 − 内缩间距。
@@ -152,7 +160,6 @@ function onAnimationsChange(value) {
   padding: 10px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
-  background: var(--color-bg);
 }
 .anim-toggle-text {
   display: flex;

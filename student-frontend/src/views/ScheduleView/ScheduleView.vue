@@ -60,6 +60,7 @@
             <SettingsDialog
               v-if="activeSettingsMounted"
               :visible="activeSettingsVisible"
+              title="实行表作息时间设置"
               :settings="activeSettings"
               :semesterStart="semesterStart"
               :showSemesterStart="true"
@@ -131,6 +132,7 @@
             <SettingsDialog
               v-if="masterSettingsMounted"
               :visible="masterSettingsVisible"
+              title="模板表作息时间设置"
               :settings="masterSettings"
               :semesterStart="''"
               :showSemesterStart="false"
@@ -644,6 +646,8 @@ watch(applyActiveVisible, (n) => { if (n) applyActiveMounted.value = true })
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做课表（当前页，含实行+一般两张表）
 useUndoShortcut('课程表', {
+  domains: ['schedule'],
+  onDataChanged: () => Promise.all([ctx.loadMaster(), ctx.loadActive()]),
   onAfterUndo: async (label) => { await Promise.all([ctx.loadMaster(), ctx.loadActive()]); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await Promise.all([ctx.loadMaster(), ctx.loadActive()]); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })

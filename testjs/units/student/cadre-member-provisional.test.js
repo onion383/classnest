@@ -216,3 +216,65 @@ test('AI 新增成员遇到名册重名：id 留空、姓名照存，不替用�
   assert.equal(row.student_name, 'AI重名癸')
   assert.equal(studentsNamed('AI重名癸').length, 2, '重名时不该多建临时学生')
 })
+
+// =========================================================================
+// 改任学生：PUT /api/cadres/members/:id —— 重新选择，不是先删再加
+// =========================================================================
+const put = (p, body) => fx.call('PUT', '/api/cadres' + p, body)
+const studentIdOf = (name) => conn.prepare('SELECT id FROM students WHERE 姓名 = ? LIMIT 1').get(name).id
+
+test('改任学生：按 id 权威换人，快照以库为准，行数不变且撤销同事务登记', async () => {
+  addStudent('改任甲', '2027101')
+  addStudent('改任乙', '2027102')
+  const cadreId = await newCadre(2)
+  const added = await call(`/${cadreId}/members`, { student_id: studentIdOf('改任甲') })
+  assert.equal(added.status, 200, JSON.stringify(added.json))
+  const memberId = added.json.id
+  const before = memberOf(memberId)
+  const spec = {
+    key: 'cadres', type: 'row_update', label: '改任担任学生',
+    payload: { table: 'cadre_members', rowId: memberId, oldRow: before, newRow: {} },
+  }
+  const r = await put(`/members/${memberId}`, {
+    student_id: studentIdOf('改任乙'), student_name: '改任乙的旧名', _undoSpec: spec,
+  })
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const after = memberOf(memberId)
+  assert.equal(after.id, memberId, '必须是同一行，不能先删再加')
+  assert.equal(after.student_id, studentIdOf('改任乙'))
+  assert.equal(after.student_name, '改任乙', '有 id 时姓名以 students 表为准')
+  assert.equal(after.sort_order, before.sort_order)
+  assert.equal(conn.prepare('SELECT COUNT(*) AS n FROM cadre_members WHERE cadre_id = ?').get(cadreId).n, 1)
+  assert.ok(r.json.undoId, '撤销必须与写入同事务登记并带回 id')
+  assert.ok(Array.isArray(r.json.tree), '响应要带更新后的树')
+})
+
+test('改任学生：同职务已有此人 → 400，原行不被改写', async () => {
+  addStudent('改任丙', '2027103')
+  addStudent('改任丁', '2027104')
+  const cadreId = await newCadre(2)
+  const a = await call(`/${cadreId}/members`, { student_id: studentIdOf('改任丙') })
+  const b = await call(`/${cadreId}/members`, { student_id: studentIdOf('改任丁') })
+  const before = memberOf(a.json.id)
+  const r = await put(`/members/${a.json.id}`, { student_id: studentIdOf('改任丁') })
+  assert.equal(r.status, 400)
+  assert.match(r.json.error, /已担任本职务/)
+  assert.equal(memberOf(a.json.id).student_id, before.student_id, '拒绝后原行不变')
+  assert.equal(memberOf(b.json.id).student_id, studentIdOf('改任丁'))
+})
+
+test('改任学生：成员不存在 → 404；名册外姓名 → 建临时学生并回填', async () => {
+  const missing = await put('/members/999999', { student_name: '查无此人' })
+  assert.equal(missing.status, 404)
+
+  const cadreId = await newCadre()
+  const added = await call(`/${cadreId}/members`, { student_name: '改任前旧名' })
+  const before = memberOf(added.json.id)
+  const r = await put(`/members/${added.json.id}`, { student_name: '改任名册外戊' })
+  assert.equal(r.status, 200, r.text.slice(0, 300))
+  const after = memberOf(added.json.id)
+  assert.ok(after.student_id, '按姓名认人后要回填 id')
+  assert.notEqual(before.student_id, after.student_id)
+  assert.equal(after.student_name, '改任名册外戊')
+  assert.equal(studentsNamed('改任名册外戊')[0].is_provisional, 1)
+})

@@ -40,24 +40,34 @@
               <span class="text-xs text-text-muted">共 {{ rows.length }} 人 · 已选 {{ selectedIds.length }}</span>
             </div>
 
-            <div class="flex-1 min-h-0 overflow-y-auto app-custom-scroll border border-border rounded-lg ps-list">
-              <label
+            <div class="flex-1 min-h-0 overflow-y-auto app-custom-scroll border border-border rounded-lg ps-list subpanel-glass">
+              <div
                 v-for="s in rows"
                 :key="s.id"
-                class="flex items-start gap-2.5 px-3 py-2 border-b border-border last:border-b-0 hover:bg-surface-hover cursor-pointer transition-theme"
+                class="flex items-center gap-2.5 px-3 py-2 border-b border-border last:border-b-0 transition-theme"
               >
-                <input
-                  type="checkbox"
-                  class="mt-0.5"
-                  :checked="selectedIds.includes(s.id)"
-                  @change="onToggle(s.id, $event.target.checked)"
-                />
-                <span class="min-w-0">
-                  <span class="text-sm text-text">{{ s['姓名'] }}</span>
-                  <span v-if="s['学号']" class="text-xs text-text-muted ml-2">学号 {{ s['学号'] }}</span>
-                  <span class="block text-xs text-text-muted">{{ relText(s.relations) }}</span>
-                </span>
-              </label>
+                <label class="flex items-start gap-2.5 flex-1 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    class="mt-0.5"
+                    :checked="selectedIds.includes(s.id)"
+                    @change="onToggle(s.id, $event.target.checked)"
+                  />
+                  <span class="min-w-0">
+                    <span class="text-sm text-text">{{ s['姓名'] }}</span>
+                    <span v-if="s['学号']" class="text-xs text-text-muted ml-2">学号 {{ s['学号'] }}</span>
+                    <span class="block text-xs text-text-muted">{{ relText(s.relations) }}</span>
+                  </span>
+                </label>
+                <!-- 删除入口：与转正并列，避免临时学生只进不出 -->
+                <button
+                  type="button"
+                  class="ps-btn danger shrink-0"
+                  :disabled="deletingId === s.id"
+                  :title="`删除「${s['姓名']}」及全部关联记录`"
+                  @click="askDelete(s)"
+                >{{ deletingId === s.id ? '删除中…' : '删除' }}</button>
+              </div>
             </div>
           </template>
 
@@ -82,6 +92,19 @@
       @confirm="convert"
       @cancel="confirmOpen = false"
     />
+
+    <!-- 删除确认：联动删六类关联，文案按该生实际引用列出，不用笼统的「确定吗」 -->
+    <ConfirmDialog
+      :visible="deleteConfirmOpen"
+      :z-index="10010"
+      title="删除临时学生"
+      :message="deleteMessage"
+      confirm-text="确定删除"
+      cancel-text="取消"
+      :show-cancel="true"
+      @confirm="doDelete"
+      @cancel="deleteConfirmOpen = false"
+    />
 </template>
 
 <script setup vapor>
@@ -91,6 +114,8 @@
 import { ref, computed, watch } from 'vue'
 import axios from 'axios'
 import { useNotification } from '../../composables/useNotification'
+import { undoById } from '../../api/undo'
+import { studentDeleteMessage } from '../../utils/studentDeleteMessage.js'
 import AppHelp from '../base/AppHelp.vue'
 import DialogShell from '../base/DialogShell.vue'
 import EmptySnapshot from '../base/EmptySnapshot.vue'
@@ -109,8 +134,8 @@ const helpText = [
 const props = defineProps({
   visible: { type: Boolean, default: false },
 })
-const emit = defineEmits(['update:visible', 'converted'])
-const { success: notifySuccess, error: notifyError } = useNotification()
+const emit = defineEmits(['update:visible', 'converted', 'deleted'])
+const { success: notifySuccess, error: notifyError, undoable: notifyUndo } = useNotification()
 
 const rows = ref([])
 const selectedIds = ref([])
@@ -119,6 +144,10 @@ const loadError = ref(false)
 const converting = ref(false)
 // 批量转正确认框是否打开（F02-08）
 const confirmOpen = ref(false)
+// 删除：正在删的行 id（防连点）+ 待删行 + 确认框是否打开
+const deletingId = ref(null)
+const pendingDelete = ref(null)
+const deleteConfirmOpen = ref(false)
 
 watch(() => props.visible, (v) => {
   if (v) { load() } else { selectedIds.value = [] }
@@ -182,6 +211,48 @@ async function convert() {
     converting.value = false
   }
 }
+
+// 删除确认文案：与学生管理表格同一份单源，逐行列影响 + 两个撤销途径
+const deleteMessage = computed(() => {
+  const s = pendingDelete.value
+  return s ? studentDeleteMessage(s['姓名'], s.relations) : ''
+})
+
+function askDelete(s) {
+  pendingDelete.value = s
+  deleteConfirmOpen.value = true
+}
+
+// 与学生管理表格同一条删除路径：后端同事务登记撤销并返回 undoId，前端不再二次登记。
+async function doDelete() {
+  deleteConfirmOpen.value = false
+  const s = pendingDelete.value
+  if (!s || deletingId.value != null) return
+  deletingId.value = s.id
+  try {
+    const { data } = await axios.post(`/api/students/${s.id}/delete-with-relations`, {
+      relations: { leave: true, score: true, seat: true, duty: true, group: true, cadre: true }
+    })
+    const name = data?.removed?.student?.['姓名'] || s['姓名']
+    await load()
+    emit('deleted')
+    const undoId = data?.undoId
+    if (undoId) {
+      notifyUndo(`已删除临时学生「${name}」及关联记录`, async () => {
+        await undoById(undoId)
+        await load()
+        emit('deleted')
+      })
+    } else {
+      notifySuccess('已删除临时学生及关联记录')
+    }
+  } catch (err) {
+    notifyError(errMsg(err))
+  } finally {
+    deletingId.value = null
+    pendingDelete.value = null
+  }
+}
 </script>
 
 <style scoped>
@@ -193,6 +264,11 @@ async function convert() {
 /* 列表滚动区：人多时在弹窗内滚动，不把整卡撑高 */
 .ps-list {
   max-height: 46vh;
+}
+/* 列表容器挂了 .subpanel-glass 二级毛玻璃；行 hover 不能用近乎实色的 --color-surface-hover，
+   否则那一行会盖住下层采样、只剩平白块。改成半透明 white-08，玻璃感保留、hover 仍看得见。 */
+:deep(.ps-list) > div:hover {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
 }
 /* 行内按钮：与数据管理弹窗的 .row-btn 同一观感（那边是 scoped，跨组件拿不到，这里复刻一份） */
 .ps-btn {
@@ -220,5 +296,12 @@ async function convert() {
 }
 .ps-btn.primary:hover:not(:disabled) {
   background: var(--color-primary-hover, var(--color-primary));
+}
+.ps-btn.danger {
+  color: var(--color-danger, #ef4444);
+  border-color: color-mix(in srgb, var(--color-danger, #ef4444) 40%, transparent);
+}
+.ps-btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 12%, transparent);
 }
 </style>

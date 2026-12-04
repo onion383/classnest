@@ -150,3 +150,234 @@ test('变异反证：把 v-show 换回 v-if → 保活判据必须失败', () =>
   assert.notEqual(broken, original, '变异没生效')
   assert.throws(() => assert.match(broken, /<CadreManage\s+v-show="activeTab === 'cadres'"/))
 })
+
+// ————————————————— 树面板 / 学生表都固定 500px —————————————————
+// 父级 ClassroomView 根无高度约束，CadreManage 的 h-full+flex-1 不生效 → 树随内容撑长。
+// 修法（限位）：外层卡片 h-[500px] 固定高度 + shrink-0 + overflow-hidden；卡片内 flex 列，
+// 提示条是固定头部、treeScrollRef 是下面 flex-1 min-h-0 overflow-y-auto 的独立滚动区。
+// 学生管理表在 ClassroomView 传 :max-height="500" 覆盖 DynamicTable 默认 400，切 tab 高度一致。
+function assertTreePanelFixed(src) {
+  const at = src.indexOf('class="tree-scroll')
+  assert.ok(at >= 0, '找不到树面板卡片 tree-scroll')
+  const start = src.lastIndexOf('<div', at)
+  const end = src.indexOf('>', at)
+  const tag = src.slice(start, end + 1)
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(tag, /(?:^|\s)h-\[500px\]/, '树面板卡片必须设 h-[500px] 固定高度（与学生表一致）')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(tag, /max-h-\[/, '固定高度不能退回 max-h 上限')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(tag, /flex-1/, '固定高度卡片不能再挂 flex-1 被拉伸')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(tag, /shrink-0/, '固定高度必须 shrink-0，避免父级压缩')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(tag, /overflow-hidden/, '卡片必须 overflow-hidden，把滚动交给内层树区')
+}
+
+function assertFixedPx(src) {
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(src, /(?:^|\s)h-\[500px\]/, '树面板固定高度必须是 500px')
+}
+
+function assertStudentTableHeight(src) {
+  const at = src.indexOf('<DynamicTable')
+  assert.ok(at >= 0, '找不到学生管理表 DynamicTable')
+  const end = src.indexOf('>', at)
+  const tag = src.slice(at, end + 1)
+  // @pin student-frontend/src/views/ClassroomView.vue#*
+  assert.match(tag, /:max-height="500"/, '学生管理表必须传 :max-height="500"')
+}
+
+test('树面板与学生管理表都固定 500px、内部滚动', () => {
+  assertTreePanelFixed(read(CHILD))
+  assertFixedPx(read(CHILD))
+  assertStudentTableHeight(read(PARENT))
+})
+
+test('变异反证：退回 max-h / 重新 flex-1 / 任一表改成别的高度，守卫必须红', () => {
+  const src = read(CHILD)
+  const asMax = src.replace('h-[500px]', 'max-h-[500px]')
+  assert.notEqual(asMax, src, '变异未匹配：固定高度改 max-h')
+  assert.throws(() => assertTreePanelFixed(asMax), undefined, '退回 max-h 后判据仍绿 = 假绿')
+  const asFlex = src.replace('h-[500px] shrink-0 flex flex-col overflow-hidden', 'h-[500px] flex-1 flex flex-col overflow-hidden')
+  assert.notEqual(asFlex, src, '变异未匹配：卡片 shrink-0 改 flex-1')
+  assert.throws(() => assertTreePanelFixed(asFlex), undefined, '重新挂 flex-1 后判据仍绿 = 假绿')
+  const asScroll = src.replace('flex flex-col overflow-hidden', 'flex flex-col overflow-y-auto')
+  assert.notEqual(asScroll, src, '变异未匹配：卡片 overflow-hidden 改 overflow-y-auto')
+  assert.throws(() => assertTreePanelFixed(asScroll), undefined, '卡片自己滚起来后判据仍绿 = 假绿')
+  const asDefault = src.replace('h-[500px]', 'h-[400px]')
+  assert.notEqual(asDefault, src, '变异未匹配：树面板 500px 改 400px')
+  assert.throws(() => assertFixedPx(asDefault), undefined, '树面板改回 400px 后判据仍绿 = 假绿')
+  const view = read(PARENT)
+  const viewDefault = view.replace(':max-height="500"', ':max-height="400"')
+  assert.notEqual(viewDefault, view, '变异未匹配：学生表 500px 改 400px')
+  assert.throws(() => assertStudentTableHeight(viewDefault), undefined, '学生表改回默认 400px 后判据仍绿 = 假绿')
+})
+
+// ————————————————— 拖动提示限位 + 无白底 + 智能排表同款进场动画 —————————————————
+// 原方案 sticky 吸顶要靠白底遮滚上来的节点，且 4px 位移小到看不见。改为限位：
+// 提示条是卡片固定头部（和树滚动容器是兄弟节点），压根不在滚动流里 → 不随滚动移动、
+// 也不用画白底，直接透出卡片毛玻璃；进场用智能排表同款 180ms 曲线从 -8px 滑入。
+function assertTreeHintLimited(src) {
+  const hint = src.indexOf('class="tree-hint ')
+  assert.ok(hint >= 0, '找不到树拖动提示 tree-hint')
+  const scroll = src.indexOf('ref="treeScrollRef"')
+  assert.ok(scroll >= 0, '找不到树滚动容器 treeScrollRef')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.ok(hint < scroll, '提示条必须在滚动容器之前（是固定头部、不在滚动流里）')
+  const hintTag = src.slice(src.lastIndexOf('<div', hint), src.indexOf('>', hint) + 1)
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(hintTag, /shrink-0/, '提示条必须 shrink-0，不被父级压缩')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(hintTag, /is-pinned|onTreeScroll/, '限位方案不应再有吸顶态/滚动监听')
+  const scrollTag = src.slice(src.lastIndexOf('<div', scroll), src.indexOf('>', scroll) + 1)
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(scrollTag, /flex-1/, '树区必须 flex-1 吃掉卡片剩余高度')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(scrollTag, /min-h-0/, '树区必须 min-h-0，否则撑破卡片')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(scrollTag, /overflow-y-auto/, '树区必须自己滚动')
+
+  const rule = src.match(/\.tree-hint\s*\{[^}]*\}/)
+  assert.ok(rule, '找不到 .tree-hint 样式')
+  // @pin student-frontend/src/components/CadreManage.vue#*
+  assert.doesNotMatch(rule[0], /background(-color)?\s*:/, '提示条不能画底色，要透出卡片毛玻璃')
+  // @pin student-frontend/src/components/CadreManage.vue#*
+  assert.doesNotMatch(rule[0], /position:\s*sticky/, '限位方案不需要 sticky')
+  // @pin student-frontend/src/components/CadreManage.vue#*
+  assert.match(rule[0], /animation:\s*treeHintIn 180ms cubic-bezier\(0\.22, 0\.61, 0\.36, 1\) both/,
+    '进场动画必须照抄智能排表的 180ms cubic-bezier(.22,.61,.36,1)')
+  const kf = src.match(/@keyframes\s+treeHintIn\s*\{[^}]*\}/)
+  assert.ok(kf, '找不到 treeHintIn 关键帧')
+  // @pin student-frontend/src/components/CadreManage.vue#*
+  assert.match(kf[0], /translateY\(-8px\)/, '进场要有 8px 可见位移，不能小到看不见')
+}
+
+test('提示条是固定头部（限位）、不随树滚动、无白底、进场用智能排表同款动画', () => {
+  assertTreeHintLimited(read(CHILD))
+})
+
+test('变异反证：退回吸顶 / 补白底 / 改曲线 / 缩位移，守卫必须红', () => {
+  const src = read(CHILD)
+  const asSticky = src.replace('class="tree-hint shrink-0"', 'class="tree-hint sticky top-0"')
+  assert.notEqual(asSticky, src, '变异未匹配：提示条退回 sticky')
+  assert.throws(() => assertTreeHintLimited(asSticky), undefined, '退回吸顶后判据仍绿 = 假绿')
+  const withBg = src.replace('  padding: 0 0 6px;', '  background: white;\n  padding: 0 0 6px;')
+  assert.notEqual(withBg, src, '变异未匹配：补白底')
+  assert.throws(() => assertTreeHintLimited(withBg), undefined, '补白底后判据仍绿 = 假绿')
+  const noEase = src.replace('cubic-bezier(0.22, 0.61, 0.36, 1) both', 'ease both')
+  assert.notEqual(noEase, src, '变异未匹配：进场曲线')
+  assert.throws(() => assertTreeHintLimited(noEase), undefined, '换曲线后判据仍绿 = 假绿')
+  const tiny = src.replace('translateY(-8px)', 'translateY(-1px)')
+  assert.notEqual(tiny, src, '变异未匹配：位移')
+  assert.throws(() => assertTreeHintLimited(tiny), undefined, '位移缩到看不见后判据仍绿 = 假绿')
+})
+
+// ————————————————— 树区滚动条：完整版（箭头 + 常显，不 compact） —————————————————
+function assertTreeScrollbarFull(src) {
+  const at = src.indexOf('<CustomScrollbar')
+  assert.ok(at >= 0, '找不到树区滚动条 CustomScrollbar')
+  const tag = src.slice(at, src.indexOf('>', at) + 1)
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.match(tag, /:target="treeScrollRef"/, '滚动条目标必须是树滚动容器')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(tag, /\bcompact\b/, '完整版不能是 compact 细滑块')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(tag, /auto-hide/, '完整版要常显，不能 auto-hide')
+  // @pin student-frontend/src/components/CadreManage.vue#treeScrollRef
+  assert.doesNotMatch(tag, /:arrows="false"/, '完整版要保留上下箭头')
+}
+
+test('树区滚动条是完整版（常显 + 箭头，非 compact）', () => {
+  assertTreeScrollbarFull(read(CHILD))
+})
+
+test('变异反证：退回 compact / 关箭头 / 加 auto-hide，守卫必须红', () => {
+  const src = read(CHILD)
+  const asCompact = src.replace('<CustomScrollbar :target="treeScrollRef" />', '<CustomScrollbar :target="treeScrollRef" compact />')
+  assert.notEqual(asCompact, src, '变异未匹配：退回 compact')
+  assert.throws(() => assertTreeScrollbarFull(asCompact), undefined, '退回 compact 后判据仍绿 = 假绿')
+  const noArrow = src.replace('<CustomScrollbar :target="treeScrollRef" />', '<CustomScrollbar :target="treeScrollRef" :arrows="false" />')
+  assert.notEqual(noArrow, src, '变异未匹配：关箭头')
+  assert.throws(() => assertTreeScrollbarFull(noArrow), undefined, '关箭头后判据仍绿 = 假绿')
+  const asHide = src.replace('<CustomScrollbar :target="treeScrollRef" />', '<CustomScrollbar :target="treeScrollRef" auto-hide />')
+  assert.notEqual(asHide, src, '变异未匹配：加 auto-hide')
+  assert.throws(() => assertTreeScrollbarFull(asHide), undefined, '加 auto-hide 后判据仍绿 = 假绿')
+})
+
+// =========================================================================
+// 展开/折叠动画：裁剪层与淡入淡出层必须分离
+//
+// 症状：职务树展开/收起来的瞬间「卡一下」，大幅展开时下面整棵树还会被推下去弹回来。
+// 三个真因（实测：109 节点整树重排只要 0.1ms，所以不是布局慢）：
+//   ① 最小高度 34px 挂在被赋 height:0 的那个元素上 → 永远收不到 0，
+//      最后一条 34px 由 display:none 直接抹掉（收尾必然掉一下）；
+//   ② 展开曲线 cubic-bezier(.34,1.3,.64,1) 带超调 → 高度越过真实高度再回来，
+//      下面的行被整片推下去再弹回；
+//   ③ 高度动画元素自己还带 opacity 过渡 → 每帧重新栅格化这块内容
+//      （毛玻璃卡片里还要重算背景模糊），这才是「特别卡」的主因。
+// 修法：外层 .collapse-box 只改 height + overflow:hidden；内层 .collapse-body
+//       承担边框/内边距/最小高度与 opacity（内层高度全程不变，opacity 退化成纯合成）。
+// =========================================================================
+const LIST_FILE = 'student-frontend/src/components/CadreTreeList.vue'
+
+function assertCollapseStructure(src) {
+  // 用前缀匹配，别写死整串：给外层补 ml-6/mt-1 这类原子类时整串就变了
+  const boxAt = src.indexOf('class="collapse-box')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.ok(boxAt >= 0, '找不到折叠裁剪层 .collapse-box')
+  const boxTag = src.slice(src.lastIndexOf('<div', boxAt), src.indexOf('>', boxAt) + 1)
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseEnter
+  assert.match(boxTag, /:data-child-zone="node\.id"/,
+    'data-child-zone 必须挂在外层：折叠后外层 rect 为 0，拖拽落点才会自动失效')
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseLeave
+  assert.doesNotMatch(boxTag, /min-h-/,
+    '裁剪层不能带最小高度，否则 height:0 被夹住、收尾会抹掉一条窄带')
+  const bodyAt = src.indexOf('class="collapse-body')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.ok(bodyAt >= 0, '找不到折叠内层 .collapse-body')
+  const bodyTag = src.slice(bodyAt, src.indexOf('>', bodyAt) + 1)
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseEnter
+  assert.match(bodyTag, /min-h-\[34px\]/, '最小高度必须落在内层')
+  const enter = src.match(/\.collapse-enter-active\s*\{[^}]*\}/)
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.ok(enter, '找不到 .collapse-enter-active')
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseEnter
+  assert.doesNotMatch(enter[0], /opacity/,
+    '高度动画层不能再叠 opacity（会导致每帧重栅格化整块内容）')
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseEnter
+  assert.doesNotMatch(src, /cubic-bezier\(0\.34,\s*1\.3/,
+    '展开不许用回弹超调曲线（会把下方内容推下去再弹回来）')
+  // @pin student-frontend/src/components/CadreTreeList.vue#onCollapseEnter
+  assert.match(src, /\.collapse-enter-from\s*>\s*\.collapse-body/,
+    '淡入淡出必须落在内层')
+}
+
+test('展开/折叠：裁剪层只改高度，最小高度与淡入淡出都在内层', () => {
+  assertCollapseStructure(read(LIST_FILE))
+})
+
+test('变异反证：min-h 搬回外层 / 叠 opacity / 退回回弹曲线 / 淡入淡出挪回外层，必须红', () => {
+  const src = read(LIST_FILE)
+  const withMinH = src.replace('class="collapse-box', 'class="collapse-box min-h-[34px]')
+  assert.notEqual(withMinH, src, '变异未匹配：min-h 搬回外层')
+  assert.throws(() => assertCollapseStructure(withMinH), undefined, 'min-h 回外层后判据仍绿 = 假绿')
+
+  const withOpacity = src.replace(
+    'transition: height 180ms cubic-bezier(0.22, 0.61, 0.36, 1);',
+    'transition: height 180ms cubic-bezier(0.22, 0.61, 0.36, 1), opacity 140ms ease;'
+  )
+  assert.notEqual(withOpacity, src, '变异未匹配：高度层又叠 opacity')
+  assert.throws(() => assertCollapseStructure(withOpacity), undefined, '叠 opacity 后判据仍绿 = 假绿')
+
+  const withBounce = src.replace(
+    'height 180ms cubic-bezier(0.22, 0.61, 0.36, 1)',
+    'height 0.2s cubic-bezier(0.34, 1.3, 0.64, 1)'
+  )
+  assert.notEqual(withBounce, src, '变异未匹配：退回回弹曲线')
+  assert.throws(() => assertCollapseStructure(withBounce), undefined, '回弹曲线回来后判据仍绿 = 假绿')
+
+  const flat = src.replace('.collapse-enter-from > .collapse-body', '.collapse-enter-from')
+  assert.notEqual(flat, src, '变异未匹配：淡入淡出挪回外层')
+  assert.throws(() => assertCollapseStructure(flat), undefined, '淡入淡出回外层后判据仍绿 = 假绿')
+})

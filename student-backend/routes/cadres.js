@@ -187,6 +187,42 @@ router.delete('/members/:id', (req, res) => {
   res.json({ ...out, tree: buildTree() });
 });
 
+// 重新选择担任学生：只换这一行的 student_id 与姓名快照，不新增/删除行。
+// 与单条新增同一套认人口径 —— id 权威、无 id 时按姓名认人（名册外建临时学生）。
+router.put('/members/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const existing = cadreStore.findMember(id);
+  if (!existing) return res.status(404).json({ error: '担任学生不存在' });
+  let studentId = req.body.student_id ? Number(req.body.student_id) || null : null;
+  let studentName = cleanText(req.body.student_name || '');
+  if (studentId) {
+    const stu = studentLookup.findById(studentId, 'base');
+    if (!stu) return res.status(404).json({ error: '学生不存在' });
+    studentName = stu.姓名;
+  } else if (studentName) {
+    const r = resolveOne(studentName, { create: true });
+    if (r.error) return res.status(400).json({ error: r.error });
+    if (!r.ambiguous) { studentId = r.id; studentName = r.name; }
+  } else {
+    return res.status(400).json({ error: '请选择担任学生' });
+  }
+  // 同一职务不选重复的人：id 权威时按 id 查，仅有姓名时才按姓名查。
+  const dup = studentId
+    ? cadreStore.findMemberByStudent(existing.cadre_id, studentId)
+    : cadreStore.findMemberByName(existing.cadre_id, studentName);
+  if (dup && Number(dup.id) !== id) {
+    return res.status(400).json({ error: `「${studentName}」已担任本职务` });
+  }
+  const oldRow = memberRowById(id);
+  const spec = takeUndoSpec(req.body);
+  const out = writeWithUndo(spec, () => {
+    const r = cadreStore.updateMemberStudent(id, studentId, studentName);
+    if (!r || r.changes === 0) throw clientError('担任学生不存在')
+    return { tree: buildTree() };
+  });
+  res.json({ ...out, oldRow, newRow: { ...oldRow, student_id: studentId, student_name: studentName } });
+});
+
 // 职务/成员的「顺序态」快照：与前端 cadreState/memberState 同结构。
 // 拖拽撤销的 after 只有写完后才成立，由后端在同事务里用写后的 tree 生成。
 function orderState(tree) {

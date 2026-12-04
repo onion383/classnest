@@ -1,4 +1,4 @@
-// 行为归属：本文件四条 AsyncFunction 回放（注入假 deps 真跑提交函数：id 必带、名册无名不发请求、手输清掉 id、智能分组只传姓名）+ AST 语义定位；点击链路属 GUI。
+// 行为归属：本文件四条 AsyncFunction 回放（注入假 deps 真跑提交函数：id 必带、名册外姓名放行建临时学生、手输清掉 id、智能分组只传姓名）+ AST 语义定位；点击链路属 GUI。
 // A-016：静态判据改为按语义定位（请求 URL / emit 事件 / 字段后缀），不再绑定函数名、
 // 精确标识符与切片窗口；并补真跑函数回放，格式化或改名不再造成假红。
 // =========================================================================
@@ -10,7 +10,7 @@
 //
 // 三条口径：
 //   ① cadre_members（有 student_id 权威列）→ 前端必须传 student_id；
-//   ② 名册里找不到人时**不发请求**（不能把 undefined 当 id 发过去，后端会当成「仅姓名成员」）；
+//   ② 名册外姓名放行：id 留空，后端按姓名建临时学生（与值日/座位/分组同口径）；同名多人仍不猜人；
 //   ③ group_members（P2-1 起有 student_id）→ 从名册选中时传 id，手输时只传 member_name。
 //
 // 为什么用源码判据而不是点一遍：这三处都是「有没有带某个字段」的静态事实，
@@ -24,7 +24,7 @@ const assert = require('node:assert/strict')
 const {
   analyze, walk, memberPath, keyName, findFunction, scriptBlocks,
 } = require('#testjs/source-scan')
-const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+const { extractFunctionDecl, loadBundledEsm } = require('#testjs/units/_mechanism.cjs')
 
 const SRC = abs('student-frontend/src')
 
@@ -95,32 +95,26 @@ test('班干部添加成员：请求体带 student_id（不是只发姓名）', 
   assert.ok(prop(data.value, 'student_name'), '姓名快照也要带（后端会以 students.姓名 为准）')
 })
 
-test('班干部添加成员：名册里找不到这个人时不发请求', () => {
+test('班干部添加成员：同名歧义拦在 emit 前，名册外姓名不再拦', () => {
   const code = scriptOf('components/CadreTreeList.vue')
   const { ast } = analyze(code)
   const fn = functionEmitting(ast, 'add-student')
   assert.ok(fn, '找不到发出 add-student 的函数')
 
-  let guard = null
+  // 同名多人时不能替用户挑人：必须提示并 return，且拦在 emit 之前
+  let ambiguous = null
   walk(fn.node, (node) => {
-    if (node.type === 'IfStatement' && node.test.type === 'UnaryExpression'
-      && node.test.operator === '!' && node.test.argument.type === 'Identifier'
-      && node.test.argument.name === 'student') guard = node
+    if (node.type === 'IfStatement' && rangeText(code, node.test).includes('matches.length > 1')) ambiguous = node
   })
-  assert.ok(guard, '必须有「找不到学生」的分支')
-
-  // 守卫分支里必须 return（不能落下去继续提交）、且要告诉用户
+  assert.ok(ambiguous, '必须有「同名多人」的歧义分支')
   let hasReturn = false
   let hasError = false
-  walk(guard.consequent, (node) => {
+  walk(ambiguous.consequent, (node) => {
     if (node.type === 'ReturnStatement') hasReturn = true
-    if (node.type === 'CallExpression') {
-      if (node.callee.type === 'Identifier' && node.callee.name === 'error') hasError = true
-      if (node.callee.type === 'MemberExpression' && node.callee.property.type === 'Identifier'
-        && node.callee.property.name === 'error') hasError = true
-    }
+    if (node.type === 'CallExpression' && node.callee.type === 'MemberExpression'
+      && node.callee.property.type === 'Identifier' && node.callee.property.name === 'error') hasError = true
   })
-  assert.ok(hasReturn, '守卫分支必须 return，不能落下去继续提交')
+  assert.ok(hasReturn, '歧义分支必须 return，不能落下去继续提交')
   assert.ok(hasError, '要告诉用户「请从候选里选」，不能静默失败')
 
   let emitCall = null
@@ -130,7 +124,20 @@ test('班干部添加成员：名册里找不到这个人时不发请求', () =>
       && node.arguments[0].value === 'add-student') emitCall = node
   })
   assert.ok(emitCall, 'confirmAdd 应 emit add-student')
-  assert.ok(emitCall.start > guard.end, 'emit 必须在守卫之后 —— 否则会带着 undefined 的 id 提交')
+  assert.ok(emitCall.start > ambiguous.end, 'emit 必须在歧义守卫之后')
+
+  // 名册外姓名已经放行给后端建临时学生，旧的 `if (!student) { ... return }` 拦截不许回来。
+  // 注意区分：现在也有 `if (!student) student = ...` 的赋值分支，它不带 return，不能算旧守卫。
+  const oldGuards = []
+  walk(fn.node, (node) => {
+    if (node.type !== 'IfStatement' || node.test.type !== 'UnaryExpression'
+      || node.test.operator !== '!' || node.test.argument.type !== 'Identifier'
+      || node.test.argument.name !== 'student') return
+    let returns = false
+    walk(node.consequent, (inner) => { if (inner.type === 'ReturnStatement') returns = true })
+    if (returns) oldGuards.push(node)
+  })
+  assert.equal(oldGuards.length, 0, '名册外姓名应放行建临时学生，不该再拦')
 })
 
 test('小组成员提交：从名册选中时带 student_id，手输时只发姓名', () => {
@@ -226,6 +233,7 @@ test('真跑：班干部加人真的把 student_id 放进请求体', async () =>
     memberRow: () => ({}),
     success: () => {},
     loadTree: async () => {},
+    fetchStudents: () => {},
     error: (m) => { throw new Error(m) },
   }
   await replay(src, 'onAddStudentInline', deps, [{ nodeId: 3, student: { id: 42, 姓名: '张三' } }])
@@ -233,7 +241,7 @@ test('真跑：班干部加人真的把 student_id 放进请求体', async () =>
   assert.equal(calls[0].data.student_id, 42, '请求体没带权威 id')
   assert.equal(calls[0].data.student_name, '张三', '姓名快照也要带')
 
-  const broken = src.replace('student_id: student.id', 'student_id: null')
+  const broken = src.replace('student_id: student.id || null', 'student_id: null')
   // @pin student-frontend/src/components/CadreManage.vue#onAddStudentInline
   assert.ok(broken !== src, '变异没匹配到 id 字段')
   calls.length = 0
@@ -241,29 +249,33 @@ test('真跑：班干部加人真的把 student_id 放进请求体', async () =>
   assert.equal(calls[0].data.student_id, null, '去掉 id 后真发了空 id —— 判据必须抓到')
 })
 
-test('真跑：名册里找不到人时不发 add-student；去掉守卫后真发', async () => {
+test('真跑：名册外姓名放行建临时学生；把放行改成拦截后判据必须抓到', async () => {
   const src = read('components/CadreTreeList.vue')
   const run = (source) => {
     const emitted = []
     const errs = []
     return replay(source, 'confirmAdd', {
-      addKeyword: { value: '不存在的人' },
+      keyword: { value: '不存在的人' },
       pickedStudent: { value: null },
       props: { allStudents: [{ id: 1, 姓名: '张三' }], node: { id: 9 } },
+      editTarget: { value: null },
+      editDialogVisible: { value: false },
       useNotification: () => ({ error: (m) => errs.push(m) }),
       closeSuggest: () => {},
       emit: (...a) => emitted.push(a),
     }).then(() => ({ emitted, errs }))
   }
   const normal = await run(src)
-  assert.equal(normal.emitted.length, 0, '找不到人却发了请求')
-  assert.equal(normal.errs.length, 1, '应有明确提示')
+  assert.equal(normal.emitted.length, 1, '名册外姓名应放行给后端建临时学生')
+  assert.equal(normal.emitted[0][1].student.id, null, 'id 必须留空，让后端走按姓名建档分支')
+  assert.equal(normal.emitted[0][1].student.姓名, '不存在的人')
+  assert.equal(normal.errs.length, 0, '名册外姓名不该弹「找不到学生」')
 
-  const broken = src.replace('if (!student) {', 'if (false) {')
+  const broken = src.replace('if (!student) student = { id: null, 姓名: name }', 'if (!student) return')
   // @pin student-frontend/src/components/CadreTreeList.vue#confirmAdd
-  assert.ok(broken !== src, '变异没匹配到守卫')
+  assert.ok(broken !== src, '变异没匹配到临时学生放行分支')
   const mutated = await run(broken)
-  assert.equal(mutated.emitted.length, 1, '摘掉守卫后真的发出空学生 —— 判据必须抓到')
+  assert.equal(mutated.emitted.length, 0, '把放行改成拦截后真的没发出去 —— 判据必须抓到')
 })
 
 test('真跑：选中候选记住 id、手输清掉 id；哨兵 id 不落库', async () => {
@@ -321,4 +333,87 @@ test('真跑：小组提交按是否选中带 id；智能分组写回不带 id',
   }, [{ groups: [['甲']] }])
   assert.deepEqual(payloads[0].groups, [['甲']])
   assert.equal('student_id' in payloads[0], false, '智能分组写回不该夹带 id')
+})
+
+// 临时学生管理弹窗的删除入口：与学生管理表格走同一条级联删除路径。
+test('真跑：临时学生删除走级联接口、六类全删并给撤销入口', async () => {
+  const src = read('components/dialogs/ProvisionalStudentsDialog.vue')
+  const run = (source) => {
+    const calls = []
+    const notes = []
+    const emitted = []
+    return replay(source, 'doDelete', {
+      axios: {
+        post: async (url, body) => {
+          calls.push({ url, body })
+          return { data: { undoId: 'u1', removed: { student: { 姓名: '李雷' } } } }
+        },
+      },
+      load: async () => {},
+      emit: (...a) => emitted.push(a),
+      // @pin student-frontend/src/components/dialogs/ProvisionalStudentsDialog.vue#doDelete
+      notifyUndo: (msg, fn) => notes.push(['undo', msg, fn]),
+      notifySuccess: (msg) => notes.push(['success', msg]),
+      notifyError: (m) => { throw new Error(m) },
+      undoById: async () => {},
+      deletingId: { value: null },
+      deleteConfirmOpen: { value: true },
+      pendingDelete: { value: { id: 7, 姓名: '李雷', relations: { cadre: 1 } } },
+      errMsg: (e) => e.message,
+    }).then(() => ({ calls, notes, emitted }))
+  }
+
+  const { calls, notes, emitted } = await run(src)
+  assert.equal(calls.length, 1, '没发删除请求')
+  assert.match(calls[0].url, /\/api\/students\/7\/delete-with-relations/, '必须走级联删除接口，不是裸删学生')
+  assert.deepEqual(calls[0].body.relations,
+    { leave: true, score: true, seat: true, duty: true, group: true, cadre: true },
+    '六类关联必须全删，否则会留下悬空引用')
+  assert.equal(notes[0][0], 'undo', '后端给了 undoId 就必须给撤销入口')
+  assert.ok(emitted.some((e) => e[0] === 'deleted'), '删完要通知父组件刷新')
+
+  const broken = src.replace('if (undoId) {', 'if (false) {')
+  // @pin student-frontend/src/components/dialogs/ProvisionalStudentsDialog.vue#doDelete
+  assert.ok(broken !== src, '变异没匹配到撤销分支')
+  const mutated = await run(broken)
+  assert.equal(mutated.notes[0][0], 'success', '去掉撤销后退化成普通提示 —— 判据必须抓到')
+})
+
+test('接线：临时学生弹窗每行有删除按钮，删除确认框绑了带引用明细的文案', () => {
+  const src = read('components/dialogs/ProvisionalStudentsDialog.vue')
+  // @pin student-frontend/src/components/dialogs/ProvisionalStudentsDialog.vue#askDelete
+  assert.match(src, /@click="askDelete\(s\)"/, '每行必须有删除入口')
+  // @pin student-frontend/src/components/dialogs/ProvisionalStudentsDialog.vue#deleteMessage
+  assert.match(src, /:message="deleteMessage"/, '确认框必须用带引用明细的文案')
+  // @pin student-frontend/src/components/dialogs/ProvisionalStudentsDialog.vue#deleteMessage
+  assert.match(src, /studentDeleteMessage\(s\['姓名'\], s\.relations\)/, '文案必须走共用单源')
+})
+
+// 删除确认文案：真跑共用函数 + 变异反证，再钉两处都接了它。
+test('真跑：删除确认文案逐行列影响并写明两个撤销途径', async () => {
+  const MOD = 'student-frontend/src/utils/studentDeleteMessage.js'
+  const { studentDeleteMessage } = await loadBundledEsm(MOD)
+  const msg = studentDeleteMessage('张三', { leave: 2, cadre: 1 })
+  assert.match(msg, /删除「张三」，会删除以下和该学生有关系的记录/)
+  assert.match(msg, /可在提示条里或设置页的更改审查撤销/)
+  assert.match(msg, /- 2 条请假记录/)
+  assert.match(msg, /- 1 个班干部职务/)
+  assert.equal(msg.split('\n').length, 3, '两类引用必须各占一行，不能挤成一句')
+  assert.equal(studentDeleteMessage('李四', {}), '确定删除「李四」吗？', '无引用时短文案')
+  assert.equal(studentDeleteMessage(null, {}), '确定删除「该学生」吗？', '姓名缺失要兜底')
+
+  const mutated = await loadBundledEsm(MOD, (s) => s.replace('if (r.leave)', 'if (false)'))
+  const bad = mutated.studentDeleteMessage('张三', { leave: 2, cadre: 1 })
+  assert.doesNotMatch(bad, /请假记录/, '去掉一类引用后判据必须红')
+})
+
+test('接线：临时学生弹窗与学生管理删除都走同一份文案', () => {
+  const dlg = read('components/dialogs/ProvisionalStudentsDialog.vue')
+  const view = read('views/ClassroomView.vue')
+  // @pin student-frontend/src/utils/studentDeleteMessage.js#studentDeleteMessage
+  assert.match(dlg, /studentDeleteMessage\(s\['姓名'\], s\.relations\)/, '临时学生弹窗未接共用文案')
+  // @pin student-frontend/src/utils/studentDeleteMessage.js#studentDeleteMessage
+  assert.match(view, /studentDeleteMessage\(student\?\.\['姓名'\], rel\)/, '学生管理删除未接共用文案')
+  // @pin student-frontend/src/utils/studentDeleteMessage.js#studentDeleteMessage
+  assert.doesNotMatch(view, /将同时删除 \$\{parts\.join/, '学生管理旧的一行式文案还在')
 })

@@ -17,7 +17,9 @@
     </div>
 
     <!-- ====== 树状视图（智能排表式嵌套列表） ====== -->
-    <div ref="treeScrollRef" class="tree-scroll bg-surface shadow-md rounded-xl border border-border p-4 flex-1 min-h-0 overflow-y-auto overflow-x-hidden app-custom-scroll" @click.self="selectedId = null">
+    <!-- 限位：卡片外层固定 500px 不滚动，提示条是它的固定头部，树列表在下方独立滚动。
+         这样提示条天然不随树滚动，也不用画白底去遮滚上来的节点。 -->
+    <div class="tree-scroll bg-surface shadow-md rounded-xl border border-border p-4 min-h-0 h-[500px] shrink-0 flex flex-col overflow-hidden">
       <!-- 空状态 -->
       <div v-if="!loading && tree.length === 0" class="text-center text-text-muted py-12">
         <p class="text-lg mb-2">还没有任何职务</p>
@@ -26,27 +28,33 @@
       </div>
 
       <!-- 职务树：智能排表式嵌套列表，可拖拽排序（拖空白区可上移为顶级） -->
-      <div v-else class="pb-2" @dragover.prevent @drop="onDropEmpty" @click.self="selectedId = null">
-        <p class="text-xs text-text-muted mb-2">拖动 <span class="font-bold">⠿</span> 调整职务层级与顺序；操作即时保存。</p>
-        <CadreTreeList
-          v-for="root in tree"
-          :key="root.id"
+      <div v-else class="flex flex-col flex-1 min-h-0">
+        <div class="tree-hint shrink-0">
+          <p class="text-xs text-text-muted mb-2">拖动 <span class="font-bold">⠿</span> 调整职务层级与顺序；操作即时保存。</p>
+        </div>
+        <div ref="treeScrollRef" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden app-custom-scroll pb-2" @click.self="selectedId = null" @dragover.prevent @drop="onDropEmpty">
+          <CadreTreeList
+            v-for="root in tree"
+            :key="root.id"
           :node="root"
           :all-students="allStudents"
           :level="0"
           :selected-id="selectedId"
+          sort-group="croot"
           @select="selectedId = $event"
-          @add-student="onAddStudentInline"
-          @add-child="onAddChild"
-          @edit="onEdit"
-          @remove="onRemove"
-          @remove-member="onRemoveMember"
-          @drop-move="handleMove"
-        />
+            @add-student="onAddStudentInline"
+            @add-child="onAddChild"
+            @edit="onEdit"
+            @remove="onRemove"
+            @remove-member="onRemoveMember"
+            @edit-member="onEditMember"
+            @drop-move="handleMove"
+          />
+        </div>
       </div>
     </div>
-    <!-- 职务树：细滑块 + 淡入；根容器 relative，覆盖层落在卡片右侧内边距里 -->
-    <CustomScrollbar :target="treeScrollRef" compact :arrows="false" auto-hide :min-thumb="22" />
+    <!-- 职务树：完整版滚动条（上下箭头 + 常显）；根容器 relative，覆盖层落在卡片右侧内边距里 -->
+    <CustomScrollbar :target="treeScrollRef" />
 
     <!-- ============ 导出弹窗（复用 ExportExcel，导出去平后的职务名单） ============ -->
     <ExportExcel
@@ -115,7 +123,7 @@
 
 <script setup vapor>
 import { getToken } from '../utils/authStorage.js'
-import { ref, reactive, computed, onMounted, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, onMounted, watch, defineAsyncComponent, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { prefetch } from '../utils/dialogPrefetch.js'
 import axios from 'axios'
@@ -130,6 +138,7 @@ import { useNotification } from '../composables/useNotification'
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
 import { recordUndo as recordUndoSpec } from '../utils/undoRecorder.js'
 import { createLatest } from '../utils/latestOnly.js'
+import { useCadreTreeDrag } from '../composables/useCadreTreeDrag.js'
 
 // 导出弹窗懒加载：首次点开时才加载 ExportExcel 的代码块
 const loadExportExcel = () => import('./import-export/ExportExcel/ExportExcel.vue')
@@ -147,8 +156,16 @@ const allStudents = ref([])
 const treeSeq = createLatest()
 const studentsSeq = createLatest()
 
-// 职务树滚动容器（自定义滚动条的目标）
+// 职务树滚动容器（自定义滚动条的目标）：卡片外限位、只有树列表在这层滚动
 const treeScrollRef = ref(null)
+
+// 职务树指针拖拽：⠿ 手柄走指针拖拽（智能排表同款让位），落点仍复用 handleMove → 后端/撤销。
+// provide 给递归的 CadreTreeList（inject 'cadreTreeDrag'），避免逐级透传 startDrag。
+const { startDrag: startTreeDrag } = useCadreTreeDrag({
+  onDrop: (payload) => handleMove(payload),
+  getScroller: () => treeScrollRef.value,
+})
+provide('cadreTreeDrag', { startDrag: startTreeDrag })
 
 // 跨页定位：标题栏全局搜索点「班干部」结果 → /students?focus=cadre:<职务id>。
 // 父级 ClassroomView 只负责切到「班干部管理」页签、不消费 query —— 它若照常走
@@ -425,12 +442,15 @@ async function onAddStudentInline({ nodeId, student }) {
   try {
     // 新成员的 id/排序由后端生成，payload 在同事务里由后端填；前端不再二次登记。
     const spec = { key: UNDO_KEY, type: 'row_insert', label: `添加担任学生：${student.姓名}`, payload: {} }
-    const res = await api({ url: `/cadres/${nodeId}/members`, method: 'post', data: { student_id: student.id, student_name: student.姓名, _undoSpec: spec } })
+    // 名册外姓名带来的 student 没有 id：传 null 让后端按姓名建档（与值日/分组同口径）
+    const res = await api({ url: `/cadres/${nodeId}/members`, method: 'post', data: { student_id: student.id || null, student_name: student.姓名, _undoSpec: spec } })
     const nodeAfter = findNode((res.data && res.data.tree) || [], nodeId)
     const added = nodeAfter && (nodeAfter.members || []).find(m => m.id === Number(res.data && res.data.id))
     if (added) recordUndo('row_insert', `添加担任学生：${added.student_name}`, { table: 'cadre_members', row: memberRow(added) }, res.data && res.data.undoId)
     success('已添加担任学生')
     await loadTree()
+    // 新名字可能刚被后端记为临时学生：刷新候选名册，下一次输入就能带「临时」标记选到它
+    fetchStudents()
   } catch (e) {
     error(e.response?.data?.error || '添加失败')
   }
@@ -517,6 +537,32 @@ async function onRemoveMember(node, m) {
     await loadTree()
   } catch (e) {
     error(e.response?.data?.error || '移除失败')
+  }
+}
+
+// 重新选择担任学生：换这一行的 student_id，不先删再加（撤销按整行 row_update 回写）
+async function onEditMember(node, m, student) {
+  const oldRow = memberRow(m)
+  const newRow = {
+    ...oldRow,
+    student_id: student.id || null,
+    student_name: student.姓名,
+  }
+  if (oldRow.student_id === newRow.student_id && oldRow.student_name === newRow.student_name) return
+  const label = `改任担任学生：${newRow.student_name}`
+  const payload = { table: 'cadre_members', rowId: oldRow.id, oldRow, newRow }
+  const spec = { key: UNDO_KEY, type: 'row_update', label, payload }
+  try {
+    const res = await api({
+      url: `/cadres/members/${oldRow.id}`, method: 'put',
+      data: { student_id: newRow.student_id, student_name: newRow.student_name, _undoSpec: spec },
+    })
+    recordUndo('row_update', label, payload, res.data && res.data.undoId)
+    success('已重新选择担任学生')
+    await loadTree()
+    fetchStudents()
+  } catch (e) {
+    error(e.response?.data?.error || '修改失败')
   }
 }
 
@@ -609,4 +655,20 @@ async function moveMember(id, target) {
 // 供 ClassroomView 在撤销/重做后刷新职务树（Ctrl+Z 的页面上下文由父页面持有）
 defineExpose({ reload: loadTree })
 </script>
+
+<style scoped>
+/* 限位方案：提示条是卡片里的固定头部，和树滚动容器是兄弟节点，压根不进滚动流——
+   所以不需要 sticky 也不需要白底去盖滚上来的节点，直接透出卡片自身的毛玻璃。 */
+/* 进场移动动画：切到该页签、树列表出现时提示条从上方 8px 滑入并淡入。
+   与智能排表条件行让位同款曲线 180ms cubic-bezier(.22,.61,.36,1)，只是位移更明显，
+   避免之前 4px 吸顶位移小到看不见；全局 no-animations 会把时长压到 0。 */
+@keyframes treeHintIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.tree-hint {
+  padding: 0 0 6px;
+  animation: treeHintIn 180ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+</style>
 

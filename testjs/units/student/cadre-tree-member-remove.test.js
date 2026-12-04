@@ -160,3 +160,150 @@ test('B-004 变异反证：把 m.id 换成 node.id → 删除打到错误 id', a
   await fn({ id: 42 }, { id: 7 })
   assert.equal(deletedUrl, '/cadres/members/42', '变异后删除打到 node.id（证明判据真跑）')
 })
+
+// ---- 改任学生（重新选择，不删行）：递归转发三参 + 根组件真跑 ----
+test('edit-member 递归转发带全 (node, member, student) 三个参数', () => {
+  const block = childBlock(treeSrc())
+  const line = block.split('\n').find((l) => l.includes('@edit-member'))
+  assert.ok(line, '递归子组件必须把改人事件往上冒')
+  const arrow = line.match(/\(([^)]*)\)\s*=>\s*\$emit\('edit-member'([^)]*)\)/)
+  assert.ok(arrow, `应显式透传三个参数，实际：${line.trim()}`)
+  const params = arrow[1].split(',').map((s) => s.trim()).filter(Boolean)
+  const args = arrow[2].split(',').map((s) => s.trim()).filter(Boolean)
+  assert.deepEqual(params, ['childNode', 'member', 'student'])
+  assert.deepEqual(args, params, '透传参数名与形参一致，顺序不能换')
+})
+
+test('改任学生真跑：用 m.id 调 PUT，登记 row_update，成功后刷新树', async () => {
+  const src = fs.readFileSync(MANAGE, 'utf8').replace(/\r\n/g, '\n')
+  // @pin student-frontend/src/components/CadreManage.vue#onEditMember
+  assert.match(src, /@edit-member="onEditMember"/, '根组件应把事件接到 onEditMember')
+  const decl = extractFunctionDecl(src, 'onEditMember')
+  const run = ({ fail = false, declOverride = null } = {}) => {
+    const calls = [], undos = [], notices = [], errs = []
+    let loads = 0, studentsReloads = 0
+    const factory = new Function('api', 'memberRow', 'UNDO_KEY', 'recordUndo', 'success', 'error', 'loadTree', 'fetchStudents',
+      `${declOverride || decl}\nreturn onEditMember;`)
+    const fn = factory(
+      ({ url, method, data }) => {
+        calls.push([url, method, data])
+        return fail ? Promise.reject({ response: { data: { error: '后端拒绝' } } }) : Promise.resolve({ data: { undoId: 'u2' } })
+      },
+      (m) => ({ id: m.id, cadre_id: 1, student_id: m.student_id, student_name: m.student_name, sort_order: 3 }),
+      'undo-key',
+      (...a) => undos.push(a),
+      (m) => notices.push(m),
+      (m) => errs.push(m),
+      async () => { loads += 1 },
+      () => { studentsReloads += 1 },
+    )
+    return fn({ id: 42 }, { id: 7, student_id: 1, student_name: '旧名' }, { id: 99, 姓名: '新名' })
+      .then(() => ({ calls, undos, notices, errs, loads, studentsReloads }))
+  }
+  const r = await run()
+  assert.equal(r.calls[0][0], '/cadres/members/7', '必须用成员 id，不是职务 id')
+  assert.equal(r.calls[0][1], 'put')
+  assert.equal(r.calls[0][2].student_id, 99, '新 student_id 要送给后端')
+  assert.equal(r.calls[0][2].student_name, '新名')
+  const spec = r.calls[0][2]._undoSpec
+  assert.equal(spec.type, 'row_update')
+  assert.equal(spec.payload.rowId, 7)
+  assert.equal(spec.payload.oldRow.student_name, '旧名')
+  assert.equal(spec.payload.newRow.student_name, '新名')
+  assert.equal(r.undos.length, 1, '成功要登记撤销')
+  assert.deepEqual(r.notices, ['已重新选择担任学生'])
+  assert.equal(r.loads, 1, '成功后刷新树')
+  assert.equal(r.studentsReloads, 1, '名册可能新增临时学生，要刷新候选')
+
+  const f = await run({ fail: true })
+  assert.equal(f.undos.length, 0, '失败不能登记撤销')
+  assert.deepEqual(f.errs, ['后端拒绝'])
+  assert.equal(f.loads, 0)
+})
+
+test('变异反证：改人 URL 换成职务 id 后判据必须红', async () => {
+  const src = fs.readFileSync(MANAGE, 'utf8').replace(/\r\n/g, '\n')
+  const broken = extractFunctionDecl(src, 'onEditMember').replace('/cadres/members/${oldRow.id}', '/cadres/members/${node.id}')
+  let url = ''
+  const factory = new Function('api', 'memberRow', 'UNDO_KEY', 'recordUndo', 'success', 'error', 'loadTree', 'fetchStudents',
+    `${broken}\nreturn onEditMember;`)
+  const fn = factory(
+    ({ url: u }) => { url = u; return Promise.resolve({ data: {} }) },
+    (m) => ({ id: m.id, cadre_id: 1, student_id: m.student_id, student_name: m.student_name, sort_order: 1 }),
+    'k', () => {}, () => {}, () => {}, async () => {}, () => {},
+  )
+  await fn({ id: 42 }, { id: 7, student_id: 1, student_name: '旧名' }, { id: 99, 姓名: '新名' })
+  assert.equal(url, '/cadres/members/42', '变异后打到职务 id，证明判据真跑')
+})
+
+// ---- 双击姓名 / 行尾按钮共用弹窗；选人确认按「有没有 editTarget」分流 ----
+test('成员行双击与行尾按钮都打开同一个修改学生弹窗', () => {
+  const src = fs.readFileSync(TREE, 'utf8').replace(/\r\n/g, '\n')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /@dblclick\.stop="openEdit\(node, m\)"/, '姓名要支持双击改人')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /title="修改学生"[\s\S]{0,120}@click\.stop="openEdit\(node, m\)"/, '行尾按钮也要走同一个弹窗')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /<h3[^>]*>修改学生<\/h3>/, '弹窗标题必须是「修改学生」')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /aria-label="修改学生"/, '弹窗输入框要有可访问名')
+})
+
+test('confirmAdd 真跑：有 editTarget 走 edit-member，无则走 add-student', () => {
+  const src = fs.readFileSync(TREE, 'utf8').replace(/\r\n/g, '\n')
+  const decl = extractFunctionDecl(src, 'confirmAdd')
+  const students = [{ id: 99, 姓名: '新名' }, { id: 1, 姓名: '旧名' }]
+  const run = ({ target = null, name = '新名', picked = null, declOverride = null } = {}) => {
+    const emitted = [], notices = []
+    const keyword = { value: name }
+    const pickedStudent = { value: picked }
+    const editTarget = { value: target }
+    const editDialogVisible = { value: true }
+    const suggest = { value: { visible: true } }
+    const fn = new Function(
+      'keyword', 'pickedStudent', 'props', 'editTarget', 'editDialogVisible', 'suggest',
+      'useNotification', 'closeSuggest', 'emit',
+      `${declOverride || decl}\nreturn confirmAdd;`
+    )(
+      keyword, pickedStudent, { allStudents: students, node: { id: 42 } }, editTarget,
+      editDialogVisible, suggest,
+      () => ({ error: (m) => notices.push(m) }),
+      () => { suggest.value.visible = false },
+      (...a) => emitted.push(a),
+    )
+    fn()
+    return { emitted, notices, editDialogVisible: editDialogVisible.value, keyword: keyword.value }
+  }
+  const node = { id: 5 }, member = { id: 7, student_id: 1, student_name: '旧名' }
+  const target = { node, member }
+
+  const add = run()
+  assert.deepEqual(add.emitted, [['add-student', { nodeId: 42, student: students[0] }]])
+
+  const edit = run({ target })
+  assert.equal(edit.emitted[0][0], 'edit-member')
+  assert.equal(edit.emitted[0][1], node)
+  assert.equal(edit.emitted[0][2], member)
+  assert.equal(edit.emitted[0][3].id, 99, '新学生按 id 定人')
+  assert.equal(edit.editDialogVisible, false, '保存后弹窗关闭')
+
+  const same = run({ target, name: '旧名', picked: students[1] })
+  assert.deepEqual(same.emitted, [], '选的还是本人就不发请求')
+  assert.equal(same.editDialogVisible, false)
+
+  const brokenDecl = decl.replace("emit('edit-member', target.node, target.member, student)", "emit('add-student', { nodeId: props.node.id, student })")
+  assert.notEqual(brokenDecl, decl, '变异没匹配到改人分支')
+  assert.equal(run({ target, declOverride: brokenDecl }).emitted[0][0], 'add-student', '把改人分支改成新增后判据必须变红')
+})
+
+test('成员行「改学生」悬浮态不能套蓝底按钮的白字配方', () => {
+  const src = fs.readFileSync(TREE, 'utf8').replace(/\r\n/g, '\n')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /class="cadre-member-row/, '成员行没有可单独定制悬浮态的标记')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /\.cadre-member-row button\.chip:hover:not\(:disabled\)[\s\S]{0,160}color-mix\(in srgb, currentColor 14%, transparent\)/,
+    '悬浮底色应按文字色淡染，不能继续用按钮那套 rgba(255,255,255,.35)')
+  // @pin student-frontend/src/components/CadreTreeList.vue#*
+  assert.match(src, /\.cadre-member-row button\.chip:hover:not\(:disabled\)[\s\S]{0,180}color: inherit/,
+    '悬浮时必须保留成员行文字色，浅底上白字看不清')
+})

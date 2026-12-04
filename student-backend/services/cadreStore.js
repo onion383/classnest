@@ -69,6 +69,12 @@ function deleteMember(id) {
   return db.prepare('DELETE FROM cadre_members WHERE id=?').run(id)
 }
 
+// 重新选择担任学生：student_id 是权威引用，student_name 只跟着库里的姓名刷新。
+function updateMemberStudent(id, studentId, studentName) {
+  return db.prepare('UPDATE cadre_members SET student_id=?, student_name=? WHERE id=?')
+    .run(studentId, studentName, id)
+}
+
 function findMember(id) {
   return db.prepare('SELECT * FROM cadre_members WHERE id=?').get(id)
 }
@@ -144,6 +150,7 @@ module.exports = {
   maxMemberSort,
   insertMember,
   deleteMember,
+  updateMemberStudent,
   findMember,
   listChildIds,
   moveCadre,

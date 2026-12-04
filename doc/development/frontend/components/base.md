@@ -28,6 +28,7 @@ classnest/
         │       ├── NotificationToast.vue  # 全局通知
         │       ├── SearchBar.vue  # 搜索面板
         │       ├── SearchDialog.vue  # 全局搜索弹窗
+        │       ├── StudentCandidatePopup.vue  # 学生候选浮层（五处共用）
         │       ├── ShutdownMenuDialog.vue  # 关闭行为选择
         │       ├── StatBarList.vue  # 条形统计列表
         │       ├── Tabs.vue  # 标签页
@@ -110,6 +111,12 @@ classnest/
 - **内部实现**：监听 `scroll`/`resize` 计算滑块位置与比例；拖动滑块时把鼠标位移**直接写进滑块位置**（不走 scroll 事件回环，否则晚一帧、手上是"粘着鼠标"），滚动位置一律用 `scrollTo({ behavior: 'instant' })` 反写；`autoHide` 用定时器淡出。
 - **不要给容器加 `scroll-smooth`**：`scroll-behavior: smooth` 会让 `el.scrollTop = x` 变成一段平滑动画（Electron 45 实测：连续拖动 10 步、内容只走了 0），拖动滑块就完全跟不上鼠标。`behavior: 'instant'` 是唯一能压过它的写法，滚轮转发与点击轨道同理。
 - **使用方**：`AppSelect` 菜单、表格容器、AI 面板等。
+
+### [StudentCandidatePopup.vue](../../../../student-frontend/src/components/base/StudentCandidatePopup.vue) · 学生候选浮层
+- **定位**：五处学生候选下拉（座位表 / 班干部 / 小组管理 / 请假登记 / 加分登记）共用。Teleport 到 body + fixed，跳出弹窗/表格的 backdrop-filter 包含块；不占文档流，不会把下方内容推走。
+- **对外接口**：`props: visible / anchorEl(定位锚点 DOM) / items / highlightIndex / rowKeyPrefix(keyword，输入变化时整批重挂载重播逐条动画) / itemKey / maxHeight(200) / zIndex(10002) / emptyText / provisionalText(名册外姓名入口) / hideWhenEmpty / position(定位策略)`；`emits: select(item) / create-provisional / update:highlightIndex`；`#row` 作用域插槽自定义行内容（默认显示 `姓名` + 临时标记）。
+- **内部实现**：定位走 `utils/candidatePopupPosition.js` 纯函数；弹窗打开时等祖先 `.dialog-card` 的 WAAPI/CSS 动画结束才定位显示（`ready` 守卫，避免回弹期间在旧坐标闪一帧）；关闭时监听 `dialog-leave-*`，浮层立即收起并作废在途定位（Teleport 的浮层不会跟着弹窗缩小，留着会打架）；自带进出场 + 逐条浮入动画（与设置页搜索同款）。
+- **使用方**：`GridView`、`CadreTreeList`、`GroupManageView`、`AddLeaveDialog`、`AddScoreDialog`。新增候选下拉不许再内联 `candidate-popup fixed`，一律接本组件。
 
 ### [DialogShell.vue](../../../../student-frontend/src/components/base/DialogShell.vue) · 弹窗外壳
 - **定位**：统一遮罩 + 卡片 + 过渡动画，业务弹窗只写内容。

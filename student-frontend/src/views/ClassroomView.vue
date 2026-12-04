@@ -78,7 +78,7 @@
     />
 
     <!-- 临时学生转正：转完刷新名单（转正后他们才出现在这张表里） -->
-    <ProvisionalStudentsDialog v-model:visible="provisionalOpen" @converted="refreshStudents" />
+    <ProvisionalStudentsDialog v-model:visible="provisionalOpen" @converted="refreshStudents" @deleted="refreshStudents" />
 
     <DynamicTable
       ref="dynamicTable"
@@ -87,6 +87,7 @@
       :displayIndexes="displayIndexes"
       :newRow="newRow"
       :protectedColumns="['学号', '姓名']"
+      :max-height="500"
       emptyLabel="学生"
       empty-import-text="从表格批量导入"
       :load-error="loadError"
@@ -176,8 +177,10 @@ import Tabs from '../components/base/Tabs.vue'
 import { useTableCRUD } from '../composables/useTableCRUD.js'
 import { useUndoShortcut, recordRowDelete, recordRowInsert, recordRowUpdate } from '../composables/useUndo.js'
 import { undoById } from '../api/undo'
+import { studentDeleteMessage } from '../utils/studentDeleteMessage.js'
 import { useNotification } from '../composables/useNotification.js'
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
+import { provisionalIntent } from '../utils/todoNavigation.js'
 
 // 学生信息 / 班干部管理 Tab
 const tabsList = [
@@ -278,6 +281,8 @@ watch(() => route.query.focus, applyFocus)
 watch(() => route.query.provisional, (v) => {
   if (v === '1') provisionalOpen.value = true
 }, { immediate: true })
+// 同路由重复点「去处理」时 query 不变、上面的 watch 不触发；意图序号每次递增补上这一路。
+watch(provisionalIntent, () => { provisionalOpen.value = true })
 
 // 为了兼容原有模板，创建别名
 const students = table.rows
@@ -374,6 +379,11 @@ function afterUndoRedo(action, label, change) {
   notifySuccess(label ? `已${action}：${label}` : `已${action}`)
 }
 useUndoShortcut(() => (activeTab.value === 'cadres' ? '班干部' : 'students'), {
+  domains: ['students', 'cadres'],
+  onDataChanged: () => {
+    if (activeTab.value === 'cadres') { if (cadreRef.value) cadreRef.value.reload() }
+    else fetchRows()
+  },
   onAfterUndo: (label, change) => afterUndoRedo('撤销', label, change),
   onAfterRedo: (label, change) => afterUndoRedo('重做', label, change)
 })
@@ -508,15 +518,8 @@ async function deleteStudent(id) {
   }
 
   const student = students.value.find(s => s.id === id)
-  const parts = []
-  if (rel.leave) parts.push(`${rel.leave} 条请假记录`)
-  if (rel.score) parts.push(`${rel.score} 条加减分记录`)
-  if (rel.seat) parts.push(`${rel.seat} 个座位`)
-  if (rel.duty) parts.push(`${rel.duty} 个值日岗位`)
-  if (rel.group) parts.push(`${rel.group} 处小组成员`)
-  if (rel.cadre) parts.push(`${rel.cadre} 个班干部职务`)
-  const who = student ? `「${student['姓名']}」` : '该学生'
-  const msg = `删除${who}将同时删除 ${parts.join('、')}。`
+  // 与临时学生弹窗共用同一份文案：逐行列影响 + 两个撤销途径
+  const msg = studentDeleteMessage(student?.['姓名'], rel)
 
   showConfirm(msg, async () => {
     try {

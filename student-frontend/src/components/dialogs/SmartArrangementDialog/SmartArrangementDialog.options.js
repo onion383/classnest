@@ -198,18 +198,32 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
       // 首次排表且「全部同学」数据源下座位表里有新同学时，才弹窗确认是否参与。
       // table 模式的语义是「只重排表里已有的人」，表内自由文本名字本就该保留（A5-01）。
       if (!ctx.arranged.value && ctx.allowNew.value && ctx.strangers.value.length > 0) { ctx.showNewPrompt.value = true; return }
+      // 首次排表座位不够：先把「会有几人没座位」说清楚，确认后才排（与值日/分组同款）
+      if (!ctx.arranged.value && ctx.seatShortage && ctx.seatShortage.value > 0) {
+        ctx.seatShortageVisible.value = true
+        return
+      }
       ctx.generatePreview()
       ctx.arranged.value = true
     },
     onParticipate() {
       ctx.showNewPrompt.value = false
       ctx.excludeNew.value = false
+      // 新同学确认后也要过容量告知
+      if (ctx.seatShortage && ctx.seatShortage.value > 0) { ctx.seatShortageVisible.value = true; return }
       ctx.generatePreview()
       ctx.arranged.value = true
     },
     onNot() {
       ctx.showNewPrompt.value = false
       ctx.excludeNew.value = true
+      if (ctx.seatShortage && ctx.seatShortage.value > 0) { ctx.seatShortageVisible.value = true; return }
+      ctx.generatePreview()
+      ctx.arranged.value = true
+    },
+    // 缺座告知点「确认继续」：才真正排表（算法只排坐得下的人，多的不进座位表）
+    confirmSeatShortage() {
+      ctx.seatShortageVisible.value = false
       ctx.generatePreview()
       ctx.arranged.value = true
     },
@@ -352,7 +366,7 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
       if (!ctx.arranged.value || ctx.savingDraft.value) return
       ctx.savingDraft.value = true
       try {
-        const { saveDraft } = useSeatDraft()
+        const { saveDraft } = useSeatDraft(ctx.target.value)
         await saveDraft({
           seats: ctx.buildSeatsOut(),
           conditions: ctx.conditions.value.map(c => {
@@ -380,10 +394,9 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
 
     cancel() { ctx.emit('cancel') },
 
-    // 「确定」：本次结果来自草稿时先弹确认框（正式应用会清空草稿），确认后才真正应用
+    // 「确定」：首次排表时已弹过缺座告知，这里不再因缺座拦保存（算法只排坐得下的人）。
+    // 本次结果来自草稿时先弹确认框（正式应用会清空草稿），确认后才真正应用
     confirm() {
-      // 双保险：按钮已按 seatShortage 置灰，这里再挡一次（Enter / 程序调用绕过置灰）
-      if (ctx.seatShortage && ctx.seatShortage.value > 0) return
       if (ctx.draftInUse.value) {
         ctx.draftConfirmVisible.value = true
         return
@@ -394,7 +407,7 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
     // 确认框点「确认」：清掉草稿再应用（草稿已被采用，避免下次启动重复提示已恢复草稿）
     applyConfirm() {
       ctx.draftConfirmVisible.value = false
-      const { clearDraft } = useSeatDraft()
+      const { clearDraft } = useSeatDraft(ctx.target.value)
       clearDraft()
       ctx.draftInUse.value = false
       ctx.draftSeats.value = null

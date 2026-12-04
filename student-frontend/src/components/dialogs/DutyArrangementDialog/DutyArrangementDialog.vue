@@ -11,8 +11,10 @@
         :message="slotWarningMessage"
         confirm-text="确认继续"
         extra-text="打开值日设置"
-        :show-cancel="false"
+        cancel-text="取消"
+        :show-cancel="true"
         @confirm="proceedStart"
+        @cancel="cancelSlotWarning"
         @extra="openSettingsFromWarning"
       />
 
@@ -418,7 +420,7 @@ ctx.sortCond = sortCond
 const {
   segmentsOf, getField, setField, removeCondition,
   onDropOnRow, onDropZone, onOptionDragStart,
-  startArrange, proceedStart, openSettingsFromWarning,
+  startArrange, proceedStart, cancelSlotWarning, openSettingsFromWarning,
   confirm, onSaveDraft, onClearDraft,
 } = options
 const { satisfactionOf } = pipeline

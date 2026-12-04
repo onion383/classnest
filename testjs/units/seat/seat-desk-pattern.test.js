@@ -133,50 +133,80 @@ test('buildSeatLikeRows 不再产生 _deskGapLeft，GridView 也不渲染桌缝'
   const rows = buildSeatLikeRows(1, cols, types, () => ({ course: 'x' }))
   for (const cell of rows[1].cells) assert.equal(cell._deskGapLeft, undefined)
   const gv = fs.readFileSync(GRIDVIEW, 'utf8')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(!/desk-gap-left/.test(gv), '桌缝 class / CSS 都不该还在（用户要求「不显示桌缝」）')
   const geom = fs.readFileSync(abs('student-frontend/src/composables/useSeatGrid.geometry.js'), 'utf8')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(!/_deskGapLeft/.test(geom), '几何层不该再产出桌缝标记')
 })
 
 // ---------------- 接线判据 ----------------
-test('设置弹窗：单座 / 双座 / 混合桌 用下拉，且混合模式有说明', () => {
-  const src = fs.readFileSync(SETTINGS, 'utf8')
-  assert.match(src, /<select v-model="localMode"/, '必须是下拉菜单，不是 radio')
+const checkSettingsSelect = (src) => {
+  // @pin student-frontend/src/views/SeatView.vue#*
+  assert.match(src, /<AppSelect v-model="localMode" :options="modeOptions"[^>]*aria-label="座位模式"/,
+    '座位模式必须走内置 AppSelect，不能退回浏览器原生 <select>')
+  // @pin student-frontend/src/views/SeatView.vue#*
+  assert.match(src, /import AppSelect from '\.\.\/base\/AppSelect\.vue'/)
   for (const v of ['single', 'double', 'mixed']) {
-    assert.match(src, new RegExp(`<option value="${v}">`), `下拉里要有 ${v}`)
+    // @pin student-frontend/src/views/SeatView.vue#*
+    assert.match(src, new RegExp(`value: '${v}', label: '`), `选项里要有 ${v}`)
   }
-  assert.ok(!/type="radio"/.test(src), '旧的 radio 要删干净')
+  // @pin student-frontend/src/views/SeatView.vue#*
+  assert.ok(!/<select\b/.test(src), '原生 <select> 要删干净')
   assert.match(src, /localMode === 'mixed'/, '混合桌要有说明文字')
+}
+
+test('设置弹窗：单座 / 双座 / 混合桌 用内置 AppSelect，且混合模式有说明', () => {
+  checkSettingsSelect(fs.readFileSync(SETTINGS, 'utf8'))
+})
+
+test('[变异反证] 座位模式换回原生 <select>，判据必须红', () => {
+  const src = fs.readFileSync(SETTINGS, 'utf8').replace(/\r\n/g, '\n')
+  const broken = src.replace(
+    '<AppSelect v-model="localMode" :options="modeOptions" aria-label="座位模式" no-scroll />',
+    '<select v-model="localMode"><option value="single">单座</option></select>',
+  )
+  assert.notEqual(broken, src, '变异未命中')
+  assert.throws(() => checkSettingsSelect(broken), /内置 AppSelect/)
 })
 
 test('useSeatGrid：桌型从几何派生，插/删列同笔切到 mixed 且失败回滚', () => {
   const src = fs.readFileSync(USG, 'utf8')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(!/deskPattern/.test(src), '不该再读写独立的桌型序列（它会和撤销脱节）')
   assert.ok(!/deskMap|deskSizes/.test(src),
     '桌号表不再由 composable 单独持有：菜单与排表算法都改用几何纯函数按需派生')
   for (const fn of ['insertAisleColAt', 'removeColAt']) {
     const start = src.indexOf(`async function ${fn}`)
     const body = src.slice(start, start + 900)
+    // @pin student-frontend/src/views/SeatView.vue#*
     assert.match(body, /const beforeMode = mode\.value/, `${fn} 要留旧 mode`)
     assert.match(body, /if \(opts\.mode\) mode\.value = opts\.mode/, `${fn} 要同笔切到 mixed`)
+    // @pin student-frontend/src/views/SeatView.vue#*
     assert.match(body, /mode\.value = beforeMode/, `${fn} 保存失败 / 早退都要回滚 mode`)
   }
 })
 
 test('SeatView：桌型菜单走「插 / 删走廊列」，拆桌后两侧都能合并同桌', () => {
   const src = fs.readFileSync(SEATVIEW, 'utf8')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /label: '拆成两张单人桌（插入走廊）'/, '拆桌入口')
   assert.match(src, /label: '与右侧一列合并同桌'/, '右侧合并入口')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /label: '与左侧一列合并同桌'/, '左侧合并入口（被拆出的右半张桌要能合回去）')
   assert.match(src, /deskActionsOfCol\(g\.cols\.value, g\.types\.value, g\.mode\.value, colMenuColIdx\.value\)/,
     '菜单条件必须走几何纯函数，不在组件里自己拼「右侧走廊 + 单人桌」判据')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(!/applyDeskMerge\(\)/.test(src), '不能再用「右键列 + 1」猜要删哪条走廊')
   assert.match(src, /applyAisleColInsert\('right', \{ at: splitAt, mode: 'mixed'/, '拆桌必须切到 mixed')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /applyAisleColRemove\(at, \{ mode: 'mixed'/, '合并必须切到 mixed')
-  // 两张表共用同一撤销批次（改成展开 opts 后仍在）
-  for (const call of ['insertAisleColAt(at, { origin, ...opts })', 'removeColAt(at, { origin, ...opts })']) {
-    assert.equal((src.split(call).length - 1), 2, `${call} 要出现在两张表上`)
+  // 几何独立：拆桌/合并只写当前视图那张表，单笔写入、撤销自然一步退完
+  for (const call of ['g.insertAisleColAt(at, { ...opts, capacityAck: ack })', 'g.removeColAt(at, opts)']) {
+    assert.equal((src.split(call).length - 1), 1, `${call} 只能出现一次（写当前表）`)
   }
+  // @pin student-frontend/src/views/SeatView.vue#*
+  assert.doesNotMatch(src, /newUndoBatchId/, '单表写入不再需要跨表撤销批次')
 })
 
 test('拆桌/合并后撤销：几何回退即可，桌型无需单独撤销', async () => {

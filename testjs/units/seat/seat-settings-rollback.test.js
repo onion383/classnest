@@ -50,14 +50,15 @@ function bindToServer(axios, server) {
 
 // 造一份和「已经从库读上来」等价的内存状态（hydrate 走的是 load 的同一套落值口径）。
 // types 全给「座位」，这样网格列数等于座位列数，断言不必去猜走廊列。
-function seed(g, mod, { rows = 6, cols = 7 } = {}) {
+function seed(g, mod, { rows = 6, cols = 7, mode = 'single' } = {}) {
   const types = Array.from({ length: rows }, () => new Array(cols).fill(mod.CELL.SEAT))
-  g.hydrate({ rows, cols, mode: 'single', seats: types.map((l) => l.map(() => null)), types })
+  g.hydrate({ rows, cols, mode, seats: types.map((l) => l.map(() => null)), types })
 }
 
 const snapOf = (g) => ({
   rows: g.rows.value,
   cols: g.cols.value,
+  mode: g.mode.value,
   seats: JSON.stringify(g.seats.value),
   types: JSON.stringify(g.types.value),
 })
@@ -74,13 +75,13 @@ test('反例：PUT 失败 → 返回 false、几何回到调用前、提示用�
     const { notifications } = (await loadNotifications()).useNotification()
     notifications.splice(0)
     const g = mod.useSeatGrid('/api/seats/master')
-    seed(g, mod)
+    seed(g, mod, { mode: 'group' })
     const before = snapOf(g)
 
     const ok = await g.saveSettings({ rows: 8, cols: 5, mode: 'single' })
 
     assert.equal(ok, false, '落库失败必须返回 false，调用方才知道没生效')
-    assert.deepEqual(snapOf(g), before, '失败后 rows/cols/seats/types 都必须是调用前那一套')
+    assert.deepEqual(snapOf(g), before, '失败后 rows/cols/mode/seats/types 都必须是调用前那一套')
     assert.ok(
       notifications.some((n) => n.type === 'error' && n.message === '座位保存失败，改动未保存'),
       '用户必须被明确告知改动没保存'

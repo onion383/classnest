@@ -70,3 +70,42 @@ export function bigColumnNames(groupType, groupCount) {
 export function withoutAllColumn(columns) {
   return cleanColumns(columns).filter((c) => c !== ALL_COLUMN);
 }
+
+// =========================================================================
+// 值日 cells/settings 的「按模式分键」拆包（与后端 services/dutyMode.js 同口径）
+// 数据结构：{ daily: {项目:{星期:[姓名]}}, big: {项目:{列:[姓名]}} }
+// AI 提案预览曾经直接把整个 cells 当项目表读，于是行变成 daily/big、
+// 列变成「擦黑板/倒垃圾」——执行后数据是对的，只有确认前的预览错。
+// =========================================================================
+
+// 按模式取一份数据；旧结构（没有 daily/big 外层）整体视为该模式，空值回 {}。
+// 提案里的嵌套值可能是 JSON 文本（AI 写 JSON 列时常见），这里逐层解开再判断，
+// 否则 cells.daily 是字符串时会被当成空模式 → 预览整张网格消失。
+function parseMaybeJson(v) {
+  if (typeof v !== 'string') return v;
+  try { return JSON.parse(v); } catch (e) { return v; }
+}
+
+export function unpackDutyModeField(field, mode) {
+  const obj = parseMaybeJson(field);
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const hasMode = obj.daily != null || obj.big != null;
+  const raw = parseMaybeJson(hasMode ? obj[mode] : obj);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+}
+
+// 提案文案里写了「大扫除 / 日常值日」时按文案定模式，避免跟着页面上次选的模式跑偏。
+export function dutyModeFromLabel(label) {
+  const s = String(label == null ? '' : label);
+  if (/大扫除|big/i.test(s)) return 'big';
+  if (/日常|daily/i.test(s)) return 'daily';
+  return null;
+}
+
+// 选定预览模式：优先给定模式，该模式没数据时自动切到另一个有数据的模式。
+export function pickDutyPreviewMode(field, preferred) {
+  const pref = preferred === 'big' ? 'big' : 'daily';
+  if (Object.keys(unpackDutyModeField(field, pref)).length) return pref;
+  const other = pref === 'daily' ? 'big' : 'daily';
+  return Object.keys(unpackDutyModeField(field, other)).length ? other : pref;
+}

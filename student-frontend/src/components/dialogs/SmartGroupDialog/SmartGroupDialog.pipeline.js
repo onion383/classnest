@@ -82,17 +82,29 @@ export function useSmartGroupPipeline(ctx) {
       // 据此把前一条的满足记账撤销（记 -1）、并从 forcedLeaders 移走，避免误报 100%。
       const leaderKey = new Map()
 
-      // 初始：洗牌 + 均匀分配 (round-robin)
       const total = roster.length
-      const target = Math.max(1, Math.ceil(total / G))
-      const idxs = shuffle(roster.map((_, i) => i))
-      idxs.forEach((si, i) => members[i % G].add(si))
+      if (G === 0) return { members, leaders, total, target: 0, eligible: new Set(), unassigned: total }
+      // 「每组人数」是分组规格，不是可以超员的建议值：可分配位置 = 组数 × 上限，
+      // 多出来的学生不参与本次分组（不出现在任何组里），而不是硬塞成超员组。
+      const cap = ctx.perGroupLimit && ctx.perGroupLimit.value > 0
+        ? Math.floor(Number(ctx.perGroupLimit.value)) || 0
+        : 0
+      const target = cap > 0
+        ? Math.min(Math.max(1, Math.ceil(total / G)), cap)
+        : Math.max(1, Math.ceil(total / G))
+      const seats = G * target
+      const idxs = shuffle(roster.map((_, i) => i)).slice(0, Math.min(total, seats))
+      const eligible = new Set(idxs)
+      // 初始：洗牌 + 均匀分配（最小组优先），只放参与分组的人。
+      // 旧实现按 i % G 轮转：一旦人数超过可分配位置，多出来的人会从第 0 组
+      // 重新轮一遍，全堆到前几组（「不够的组全塞第一组」）。
+      for (const si of idxs) members[leastLoadedGroup(members)].add(si)
 
-      // 依次应用流水线条件
+      // 依次应用流水线条件（条件只作用于参与分组的人）
       for (const st of ctx.stages.value) {
-        if (st.type === 'relation') applyRelation(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, target, G)
-        else if (st.type === 'identity') applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, leaderKey)
-        else if (st.type === 'gender') applyGender(ctx, st, roster, members, target, G)
+        if (st.type === 'relation') applyRelation(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, target, G, eligible)
+        else if (st.type === 'identity') applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, leaderKey, eligible)
+        else if (st.type === 'gender') applyGender(ctx, st, roster, members, target, G, eligible)
       }
 
       // 收尾：保证指定组长的成立；补充每组一个组长
@@ -118,7 +130,10 @@ export function useSmartGroupPipeline(ctx) {
           break
         }
       }
-      return { members, leaders, total, target }
+      // 性别条件也可能让一部分人落选（池装不下），以最终真正进组的人为准统计未分组人数。
+      const assignedEligible = new Set()
+      for (const set of members) for (const si of set) assignedEligible.add(si)
+      return { members, leaders, total, target, eligible: assignedEligible, unassigned: total - assignedEligible.size }
     },
   }
 }
@@ -128,6 +143,13 @@ function groupOf(members, si) {
   for (let g = 0; g < members.length; g++) if (members[g].has(si)) return g
   return -1
 }
+// 当前人数最少的组（并列时取下标最小者）。分配一律走这里，
+// 而不是「轮转序号 / 首个未满组」——后者在容量不够时会把溢出的人堆到同一组。
+function leastLoadedGroup(members) {
+  let best = 0
+  for (let g = 1; g < members.length; g++) if (members[g].size < members[best].size) best = g
+  return best
+}
 function moveBody(members, leaders, si, from, to) {
   members[from].delete(si)
   members[to].add(si)
@@ -135,12 +157,17 @@ function moveBody(members, leaders, si, from, to) {
 }
 
 // 特殊关系：XXX 和 YYY 在一组 / 不在一组
-function applyRelation(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, target, G) {
+function applyRelation(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, target, G, eligible) {
   const a = st.a, b = st.b
   if (!a || !b) return
   const ia = roster.findIndex(s => String(s.id) === String(a))
   const ib = roster.findIndex(s => String(s.id) === String(b))
   if (ia < 0 || ib < 0 || ia === ib) return
+  // 超出每组上限落选的人不参与关系条件：groupOf 会返回 -1，误判成「已分在不同组」
+  if (!eligible.has(ia) || !eligible.has(ib)) {
+    ctx.trackSatisfaction(st.key, 0, 1)
+    return
+  }
   const ga = groupOf(members, ia)
   const gb = groupOf(members, ib)
   let ok = false
@@ -246,11 +273,11 @@ function disownLeader(ctx, si, forcedLeaders, leaderKey) {
 }
 
 // 指定身份：XXX 担任/不担任 组长
-function applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, leaderKey) {
+function applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, leaderKey, eligible) {
   const id = st.studentId
   if (!id) return
   const si = roster.findIndex(s => String(s.id) === String(id))
-  if (si < 0) return
+  if (si < 0 || !eligible.has(si)) return // 落选的人不占组长位
   const g = groupOf(members, si)
   let ok = false
   if (st.kind === 'leader') {
@@ -276,13 +303,16 @@ function applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLead
 }
 
 // 性别比例：男女尽量均匀 / 全为男生或女生
-function applyGender(ctx, st, roster, members, target, G) {
-  const total = roster.length
+function applyGender(ctx, st, roster, members, target, G, eligible) {
+  const total = eligible.size
   if (total === 0) return
   const isBoy = s => s.性别 === '男'
   const isGirl = s => s.性别 === '女'
   const boyIdx = [], girlIdx = [], otherIdx = []
-  roster.forEach((s, i) => { if (isBoy(s)) boyIdx.push(i); else if (isGirl(s)) girlIdx.push(i); else otherIdx.push(i) })
+  roster.forEach((s, i) => {
+    if (!eligible.has(i)) return // 落选的人不重新塞回组里
+    if (isBoy(s)) boyIdx.push(i); else if (isGirl(s)) girlIdx.push(i); else otherIdx.push(i)
+  })
   const totalBoy = boyIdx.length
 
   if (st.mode === 'single') {
@@ -299,7 +329,7 @@ function applyGender(ctx, st, roster, members, target, G) {
     // 满足率按「是否只有一种性别」记 —— 混性别时这条条件本身就是不可满足的。
     if (G < 2) {
       for (let g = 0; g < G; g++) members[g] = new Set()
-      if (G === 1) for (let si = 0; si < total; si++) members[0].add(si)
+      if (G === 1) for (const si of eligible) members[0].add(si)
       const mixed = totalBoy > 0 && girls.length > 0
       ctx.trackSatisfaction(st.key, mixed || G === 0 ? 0 : total, total)
       return
@@ -316,8 +346,15 @@ function applyGender(ctx, st, roster, members, target, G) {
     const girlGroupIdxs = Array.from({ length: G - boyGroups }, (_, i) => boyGroups + i)
     // 清空现有分配
     for (let g = 0; g < G; g++) members[g] = new Set()
-    distributeInto(members, boyIdx, boyGroupIdxs, poolCapacity(boyIdx.length, boyGroupIdxs.length))
-    distributeInto(members, girls, girlGroupIdxs, poolCapacity(girls.length, girlGroupIdxs.length))
+    // 池容量也必须受全局每组上限约束：女生只有 1 个组时 poolCapacity 会算出 6 人，
+    // 而维度设的是每组 4 人 —— 装不下的那 2 人不参与分组，不能硬塞进超员组。
+    // 只有维度明确设了「每组人数」时 target 才是硬上限；没设时它只是平均值，
+    // 拿它去 clamp 会把本该能装下的学生误判成落选（旧「不丢人」语义）。
+    const hardCap = ctx.perGroupLimit && ctx.perGroupLimit.value > 0 ? target : Infinity
+    const boyCap = Math.min(poolCapacity(boyIdx.length, boyGroupIdxs.length), hardCap)
+    const girlCap = Math.min(poolCapacity(girls.length, girlGroupIdxs.length), hardCap)
+    distributeInto(members, boyIdx.slice(0, boyGroupIdxs.length * boyCap), boyGroupIdxs, boyCap)
+    distributeInto(members, girls.slice(0, girlGroupIdxs.length * girlCap), girlGroupIdxs, girlCap)
     // 满足率：男生进男生组、女生/其他进女生组
     let done = 0
     const inBoyGroups = new Set(boyGroupIdxs)
@@ -372,19 +409,18 @@ function poolCapacity(poolSize, groupCount) {
 
 // 把一组学生均匀填入某些小组。
 //
-// 不变量：**pool 里每个学生都必须落进某个组，绝不静默丢弃**。
-// 这里刻意不写 break —— 旧实现「所有组都到容量就 break」正是学生凭空消失的原因。
-// cap 由 poolCapacity 按池算出来，正常一定有位置；万一没有（将来加了新条件往池里塞人），
-// 就退回轮转起点直接放入，宁可某一组多一个人，也不能让名册上的人不出现在任何组里。
-function distributeInto(members, studentIdxList, groupIdxs, cap) {
+// 不变量：**pool 里每个学生都必须落进某个组，绝不静默丢弃；溢出也必须摊平，不堆第一组**。
+// 旧实现是「gi 轮转 + 找到未满组才 gi++」：一旦池内各组都到 cap，gi 就卡在原地，
+// 剩下的人全塞进 groupIdxs[gi % len]（通常就是第一组）——老师看到的就是
+// 「容量不够时整班挤到第一组」。改成最小组优先：未满的组里挑人最少的；
+// 全满时仍在池内挑人最少的组放入（宁可各组多 1，也不丢人、不堆一组）。
+export function distributeInto(members, studentIdxList, groupIdxs, cap) {
   if (groupIdxs.length === 0) return
-  let gi = 0
   for (const si of studentIdxList) {
-    let target = groupIdxs[gi % groupIdxs.length]
-    for (let k = 0; k < groupIdxs.length; k++) {
-      const cand = groupIdxs[(gi + k) % groupIdxs.length]
-      if (members[cand].size < cap) { target = cand; gi += k + 1; break }
-    }
+    const open = groupIdxs.filter(g => members[g].size < cap)
+    const pool = open.length ? open : groupIdxs
+    let target = pool[0]
+    for (const g of pool) if (members[g].size < members[target].size) target = g
     members[target].add(si)
   }
 }

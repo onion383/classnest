@@ -9,6 +9,17 @@
       <!-- 新同学确认：小组里有班级学生信息表不存在的名字时提示 -->
       <NewComerConfirm :visible="showNewPrompt" :names="strangers" action="分组" @participate="onParticipate" @not="onNot" />
 
+      <!-- 容量不足：第一次排表先把会漏掉几个人说清楚，确认后才排 -->
+      <ConfirmDialog
+        :visible="showCapacityNotice"
+        title="分组容量不足"
+        :message="capacityNoticeText"
+        confirm-text="仍然排表"
+        :show-cancel="true"
+        @confirm="onCapacityNoticeConfirm"
+        @cancel="showCapacityNotice = false"
+      />
+
       <!-- 拒绝/提示 -->
       <Transition name="dialog">
       <div v-if="rejectText" class="mb-3 px-3 py-2 rounded bg-warning/15 border border-warning/40 text-warning text-sm">
@@ -101,6 +112,10 @@
       </div>
 
       <!-- 分组预览 -->
+      <!-- 超出每组上限的人不进组，明确告知即可，不弹确认也不拦保存 -->
+      <div v-if="unassignedCount > 0" class="mb-2 px-3 py-1.5 rounded bg-warning/15 border border-warning/40 text-warning text-xs">
+        学生人数超过分组位置数量，将有 {{ unassignedCount }} 人不会进入分组表
+      </div>
       <!-- min-h-0 是关键：flex 子项默认 min-height:auto，会拒绝收缩，
            总高超出弹窗时就把底部的取消/确定顶出去（弹窗是 overflow-hidden，直接看不见）。
            改成 min-h-0 后这里自己滚动，按钮永远留在原处。 -->
@@ -143,6 +158,7 @@
 import { ref, computed, watch, nextTick, toRef } from 'vue'
 import '../../../styles/dialog-transition.css'
 import DialogShell from '../../base/DialogShell.vue'
+import ConfirmDialog from '../../base/ConfirmDialog.vue'
 import NewComerConfirm from '../NewComerConfirm.vue'
 import AppSelect from '../../base/AppSelect.vue'
 import IconGlyph from '../../base/IconGlyph.vue'
@@ -157,7 +173,9 @@ const props = defineProps({
   visible: Boolean,
   students: { type: Array, default: () => [] },
   groups: { type: Array, default: () => [] },
-  leaderTitle: { type: String, default: '组长' }
+  leaderTitle: { type: String, default: '组长' },
+  // 维度设置的「每组人数」：分组规格，超出可分配位置的学生不参与本次分组
+  perGroupLimit: { type: Number, default: 0 }
 })
 const emit = defineEmits(['cancel', 'confirm'])
 
@@ -177,6 +195,12 @@ const lastResult = ref(null)
 // 新同学校验：小组中有名字不在班级学生信息表中，参与分组前弹窗确认
 const showNewPrompt = ref(false)
 const includeNew = ref(false)
+// 超出每组上限没被分进去的人数：只作告知，不拦截保存
+const unassignedCount = computed(() => lastResult.value?.unassigned || 0)
+// 第一次点「开始排表」时的容量提示：先说清会漏掉几个人，让老师决定先改设置还是照常排。
+// 只提示一次 —— 之后「换一换」不再打断。
+const showCapacityNotice = ref(false)
+const capacityNoticeText = ref('')
 
 // 小组里出现但班级学生信息表里不存在的名字集合
 const strangerNames = computed(() => {
@@ -226,6 +250,8 @@ const ctx = {
   stages, previewGroups, rejectText, arranged, satisfaction, lastResult,
   stageDragIdx, stageDragOverIdx,
   showNewPrompt, includeNew, strangers, roster, dataSource,
+  showCapacityNotice, capacityNoticeText,
+  perGroupLimit: toRef(props, 'perGroupLimit'),
   students: toRef(props, 'students'),
   groups: toRef(props, 'groups'),
   leaderTitle: toRef(props, 'leaderTitle'),
@@ -256,7 +282,7 @@ ctx.sortStage = sortStage
 
 // 供模板调用的顶层绑定
 const { satisfactionOf, removeStage, onChipDragStart, boxDrop } = conditions
-const { startArrange, onParticipate, onNot, cancel, confirm, buildGroupsPreview } = preview
+const { startArrange, onParticipate, onNot, cancel, confirm, onCapacityNoticeConfirm, buildGroupsPreview } = preview
 
 function groupLabel(gi) {
   const g = props.groups[gi]
@@ -272,6 +298,7 @@ function onDataSourceChange() {
   satisfaction.value = {}
   includeNew.value = false
   showNewPrompt.value = false
+  showCapacityNotice.value = false
   ctx.resetStudentSelections()
   previewGroups.value = buildGroupsPreview()
 }
@@ -289,6 +316,8 @@ watch(() => props.visible, (v) => {
     lastResult.value = null
     showNewPrompt.value = false
     includeNew.value = false
+    showCapacityNotice.value = false
+    capacityNoticeText.value = ''
     // 每次打开都回到默认数据源（全部同学）
     dataSource.value = 'all'
   }

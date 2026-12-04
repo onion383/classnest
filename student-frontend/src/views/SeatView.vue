@@ -240,9 +240,11 @@
     <SeatSettingsDialog
       v-if="activeSettingsMounted"
       :visible="activeSettingsVisible"
+      title="实行表座位设置"
       :rows="activeRows"
       :cols="activeCols"
       :mode="activeMode"
+      :student-count="allStudents.length"
       @save="saveActiveSettings"
       @cancel="activeSettingsVisible = false"
     />
@@ -251,6 +253,7 @@
     <SeatSettingsDialog
       v-if="masterSettingsMounted"
       :visible="masterSettingsVisible"
+      title="模板表座位设置"
       :rows="masterRows"
       :cols="masterCols"
       :mode="masterMode"
@@ -267,6 +270,30 @@
       :showCancel="true"
       @confirm="confirmShrink"
       @cancel="shrinkConfirmVisible = false"
+    />
+
+    <!-- 座位不足确认：老师明确接受「会有人没座位」后才带凭证放行保存 -->
+    <ConfirmDialog
+      v-if="capacityConfirmMounted"
+      :visible="capacityConfirmVisible"
+      :message="capacityConfirmMessage"
+      type="confirm"
+      :showCancel="true"
+      confirmText="继续保存"
+      @confirm="confirmCapacity"
+      @cancel="capacityConfirmVisible = false"
+    />
+
+    <!-- 占用格设空位确认：会同时清掉这位同学的座位 -->
+    <ConfirmDialog
+      v-if="holeOverwriteConfirmMounted"
+      :visible="holeOverwriteConfirmVisible"
+      :message="holeOverwriteMessage"
+      type="confirm"
+      :showCancel="true"
+      confirmText="继续"
+      @confirm="confirmHoleOverwrite"
+      @cancel="cancelHoleOverwrite"
     />
 
     <!-- 删除历史快照确认弹窗 -->
@@ -330,6 +357,7 @@
     <SmartArrangementDialog
       v-if="smartArrangementMounted"
       :visible="smartArrangementVisible"
+      :target="arrangeTarget"
       :rows="arrangeRows"
       :cols="arrangeCols"
       :mode="arrangeMode"
@@ -388,14 +416,15 @@ import WeekSwitcher from '../components/base/WeekSwitcher.vue'
 import StatBarList from '../components/base/StatBarList.vue'
 import {
   useSeatGrid, buildSeatLikeRows, generateColHeaders,
-  CELL, seatColumnIndices, gridColsToSeat, remapSeatsToGeometry, rowIsAisle,
+  CELL, seatColumnIndices, remapSeatsToGeometry, reshapeGeometry, rowIsAisle,
   clearNonSeatWeights, usableSeatCount, insertAisleRow, SEAT_MAX_ROWS,
   insertAisleColumn, columnKinds, SEAT_MAX_GRID_COLS, deskActionsOfCol,
 } from '../composables/useSeatGrid.js'
 import { createSerialSaver } from '../utils/serialSaver.js'
 import { createRowReuseCache } from '../utils/rowReuse.js'
-import { useUndoShortcut, recordGridSnapshotUndo, newUndoBatchId, flushUndoStatus } from '../composables/useUndo.js'
+import { useUndoShortcut, recordGridSnapshotUndo, flushUndoStatus } from '../composables/useUndo.js'
 import { useDisposables } from '../utils/disposables.js'
+import { seatSettingsIntent, takeSeatSettingsIntent } from '../utils/todoNavigation.js'
 import { useNotification } from '../composables/useNotification.js'
 import { syncStudentNamesFromRows } from '../composables/useSyncStudentNames.js'
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
@@ -558,6 +587,33 @@ async function refreshMaster() {
 // 裁掉的座位列从第 newSeatCols 个（座位序号）开始，按座位列下标去查数据。
 const shrinkConfirmVisible = ref(false)
 const shrinkPending = ref(null)
+
+// 座位不足确认：容量不足不再硬拦，但必须留下「老师明确知道会有人没座位」的凭证。
+// 凭证带 usable/students，后端现算对得上才放行，防止旧弹窗的确认被用于另一次保存。
+const capacityConfirmVisible = ref(false)
+const capacityConfirmMessage = ref('')
+const capacityPending = ref(null)
+function confirmCapacity() {
+  const p = capacityPending.value
+  capacityConfirmVisible.value = false
+  capacityPending.value = null
+  if (p) p()
+}
+// 占用格设空位确认：确认后才真的挖洞并清掉那位同学
+const holeOverwriteConfirmVisible = ref(false)
+const holeOverwriteMessage = ref('该位置已有同学，设置空位会清除该学生的座位，是否继续？')
+let holeOverwriteTarget = null
+function cancelHoleOverwrite() {
+  holeOverwriteConfirmVisible.value = false
+  holeOverwriteTarget = null
+}
+function confirmHoleOverwrite() {
+  const t = holeOverwriteTarget
+  cancelHoleOverwrite()
+  if (!t) return
+  const res = t.grid.toggleHoleAt(t.rowIdx, t.colIdx, true)
+  if (!res.ok) notifyError('这一格不能设为空位')
+}
 function hasTrimmedData(grid, { rows: nr, cols: newSeatCols }) {
   const cur = grid.seats.value
   const curRows = cur.length
@@ -576,45 +632,71 @@ function hasTrimmedData(grid, { rows: nr, cols: newSeatCols }) {
   }
   return false
 }
-// 把同一套设置套用到两张座位表，并让权重表按新尺寸重整后落库
-async function applySharedSettings(settings) {
+// 设置只写目标表：临时表 / 模板表的行列与桌型各自独立，不再互相 reshape。
+// 权重固定绑临时表（只有一张），所以只有改临时表几何时才同步重映射并落库。
+async function applySettingsFor(target, settings, capacityAck = null) {
+  const grid = target === 'master' ? masterGrid : activeGrid
   // 旧几何与旧权重先快照：saveSettings 会同步改 cols/types，watch 会立刻按新尺寸
   // 把 weightWeights 裁一遍（按网格下标，几何一变就错位），所以重映射必须基于快照。
   const prevCols = weightCols.value
   const prevTypes = weightTypes.value
   const prevWeights = weightWeights.value.map(r => [...r])
-  // 两张表一起改：设置是共享的，只改「当前显示」那张会让两张表几何分叉，
-  // 而权重表只能跟其中一套几何 —— 分叉之后切视图权重就整体错位。
-  const saved = await Promise.all([activeGrid.saveSettings(settings), masterGrid.saveSettings(settings)])
-  // 有一张没存住：saveSettings 已把它自己的界面几何回滚了，但另一张可能已经落库 ——
-  // 此时两张表在库里就真的不一致了。以库为准重拉一次，界面不假装「设置已生效」
-  // （审查 v11 · B-02 的另一半：只在内存回滚，另一张表已经存住仍会分叉）。
-  const ok = saved.every(Boolean)
-  if (!ok) await Promise.all([activeGrid.load(), masterGrid.load()])
-  if (!weightLoaded.value) return
+  const ok = await grid.saveSettings(settings, capacityAck)
+  // 没存住：saveSettings 已把这张表的界面几何回滚，再从库里拉一次确保界面与库一致
+  if (!ok) await grid.load()
+  // 改模板几何不碰权重：权重表只表达临时表的座位公平，跟模板无关
+  if (target !== 'active' || !weightLoaded.value) return
   // 权重与座位数据同一套搬法：按座位列序号对齐（见 remapSeatsToGeometry）。
   // 几何若被回滚，这一步等于把被 watch 裁掉的权重按快照还原，必须照跑。
   weightWeights.value = remapSeatsToGeometry(
     prevWeights, prevCols, prevTypes, weightRows.value, weightCols.value, weightTypes.value)
-  // 没存住就别再把权重写库：权重跟着几何走，几何没落库时写它只会留下又一份分叉。
+  // 没存住就别再把权重写库：几何没落库时写它只会留下又一份分叉。
   if (ok) await saveWeight()
 }
-async function requestSaveSettings(settings) {
-  if (hasTrimmedData(activeGrid, settings) || hasTrimmedData(masterGrid, settings)) {
-    shrinkPending.value = settings
+function requestSaveSettings(target, settings) {
+  const grid = target === 'master' ? masterGrid : activeGrid
+  if (hasTrimmedData(grid, settings)) {
+    shrinkPending.value = { target, settings }
     shrinkConfirmVisible.value = true
   } else {
-    await applySharedSettings(settings)
+    requestCapacityForSettings(target, settings)
   }
 }
 function confirmShrink() {
-  const s = shrinkPending.value
+  const p = shrinkPending.value
   shrinkConfirmVisible.value = false
   shrinkPending.value = null
-  if (s) applySharedSettings(s)
+  if (p) requestCapacityForSettings(p.target, p.settings)
+}
+// 容量预判：不再因为坐不下就硬拦，但必须让老师明确确认一次。
+// 只有临时表受容量守卫（后端 assertSeatCapacity 只约束 seat_layout），模板是布局样板，直接存。
+// 预览走与保存完全相同的 reshapeGeometry，口径与后端一致。
+function requestCapacityForSettings(target, settings) {
+  if (target === 'master') { applySettingsFor('master', settings); return }
+  const preview = reshapeGeometry(
+    activeGrid.seats.value, activeGrid.cols.value, activeGrid.types.value,
+    settings.rows, settings.cols, settings.mode,
+  )
+  const usable = usableSeatCount(preview.types)
+  const students = allStudents.value.length
+  const shortage = Math.max(0, students - usable)
+  if (!shortage) { applySettingsFor('active', settings); return }
+  capacityConfirmMessage.value =
+    `你设置了${settings.rows}行，${settings.cols}列的座位表，共${usable}个座位，但是现在有${students}个学生，有${shortage}个学生将会分配不到座位，是否继续吗`
+  capacityPending.value = () => applySettingsFor('active', settings, { usable, students })
+  capacityConfirmVisible.value = true
+}
+// 其它几何变更（空位确认 / 插走廊）用同一套「确认后放行」，文案只换掉设置专属的行列描述。
+function askCapacityConfirm(usable, students, onConfirm) {
+  const shortage = Math.max(0, students - usable)
+  if (!shortage) { onConfirm(null); return }
+  capacityConfirmMessage.value =
+    `当前可用座位${usable}个，学生${students}人，有${shortage}个学生将会分配不到座位，是否继续吗`
+  capacityPending.value = () => onConfirm({ usable, students })
+  capacityConfirmVisible.value = true
 }
 
-const saveActiveSettings = (s) => requestSaveSettings(s)
+const saveActiveSettings = (s) => requestSaveSettings('active', s)
 
 const loadMaster = masterGrid.load
 // 表格输入的人名同步到学生管理：包装 onCellsUpdate，先同步再转发给网格逻辑。
@@ -636,7 +718,7 @@ const onActiveCellsUpdate = wrapCellsSync(activeGrid.onCellsUpdate)
 const onActiveSwapRows = activeGrid.onSwapRows
 const onActiveSwapColumns = activeGrid.onSwapColumns
 const onActiveCellDblClick = activeGrid.onCellDblClick
-const saveMasterSettings = (s) => requestSaveSettings(s)
+const saveMasterSettings = (s) => requestSaveSettings('master', s)
 
 // ==================== 设置空位（画笔）====================
 // 画笔状态挂在各自的 useSeatGrid 实例上（两张表各自独立），这里只按当前视图选择一张。
@@ -667,16 +749,16 @@ function clearAllHoles() {
   const g = paintGrid.value
   g.clearAllHoles()
 }
-async function confirmHoleMode() {
-  if (paintShortage.value > 0) {
-    notifyError(`还差 ${paintShortage.value} 个座位（可用 ${paintUsable.value} 个 / 学生 ${allStudents.value.length} 人）`)
-    return
-  }
+function confirmHoleMode() {
   const g = paintGrid.value
-  const ok = await g.confirmHoleMode()
-  if (!ok) return
-  notifySuccess('空位已保存')
-  await syncWeightGeometry()
+  const usable = paintUsable.value
+  const students = allStudents.value.length
+  askCapacityConfirm(usable, students, async (ack) => {
+    const ok = await g.confirmHoleMode(ack)
+    if (!ok) return
+    notifySuccess('空位已保存')
+    await syncWeightGeometry()
+  })
 }
 function paintCell(grid, { rowIdx, dataRowIdx, colIdx }) {
   // 必须用 dataRowIdx：表格显示的第 0 行是「讲台」，直接用显示行号会把洞画到下面一格。
@@ -684,8 +766,9 @@ function paintCell(grid, { rowIdx, dataRowIdx, colIdx }) {
   const res = grid.toggleHoleAt(dataRowIdx ?? rowIdx, colIdx)
   if (res.ok) return
   if (res.reason === 'occupied') {
-    const name = typeof res.value === 'number' ? getStudentName(res.value) : String(res.value || '')
-    notifyError(`这一格有学生${name ? `（${name}）` : ''}，请先把他移走再设为空位`)
+    // 不再硬拦：老师确认后 force=true 重做这次点击，同时清掉该格学生。
+    holeOverwriteTarget = { grid, rowIdx: dataRowIdx ?? rowIdx, colIdx }
+    holeOverwriteConfirmVisible.value = true
   } else if (res.reason === 'aisle') {
     notifyWarning('走廊格不能设为空位')
   }
@@ -786,43 +869,31 @@ function restoreWeightRow(at, line) {
   weightWeights.value = out
 }
 
-async function applyAisleInsert(where) {
+function applyAisleInsert(where) {
   rowMenuVisible.value = false
   if (rowMenuRowIdx.value < 0) return
   const at = where === 'above' ? rowMenuRowIdx.value : rowMenuRowIdx.value + 1
-  // 容量预判：插入一条走廊 = 这一排座位消失。坐不下就别让用户白点一次
-  // （后端 assertSeatCapacity 也会拦，但那句「座位保存失败」看不出是座位不够）。
-  // 用**当前座位表**算：容量守卫只约束 seat_layout，模板是布局样板，不绑本班人数。
-  const preview = insertAisleRow(
-    activeGrid.types.value, activeGrid.seats.value, activeGrid.rows.value, activeGrid.cols.value, at)
-  const usable = usableSeatCount(preview.types)
-  const need = allStudents.value.length
-  if (need - usable > 0) {
-    notifyError(`插入走廊后可用座位只有 ${usable} 个，还差 ${need - usable} 个（学生 ${need} 人）`)
-    return
+  const g = rowMenuGrid.value
+  // 只改右键菜单所在的那张表。几何已独立：插一张不会、也不该带着另一张走。
+  // 容量预判只对临时表做（模板是样板，不绑本班人数）；权重只跟临时表，模板插行不动权重。
+  const doInsert = async (ack) => {
+    if (g === activeGrid) shiftWeightRows(at, +1)
+    const res = await g.insertAisleRowAt(at, { capacityAck: ack })
+    if (!res.ok) {
+      if (g === activeGrid) shiftWeightRows(at, -1)
+      await g.load()
+      notifyError(res.reason === 'limit'
+        ? `座位行数已达上限（${SEAT_MAX_ROWS} 行）`
+        : '插入走廊失败')
+      return
+    }
+    flushUndoStatus()
+    if (g === activeGrid) await syncWeightGeometry()
+    notifySuccess(where === 'above' ? '已在上方插入走廊' : '已在下方插入走廊')
   }
-  shiftWeightRows(at, +1)
-  // 两张座位表一起插：几何是共享的（设置改一处两张表都跟着走），只插当前这张会让 rows 分叉，
-  // 下次进页面「统一设置」会按当前表把另一张 reshape 回去 —— 那条刚插的走廊就静默消失了。
-  // 两笔共用一个撤销批次：不然按一次 Ctrl+Z 只撤掉其中一张（还往往是没在显示的那张），
-  // 用户看到界面毫无变化，会以为撤销坏了。
-  const origin = newUndoBatchId()
-  const results = await Promise.all([
-    activeGrid.insertAisleRowAt(at, { origin }),
-    masterGrid.insertAisleRowAt(at, { origin }),
-  ])
-  if (results.some((r) => !r.ok)) {
-    shiftWeightRows(at, -1)
-    // 成功那张表可能已经落库：三张表全部按库里真实状态拉一遍，别让界面留着一半新一半旧
-    await Promise.all([loadActive(), loadMaster(), loadWeight()])
-    notifyError(results.some((r) => r.reason === 'limit')
-      ? `座位行数已达上限（${SEAT_MAX_ROWS} 行）`
-      : '插入走廊失败')
-    return
-  }
-  flushUndoStatus()
-  await syncWeightGeometry()
-  notifySuccess(where === 'above' ? '已在上方插入走廊' : '已在下方插入走廊')
+  if (g !== activeGrid) { doInsert(null); return }
+  const preview = insertAisleRow(g.types.value, g.seats.value, g.rows.value, g.cols.value, at)
+  askCapacityConfirm(usableSeatCount(preview.types), allStudents.value.length, doInsert)
 }
 
 // 确认框弹着的时候用户可能又去右键别的行（rowMenuRowIdx 会被覆盖），
@@ -866,20 +937,16 @@ async function applyAisleRemove(at) {
   if (!Number.isInteger(at) || at < 0) return
   const g = rowMenuGrid.value
   if (g.rows.value <= 1) { notifyWarning('至少要保留一行，无法再删'); return }
-  const removed = shiftWeightRows(at, -1)
-  const origin = newUndoBatchId()
-  const results = await Promise.all([
-    activeGrid.removeRowAt(at, { origin }),
-    masterGrid.removeRowAt(at, { origin }),
-  ])
-  if (results.some((r) => !r.ok)) {
-    restoreWeightRow(at, removed)
-    await Promise.all([loadActive(), loadMaster(), loadWeight()])
+  const removed = g === activeGrid ? shiftWeightRows(at, -1) : null
+  const res = await g.removeRowAt(at)
+  if (!res.ok) {
+    if (g === activeGrid) restoreWeightRow(at, removed)
+    await g.load()
     notifyError('删除走廊失败')
     return
   }
   flushUndoStatus()
-  await syncWeightGeometry()
+  if (g === activeGrid) await syncWeightGeometry()
   notifySuccess('已删除这条走廊')
 }
 
@@ -986,41 +1053,33 @@ function restoreWeightCol(at, removed) {
   })
 }
 
-async function applyAisleColInsert(where, opts = {}) {
+function applyAisleColInsert(where, opts = {}) {
   colMenuVisible.value = false
   if (colMenuColIdx.value < 0) return
   // 拆桌动作会带 at（几何纯函数算出的那条走廊位置），普通左/右插入仍按右键列推
   const at = Number.isInteger(opts.at)
     ? opts.at
     : (where === 'left' ? colMenuColIdx.value : colMenuColIdx.value + 1)
-  // 容量预判：多一条走廊列 = 每排少一个座位。用当前座位表算（容量守卫只约束 seat_layout）
-  const preview = insertAisleColumn(
-    activeGrid.types.value, activeGrid.seats.value, activeGrid.rows.value, activeGrid.cols.value, at)
-  const usable = usableSeatCount(preview.types)
-  const need = allStudents.value.length
-  if (need - usable > 0) {
-    notifyError(`插入走廊后可用座位只有 ${usable} 个，还差 ${need - usable} 个（学生 ${need} 人）`)
-    return
+  // 只改右键菜单所在的那张表；容量预判与权重跟随都只对临时表做（理由同插行）
+  const g = colMenuGrid.value
+  const doInsert = async (ack) => {
+    if (g === activeGrid) shiftWeightCols(at, +1)
+    const res = await g.insertAisleColAt(at, { ...opts, capacityAck: ack })
+    if (!res.ok) {
+      if (g === activeGrid) shiftWeightCols(at, -1)
+      await g.load()
+      notifyError(res.reason === 'limit'
+        ? `座位列数已达上限（${SEAT_MAX_GRID_COLS} 列）`
+        : '插入走廊失败')
+      return
+    }
+    flushUndoStatus()
+    if (g === activeGrid) await syncWeightGeometry()
+    notifySuccess(opts.success || (where === 'left' ? '已在左侧插入走廊' : '已在右侧插入走廊'))
   }
-  shiftWeightCols(at, +1)
-  // 两张座位表一起插（几何共享，只插一张下次进页面会被「统一设置」reshape 回去），
-  // 两笔共用一个撤销批次（一次 Ctrl+Z 整批退回）
-  const origin = newUndoBatchId()
-  const results = await Promise.all([
-    activeGrid.insertAisleColAt(at, { origin, ...opts }),
-    masterGrid.insertAisleColAt(at, { origin, ...opts }),
-  ])
-  if (results.some((r) => !r.ok)) {
-    shiftWeightCols(at, -1)
-    await Promise.all([loadActive(), loadMaster(), loadWeight()])
-    notifyError(results.some((r) => r.reason === 'limit')
-      ? `座位列数已达上限（${SEAT_MAX_GRID_COLS} 列）`
-      : '插入走廊失败')
-    return
-  }
-  flushUndoStatus()
-  await syncWeightGeometry()
-  notifySuccess(opts.success || (where === 'left' ? '已在左侧插入走廊' : '已在右侧插入走廊'))
+  if (g !== activeGrid) { doInsert(null); return }
+  const preview = insertAisleColumn(g.types.value, g.seats.value, g.rows.value, g.cols.value, at)
+  askCapacityConfirm(usableSeatCount(preview.types), allStudents.value.length, doInsert)
 }
 
 function applyDeskMerge(at) {
@@ -1054,20 +1113,16 @@ async function applyAisleColRemove(at, opts = {}) {
   if (!Number.isInteger(at) || at < 0) return
   const g = colMenuGrid.value
   if (g.cols.value <= 1) { notifyWarning('至少要保留一列，无法再删'); return }
-  const removed = shiftWeightCols(at, -1)
-  const origin = newUndoBatchId()
-  const results = await Promise.all([
-    activeGrid.removeColAt(at, { origin, ...opts }),
-    masterGrid.removeColAt(at, { origin, ...opts }),
-  ])
-  if (results.some((r) => !r.ok)) {
-    restoreWeightCol(at, removed)
-    await Promise.all([loadActive(), loadMaster(), loadWeight()])
+  const removed = g === activeGrid ? shiftWeightCols(at, -1) : null
+  const res = await g.removeColAt(at, opts)
+  if (!res.ok) {
+    if (g === activeGrid) restoreWeightCol(at, removed)
+    await g.load()
     notifyError('删除走廊失败')
     return
   }
   flushUndoStatus()
-  await syncWeightGeometry()
+  if (g === activeGrid) await syncWeightGeometry()
   notifySuccess(opts.success || '已删除这条走廊')
 }
 
@@ -1085,6 +1140,18 @@ function openSettings(target) {
     masterSettingsVisible.value = true
   }
 }
+
+// 通知中心「座位不足 → 去处理」：直接弹临时表（实行表）的设置，改行列数补座位。
+// 容量守卫只约束临时表，模板表改了不解决缺座，所以强制切回 active 再弹。
+// 两条路径都要覆盖：①已在座位页点通知 → watch 捕获 intent 递增；
+// ②从别的页跳进来 → 挂载时 intent 已递增，靠 onMounted 的 take 补上。
+// take 的游标保证一次点击只弹一次，两条路径不会重复。
+function openSeatSettingsFromTodo() {
+  if (!takeSeatSettingsIntent()) return
+  seatView.value = 'active'
+  openSettings('active')
+}
+watch(seatSettingsIntent, openSeatSettingsFromTodo)
 
 const smartArrangementVisible = ref(false)
 // 智能排表目标：'active' 临时表（当前座位） / 'master' 模板表（座位模板）
@@ -1109,12 +1176,16 @@ const masterExportVisible = ref(false)
 const activeSettingsMounted = ref(false)
 const masterSettingsMounted = ref(false)
 const shrinkConfirmMounted = ref(false)
+const capacityConfirmMounted = ref(false)
+const holeOverwriteConfirmMounted = ref(false)
 const smartArrangementMounted = ref(false)
 const activeExportMounted = ref(false)
 const masterExportMounted = ref(false)
 watch(() => activeSettingsVisible.value, v => { if (v) activeSettingsMounted.value = true })
 watch(() => masterSettingsVisible.value, v => { if (v) masterSettingsMounted.value = true })
 watch(() => shrinkConfirmVisible.value, v => { if (v) shrinkConfirmMounted.value = true })
+watch(() => capacityConfirmVisible.value, v => { if (v) capacityConfirmMounted.value = true })
+watch(() => holeOverwriteConfirmVisible.value, v => { if (v) holeOverwriteConfirmMounted.value = true })
 watch(() => smartArrangementVisible.value, v => { if (v) smartArrangementMounted.value = true })
 watch(() => activeExportVisible.value, v => { if (v) activeExportMounted.value = true })
 watch(() => masterExportVisible.value, v => { if (v) masterExportMounted.value = true })
@@ -1248,33 +1319,54 @@ async function applySmartArrangement(result) {
 }
 
 // 导入确认弹窗（从模板导入 / 从实行导入 共用内置样式）
+// 从模板导入是整表覆盖：模板存的时候不绑人数，落到实行表那一刻才判容量。
+// 先现算模板容量，缺座时把提示并进这一张确认框（不另开第二个弹窗）。
 const importConfirmVisible = ref(false)
 const importConfirmMounted = ref(false)
 const importConfirmAction = ref('active')
+const importCapacity = ref(null)
 watch(() => importConfirmVisible.value, v => { if (v) importConfirmMounted.value = true })
 const importConfirmTitle = computed(() => (importConfirmAction.value === 'master' ? '从实行导入' : '从模板导入'))
-const importConfirmMessage = computed(() => (importConfirmAction.value === 'master'
-  ? '确定用当前座位覆盖座位模板吗？覆盖后可用 Ctrl+Z 撤销。'
-  : '确定用座位模板覆盖当前座位吗？覆盖后可用 Ctrl+Z 撤销。'))
-function openImport(target) {
+const importConfirmMessage = computed(() => {
+  if (importConfirmAction.value === 'master')
+    return '确定用当前座位覆盖座位模板吗？覆盖后可用 Ctrl+Z 撤销。'
+  const cap = importCapacity.value
+  if (cap && cap.shortage > 0)
+    return `学生人数超过座位数量，将有 ${cap.shortage} 人不会进入座位表，确认继续吗？`
+  return '确定用座位模板覆盖当前座位吗？覆盖后可用 Ctrl+Z 撤销。'
+})
+async function openImport(target) {
   importConfirmAction.value = target
+  importCapacity.value = null
+  if (target === 'active') {
+    try {
+      const { data } = await axios.get(`${API_BASE}/seats/capacity?target=master`)
+      const c = data || {}
+      importCapacity.value = {
+        usable: Number(c.usable) || 0,
+        students: Number(c.students) || 0,
+        shortage: Math.max(0, Number(c.shortage) || 0),
+      }
+    } catch (_) { /* 取不到就退回原确认，后端仍按容量守卫拦并回具体原因 */ }
+  }
   importConfirmVisible.value = true
 }
 function confirmImport() {
   importConfirmVisible.value = false
   if (importConfirmAction.value === 'master') doApplyActiveToMaster()
-  else doApplyMasterToActive()
+  else doApplyMasterToActive(importCapacity.value)
 }
 
-async function doApplyMasterToActive() {
+async function doApplyMasterToActive(cap) {
   try {
     const before = gridSnapshotOf(activeGrid)
-    await axios.post(`${API_BASE}/seats/apply-master`)
+    const ack = cap && cap.shortage > 0 ? { usable: cap.usable, students: cap.students } : null
+    await axios.post(`${API_BASE}/seats/apply-master`, ack ? { _capacityAck: ack } : {})
     await loadActive()
     const after = gridSnapshotOf(activeGrid)
     recordGridSnapshotUndo('座位表', 'seat_layout', before, after, '从模板导入')
     notifySuccess('已应用模板')
-  } catch (e) { notifyError('应用失败'); console.error(e) }
+  } catch (e) { notifyError(e?.response?.data?.error || '应用失败'); console.error(e) }
 }
 
 // 反向：把当前座位（临时表）整块导入到座位模板（纯前端复制，无后端接口）
@@ -1299,7 +1391,8 @@ async function doApplyActiveToMaster() {
 
 // ==================== 座位位置权重表 ====================
 // 外观与座位表同构（讲台行 + 走廊列），格内填数字权重，可编辑并持久化。
-// 尺寸（行列/走廊）跟随当前显示段（临时表 / 模板表），权重单独存储为数字矩阵。
+// 尺寸（行列/走廊）固定跟随临时表（当前座位）：权重表只有一张，表达的是实际座位的公平度，
+// 与布局样板（模板表）无关。两张表几何独立后不能再随视图切换，否则切到模板权重就错位。
 // 取值范围 0–1（小数），不可自定义。
 const WEIGHT_MIN = 0
 const WEIGHT_MAX = 1
@@ -1310,13 +1403,13 @@ const weightWeights = ref([]) // rows×cols 数字矩阵（网格下标，与座
 const reuseWeightRows = createRowReuseCache()
 // 座位指数账本（学生 id → 截至「今日之前」累计的座位权重，供「位置公平」排表使用）
 // 定义在下方「座位指数 / 座位账本」段落：与座位指数共用同一份每日快照、单遍累加。
-const weightRows = computed(() => (seatView.value === 'active' ? activeRows.value : masterRows.value))
-const weightCols = computed(() => (seatView.value === 'active' ? activeCols.value : masterCols.value))
-const weightMode = computed(() => (seatView.value === 'active' ? activeMode.value : masterMode.value))
-// 权重表的几何（走廊/空位在哪）始终跟随当前显示段的座位表：几何只有**一个**真相源，
+const weightRows = computed(() => activeRows.value)
+const weightCols = computed(() => activeCols.value)
+const weightMode = computed(() => activeMode.value)
+// 权重表的几何（走廊/空位在哪）固定取临时表：几何只有**一个**真相源，
 // 权重表单独存一份只用于落库，读回来也不采信（见 loadWeight 注释）。
-const weightTypes = computed(() => (seatView.value === 'active' ? activeTypes.value : masterTypes.value))
-const weightColHeaders = computed(() => (seatView.value === 'active' ? activeColHeaders.value : masterColHeaders.value))
+const weightTypes = computed(() => activeTypes.value)
+const weightColHeaders = computed(() => activeColHeaders.value)
 // 表内最大值：热力图按「当前表内最大值」做相对映射（表内最高值最深蓝）
 const weightMax = computed(() => {
   let m = 0
@@ -1861,6 +1954,8 @@ watch(activeTab, (newTab) => {
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做座位（当前页）
 useUndoShortcut('座位表', {
+  domains: ['seats'],
+  onDataChanged: () => Promise.all([loadActive(), loadMaster(), loadWeight()]),
   onAfterUndo: async (label) => { await Promise.all([loadActive(), loadMaster(), loadWeight()]); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await Promise.all([loadActive(), loadMaster(), loadWeight()]); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })
@@ -1890,20 +1985,13 @@ async function loadSeatOverview() {
 }
 
 onMounted(async () => {
+  // 从别的页点通知「去处理」跳进来时，挂载阶段补一次设置弹窗（watch 只覆盖已挂载时的点击）
+  openSeatSettingsFromTodo()
   const fromOverview = await loadSeatOverview()
   // 概览不可用（老后端 / 请求失败）：回退到逐表加载，行为与改造前一致
   if (!fromOverview) await Promise.all([loadActive(), loadMaster(), loadWeight()])
-  // 统一三张表设置：以当前座位（临时表）为准。若座位模板存在超出该范围的座位数据，
-  // 暂不同步，交由用户通过「设置」确认后再统一（避免静默丢弃模板数据）。
-  // 注意口径：设置是「座位列数」，storage 里是网格列数，比较前先反算。
-  const s = {
-    rows: activeRows.value,
-    cols: gridColsToSeat(activeCols.value, activeTypes.value),
-    mode: activeMode.value,
-  }
-  const masterSeatCols = gridColsToSeat(masterCols.value, masterTypes.value)
-  const differ = masterRows.value !== s.rows || masterSeatCols !== s.cols || masterMode.value !== s.mode
-  if (differ && !hasTrimmedData(masterGrid, s)) await applySharedSettings(s)
+  // 临时表 / 模板表几何各自独立：启动时不再「以临时表为准」统一模板，
+  // 否则用户单独设置的模板几何下次进页面会被静默改回去。
   // 概览已带名册时不再重复取；走回退路径才需要单独拉 /students
   if (!fromOverview) fetchAllStudents()
   // 启动时静默补全历史快照（今天及之前），失败不打扰用户。

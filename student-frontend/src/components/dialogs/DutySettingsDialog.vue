@@ -149,6 +149,9 @@
             </div>
           </div>
           <p class="text-xs text-text-muted mt-1">拖动左侧 ⋮⋮ 可调整顺序。</p>
+          <p v-if="capacityShortage > 0" class="text-xs text-warning mt-1">
+            学生人数超过值日位置数量，将有 {{ capacityShortage }} 人没有值日
+          </p>
         </div>
 
         <!-- 可拖入的项目池 -->
@@ -210,7 +213,7 @@
       <ConfirmDialog
         :visible="slotWarningVisible"
         title="人数不足提示"
-        message="您设置的值日人数小于学生人数，会导致部分同学排不上值日表，确定保存吗？"
+        :message="`共 ${totalSlotCount} 个值日位置，但班上有 ${studentCount} 名学生，有 ${studentCount - totalSlotCount} 名学生将会没有值日，是否继续？`"
         confirm-text="确定保存"
         cancel-text="取消"
         :show-cancel="true"
@@ -293,6 +296,8 @@ const adding = ref(false)
 const newPoolName = ref('')
 const newInput = ref(null)
 const slotWarningVisible = ref(false)
+// 触发人数不足提示时的槽位数，供确认文案写明「共 X 个位置、缺 Y 人」
+const totalSlotCount = ref(0)
 
 // —— 大扫除模式：任务分组 + 时间设置 ——
 // 列名由「任务分组（大组/小组）+ 数量」派生：第1大组…第N大组 + 内置的「全部」列。
@@ -515,6 +520,21 @@ function buildPayload() {
   }
   return payload
 }
+// 总槽位 = 列数 × 每列人数。大扫除列名派生，列数按 bigColumnNames 算（与后端同规则）。
+// 抽出来供行内提示与保存确认共用，避免两处口径漂移。
+function slotCountOf(payload) {
+  const perDay = payload.items.reduce((t, it) => t + it.count, 0)
+  const columnCount = isBigMode.value
+    ? bigColumnNames(payload.config.groupType, payload.config.groupCount).length
+    : payload.days.length
+  return columnCount * perDay
+}
+// 行内即时提示：当前表单装得下多少人 / 差几人（口径与保存确认一致）
+const currentSlotCount = computed(() => slotCountOf(buildPayload()))
+const capacityShortage = computed(() =>
+  Math.max(0, props.studentCount - currentSlotCount.value)
+)
+
 function save() {
   const payload = buildPayload()
   // 空项目清单会让 perDay/total 都为 0，槽位校验被跳过，最终保存出一张没有行的值日表。
@@ -528,14 +548,9 @@ function save() {
     useNotification().error('日常值日至少要勾选一天')
     return
   }
-  const perDay = payload.items.reduce((t, it) => t + it.count, 0)
-  // 总槽位 = 列数 × 每列人数。大扫除的列名是派生的（前端不传 days），
-  // 列数按派生的列名数量算 —— 与后端 dutyConfig.bigColumnNames 同一规则。
-  const columnCount = isBigMode.value
-    ? bigColumnNames(payload.config.groupType, payload.config.groupCount).length
-    : payload.days.length
-  const total = columnCount * perDay
+  const total = slotCountOf(payload)
   if (props.studentCount > 0 && total > 0 && total < props.studentCount) {
+    totalSlotCount.value = total
     slotWarningVisible.value = true
     return
   }

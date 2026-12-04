@@ -23,9 +23,7 @@
                 <h4 class="text-sm font-medium text-text">{{ it.title }}</h4>
                 <button class="btn-plain todo-action" @click="go(it.key)">去处理</button>
               </div>
-              <p class="text-sm text-text-secondary mt-1.5 leading-relaxed">
-                有 {{ it.count }} 位同学需要{{ it.key === 'overdue' ? '销假' : '处理' }}，分别是 {{ it.names.join('、') }}
-              </p>
+              <p class="text-sm text-text-secondary mt-1.5 leading-relaxed">{{ it.description }}</p>
               <p v-if="it.key === 'provisional'" class="text-xs text-text-muted mt-1">
                 这些名字是在座位 / 值日 / 分组 / 加减分里直接填写、名册中没有的人，系统自动建的档。
               </p>

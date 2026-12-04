@@ -258,6 +258,10 @@ export function useDutyArrangementOptions(ctx, REGISTRY) {
       ctx.slotWarningVisible.value = false
       ctx.doStart()
     },
+    // 取消：只关掉人数不足提示，什么都不做（不排表、不跳设置）
+    cancelSlotWarning() {
+      ctx.slotWarningVisible.value = false
+    },
     openSettingsFromWarning() {
       ctx.slotWarningVisible.value = false
       ctx.emit('open-settings')

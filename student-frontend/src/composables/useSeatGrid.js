@@ -9,7 +9,7 @@ import {
   CELL, normalizeTypes, columnKinds, seatColumnIndices, rowIsAisle,
   generateColHeaders, buildSeatLikeRows, applyEditedRows, reshapeGeometry,
   relocateDuplicateSeats, occupiedSeatLabels,
-  usableSeatCount, toggleHole, clearHoles, insertAisleRow, removeGridRow, SEAT_MAX_ROWS,
+  usableSeatCount, toggleHole, forceHole, clearHoles, insertAisleRow, removeGridRow, SEAT_MAX_ROWS,
   insertAisleColumn, removeGridColumn, SEAT_MAX_GRID_COLS,
 } from './useSeatGrid.geometry.js'
 
@@ -141,13 +141,19 @@ export function useSeatGrid(apiBase, options = {}) {
   // 先发的可能后到，库里最后留下的是**更旧**的状态。串行器保证同一时刻只有一个在途，
   // 在途期间的改动合并成一轮、用最新 seats 再存一次。
   // types 必须一起提交：后端在「已有 types」时拒绝单独改 cols 的写入（防静默截掉走廊列）。
+  // 容量不足的确认凭证：只有老师在弹窗里点过「继续」才会传进来。
+  // 串行器在途期间可能合并多次改动，凭证取最后一次（写操作总是以最新状态为准）。
+  let capacityAck = null
   const saver = createSerialSaver(() => axios.put(apiBase, {
     rows: rows.value, cols: cols.value, seats: seats.value,
     mode: mode.value, types: types.value,
+    _capacityAck: capacityAck,
   }))
 
-  async function save() {
+  async function save(ack = null) {
+    capacityAck = ack
     const ok = await saver.request()
+    capacityAck = null
     if (!ok) {
       console.error('[seat] 保存失败', saver.error)
       // 原来只 console.error：用户看不到任何反馈，以为已经存上了。
@@ -326,7 +332,7 @@ export function useSeatGrid(apiBase, options = {}) {
   // 这里只做接线，不要再自己拼 formulaTypes —— 那会把空位全冲掉，且无任何提示。
   // 落库失败必须回滚内存几何（审查 v11 · B-02）：否则界面显示新行数/列数、库里还是旧的，
   // 下一次读回或撤销都会按库里那套几何解释界面上的座位下标。return ok 供调用方决定后续。
-  async function saveSettings({ rows: newRows, cols: newCols, mode: newMode }) {
+  async function saveSettings({ rows: newRows, cols: newCols, mode: newMode }, capacityAck = null) {
     const before = snapshotGeometry()
     const next = reshapeGeometry(seats.value, cols.value, types.value, newRows, newCols, newMode)
     rows.value = newRows
@@ -335,7 +341,7 @@ export function useSeatGrid(apiBase, options = {}) {
     types.value = next.types
     seats.value = next.seats
     settingsVisible.value = false
-    const ok = await save()
+    const ok = await save(capacityAck)
     if (!ok) restoreGeometry(before)
     return ok
   }
@@ -370,15 +376,19 @@ export function useSeatGrid(apiBase, options = {}) {
 
   // 点一格：座位 ↔ 空位。返回 { ok, reason }，由调用方决定怎么提示
   // （校验规则在 geometry.toggleHole 里，纯函数可单测）。
-  function toggleHoleAt(rowIdx, colIdx) {
+  function toggleHoleAt(rowIdx, colIdx, force = false) {
     if (!holeMode.value) return { ok: false, reason: 'idle' }
     const line = types.value[rowIdx]
     if (!Array.isArray(line)) return { ok: false, reason: 'outside' }
-    const res = toggleHole(types.value, seats.value, rowIdx, colIdx)
+    let res = toggleHole(types.value, seats.value, rowIdx, colIdx)
+    // 已占用格：先让调用方拿 reason 去弹确认框；老师确认后带 force=true 再来，
+    // 此时必须同时清掉那格学生，否则后端「空位里不许有人」会拒掉整块保存。
+    if (!res.ok && res.reason === 'occupied' && force) res = forceHole(types.value, seats.value, rowIdx, colIdx)
     if (!res.ok) return res
     types.value = res.types
-    // 空位格必须没有数据：挖洞成功后把该格清掉（toggleHole 已保证挖之前是空的，
-    // 这里再写一次是为了「从别处搬来的人」这类不一致数据也能自愈）
+    if (res.seats) seats.value = res.seats
+    // 空位格必须没有数据：普通挖洞时本来就是空的；占用格确认后 forceHole 已清掉学生，
+    // 这里再写一次是为了「从别处搬来的人」这类不一致数据也能自愈。
     if (res.to === CELL.BLANK && Array.isArray(seats.value[rowIdx])) seats.value[rowIdx][colIdx] = null
     return { ok: true, to: res.to }
   }
@@ -390,7 +400,7 @@ export function useSeatGrid(apiBase, options = {}) {
 
   // 确认空位：一次整块提交（seats + types）。
   // 不能走单格 PATCH —— 那条路只写 seats，几何不会跟着走（见 routes/seats.js 的注释）。
-  async function confirmHoleMode() {
+  async function confirmHoleMode(capacityAck = null) {
     const before = holeSnapshot
     const nextTypes = types.value
     const nextSeats = seats.value
@@ -399,7 +409,7 @@ export function useSeatGrid(apiBase, options = {}) {
     if (!before) return true
     const changed = JSON.stringify(before.types) !== JSON.stringify(nextTypes)
     if (!changed) return true
-    const ok = await save()
+    const ok = await save(capacityAck)
     if (!ok) {
       // 保存失败：回滚到进入前的几何，否则界面留着一份库里没有的「洞」
       types.value = before.types.map((r) => [...r])
@@ -441,7 +451,7 @@ export function useSeatGrid(apiBase, options = {}) {
     types.value = next.types
     seats.value = next.seats
     rows.value = next.rows
-    const ok = await save()
+    const ok = await save(opts.capacityAck || null)
     if (!ok) {
       restoreGeometry(before)
       return { ok: false, reason: 'save' }
@@ -482,7 +492,7 @@ export function useSeatGrid(apiBase, options = {}) {
     types.value = next.types
     seats.value = next.seats
     cols.value = next.cols
-    const ok = await save()
+    const ok = await save(opts.capacityAck || null)
     if (!ok) {
       restoreGeometry(before)
       mode.value = beforeMode
@@ -519,6 +529,9 @@ export function useSeatGrid(apiBase, options = {}) {
     return {
       rows: rows.value,
       cols: cols.value,
+      // mode 也要回滚（V11.2-12）：saveSettings 会改 mode，走廊行/列路径都显式回滚了
+      // beforeMode，唯独这里漏掉，失败后界面 mode 是新值、库里是旧值。
+      mode: mode.value,
       types: (types.value || []).map((line) => [...line]),
       seats: (seats.value || []).map((line) => (Array.isArray(line) ? [...line] : [])),
     }
@@ -527,6 +540,7 @@ export function useSeatGrid(apiBase, options = {}) {
   function restoreGeometry(snap) {
     rows.value = snap.rows
     cols.value = snap.cols
+    mode.value = snap.mode
     types.value = snap.types
     seats.value = snap.seats
   }

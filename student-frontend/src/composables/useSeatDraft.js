@@ -6,7 +6,9 @@ import { createLatest } from '../utils/latestOnly.js'
 const API_BASE = '/api'
 
 // 全局共享的「智能排表草稿」状态（与 useNotification 同风格：模块级单例，所有调用者共用一份）。
-// 启动时 App 拉一次用于弹提示，智能排表弹窗打开时按 exists 决定是否恢复预览。
+// 临时表 / 模板表几何独立后，草稿也分成两份（active / master）：排哪张表就恢复哪份草稿，
+// 混用会按错误几何对齐，走廊与座位整体错位。
+// 启动时 App 两份都拉用于弹提示，智能排表弹窗按自己那份的 exists 决定是否恢复预览。
 //
 // 口径：与座位表完全一致 —— seats 是**网格矩阵**（含走廊列，走廊/空位格恒 null），
 // cols 是网格总列数，types 是 rows×cols 的格子类型矩阵。
@@ -29,23 +31,38 @@ function initialDraft() {
     savedAt: '',
   }
 }
-const draft = reactive(initialDraft())
+
+const TARGETS = ['active', 'master']
+const drafts = Object.fromEntries(TARGETS.map((t) => [t, reactive(initialDraft())]))
 // 账号代次守卫：与 sequencedCache 同一思路 —— 单清不挡「清完之后旧响应才回来」
-const guard = createLatest()
+const guards = Object.fromEntries(TARGETS.map((t) => [t, createLatest()]))
+
+function bucketOf(target) {
+  return target === 'master' ? 'master' : 'active'
+}
 
 function resetDraft() {
-  guard.invalidate()
-  Object.assign(draft, initialDraft())
+  for (const t of TARGETS) {
+    guards[t].invalidate()
+    Object.assign(drafts[t], initialDraft())
+  }
 }
 // 登记到用户级清理表（登出/换号由 authStorage.clearAuth 统一触发）
 registerUserScopedReset(resetDraft)
 
-export function useSeatDraft() {
+export function useSeatDraft(target = 'active') {
+  const bucket = bucketOf(target)
+  const draft = drafts[bucket]
+  const guard = guards[bucket]
+  // 模板表草稿走后端独立槽位；默认（临时表）不传 query，保持旧调用方兼容
+  const query = bucket === 'master' ? '?target=master' : ''
+  const url = `${API_BASE}/seats/draft${query}`
+
   // 拉取草稿；未登录或后端未就绪时静默降级为「没有草稿」，不打扰用户
   async function fetchDraft() {
     const token = guard.begin()
     try {
-      const res = await axios.get(`${API_BASE}/seats/draft`)
+      const res = await axios.get(url)
       if (!guard.isCurrent(token)) return draft
       draft.exists = !!res.data.exists
       if (draft.exists) {
@@ -69,7 +86,7 @@ export function useSeatDraft() {
   // types 为格子类型矩阵。几何由调用方（智能排表弹窗）给出，本函数不做任何换算。
   async function saveDraft({ seats, conditions, rows, cols, mode, types }) {
     const token = guard.begin()
-    const res = await axios.put(`${API_BASE}/seats/draft`, {
+    const res = await axios.put(url, {
       rows,
       cols,
       seats,
@@ -97,7 +114,7 @@ export function useSeatDraft() {
   async function clearDraft() {
     const token = guard.begin()
     try {
-      await axios.delete(`${API_BASE}/seats/draft`)
+      await axios.delete(url)
     } catch (_) {} // best-effort: 删除服务端草稿失败无妨，本地状态照常清
     if (!guard.isCurrent(token)) return
     draft.exists = false

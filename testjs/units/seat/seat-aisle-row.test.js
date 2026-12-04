@@ -197,7 +197,7 @@ test('insertAisleRowAt / removeRowAt 真的走几何纯函数并整块保存（�
     '要复用它自己的几何纯函数，不能自己拼矩阵')
   assert.match(removeBody, /removeGridRow\(types\.value, seats\.value, rows\.value, cols\.value, at\)/,
     '删除行走廊同理')
-  assert.match(insertBody, /await save\(\)/, '行走廊必须走整块 save（单格 PATCH 不写 types/rows）')
+  assert.match(insertBody, /await save\(opts\.capacityAck \|\| null\)/, '行走廊必须走整块 save 并带容量确认凭证（单格 PATCH 不写 types/rows）')
   assert.match(removeBody, /await save\(\)/, '删除同理')
   // 行数上限：前端先拦一次，别让用户白等一次 400
   assert.match(src, /rows\.value \+ 1 > SEAT_MAX_ROWS/, '插入前要挡上限')

@@ -3,6 +3,7 @@ const { sendError, userError } = require('../utils/sendError')
 const router = express.Router();
 const store = require('../services/slotStore');
 const { studentsBrief } = require('../services/dashboardAgg');
+const { dutyCapacityOf } = require('../services/businessRules');
 const { safeJson } = require('../utils/json');
 const { isDateStr } = require('../utils/sql');
 // 日期口径统一走 utils/date（本地时区）。此前本文件自己复制了一份
@@ -43,6 +44,18 @@ function readSettings(modeRaw) {
 
 router.get('/settings', (req, res) => {
     res.json(readSettings(req.query.mode));
+});
+
+// 槽位容量：通知中心常驻提醒用，与设置弹窗的 total 同一口径。
+// 只读设置里的列数 × 每项人数，不读排表结果（那是「已经排了多少」，不是「能排多少」）。
+// 指定 ?mode=daily|big 时返回单模式形状（与座位 /capacity 一致）；不带 mode 时两份都回，
+// 通知中心是全局的、没有「当前模式」概念，必须一次拿齐才能判断任一模式是否缺人。
+router.get('/capacity', (req, res) => {
+    if (req.query.mode) { res.json(dutyCapacityOf(req.query.mode)); return; }
+    res.json({
+      daily: dutyCapacityOf('daily'),
+      big: dutyCapacityOf('big'),
+    });
 });
 
 // GET /overview —— 值日页首屏一次拿齐（v8 · P3-15）：

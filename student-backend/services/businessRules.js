@@ -13,6 +13,7 @@ const { SEAT_CELL } = require('./sanitize');
 const { gridToDenseCols } = require('./seatGrid');
 // 列名的唯一读取入口（日常值日=星期几，大扫除=分组名+全部）
 const dutyConfig = require('./dutyConfig');
+const { normalizeMode } = require('./dutyMode');
 
 // 业务校验失败 = 用户数据填错了，不是服务器故障。
 // 带 status 让统一错误出口（app.js）回 400：此前这些错误全是裸 Error，一路 500，
@@ -145,6 +146,22 @@ function assertSeatTypes(types, rows, cols) {
   }
 }
 
+// 当前模式的值日槽位容量：列数 × 每项需要人数之和。
+// 与前端 DutySettingsDialog.save() 的 total 同一口径；供 GET /api/duty/capacity 与
+// 通知中心的常驻提醒共用，避免「提示够了、保存时又弹人数不足」两处算法分叉。
+// 只报当前模式：daily 与 big 的设置彼此独立，混着算没有意义。
+function dutyCapacityOf(mode) {
+  const m = normalizeMode(mode);
+  const row = db.prepare('SELECT items FROM duty_settings WHERE id = 1').get();
+  const { maps } = parseDutyItems(row ? row.items : null);
+  const perSlot = [...(maps[m] || new Map()).values()]
+    .reduce((sum, n) => sum + n, 0);
+  const columns = dutyConfig.readDays(m).length;
+  const usable = columns * perSlot;
+  const students = studentNameSet().size;
+  return { usable, students, shortage: Math.max(0, students - usable) };
+}
+
 // —— 值日：解析 duty_settings 里的劳动项目（按模式分键 { daily: [...], big: [...] }）——
 // 返回 { names:Set<项目名>, maps:{ daily:Map<项目名,人数>, big:Map<项目名,人数> } }
 function parseDutyItems(raw) {
@@ -263,6 +280,23 @@ function countUsableSeats(types) {
   }
   return n;
 }
+// 同一份容量现算值，供 GET /api/seats/capacity 与确认凭证对账使用。
+// 必须与 assertSeatCapacity 共用 countUsableSeats / studentIdSet，否则待办、
+// 确认弹窗、保存校验三处口径一漂移，老师就会看到「提示够了但保存失败」。
+function seatCapacityOf(types) {
+  const usable = countUsableSeats(toObj(types));
+  const students = studentIdSet().size;
+  return { usable, students, shortage: Math.max(0, students - usable) };
+}
+
+// 前端只有在弹窗里明确确认过才带凭证；凭证必须带上当时看到的 usable / students，
+// 后端现算对得上才放行。只传 true 或拿旧数字来蒙混都不算确认。
+function seatCapacityAckMatches(ack, types) {
+  if (!ack || typeof ack !== 'object' || Array.isArray(ack)) return false;
+  const cur = seatCapacityOf(types);
+  return Number(ack.usable) === cur.usable && Number(ack.students) === cur.students;
+}
+
 function assertSeatCapacity(types) {
   if (!Array.isArray(types) || !types.length) return;
   const need = studentIdSet().size;
@@ -280,6 +314,17 @@ function assertSeatCapacity(types) {
   }
   if (usable >= prevUsable) return;
   throw new ValidationError(`可用座位只有 ${usable} 个，学生有 ${need} 人：还差 ${need - usable} 个座位，请减少空位或多加行列`);
+}
+
+// 整表覆盖（从模板导入到实行表）专用：旧表容量不参与判断，只看新布局自己够不够坐。
+// assertSeatCapacity 的「只在比旧表更差时才拦」是给设置弹窗微调几何用的；导入是整表
+// 替换，当前座位多寡与新布局能不能坐下无关（模板 20 座、当前 18 座也仍坐不下 45 人）。
+// 文案与 assertSeatCapacity 逐字一致，老师看到的是同一句话，不新增第二种口径。
+function assertSeatCapacityForOverride(types, ack) {
+  if (seatCapacityAckMatches(ack, types)) return;
+  const { usable, students, shortage } = seatCapacityOf(types);
+  if (!shortage) return;
+  throw new ValidationError(`可用座位只有 ${usable} 个，学生有 ${students} 人：还差 ${shortage} 个座位，请减少空位或多加行列`);
 }
 
 // —— 格子类型决定「能不能坐人」：唯一判据表 ——
@@ -341,7 +386,7 @@ function assertCadreParent(parentId, selfId, rows) {
   }
 }
 
-function validateRow(table, values, existing) {
+function validateRow(table, values, existing, options = {}) {
   const pick = (k) => (values && values[k] !== undefined ? values[k] : (existing ? existing[k] : undefined));
 
   if (table === 'seat_layout' || table === 'seat_template') {
@@ -359,8 +404,9 @@ function validateRow(table, values, existing) {
     assertSeatTypes(types, rows, cols);
     assertSeatRefs(seats, 'seats', types);
     assertSeatCellsOccupiable(seats, types);
-    // 容量守卫只管当前座位表：模板是布局样板，不绑定本班人数
-    if (table === 'seat_layout') assertSeatCapacity(types);
+    // 容量守卫只管当前座位表：模板是布局样板，不绑定本班人数。
+    // 老师明确确认过「会有 N 人没座位」时放行；形状/占用校验不受凭证影响。
+    if (table === 'seat_layout' && !seatCapacityAckMatches(options.seatCapacityAck, types)) assertSeatCapacity(types);
   } else if (table === 'duty_layout' || table === 'duty_template') {
     assertDutyRefs(pick('cells'), 'cells');
   } else if (table === 'leave_records') {
@@ -370,4 +416,22 @@ function validateRow(table, values, existing) {
   }
 }
 
-module.exports = { ValidationError, validateRow, assertLeaveWindow, assertSeatRefs, assertSeatTypes, assertSeatCellsOccupiable, assertSeatCapacity, assertDutyRefs, assertSeatCellWritable, assertCadreParent };
+// 整表验环（V11.2-03）：逐行 assertCadreParent 基于改前快照，同事务批量互改父级
+// （A→B、B→A）时，后处理的行读到的快照可能还没含前一行新关系，环被漏判。
+// 批量事务写完、提交前对最终表跑这一遍：任一成环/悬空都抛，整批随事务回滚。
+function assertCadreTree(rows) {
+  const list = rows || [];
+  const byId = new Map(list.map((r) => [Number(r.id), Number(r.parent_id) || 0]));
+  for (const [id] of byId) {
+    const seen = new Set([id]);
+    let cur = byId.get(id);
+    while (cur !== 0) {
+      if (seen.has(cur)) throw new ValidationError(`职务上级关系成环（id=${cur}）`);
+      seen.add(cur);
+      if (!byId.has(cur)) throw new ValidationError(`上级职务不存在（id=${cur}）`);
+      cur = byId.get(cur);
+    }
+  }
+}
+
+module.exports = { ValidationError, validateRow, assertLeaveWindow, assertSeatRefs, assertSeatTypes, assertSeatCellsOccupiable, assertSeatCapacity, assertSeatCapacityForOverride, seatCapacityOf, seatCapacityAckMatches, dutyCapacityOf, assertDutyRefs, assertSeatCellWritable, assertCadreParent, assertCadreTree };

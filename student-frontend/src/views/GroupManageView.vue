@@ -14,7 +14,7 @@
 
     <!-- 小组管理标题 + 操作按钮行（预留固定高度，避免 v-if 按钮加载后填充/换行引起下方位移/CLS） -->
     <h2 class="text-xl font-semibold text-text mb-4 flex items-center gap-2 min-h-7"><IconGlyph name="box" :size="20" /> 小组管理</h2>
-    <div class="opbar flex flex-nowrap items-center gap-3 mb-4 overflow-x-auto">
+    <div class="opbar flex flex-nowrap items-center gap-3 mb-4 overflow-x-auto shrink-0">
       <button v-if="activeDim" @click="openSettings" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme flex items-center gap-1.5" title="当前维度设置"><IconGlyph name="settings" :size="14" tint="current" /> 设置</button>
       <button @mouseenter="prefetch(loadSmartGroupDialog)" @click="onSmartGroup" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded transition-theme flex items-center gap-1.5"><IconGlyph name="brain" :size="14" tint="current" /> 智能分组</button>
       <button @click="loadAll" class="bg-text-muted hover:bg-text-secondary text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 btn-refresh transition-theme">
@@ -31,7 +31,7 @@
     <!-- 内容区：不再用玻璃面板包裹（面板内放 EmptySnapshot 会面板套面板、两层毛玻璃），
          与值日页同构：卡片/空态自带 bg-surface，直接放在页面底色上即为单层玻璃。
          仅保留 flex-1 min-h-0 撑满剩余高度、内部滚动这些布局职责。 -->
-    <div class="flex-1 min-h-0 flex flex-col">
+    <div class="flex-1 min-h-0 flex flex-col relative">
 
     <!-- 空状态：占满 flex-1 区域，与有数据网格同高，避免 空态↔数据 切换引起 CLS -->
     <div v-if="dimensions.length === 0" class="flex-1 flex flex-col items-center justify-center text-center text-text-muted">
@@ -63,7 +63,7 @@
          是同级 v-else-if / v-else，若本分支写成 v-else-if="active" 会把它们全部截断成死代码。
          玻璃外观挂在本分支自身（bg-surface 面板），空态分支不带玻璃、直接在页面底色上，
          这样有数据时有面板包着、空态时是单层玻璃卡片，两层玻璃只出现一次。 -->
-    <div v-else-if="active && active.dimension.is_default" class="bg-surface shadow-md rounded-xl border border-border px-6 py-5 flex-1 min-h-0 overflow-auto pr-1">
+    <div v-else-if="active && active.dimension.is_default" :ref="setPanelScroll" class="grp-scroll bg-surface shadow-md rounded-xl border border-border px-6 py-5 flex-1 min-h-0 overflow-auto pr-1">
       <div v-if="active.dimension.is_default" class="grid grid-cols-2 gap-x-8 gap-y-5 w-full">
       <!-- 男生/女生两个分区列 -->
       <div v-for="sec in genderSections" :key="sec.title" class="flex flex-col min-w-0">
@@ -84,7 +84,7 @@
           <div
             v-for="g in sec.groups" :key="g.id"
             :data-row-id="g.id"
-            class="bg-surface rounded-xl border border-border overflow-hidden w-full flex flex-col relative"
+            class="grp-card bg-surface rounded-xl border border-border overflow-hidden w-full flex flex-col relative"
           >
             <div class="flex items-center justify-between px-3 py-2 bg-primary/5 border-b border-border">
               <input v-model="g.name" @focus="captureGroupOld(g)" @change="renameGroup(g)" class="bg-transparent text-text font-semibold text-sm w-full mr-2 outline-none focus:bg-bg px-1 py-0.5 rounded" :aria-label="`组名：${g.name}`" />
@@ -170,11 +170,11 @@
     <!-- 普通维度：单一横排网格 + 添加小组。玻璃外观挂本分支（同宿舍分支的口径）。
          用 auto-fill + minmax 而不是 flex-wrap + 固定 320px：卡片定宽时 880px 的容器只放得下 2 个
          （320×3+16×2=992 溢出），右侧空出一大片；改成自适应后同样宽度能排 3 个，窗口拉宽自动加列。 -->
-    <div v-else class="bg-surface shadow-md rounded-xl border border-border px-6 py-5 grid gap-4 content-start overflow-auto flex-1 min-h-0" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));">
+    <div v-else :ref="setPanelScroll" class="grp-scroll bg-surface shadow-md rounded-xl border border-border px-6 py-5 grid gap-4 content-start overflow-auto flex-1 min-h-0" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));">
       <div
         v-for="g in active.groups" :key="g.id"
         :data-row-id="g.id"
-        class="bg-surface rounded-xl border border-border overflow-hidden w-full min-w-0 flex flex-col relative"
+        class="grp-card bg-surface rounded-xl border border-border overflow-hidden w-full min-w-0 flex flex-col relative"
       >
         <div class="flex items-center justify-between px-3 py-2 bg-primary/5 border-b border-border">
           <input v-model="g.name" @focus="captureGroupOld(g)" @change="renameGroup(g)" class="bg-transparent text-text font-semibold text-sm w-full mr-2 outline-none focus:bg-bg px-1 py-0.5 rounded" :aria-label="`组名：${g.name}`" />
@@ -239,6 +239,11 @@
         ＋ 添加小组
       </button>
     </div>
+    <!-- 内容面板的纵向 + 横向滚动条：面板自己的原生滚动条已在 .grp-scroll 里收掉，
+         统一由 CustomScrollbar 绘制（完整版：12px 轨道 + 上下/左右箭头）。
+         覆盖层必须与目标面板同级（本容器 relative），否则会跟着面板内容一起滚。 -->
+    <CustomScrollbar v-if="panelScrollEl" :target="panelScrollEl" />
+    <CustomScrollbar v-if="panelScrollEl" :target="panelScrollEl" horizontal />
     </div><!-- 内容区结束 -->
 
     <!-- ============ 添加组（新增分组）弹窗 ============ -->
@@ -320,6 +325,9 @@
             <input v-model.number="settingsForm.group_count" type="number" min="0" max="50" class="border border-border bg-surface text-text px-3 py-2 rounded w-full" aria-label="组数" />
           </div>
         </div>
+        <div v-if="capacityShortage > 0" class="mb-4 text-xs text-warning">
+          学生人数超过分组位置数量，将有 {{ capacityShortage }} 人不会进入分组表
+        </div>
 
         <label class="block text-sm text-text-secondary mb-1">组长称呼</label>
         <input v-model="settingsForm.leader_title" placeholder="如：宿舍长 / 学习组长" class="border border-border bg-surface text-text px-3 py-2 rounded w-full mb-4" aria-label="如：宿舍长 / 学习组长"/>
@@ -383,31 +391,38 @@
       @cancel="onOverwriteCancel"
     />
 
-    <!-- ============ 成员姓名自动补全弹层（浮在输入框下方） ============ -->
-    <Teleport to="body">
-      <div
-        v-if="suggestState.visible && suggestedStudents.length > 0"
-        class="candidate-popup fixed z-[10002] bg-surface border border-info shadow-lg rounded"
-        :style="{ left: suggestState.left + 'px', top: suggestState.top + 'px', width: suggestState.width + 'px', maxHeight: '200px', overflow: 'auto' }"
-        @mousedown.stop
-      >
-        <!-- 名册里没有的姓名不会落到「无匹配」空态：suggestedStudents 会把它变成一条「XXX 临时」候选，
-             直接点它或回车即落成临时学生（后端 ensureProvisionalStudent 建档）。 -->
-        <div
-          v-for="(s, idx) in suggestedStudents"
-          :key="s.id"
-          :class="['px-3 py-2 text-sm cursor-pointer hover:bg-info/10 flex items-center gap-2', { 'bg-info/20': idx === suggestState.index }]"
-          @mousedown.prevent="fillCandidate(s)"
-          @mouseenter="suggestState.index = idx"
-        >
-          <span class="flex-1 min-w-0 truncate">{{ s.姓名 }}</span>
-          <!-- 同名学生在列表里长得一模一样，靠学号区分；没有学号就不占位 -->
-          <span v-if="s.学号" class="shrink-0 text-[11px] leading-4 text-text/50">{{ s.学号 }}</span>
-          <!-- 临时学生：与正式学生共用同一个 id，标出来便于直接选中已存在的人 -->
-          <span v-if="s.is_provisional" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
-        </div>
-      </div>
-    </Teleport>
+    <!-- ============ 分组容量告知（容量不足时点确定先弹一次，确认后照常保存） ============ -->
+    <ConfirmDialog
+      v-if="capacityNoticeMounted"
+      :visible="capacityNoticeVisible"
+      title="分组容量不足"
+      :message="capacityNoticeText"
+      :show-cancel="false"
+      @confirm="onCapacityNoticeConfirm"
+    />
+
+    <!-- ============ 成员姓名自动补全弹层（公共浮层组件） ============ -->
+    <!-- 名册里没有的姓名不会落到「无匹配」空态：suggestedStudents 会把它变成一条「XXX 临时」候选，
+         直接点它或回车即落成临时学生（后端 ensureProvisionalStudent 建档）。 -->
+    <StudentCandidatePopup
+      :visible="suggestState.visible"
+      :anchor-el="suggestState.anchorEl"
+      :items="suggestedStudents"
+      :highlight-index="suggestState.index"
+      :row-key-prefix="suggestState.keyword"
+      :hide-when-empty="true"
+      :position="{ minWidth: 160 }"
+      @select="fillCandidate"
+      @update:highlight-index="suggestState.index = $event"
+    >
+      <template #row="{ item }">
+        <span class="flex-1 min-w-0 truncate">{{ item.姓名 }}</span>
+        <!-- 同名学生在列表里长得一模一样，靠学号区分；没有学号就不占位 -->
+        <span v-if="item.学号" class="shrink-0 text-[11px] leading-4 text-text/50">{{ item.学号 }}</span>
+        <!-- 临时学生：与正式学生共用同一个 id，标出来便于直接选中已存在的人 -->
+        <span v-if="item.is_provisional" class="shrink-0 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
+      </template>
+    </StudentCandidatePopup>
 
     <!-- ============ 智能分组弹窗（仿座位表流水线） ============ -->
     <SmartGroupDialog
@@ -416,6 +431,7 @@
       :students="allStudents"
       :groups="active?.groups || []"
       :leader-title="activeDim?.leader_title || '组长'"
+      :per-group-limit="activeDim?.members_per_group || 0"
       @cancel="showSmartGroup = false"
       @confirm="handleSmartGroupResult"
     />
@@ -452,6 +468,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { applyRowShift, clearShift } from '../composables/tableDragFx.js';
 import Tabs from '../components/base/Tabs.vue';
 import CustomScrollbar from '../components/base/CustomScrollbar.vue';
+import StudentCandidatePopup from '../components/base/StudentCandidatePopup.vue';
 import DialogShell from '../components/base/DialogShell.vue';
 import AppSelect from '../components/base/AppSelect.vue';
 import EmptySnapshot from '../components/base/EmptySnapshot.vue';
@@ -462,6 +479,7 @@ import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFoc
 import { useDisposables } from '../utils/disposables.js';
 import { apiFetch } from '../utils/apiUrl.js';
 import { studentCandidateHit } from '../utils/tableSearch.js';
+import { groupSettingsIntent, takeGroupSettingsIntent } from '../utils/todoNavigation.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 const ConfirmDialog = defineAsyncComponent(() => import('../components/base/ConfirmDialog.vue'));
@@ -480,6 +498,13 @@ const groupScrollEls = shallowReactive({});
 function setGroupScroll(id, el) {
   if (el) groupScrollEls[id] = el;
   else delete groupScrollEls[id];
+}
+
+// 内容面板（宿舍网格 / 普通维度网格共用）：作为整块区域的纵向 + 横向滚动条目标。
+// 两个分支互斥、v-if 切换时 ref 会先置空再指向新元素，所以用函数式 ref 统一收口。
+const panelScrollEl = ref(null);
+function setPanelScroll(el) {
+  panelScrollEl.value = el || null;
 }
 
 const api = (path, options = {}) =>
@@ -534,6 +559,11 @@ function recordGroupStructure(before, after, registeredUndoId) {
   }, registeredUndoId)
 }
 useUndoShortcut('group_manage', {
+  domains: ['groups'],
+  onDataChanged: async () => {
+    if (activeDimId.value != null) await selectDim(activeDimId.value);
+    else await loadAll();
+  },
   // 撤销/重做可能恢复或删掉了「当前正在看的维度」，所以不能只按旧 id 拉详情：
   // 还在就刷新它，不在了就回 bootstrap 重新选一个。
   onAfterUndo: async (label) => {
@@ -601,11 +631,31 @@ function onOverwriteConfirm() {
   overwriteVisible.value = false;
   const infoObj = overwriteInfo.value;
   overwriteInfo.value = null;
-  if (infoObj) doSaveSettings(infoObj.form, infoObj.names);
+  if (infoObj) saveWithCapacityNotice(() => doSaveSettings(infoObj.form, infoObj.names));
 }
 function onOverwriteCancel() {
   overwriteVisible.value = false;
   overwriteInfo.value = null;
+}
+
+// 容量不足：行内即时提示 + 点确定时弹一次告知框，确认后照常保存（不拦设置）。
+// 智能分组会按每组上限截断，多的人不进组。
+const capacityShortage = computed(() => {
+  const perGroup = Math.min(99, Number(settingsForm.members_per_group) || 0);
+  return Math.max(0, allStudents.value.length - perGroup * (Number(settingsForm.group_count) || 0));
+});
+const capacityNoticeMounted = ref(false);
+const capacityNoticeVisible = ref(false);
+const capacityNoticeText = computed(() =>
+  `学生人数超过分组位置数量，将有 ${capacityShortage.value} 人不会进入分组表。可继续保存，再到设置里增加组数或每组人数。`
+);
+// 待确认的保存载荷：容量不足时先攒着，确认后照常落库（取消只关提示，不改任何设置）
+let pendingCapacitySave = null;
+function onCapacityNoticeConfirm() {
+  capacityNoticeVisible.value = false;
+  const job = pendingCapacitySave;
+  pendingCapacitySave = null;
+  if (job) job();
 }
 
 // ============ 成员姓名自动补全 ============
@@ -620,7 +670,8 @@ async function fetchStudents() {
     allStudents.value = list;
   } catch (e) { /* best-effort: 学生列表不可用时不阻塞分组功能 */ }
 }
-const suggestState = reactive({ visible: false, member: null, top: 0, left: 0, width: 0, index: 0, keyword: '' });
+// 定位交给公共浮层组件；anchorEl 是响应式 ref 字段，组件 watch 它量视口坐标。
+const suggestState = reactive({ visible: false, member: null, anchorEl: null, index: 0, keyword: '' });
 // 资源登记表：防抖与动画收尾定时器都登记在这里，页面卸载时统一清掉
 const disposables = useDisposables();
 // 候选框防抖（可替换）：连着击键时自动改期
@@ -646,19 +697,8 @@ const suggestedStudents = computed(() => {
   return matched;
 });
 function positionSuggest(el) {
-  if (!el) return;
-  // 用输入框的真实视口坐标定位（Teleport 到 body 后，fixed 相对视口，二者一致）
-  const r = el.getBoundingClientRect();
-  const w = Math.max(160, r.width);
-  const h = 200;
-  let x = r.left;
-  let y = r.bottom + 2;
-  // 防越界：右侧放不下就左移；下方放不下就翻到输入框上方（与座位表填充一致）
-  if (x + w > window.innerWidth) x = Math.max(0, window.innerWidth - w - 8);
-  if (y + h > window.innerHeight) y = Math.max(0, r.top - h - 2);
-  suggestState.left = x;
-  suggestState.top = y;
-  suggestState.width = w;
+  // 只记锚点：视口坐标 / 右侧左移 / 下方上翻统一由公共浮层组件处理。
+  if (el) suggestState.anchorEl = el;
 }
 function onMemberInput(m, e) {
   const el = e.currentTarget;
@@ -864,6 +904,18 @@ function openSettings() {
   showSettings.value = true;
 }
 
+// 通知中心「分组容量不足 → 去处理」：直接弹当前维度设置改组数 / 每组人数。
+// 两条路径：①已在分组页点通知 → watch 捕获 intent 递增；
+// ②从别页跳进来 → 挂载时 intent 已递增，onMounted 等 loadAll 完成后补弹。
+// 维度数据还没到就不消费意图：否则 openSettings 会因 activeDim 为空静默 return，
+// 这次点击就白点了（take 的游标只保证一次点击弹一次，不保证弹得出来）。
+function openGroupSettingsFromTodo() {
+  if (!activeDim.value) return
+  if (!takeGroupSettingsIntent()) return
+  openSettings()
+}
+watch(groupSettingsIntent, openGroupSettingsFromTodo)
+
 // 保存维度设置；names 非空时在保存后按规则重命名小组
 async function doSaveSettings(form, names) {
   const before = buildGroupSnapshot();
@@ -924,34 +976,46 @@ async function doSaveSettings(form, names) {
   }
 }
 
+// 容量不足时先弹一次告知框，确认后照常执行保存动作；容量够则直接执行。
+// 不拦设置：告知框只是让老师确认「知道会有人进不了组」，点确定后一切照旧。
+function saveWithCapacityNotice(save) {
+  if (capacityShortage.value <= 0) { save(); return; }
+  pendingCapacitySave = save;
+  capacityNoticeMounted.value = true;
+  capacityNoticeVisible.value = true;
+}
+
 async function submitSettings() {
   if (!activeDim.value) return;
   // 内置宿舍组：组名不可改，仅提交每组人数/男女宿舍数/组长称呼
   if (activeDim.value.is_default) {
-    settingsForm.members_per_group = Math.min(99, Math.max(0, Number(settingsForm.members_per_group) || 0));
-    settingsForm.male_group_count = Math.min(50, Math.max(0, Number(settingsForm.male_group_count) || 0));
-    settingsForm.female_group_count = Math.min(50, Math.max(0, Number(settingsForm.female_group_count) || 0));
-    const before = buildGroupSnapshot();
-    try {
-      // 结构快照 spec 随写请求发，后端同事务生成 after（这里只有一次写，无额外改名）。
-      const spec = { key: 'group_manage', type: 'group_snapshot', label: '分组结构变更', payload: { oldValue: before } }
-      const saved = await api(`/dimensions/${activeDimId.value}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          leader_title: settingsForm.leader_title,
-          members_per_group: settingsForm.members_per_group,
-          male_group_count: settingsForm.male_group_count,
-          female_group_count: settingsForm.female_group_count,
-          _undoSpecs: [spec],
-        }),
-      });
-      showSettings.value = false;
-      await selectDim(activeDimId.value);
-      success('设置已保存');
-      recordGroupStructure(before, buildGroupSnapshot(), saved && saved.undoIds && saved.undoIds[0]);
-    } catch (e) {
-      error(e.message);
-    }
+    const saveDefault = async () => {
+      settingsForm.members_per_group = Math.min(99, Math.max(0, Number(settingsForm.members_per_group) || 0));
+      settingsForm.male_group_count = Math.min(50, Math.max(0, Number(settingsForm.male_group_count) || 0));
+      settingsForm.female_group_count = Math.min(50, Math.max(0, Number(settingsForm.female_group_count) || 0));
+      const before = buildGroupSnapshot();
+      try {
+        // 结构快照 spec 随写请求发，后端同事务生成 after（这里只有一次写，无额外改名）。
+        const spec = { key: 'group_manage', type: 'group_snapshot', label: '分组结构变更', payload: { oldValue: before } }
+        const saved = await api(`/dimensions/${activeDimId.value}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            leader_title: settingsForm.leader_title,
+            members_per_group: settingsForm.members_per_group,
+            male_group_count: settingsForm.male_group_count,
+            female_group_count: settingsForm.female_group_count,
+            _undoSpecs: [spec],
+          }),
+        });
+        showSettings.value = false;
+        await selectDim(activeDimId.value);
+        success('设置已保存');
+        recordGroupStructure(before, buildGroupSnapshot(), saved && saved.undoIds && saved.undoIds[0]);
+      } catch (e) {
+        error(e.message);
+      }
+    };
+    saveWithCapacityNotice(saveDefault);
     return;
   }
   if (!settingsForm.name.trim()) return error('请输入组名');
@@ -970,7 +1034,8 @@ async function submitSettings() {
       return;
     }
   }
-  await doSaveSettings(settingsForm, names);
+  // 容量不足先弹告知框（saveWithCapacityNotice），确认后照常保存；不拦设置。
+  saveWithCapacityNotice(() => doSaveSettings(settingsForm, names));
 }
 
 // 删除当前维度（入口在设置弹窗；内置宿舍组不可删除）
@@ -1809,12 +1874,26 @@ function applyFocus() {
   });
 }
 
-onMounted(async () => { await loadAll(); fetchStudents(); applyFocus(); });
+onMounted(async () => { await loadAll(); fetchStudents(); applyFocus(); openGroupSettingsFromTodo(); });
 onActivated(applyFocus);
 watch(() => route.query.focus, applyFocus);
 </script>
 
 <style scoped>
+/* 内容面板的滚动条改由 CustomScrollbar 绘制，先把面板自己的两条原生滚动条收掉
+   （纵向 + 横向都置 0）。
+   scrollbar-width 会向下继承，所以再把卡片的滚动容器恢复成 auto ——
+   卡片内表格仍保留原生横向滚动能力，纵向由各自的 compact 滚动条接管。 */
+.grp-scroll {
+  scrollbar-width: none;
+}
+.grp-scroll::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
+.grp-scroll :deep(.app-custom-scroll) {
+  scrollbar-width: auto;
+}
 /* 吸顶表头。不能沿用 .bg-surface —— glass 主题给它挂了 20px 圆角（那是给卡片/弹窗用的），
    十个 th 各自套一个就成了十个圆角块。这里只取它的底色 + 磨砂，不带圆角。 */
 .mem-dragging {
@@ -1869,4 +1948,31 @@ tbody tr.drop-at td {
 
 /* 拖动中的行轻微半透明，作为手的反馈 */
 tbody tr[class*="drop-line"] { transition: background-color .12s ease; }
+
+/* ========== 滚动性能：砍掉本页多余的 backdrop-filter ==========
+   行本身（tr / td）没有挂模糊，真正在拖慢滚动的是这两处：
+   1) 每行有两个输入框（成员 / 备注）。glass 主题给所有 input 挂了
+      blur(10px)（styles/theme-glass.css 表单控件段），几十行就是几十个
+      模糊采样层；而输入框背后是已经模糊过的卡片面板，再糊一次肉眼看不出，
+      属于纯浪费。
+   2) 每张小组卡片是 .bg-surface，又叠在外层同样是 .bg-surface 的玻璃面板上。
+      嵌套 backdrop-filter 要求浏览器把「模糊过的结果」再采样一遍，观感不变
+      （模糊过的内容再模糊 ≈ 原样），但合成开销翻倍，整页滚动时每帧都要重算。
+   去掉后底色 / 透明度 / 观感一致，只是少了一批合成层。
+   glass2 的 input 本就没挂模糊，这两条对它无副作用。 */
+.grp-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.grp-card input {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* 吸顶表头的磨砂在 glass 主题下同样是白费的：--color-surface 是 92% 不透明
+   （日/夜都是），背后内容本就透不上来，blur 看不见效果却要随滚动每帧重采样。
+   glass2 的 --color-surface 更透（0.55），那层模糊还有遮盖作用，保留。 */
+:root[data-theme="glass"] .grp-th {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
 </style>

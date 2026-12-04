@@ -39,16 +39,37 @@ export function useSmartGroupPreview(ctx) {
         ctx.showNewPrompt.value = true
         return
       }
+      // 首次排表时容量不够，先把「会漏掉几个人」说清楚，老师可以先去改设置
+      if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
+        ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
+        ctx.showCapacityNotice.value = true
+        return
+      }
+      ctx.generatePreview()
+    },
+    onCapacityNoticeConfirm() {
+      ctx.showCapacityNotice.value = false
       ctx.generatePreview()
     },
     onParticipate() {
       ctx.showNewPrompt.value = false
       ctx.includeNew.value = true
+      // 新同学参与后名单变大，仍要先过容量提示
+      if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
+        ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
+        ctx.showCapacityNotice.value = true
+        return
+      }
       ctx.generatePreview()
     },
     onNot() {
       ctx.showNewPrompt.value = false
       ctx.includeNew.value = false
+      if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
+        ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
+        ctx.showCapacityNotice.value = true
+        return
+      }
       ctx.generatePreview()
     },
     cancel() { ctx.emit('cancel') },
@@ -56,12 +77,29 @@ export function useSmartGroupPreview(ctx) {
       if (!ctx.arranged.value) return ctx.showReject('请先点击「开始排表」生成分组结果')
       const result = ctx.lastResult.value
       if (!result) return ctx.showReject('尚未生成分组结果')
+      // 生成时已按每组上限截断，落选的人根本不在结果里；保存只写合规的组。
+      // 容量不足在预览里告知，不拦截保存，也不带任何放行凭证。
       ctx.emit('confirm', { groups: outputGroups(ctx, result), studentIds: outputStudentIds(ctx, result) })
-    }
+    },
   }
 }
 
 // —— 以下为纯逻辑辅助 ——
+// 容量缺口与提示文案。口径与 pipeline 的截断完全一致：组数 × 每组上限，
+// 没设上限就不是「规格」，不提示（那时不会有人被丢掉）。
+export function capacityShortage(ctx) {
+  const per = Number(ctx.perGroupLimit?.value) || 0
+  if (!per) return 0
+  const seats = ctx.groups.value.length * per
+  return Math.max(0, ctx.roster.value.length - seats)
+}
+export function capacityNoticeMessage(ctx) {
+  const per = Number(ctx.perGroupLimit?.value) || 0
+  const groups = ctx.groups.value.length
+  const total = ctx.roster.value.length
+  const seats = groups * per
+  return `学生人数超过分组位置数量，将有 ${total - seats} 人不会进入分组表。可以取消后到「设置」增加组数或每组人数。`
+}
 function sameResult(a, b) {
   const sig = (members) => members.map(g => [...g].sort((x, y) => x - y).join(',')).join('|')
   return sig(a.members) === sig(b.members)

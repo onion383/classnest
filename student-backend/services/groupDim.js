@@ -9,6 +9,10 @@ const { db } = require('../db')
 const { clientError } = require('../utils/sendError');
 const { ensureProvisionalStudent, applyRowStudentRef, resolvePickedForImport } = require('./provisionalStudents')
 
+// 上限常量唯一来源：HTTP 路由与容量守卫共用，避免「设置里能填 99、分组时按 50 拦」两处漂移。
+const MAX_MEMBERS_PER_GROUP = 99;
+const MAX_GROUP_COUNT = 50;
+
 // ============ 维度 ============
 
 // 确保存在内置的「宿舍组」默认维度（不可删除/不可改名，作为首页第一个 tab）
@@ -233,6 +237,25 @@ function groupCount(dimId) {
   return db.prepare('SELECT COUNT(*) AS c FROM groups WHERE dimension_id = ?').get(dimId).c
 }
 
+// ===== 容量：与智能分组写回的单组上限同一口径 =====
+// 每组上限沿用 apply-grouping / 加成员 / 跨组移动一直用的那条：维度设了就取它（不超硬上限），
+// 没设就用硬上限。总容量 = 实际小组数 × 每组上限，不读已写进组里的人数
+//（那是「已经分了多少」，不是「能分多少」）。
+function perGroupLimitOf(dim) {
+  return dim && dim.members_per_group > 0
+    ? Math.min(dim.members_per_group, MAX_MEMBERS_PER_GROUP)
+    : MAX_MEMBERS_PER_GROUP;
+}
+function capacityOf(dimId) {
+  const dim = dimensionById(Number(dimId));
+  if (!dim) return null;
+  const groups = groupCount(dim.id);
+  const perGroup = perGroupLimitOf(dim);
+  // 与座位容量同一人数口径：学生表里的每个人（含临时学生）都得有位置。
+  const students = db.prepare('SELECT COUNT(*) AS n FROM students').get().n;
+  const capacity = groups * perGroup;
+  return { id: dim.id, name: dim.name, groups, perGroup, students, capacity, shortage: Math.max(0, students - capacity) };
+}
 // 新增一个组（排到末尾）；返回新组 id
 function addGroup(dimId, name) {
   const maxSort = db.prepare('SELECT MAX(sort_order) AS max FROM groups WHERE dimension_id = ?').get(dimId).max || 0
@@ -518,6 +541,10 @@ module.exports = {
   moveDimension,
   groupById,
   groupCount,
+  MAX_MEMBERS_PER_GROUP,
+  MAX_GROUP_COUNT,
+  perGroupLimitOf,
+  capacityOf,
   addGroup,
   renameGroup,
   renameGroupsBatch,

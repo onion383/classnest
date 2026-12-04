@@ -6,6 +6,18 @@
       <!-- 新同学确认：座位表里有班级学生信息表不存在的名字时提示 -->
       <NewComerConfirm :visible="showNewPrompt" :names="strangers" action="排表" @participate="onParticipate" @not="onNot" />
 
+      <!-- 缺座告知：座位不够时点确定先弹一次，确认后照常应用（算法只排坐得下的人） -->
+      <ConfirmDialog
+        :visible="seatShortageVisible"
+        title="人数不足提示"
+        :message="`学生人数超过座位数量，将有 ${seatShortage} 人不会进入座位表，确认继续吗？`"
+        confirm-text="确认继续"
+        cancel-text="取消"
+        :show-cancel="true"
+        @confirm="confirmSeatShortage"
+        @cancel="seatShortageVisible = false"
+      />
+
       <!-- 草稿确认：本次结果来自草稿（恢复或刚保存）时，应用前确认一次，正式应用会清空草稿 -->
       <ConfirmDialog
         :visible="draftConfirmVisible"
@@ -131,9 +143,9 @@
           :disabled="!arranged || savingDraft"
           class="bg-surface-hover px-4 py-2 rounded text-text border border-border mr-auto disabled:opacity-40 disabled:cursor-not-allowed"
         >{{ savingDraft ? '保存中…' : '保存草稿' }}</button>
-        <span v-if="seatShortage > 0" class="text-sm text-danger">座位不够：还差 {{ seatShortage }} 个（可用 {{ usableCount }} / 待排 {{ poolSize }}），请先在座位表里减少空位或多加行列</span>
+        <span v-if="seatShortage > 0" class="text-sm text-danger">学生人数超过座位数量，将有 {{ seatShortage }} 人不会进入座位表</span>
         <button @click="cancel" class="bg-surface-hover px-4 py-2 rounded text-text border border-border">取消</button>
-        <button @click="confirm" :disabled="seatShortage > 0" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded border-none transition-theme disabled:opacity-40 disabled:cursor-not-allowed">确定</button>
+        <button @click="confirm" class="bg-primary hover:bg-primary-hover text-text-inverse px-4 py-2 rounded border-none transition-theme">确定</button>
       </div>
     </div>
   </DialogShell>
@@ -158,6 +170,8 @@ import DialogShell from '../../base/DialogShell.vue'
 defineOptions({ name: 'SmartArrangementDialog' })
 const props = defineProps({
   visible: Boolean,
+  // 草稿归属：临时表 / 模板表各存一份，排哪张就恢复哪份
+  target: { type: String, default: 'active' },
   rows: { type: Number, default: 6 },
   // 网格总列数（含走廊列）；「座位列数」由 types 反推，不再单独传
   cols: { type: Number, default: 7 },
@@ -280,6 +294,8 @@ const savingDraft = ref(false)
 const draftInUse = ref(false)
 // 草稿确认弹窗：标题「确认应用草稿」，取消则留在弹窗内继续调整
 const draftConfirmVisible = ref(false)
+// 缺座告知框：点确定时若座位不够，先弹一次，确认后照常应用
+const seatShortageVisible = ref(false)
 // 恢复草稿的过程中暂缓条件变更监听，避免恢复动作本身把 arranged 重置掉
 const restoring = ref(false)
 // 数据源：table = 只用现有排表（座位表）里的人；all = 学生表里的全班同学
@@ -393,9 +409,10 @@ const conditionButtons = computed(() =>
 const ctx = {
   conditions, nextUid, previewSeats, previewVersion, arranged, satisfaction,
   dragIdx, dragOverIdx,
-  showNewPrompt, excludeNew, draftSeats, savingDraft, draftInUse, draftConfirmVisible, restoring,
+  showNewPrompt, excludeNew, draftSeats, savingDraft, draftInUse, draftConfirmVisible, seatShortageVisible, restoring,
   dataSource, allowNew,
   baseSeats, strangerNames, strangers, tableStudents,
+  target: toRef(props, 'target'),
   rows: toRef(props, 'rows'),
   cols: computed(() => seatIdx.value.length),
   mode: toRef(props, 'mode'),
@@ -444,7 +461,7 @@ ctx.sortCond = sortCond
 const {
   segmentsOf, getField, setField, satisfactionOf, removeCondition,
   onDropOnRow, onDropZone, onOptionDragStart,
-  startArrange, onParticipate, onNot, saveDraft, cancel, confirm, applyConfirm,
+  startArrange, onParticipate, onNot, saveDraft, cancel, confirm, applyConfirm, confirmSeatShortage,
 } = { ...pipeline, ...blocks, ...options }
 
 // immediate：父组件（SeatView）是先置 visible=true、再在 watch 里置 mounted=true，
@@ -455,10 +472,11 @@ watch(() => props.visible, async (v) => {
   excludeNew.value = false
   arranged.value = false
   draftConfirmVisible.value = false
+  seatShortageVisible.value = false
   // 每次打开都回到默认数据源（现有排表表格）；草稿里不存这一项
   dataSource.value = 'table'
   // 有草稿则恢复上次草稿（座位结果 + 排表条件）；没有则显示未改动的当前座位表，不自动排表
-  const { draft, fetchDraft } = useSeatDraft()
+  const { draft, fetchDraft } = useSeatDraft(props.target)
   if (!draft.loaded) await fetchDraft()
   if (draft.exists) {
     // restoring 期间暂缓 conditions 监听，避免恢复条件本身把 arranged 重置为未排表

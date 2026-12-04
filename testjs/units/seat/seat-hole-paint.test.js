@@ -214,7 +214,7 @@ test('SeatView：两张座位表都接了 paintMode / paint-cell', () => {
 test('useSeatGrid.confirmHoleMode：改成空位必须 save + 登记撤销（含 types）', () => {
   const src = read('student-frontend/src/composables/useSeatGrid.js')
   const body = extractFunctionDecl(src, 'confirmHoleMode')
-  assert.match(body, /await save\(\)/, '必须整块保存（单格 PATCH 不写 types）')
+  assert.match(body, /await save\(capacityAck\)/, '必须整块保存并把容量确认凭证带上（单格 PATCH 不写 types）')
   assert.match(body, /recordGridSnapshotUndo\(/, '必须登记撤销')
   assert.match(body, /types: before\.types/, '撤销快照必须带 types，否则撤销后洞还在')
 })

@@ -82,7 +82,7 @@ classnest/
 - **定位**：后端 HTTP 路由层（`student-backend/routes/`），负责挂载点、接口清单与每个接口的处理链。
 - **公共逻辑**：所有业务接口经 `auth(['teacher'])`（鉴权中间件，只允许教师角色）→ `JWT`（登录令牌）校验 → `dbManager.withDb`（按当前库执行回调的包装函数）绑定当前库；路由内做参数校验、`sanitize`（数据清洗）清洗、事务写库、撤销登记与统一 JSON 响应。
 - **局限**：不展开数据层加密/多库细节、安全通道握手、AI 提案与撤销执行器内部实现；这些见 [data-layer.md](./data-layer.md)、[topics/security.md](../topics/security.md)、[topics/ai.md](../topics/ai.md)。
-- **规模**：共 260 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
+- **规模**：共 265 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
 
 
 ### 处理标准的写法
@@ -197,10 +197,10 @@ flowchart TD
 `GET /`、`PUT /`（实行课表）、`GET/PUT /master`（模板）、`POST /apply-master`、`GET/PUT /settings`；学期：`GET /semesters`、`GET /semesters/prefill`（推荐/当前学期，供首次引导预填）、`POST /semesters`、`PUT /semesters/current`、`PUT /semesters/:id`、`DELETE /semesters/:id`；历史四组由 [`historyRoutes.js`](../../../student-backend/routes/historyRoutes.js) 注册（`GET /history`、`GET /history/:weekStart`、`POST /snapshot`、`DELETE /history/:weekStart`）。
 
 #### [`routes/seats.js`](../../../student-backend/routes/seats.js)（`/api/seats`） · 座位路由
-`GET /`、`GET /overview`（首屏概览：`active` / `master` / `weight` + 名册 `id/姓名/学号`，一次回）、`PUT /`、`PATCH /cell`、`PATCH /master/cell`、`GET/PUT /master`、`POST /apply-master`、`GET/PUT /settings`、`GET/PUT /weight`（权重表）、`GET/PUT/DELETE /draft`（排表草稿）、`GET /daily`（当日视图）、历史：`GET /history`、`GET /history/:weekStart`、`POST /snapshot`、`POST /snapshot/backfill`、`DELETE /history/:weekStart`、`POST /history/week`。**不复用** `historyRoutes`：`seat_history` 多出 mode/rows/cols/seats/aisle_cols/groups_config 等列。
+`GET /`、`GET /overview`（首屏概览：`active` / `master` / `weight` + 名册 `id/姓名/学号`，一次回）、`GET /capacity`（现算可用座位 / 学生数 / 缺座数，与 `assertSeatCapacity` 同源；通知中心待办与前端确认弹窗共用；`?target=master` 现算模板容量，供从模板导入确认）、`PUT /`（缺座位时默认 400；带与当前 usable/students 匹配的 `_capacityAck` 才放行，形状与占用校验不受影响）、`PATCH /cell`、`PATCH /master/cell`、`GET/PUT /master`、`POST /apply-master`（整表覆盖落库前过覆盖专用容量守卫 + 完整 `validateRow`：只看模板自己够不够坐、旧表容量不参与判断，缺座需带 `_capacityAck`，凭证只豁免容量）、`GET/PUT /settings`、`GET/PUT /weight`（权重表）、`GET/PUT/DELETE /draft`（排表草稿；默认临时表，`?target=master` 读写模板表草稿，两份互不干扰）、`GET /daily`（当日视图）、历史：`GET /history`、`GET /history/:weekStart`、`POST /snapshot`、`POST /snapshot/backfill`、`DELETE /history/:weekStart`、`POST /history/week`。**不复用** `historyRoutes`：`seat_history` 多出 mode/rows/cols/seats/aisle_cols/groups_config 等列。
 
 #### [`routes/duty.js`](../../../student-backend/routes/duty.js)（`/api/duty`） · 值日路由
-`GET /overview`（首屏概览：`settings` / `active` / `template` / `weight` + 名册一次回）、`GET/PUT /settings`、`GET/PUT /`、`PUT /save`、`GET/PUT /template`、`POST /apply-master`、`GET/PUT /weight`、`GET/PUT/DELETE /draft`、`GET /daily`、`GET /big-dates`（大扫除命中日：按 `cycle` + `weekday` 在学期内算出日期列表与「下一次」，非 `big` 模式返回空）；历史：`GET /history`、`GET /history/:weekStart`、`POST /snapshot`、`POST /snapshot/backfill`、`DELETE /history/:weekStart`、`POST /history/week`。模式 `daily` / `big` 由 `services/dutyMode.js` 解包，命中日算法在 `services/dutyCycle.js`。
+`GET /overview`（首屏概览：`settings` / `active` / `template` / `weight` + 名册一次回）、`GET /capacity`（槽位容量：默认回 `daily`/`big` 两份，带 `?mode=` 回单份；列数 × 每项人数，与设置弹窗同口径，供通知中心常驻提醒）、`GET/PUT /settings`、`GET/PUT /`、`PUT /save`、`GET/PUT /template`、`POST /apply-master`、`GET/PUT /weight`、`GET/PUT/DELETE /draft`、`GET /daily`、`GET /big-dates`（大扫除命中日：按 `cycle` + `weekday` 在学期内算出日期列表与「下一次」，非 `big` 模式返回空）；历史：`GET /history`、`GET /history/:weekStart`、`POST /snapshot`、`POST /snapshot/backfill`、`DELETE /history/:weekStart`、`POST /history/week`。模式 `daily` / `big` 由 `services/dutyMode.js` 解包，命中日算法在 `services/dutyCycle.js`。
 
 #### [`routes/leaves.js`](../../../student-backend/routes/leaves.js)（`/api/leaves`） · 请假路由
 `GET /`、`POST /`、`PUT /:id`、`POST /reorder`（记录排序）、`GET/POST /today-columns`（今日列配置）、`POST /import`（Excel 导入，按 `学号`/唯一 `姓名` 匹配学生）、`DELETE /:id`、`POST /return-batch`（批量销假：单事务写完全部 id，回 `updatedIds` / `missingIds`）、`POST /:id/return`（销假）、`POST /:id/unreturn`（撤销销假）、`POST /:id/cancel`（取消请假）。
@@ -210,13 +210,13 @@ flowchart TD
 `POST /import` 幂等（F07-04）：按入参指纹认「同一份表」，重导回 `alreadyImported: true` + 原 `created`、不新建（`services/importBatch.js` + `import_batches` 表）；`force: true` 是「仍然新建」的出口，前端据此给带动作按钮的提示。
 
 #### [`routes/groupManage.js`](../../../student-backend/routes/groupManage.js)（`/api/group-manage`） · 分组管理路由
-`GET /bootstrap`（维度+小组+成员一次取回）、`GET /:dimId`、维度 CRUD（`POST /dimensions`、`PUT/DELETE /dimensions/:id`、`POST /dimensions/move`）、小组 CRUD（`POST /dimensions/:dimId/groups`、`PUT /groups/rename-batch`（批量改名，整批一个事务、任一 id 不存在整体回滚）、`PUT/DELETE /groups/:id`）、成员（`POST /groups/:groupId/members`、`PUT/DELETE /group-members/:id`、`POST /group-members/move`）、智能分组写回 `POST /dimensions/:dimId/apply-grouping`、Excel 导入 `POST /dimensions/:dimId/import`（`小组` + `姓名` + `备注`，同名小组复用、重复姓名跳过）。
+`GET /bootstrap`（维度+小组+成员一次取回）、`GET /:dimId`、`GET /capacity`（分组容量现算：不带 `dimId` 回所有维度、带 `dimId` 回单份；实际组数 × 每组上限，与写回单组上限同源，供通知中心常驻提醒和智能分组确认共用；须声明在 `/:dimId` 之前）、维度 CRUD（`POST /dimensions`、`PUT/DELETE /dimensions/:id`）、小组 CRUD（`POST /dimensions/:dimId/groups`、`PUT /groups/rename-batch`（批量改名，整批一个事务、任一 id 不存在整体回滚）、`PUT/DELETE /groups/:id`）、成员（`POST /groups/:groupId/members`、`PUT/DELETE /group-members/:id`、`POST /group-members/move`）、智能分组写回 `POST /dimensions/:dimId/apply-grouping`（每组人数不得超过维度设置，超了 400、没有确认凭证放行那条路；班里装不下的人由智能分组按上限截断、不进组，靠 `/capacity` 提醒老师调整设置）、Excel 导入 `POST /dimensions/:dimId/import`（`小组` + `姓名` + `备注`，同名小组复用、重复姓名跳过）。上限常量 `MAX_MEMBERS_PER_GROUP=99` / `MAX_GROUP_COUNT=50` 唯一来源在 `services/groupDim.js`。
 
 #### [`routes/activities.js`](../../../student-backend/routes/activities.js) / [`routes/countdowns.js`](../../../student-backend/routes/countdowns.js) · 活动路由
 各五条：`GET /`、`POST /`、`PUT /:id`、`DELETE /:id`、`POST /import`（Excel 导入；活动必填 `主题`，倒计时必填 `名称` + `截止日`）。
 
 #### [`routes/cadres.js`](../../../student-backend/routes/cadres.js)（`/api/cadres`） · 班干部路由
-班干部职务与成员：`GET /`（查询）、`POST /`（新增）、`PUT /:id`（更新）、`DELETE /:id`（删除）、`POST /:id/members`（新增成员）、`DELETE /members/:id`（删除成员）、`POST /:id/move`（移动职务）、`POST /members/:id/move`（移动成员）、`POST /import`（Excel 导入；`职务` 必填，`上级职务` 按名称匹配，`担任学生` 支持多人分隔）。
+班干部职务与成员：`GET /`（查询）、`POST /`（新增）、`PUT /:id`（更新）、`DELETE /:id`（删除）、`POST /:id/members`（新增成员）、`PUT /members/:id`（重新选择担任学生，只换 `student_id` 与姓名快照，同职务查重）、`DELETE /members/:id`（删除成员）、`POST /:id/move`（移动职务）、`POST /members/:id/move`（移动成员）、`POST /import`（Excel 导入；`职务` 必填，`上级职务` 按名称匹配，`担任学生` 支持多人分隔）。
 
 #### [`routes/widgetOverview.js`](../../../student-backend/routes/widgetOverview.js)（`/api/widget-overview`） · 挂件概览路由
 `GET /`：桌面挂件每轮只发这一个请求，回 `{ schedule, duty, countdowns, leaves, students }`；名册只含 `id`/`姓名`（`dashboardAgg.studentsLite`），单项读取失败只回该项兜底值，不影响其余卡片。
@@ -285,6 +285,7 @@ flowchart TD
 | POST | `/table/:key/redo` | 快捷键路径：重做该 key 最近一条；`origin` 批次按登记正序整批重做 |
 | POST | `/origin/:origin/undo` | 按批次整批撤销（设置页「一次改动」那一行的按钮） |
 | POST | `/origin/:origin/redo` | 按批次整批重做（正序） |
+| POST | `/batch-flip` | 按显式 id 列表整批回退/重做（消息「回退」专用）：已翻方向的跳过、含文件操作的跳过，其余一个 SAVEPOINT 整批执行；返回 `flipped`/`skipped` |
 | POST | `/:id/undo` | 撤销指定记录 |
 | POST | `/:id/redo` | 重做指定记录 |
 | DELETE | `/:id` | 删除单条记录 |

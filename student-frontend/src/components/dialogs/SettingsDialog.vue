@@ -2,7 +2,7 @@
   <DialogShell :visible="visible" :z-index="10001" overlay-class="bg-black/50">
     <div class="bg-surface p-6 rounded-lg w-[750px] max-h-[85vh] flex flex-col shadow-card dialog-card relative">
       <div class="flex items-center justify-between mb-4">
-        <h3 class="text-lg font-bold flex items-center gap-2"><IconGlyph name="timer" :size="18" /> 作息时间设置</h3>
+        <h3 class="text-lg font-bold flex items-center gap-2"><IconGlyph name="timer" :size="18" /> {{ title }}</h3>
         <button
           @click="importVisible = true"
           class="bg-warning text-text-inverse px-3 py-1.5 rounded text-sm flex items-center gap-1.5"
@@ -167,6 +167,8 @@ defineOptions({ name: 'SettingsDialog' })
 
 const props = defineProps({
   visible: Boolean,
+  // 实行课表 / 一般课表共用本弹窗：标题由调用方传入，避免两处都叫「作息时间设置」
+  title: { type: String, default: '作息时间设置' },
   settings: { type: Object, default: () => ({}) },
   semesterStart: { type: String, default: '' } ,
   showSemesterStart: { type: Boolean, default: true }   // 补上这一行  // 新增

@@ -75,6 +75,24 @@ export function toggleHole(types, seats, r, c) {
   return { ok: true, types: next, to: next[r][c] }
 }
 
+// 已占用格设空位：老师确认过「会清除该学生的座位」后走这里。
+// 与 toggleHole 的差别只在 occupied 分支——仍然挡走廊/越界，且必须同时把该格学生清掉，
+// 否则 types=BLANK 而 seats 里还挂着 id，整表 PUT 会被后端的占用校验拒绝（400）。
+export function forceHole(types, seats, r, c) {
+  const line = Array.isArray(types) ? types[r] : null
+  if (!Array.isArray(line) || !Number.isInteger(c) || c < 0 || c >= line.length) {
+    return { ok: false, reason: 'outside' }
+  }
+  if (line[c] === CELL.AISLE) return { ok: false, reason: 'aisle' }
+  const value = Array.isArray(seats) && Array.isArray(seats[r]) ? seats[r][c] : null
+  const nextTypes = types.map((l) => (Array.isArray(l) ? [...l] : []))
+  nextTypes[r][c] = CELL.BLANK
+  const nextSeats = (Array.isArray(seats) ? seats : []).map((row) => (Array.isArray(row) ? [...row] : []))
+  while (nextSeats.length <= r) nextSeats.push([])
+  nextSeats[r][c] = null
+  return { ok: true, types: nextTypes, seats: nextSeats, to: CELL.BLANK, value }
+}
+
 // 全清空位：把 2 全部变回 0，走廊原样保留。
 export function clearHoles(types) {
   const arr = Array.isArray(types) ? types : []

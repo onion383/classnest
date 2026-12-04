@@ -3,7 +3,7 @@ const router = express.Router();
 const groupDim = require('../services/groupDim');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
 const { sendError, clientError } = require('../utils/sendError');
-const { shortName } = require('../utils/inputRules');
+const { strictShortName } = require('../utils/inputRules');
 
 // 维度设置可能同时改字段（cell_update）和改组数（group_snapshot）——一写多登记。
 // buildPayload 按 spec.type 分派：cell_update 保持前端原 payload，group_snapshot 后端填 after。
@@ -31,9 +31,9 @@ function withStructureUndo(spec, dimId, writeFn) {
   });
 }
 
-// ============ 上限常量（与前端一致） ============
-const MAX_MEMBERS_PER_GROUP = 99; // 每组最大人数
-const MAX_GROUP_COUNT = 50;       // 单个维度最大小组数
+// ============ 上限常量（与前端一致，唯一来源在 groupDim.js） ============
+// 容量守卫和写回的单组上限必须取同一份，否则会出现「提示还差 N 人、保存时又按另一个上限拒」。
+const { MAX_MEMBERS_PER_GROUP, MAX_GROUP_COUNT } = groupDim;
 const clamp = (v, min, max) => Math.min(max, Math.max(min, Number(v) || 0));
 
 // 语句与「读多次再写多次」的复合操作都在 services/groupDim.js：
@@ -47,6 +47,18 @@ router.get('/bootstrap', (req, res) => {
     active = groupDim.loadDimension(dimensions[0].id);
   }
   res.json({ dimensions, active });
+});
+
+// GET /api/group-manage/capacity —— 分组容量现算（通知中心常驻提醒 + 智能分组确认共用）。
+// 必须声明在 /:dimId 之前，否则 Express 会把 "capacity" 当成 dimId 匹配掉。
+// 全局没有「当前维度」概念：不带 dimId 时一次返回所有维度；带 dimId 回单份供弹窗对账。
+router.get('/capacity', (req, res) => {
+  if (req.query.dimId !== undefined) {
+    const one = groupDim.capacityOf(Number(req.query.dimId));
+    if (!one) return res.status(404).json({ error: '维度不存在' });
+    return res.json(one);
+  }
+  res.json({ dimensions: groupDim.listDimensions().map((d) => groupDim.capacityOf(d.id)) });
 });
 
 // GET /api/group-manage/:dimId —— 读取指定维度详情
@@ -152,8 +164,8 @@ router.post('/dimensions/:dimId/groups', (req, res) => {
     const dimId = Number(req.params.dimId);
     const dim = groupDim.dimensionById(dimId);
     if (!dim) return res.status(404).json({ error: '维度不存在' });
-    const { name } = req.body;
-    if (!name || !String(name).trim()) return res.status(400).json({ error: '请输入小组名字' });
+    const name = strictShortName(req.body && req.body.name, '小组名字');
+    if (!name) return res.status(400).json({ error: '请输入小组名字' });
     if (groupDim.groupCount(dimId) >= MAX_GROUP_COUNT) {
       return res.status(400).json({ error: `小组数量不能超过 ${MAX_GROUP_COUNT} 个` });
     }
@@ -172,21 +184,21 @@ router.post('/dimensions/:dimId/groups', (req, res) => {
 // PUT /api/group-manage/groups/rename-batch —— 批量改名（组名自动编号一次往返）
 // 必须声明在 /groups/:id 之前：Express 会把 rename-batch 先当成 :id 匹配掉。
 router.put('/groups/rename-batch', (req, res) => {
-  const items = req.body && req.body.items;
-  if (!Array.isArray(items)) return res.status(400).json({ error: '请提供要改名的 items 数组' });
-  if (items.length > 500) return res.status(400).json({ error: '一次最多改名 500 个小组' });
-  // 同 id 后写覆盖先写，避免重复项把同一条更新两次
-  const byId = new Map();
-  for (const it of items) {
-    const id = Number(it && it.id);
-    const name = it && typeof it.name === 'string' ? it.name.trim() : '';
-    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: '小组 id 必须是正整数' });
-    if (!name) return res.status(400).json({ error: '小组名字不能为空' });
-    if (name.length > 50) return res.status(400).json({ error: '小组名字不能超过 50 个字' });
-    byId.set(id, name);
-  }
-  if (!byId.size) return res.status(400).json({ error: '请提供至少一个要改名的小组' });
   try {
+    const items = req.body && req.body.items;
+    if (!Array.isArray(items)) return res.status(400).json({ error: '请提供要改名的 items 数组' });
+    if (items.length > 500) return res.status(400).json({ error: '一次最多改名 500 个小组' });
+    // 同 id 后写覆盖先写，避免重复项把同一条更新两次
+    const byId = new Map();
+    for (const it of items) {
+      const id = Number(it && it.id);
+      if (!Number.isInteger(id) || id <= 0) throw clientError('小组 id 必须是正整数');
+      // 三条入口统一 strictShortName：超 50 抛 400，空名字下面单独提示（V11.2-06）
+      const name = strictShortName(it && it.name, '小组名字');
+      if (!name) throw clientError('小组名字不能为空');
+      byId.set(id, name);
+    }
+    if (!byId.size) throw clientError('请提供至少一个要改名的小组');
     const updated = groupDim.renameGroupsBatch([...byId].map(([id, name]) => ({ id, name })));
     res.json({ message: '保存成功', updated });
   } catch (err) {
@@ -195,14 +207,18 @@ router.put('/groups/rename-batch', (req, res) => {
 });
 
 router.put('/groups/:id', (req, res) => {
+  try {
     const id = Number(req.params.id);
-  const name = shortName(req.body && req.body.name, '小组名字');
-  if (!name) return res.status(400).json({ error: '请输入小组名字' });
-  const g = groupDim.groupById(id);
-  if (!g) return res.status(404).json({ error: '小组不存在' });
-  const spec = takeUndoSpec(req.body);
-  const out = writeWithUndo(spec, () => { groupDim.renameGroup(id, name); return {} });
-  res.json({ ...out, message: '保存成功' });
+    const name = strictShortName(req.body && req.body.name, '小组名字');
+    if (!name) return res.status(400).json({ error: '请输入小组名字' });
+    const g = groupDim.groupById(id);
+    if (!g) return res.status(404).json({ error: '小组不存在' });
+    const spec = takeUndoSpec(req.body);
+    const out = writeWithUndo(spec, () => { groupDim.renameGroup(id, name); return {} });
+    res.json({ ...out, message: '保存成功' });
+  } catch (err) {
+    return sendError(res, err, req);
+  }
 });
 
 // DELETE /api/group-manage/groups/:id —— 删除组（级联删除成员）
@@ -345,10 +361,11 @@ router.post('/dimensions/:dimId/apply-grouping', (req, res) => {
     if (rawGroups.length > groupTotal) {
       return res.status(400).json({ error: `分组数量不能超过该维度的 ${groupTotal} 个小组` });
     }
-    // 与单条添加/移动保持同一上限：每组人数不得超过维度设置（且不超过硬上限）
-    const perGroupLimit = dim.members_per_group > 0
-      ? Math.min(dim.members_per_group, MAX_MEMBERS_PER_GROUP)
-      : MAX_MEMBERS_PER_GROUP;
+    // 与单条添加/移动保持同一上限：每组人数不得超过维度设置（且不超过硬上限）。
+    // 「每组人数」是分组规格，超员一律 400，没有确认凭证放行那条路。
+    // 班里有学生没被分到组不是保存错误：智能分组会按上限截断，只写合规的组；
+    // 缺人靠 GET /capacity 的常驻提醒告诉老师，不靠放宽写回校验。
+    const perGroupLimit = groupDim.perGroupLimitOf(dim);
     for (let gi = 0; gi < rawGroups.length; gi++) {
       const names = rawGroups[gi];
       if (!Array.isArray(names)) return res.status(400).json({ error: `第 ${gi + 1} 组的数据需要是姓名数组` });

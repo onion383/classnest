@@ -349,6 +349,7 @@ import { prefetch } from '../utils/dialogPrefetch.js'
 import { isAddActionForRoute } from '../utils/addActionRoute.js'
 import { ref, computed, watch, onMounted, onActivated, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { dutySettingsIntent, takeDutySettingsIntent } from '../utils/todoNavigation.js'
 import axios from 'axios'
 import { shiftDateStr, localDateStr } from '../utils/dateTime.js'
 import { shouldReloadHistory } from '../utils/historyLoadGuard.js'
@@ -714,6 +715,14 @@ watch(() => route.query.action, () => {
   settingsVisible.value = true
 }, { immediate: true })
 
+// 通知中心「值日不足 → 去处理」：直接弹值日设置改项目人数 / 天数。
+// watch 覆盖已在值日页时的点击，onMounted 补住从别页跳进来时已递增的那一次。
+function openDutySettingsFromTodo() {
+  if (!takeDutySettingsIntent()) return
+  settingsVisible.value = true
+}
+watch(dutySettingsIntent, openDutySettingsFromTodo)
+
 // 学生名册是否已就绪。未就绪时同步值日人名会把已有学生误判为「新名字」逐个提交，
 // 故同步前必须先补齐；并发调用共用同一个请求
 let studentsLoaded = false
@@ -864,6 +873,8 @@ const onMasterCellsUpdate = makeCellsUpdate(masterCells, persistMaster, 'duty_te
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做值日（当前页，含当前+模板两张表）
 useUndoShortcut('值日表', {
+  domains: ['duty'],
+  onDataChanged: () => Promise.all([loadActive(), loadMaster()]),
   onAfterUndo: async (label) => { await loadActive(); await loadMaster(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await loadActive(); await loadMaster(); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })
@@ -1829,6 +1840,8 @@ async function loadDutyOverview() {
 }
 
 onMounted(async () => {
+  // 从通知中心跳进来时挂载阶段补一次（watch 只覆盖已挂载时的点击）
+  openDutySettingsFromTodo()
   const fromOverview = await loadDutyOverview()
   if (!fromOverview) {
     // 概览不可用（老后端 / 请求失败）：回退到逐项加载，行为与改造前一致

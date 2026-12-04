@@ -33,6 +33,7 @@ const SPEC = {
   seat_layout: { table: 'seat_slots', kind: 'current', columns: ['mode', 'rows', 'cols', 'seats', 'types', 'desk_pattern', 'aisle_cols', 'groups_config', 'settings'] },
   seat_template: { table: 'seat_slots', kind: 'template', columns: ['mode', 'rows', 'cols', 'seats', 'types', 'desk_pattern', 'aisle_cols', 'groups_config', 'settings'] },
   seat_draft: { table: 'seat_slots', kind: 'draft', columns: ['mode', 'rows', 'cols', 'seats', 'types', 'desk_pattern', 'aisle_cols', 'groups_config', 'settings', 'conditions', 'saved_at'] },
+  seat_draft_master: { table: 'seat_slots', kind: 'draft_master', columns: ['mode', 'rows', 'cols', 'seats', 'types', 'desk_pattern', 'aisle_cols', 'groups_config', 'settings', 'conditions', 'saved_at'] },
   seat_weight: { table: 'seat_slots', kind: 'weight', columns: ['mode', 'rows', 'cols', 'weights', 'types', 'settings'] },
 };
 

@@ -3,7 +3,7 @@ const { sendError } = require('../utils/sendError')
 const router = express.Router();
 const { db } = require('../db');
 const store = require('../services/slotStore');
-const { validateRow } = require('../services/businessRules');
+const { validateRow, seatCapacityOf, assertSeatCapacityForOverride } = require('../services/businessRules');
 const { normalizeSeats, normalizeCellTypes } = require('../services/sanitize');
 // 单格写入的唯一入口（坐标 / 值形状 / 可坐性 / 引用关系都在它里面）
 // resolveNameCells：座位格子里的姓名字符串 → 学生 id（名册外姓名建档），见该模块说明
@@ -144,13 +144,22 @@ router.get('/overview', (req, res) => {
   })
 })
 
+// 容量现算：通知中心「座位不足」待办、设置确认弹窗、从模板导入确认共用这一份口径，
+// 与 PUT 里的 assertSeatCapacity 同源（countUsableSeats + 学生表人数）。
+// target=master 现算模板容量：模板存的时候不绑人数，只有落到实行表那一刻才要判。
+router.get('/capacity', (req, res) => {
+  const table = req.query.target === 'master' ? 'seat_template' : 'seat_layout';
+  const layout = readLayoutDoc(table);
+  res.json(seatCapacityOf(layout.types));
+})
+
 router.get('/', (req, res) => {
   res.json(readLayoutDoc('seat_layout'))
 })
 
 router.put('/', (req, res) => {
   try {
-    const { mode, rows, cols, seats, types, deskPattern, aisleCols, groupsConfig, settings } = req.body;
+    const { mode, rows, cols, seats, types, deskPattern, aisleCols, groupsConfig, settings, _capacityAck } = req.body;
     if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(seats)) {
       return res.status(400).json({ error: '参数格式错误' });
     }
@@ -173,8 +182,11 @@ router.put('/', (req, res) => {
     // 若校验失败而座位没保存，名册里就凭空多出一个人（值日路径踩过同样的坑 v6 · N2-06）。
     const save = db.transaction(() => {
       const finalSeats = resolveNameCells(trimmed);
-      // 依赖既有数据的一致性校验：座位里的学生 id 必须真实存在（尺寸越界也在此拦下）
-      validateRow('seat_layout', { seats: finalSeats, rows, cols, types: parsedTypes.value });
+      // 依赖既有数据的一致性校验：座位里的学生 id 必须真实存在（尺寸越界也在此拦下）。
+      // _capacityAck 只让「老师明确确认过会有 N 人没座位」的这次保存跳过容量守卫，
+      // 其余校验（形状 / 走廊与空位不许有人 / id 真实）照旧。
+      validateRow('seat_layout', { seats: finalSeats, rows, cols, types: parsedTypes.value }, null,
+        { seatCapacityAck: _capacityAck });
 
       const patch = {
         mode: mode || 'single',
@@ -291,31 +303,45 @@ router.put('/master', (req, res) => {
 });
 
 // ======================== 从模板应用到当前座位 ========================
+// 模板是布局样板、存的时候不绑本班人数；一旦整表覆盖到实行表，就必须按实行表的
+// 判据过一遍（引用 / 占用 / 容量）。以前这里直接 setDoc 绕过 validateRow，等于给
+// 容量守卫留了一个旁路：模板 20 座套到 45 人班，界面只有「已应用模板」一句成功提示。
 router.post('/apply-master', (req, res) => {
-    const template = store.getDoc('seat_template');
+  const template = store.getDoc('seat_template');
   if (!template) return res.status(400).json({ error: '模板为空' });
-  const run = db.transaction(() => {
-    // 模板里如果还留着「姓名字符串」格子（老数据），搬过来时顺便认人换成 id。
-    // 模板数据畸形（解析失败）就**原样搬运**，保持既有行为 —— 不能因为解析失败写一个空表进去。
-    let seats = template.seats;
-    try {
-      const parsed = JSON.parse(template.seats || '[]');
-      if (Array.isArray(parsed)) seats = JSON.stringify(resolveNameCells(parsed));
-    } catch (_) { /* best-effort: 畸形模板：原样搬 */ }
-    store.setDoc('seat_layout', {
-      mode: template.mode,
-      rows: template.rows,
-      cols: template.cols,
-      seats,
-      // 格子类型必须跟着一起搬：只抄 seats 不抄 types，抄过来的走廊会变成座位格
-      types: template.types,
-      aisle_cols: template.aisle_cols,
-      groups_config: template.groups_config,
-      settings: template.settings,
+  const { _capacityAck } = req.body || {};
+  try {
+    const run = db.transaction(() => {
+      // 模板里如果还留着「姓名字符串」格子（老数据），搬过来时顺便认人换成 id。
+      // 模板数据畸形（解析失败）就**原样搬运**，保持既有行为 —— 不能因为解析失败写一个空表进去。
+      let seats = template.seats;
+      try {
+        const parsed = JSON.parse(template.seats || '[]');
+        if (Array.isArray(parsed)) seats = JSON.stringify(resolveNameCells(parsed));
+      } catch (_) { /* best-effort: 畸形模板：原样搬 */ }
+      const patch = {
+        mode: template.mode,
+        rows: template.rows,
+        cols: template.cols,
+        seats,
+        // 格子类型必须跟着一起搬：只抄 seats 不抄 types，抄过来的走廊会变成座位格
+        types: template.types,
+        aisle_cols: template.aisle_cols,
+        groups_config: template.groups_config,
+        settings: template.settings,
+      };
+      // 覆盖是整表替换，旧实行表的容量不参与判断（见 assertSeatCapacityForOverride）。
+      // 老师明确确认过「会有 N 人没座位」才放行；其余校验照旧，凭证不豁免。
+      assertSeatCapacityForOverride(patch.types, _capacityAck);
+      validateRow('seat_layout', patch, null, { seatCapacityAck: _capacityAck });
+      store.setDoc('seat_layout', patch);
     });
-  });
-  run();
-  res.json({ message: '已应用模板' });
+    run();
+    res.json({ message: '已应用模板' });
+  } catch (err) {
+    // 业务校验失败带 status=400（businessRules 的 ValidationError），与 PUT / 同口径。
+    return sendError(res, err, req);
+  }
 });
 
 // ======================== 座位位置权重表 ========================
@@ -363,9 +389,14 @@ router.put('/weight', (req, res) => {
 
 // ======================== 草稿表（智能排表的临时草稿） ========================
 // 草稿只在「智能排表」弹窗里恢复：保存本次排表的预览结果与条件。
+// 临时表 / 模板表几何各自独立，草稿也分成两份：默认临时表，?target=master 走模板表。
+// 混用会让恢复时按几何对齐草稿座位整体错位。
 // saved_at 为空串即视为没有草稿（不额外存标记位，避免多一个状态字段）。
+function draftTableOf(req) {
+  return req.query.target === 'master' ? 'seat_draft_master' : 'seat_draft';
+}
 router.get('/draft', (req, res) => {
-    const row = store.getDoc('seat_draft');
+    const row = store.getDoc(draftTableOf(req));
   if (!row || !row.saved_at) return res.json({ exists: false });
   // 草稿的 seats 同样要按矩阵规范化：AI / 历史写入的草稿可能是扁平对象数组，
   // 原样回传会让前端按 seats[行][列] 读到 undefined。
@@ -389,6 +420,7 @@ router.get('/draft', (req, res) => {
 
 router.put('/draft', (req, res) => {
   try {
+    const draftTable = draftTableOf(req);
     const { mode, rows, cols, seats, types, aisleCols, settings, conditions } = req.body;
     if (!Number.isInteger(rows) || !Number.isInteger(cols) || !Array.isArray(seats)) {
       return res.status(400).json({ error: '参数格式错误' });
@@ -412,7 +444,7 @@ router.put('/draft', (req, res) => {
     // 草稿的格子类型同样保留：恢复草稿后走廊/空位要和排表时看到的一致
     const parsedTypes = parseTypesForWrite(types, rows, cols);
     if (parsedTypes.error) return res.status(400).json({ error: parsedTypes.error });
-    const shapeError = gridShapeMismatch('seat_draft', rows, cols, !parsedTypes.skip);
+    const shapeError = gridShapeMismatch(draftTable, rows, cols, !parsedTypes.skip);
     if (shapeError) return res.status(400).json({ error: shapeError });
 
     // 本地时间口径（与全库一致）。原来用 toISOString() 是 UTC，
@@ -430,7 +462,7 @@ router.put('/draft', (req, res) => {
       saved_at: savedAt,
     };
     if (!parsedTypes.skip) patch.types = JSON.stringify(parsedTypes.value);
-    store.setDoc('seat_draft', patch);
+    store.setDoc(draftTable, patch);
     res.json({ message: '草稿已保存', savedAt });
   } catch (err) {
     sendError(res, err, req);
@@ -439,7 +471,7 @@ router.put('/draft', (req, res) => {
 
 // 清除草稿：清空内容与 saved_at，下次启动不再提示
 router.delete('/draft', (req, res) => {
-    store.setDoc('seat_draft', { seats: '[]', conditions: '[]', saved_at: '' });
+    store.setDoc(draftTableOf(req), { seats: '[]', conditions: '[]', saved_at: '' });
   res.json({ message: '草稿已清除' });
 });
 

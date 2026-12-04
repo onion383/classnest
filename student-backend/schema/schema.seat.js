@@ -3,19 +3,20 @@ const { dropObjectIfExists } = require('./schemaUtil');
 function migrateSeat(conn) {
   // 这些名字在 SQL 里是 CREATE VIEW，但老库里可能还是表；DROP VIEW 遇到表会抛错，
   // 直接让 initSchema 中断。先按真实类型删干净，下面的 DROP VIEW/TABLE 就成了空操作。
-  for (const n of ['seat_layout', 'seat_template', 'seat_weight', 'seat_draft']) dropObjectIfExists(conn, n);
+  for (const n of ['seat_layout', 'seat_template', 'seat_weight', 'seat_draft', 'seat_draft_master']) dropObjectIfExists(conn, n);
   // 原 seat_layout / seat_template / seat_draft / seat_weight 四张同构单例表合并为 seat_slots：
-  //   current ：当前座位（mode/rows/cols/seats/types/aisle_cols/groups_config/settings）
-  //   template：座位模板（同上）
-  //   draft   ：智能排表草稿（同上 + conditions/saved_at）
-  //   weight  ：座位位置权重（mode/rows/cols/weights/settings）
+  //   current      ：当前座位（mode/rows/cols/seats/types/aisle_cols/groups_config/settings）
+  //   template     ：座位模板（同上）
+  //   draft        ：智能排表草稿 · 临时表（同上 + conditions/saved_at）
+  //   draft_master ：智能排表草稿 · 模板表（同上；两张表几何独立，草稿也必须各存一份）
+  //   weight       ：座位位置权重（mode/rows/cols/weights/settings）
   //
   // types：与 seats 同尺寸的格子类型矩阵（0 座位 / 1 走廊 / 2 空位）。
   // 走廊从「渲染时按公式虚拟插入的列」变成「矩阵里的一格状态」，显示列与数据列合并成一套，
   // 那种「数据第几列 / 显示第几列」的双编号换算才能删掉而不是继续改。
   conn.exec(`
     CREATE TABLE IF NOT EXISTS seat_slots (
-      kind TEXT PRIMARY KEY CHECK (kind IN ('current','template','draft','weight')),
+      kind TEXT PRIMARY KEY CHECK (kind IN ('current','template','draft','draft_master','weight')),
       mode TEXT NOT NULL DEFAULT 'single',
       rows INTEGER NOT NULL DEFAULT 6,
       cols INTEGER NOT NULL DEFAULT 7,
@@ -46,7 +47,7 @@ function migrateSeat(conn) {
   const seedSlot = conn.prepare(
     `INSERT OR IGNORE INTO seat_slots (kind, rows, cols, seats, types, weights) VALUES (?, ?, ?, ?, ?, ?)`,
   );
-  for (const kind of ['current', 'template', 'draft']) {
+  for (const kind of ['current', 'template', 'draft', 'draft_master']) {
     seedSlot.run(kind, DEFAULT_ROWS, GRID_COLS, seatsJson, typesJson, '[]');
   }
   seedSlot.run('weight', DEFAULT_ROWS, GRID_COLS, '[]', typesJson, '[]');
@@ -76,6 +77,12 @@ function migrateSeat(conn) {
     CREATE VIEW seat_draft AS
       SELECT 1 AS id, mode, rows, cols, seats, types, desk_pattern, aisle_cols, groups_config, settings, conditions, saved_at
       FROM seat_slots WHERE kind = 'draft';
+
+    DROP VIEW IF EXISTS seat_draft_master;
+    DROP TABLE IF EXISTS seat_draft_master;
+    CREATE VIEW seat_draft_master AS
+      SELECT 1 AS id, mode, rows, cols, seats, types, desk_pattern, aisle_cols, groups_config, settings, conditions, saved_at
+      FROM seat_slots WHERE kind = 'draft_master';
   `);
 }
 

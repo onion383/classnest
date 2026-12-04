@@ -133,7 +133,8 @@ test('插入走廊列后的 types 能过后端 assertSeatTypes（走廊只能整
 
 // ---------------- 调用点判据（只测纯函数会假绿）----------------
 function fnBody(src, name) {
-  const start = src.indexOf(`async function ${name}`)
+  const start = Math.max(src.indexOf(`async function ${name}`), src.indexOf(`function ${name}`))
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(start > 0, `${name} 必须存在`)
   // 结尾必须是「缩进 2 空格的行首 }」：这些函数定义在 useSeatGrid() 内部，
   // 用 '\n}\n' 会一路切到文件末尾（useSeatGrid 自己的收尾），把后面的函数全包进来 ——
@@ -141,6 +142,7 @@ function fnBody(src, name) {
   // 用正则而不是 indexOf：本仓库源码是 CRLF，indexOf('\n  }\n') 永远找不到。
   const m = /\r?\n {2}\}\r?\n/.exec(src.slice(start))
   const end = m ? start + m.index : -1
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(end > start, `${name} 的结尾没找到（函数应定义在 useSeatGrid 内部，缩进 2 空格）`)
   return src.slice(start, end)
 }
@@ -150,56 +152,74 @@ test('insertAisleColAt / removeColAt：types/seats/cols 三者同写、整块保
   for (const [fn, label] of [['insertAisleColAt', '插入'], ['removeColAt', '删除']]) {
     const body = fnBody(src, fn)
     // 三行连续赋值：只写 types 会被后端按旧 cols 裁掉，只写 cols 走廊会变座位
+    // @pin student-frontend/src/views/SeatView.vue#*
     assert.match(body, /types\.value = next\.types\r?\n\s*seats\.value = next\.seats\r?\n\s*cols\.value = next\.cols/,
       `${label}走廊列必须 types/seats/cols 一起写`)
-    assert.match(body, /await save\(\)/, `${label}走廊列必须走整块 save（单格 PATCH 不写 types/cols）`)
+    // @pin student-frontend/src/views/SeatView.vue#*
+    assert.match(body, fn === 'insertAisleColAt' ? /await save\(opts\.capacityAck \|\| null\)/ : /await save\(\)/,
+      `${label}走廊列必须走整块 save（单格 PATCH 不写 types/cols）`)
+    // @pin student-frontend/src/views/SeatView.vue#*
     assert.match(body, /restoreGeometry\(before\)/, `${label}失败必须回滚本地几何，否则界面留着一列库里没有的走廊`)
   }
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(fnBody(src, 'insertAisleColAt'), /cols\.value \+ 1 > SEAT_MAX_GRID_COLS/,
     '插入前要挡网格总列数上限（用座位列数去卡会把合法布局判越界）')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /insertAisleColumn\(types\.value, seats\.value, rows\.value, cols\.value, at\)/,
     '要复用它自己的几何纯函数，不能自己拼矩阵')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /removeGridColumn\(types\.value, seats\.value, rows\.value, cols\.value, at\)/)
   // 撤销：后端 grid_snapshot 只回写 JSON 列，不认 cols
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /oldCols: before\.cols, newCols: cols\.value/,
     '撤销记录不带列数的话，撤掉插入后库里是「types 少一列、cols 还是多的」')
   // 快照/回滚也要认 cols —— 少了它，保存失败后 cols 停在 +1，下次保存直接对不上
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /function snapshotGeometry\(\)[\s\S]{0,220}?cols: cols\.value/,
     'snapshotGeometry 必须快照 cols')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /function restoreGeometry\(snap\)[\s\S]{0,200}?cols\.value = snap\.cols/,
     'restoreGeometry 必须回滚 cols')
 })
 
-test('SeatView：权重矩阵先插列、再改 cols；两张表共用同一个撤销批次', () => {
+test('SeatView：权重矩阵先插列、再改 cols；只写当前视图那张表', () => {
   const src = fs.readFileSync(SEATVIEW, 'utf8')
-  const start = src.indexOf('async function applyAisleColInsert')
+  const start = src.indexOf('function applyAisleColInsert')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(start > 0, 'applyAisleColInsert 必须存在（列头右键的插入动作）')
   const body = src.slice(start, src.indexOf('function askAisleColRemove'))
   const shiftAt = body.indexOf('shiftWeightCols(at, +1)')
   const gridAt = body.indexOf('insertAisleColAt(at,')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.ok(shiftAt > 0 && gridAt > 0, '两个动作都得在 applyAisleColInsert 里')
   assert.ok(shiftAt < gridAt, '先对齐权重矩阵再改 cols，否则 resizeWeights 按网格下标裁补，右边各列整体左移')
-  assert.equal((body.split('insertAisleColAt(at, { origin, ...opts })').length - 1), 2,
-    '两张座位表的写入都要带同一个 origin（拆桌时还会展开 opts，不能只匹配字面量）')
-  assert.match(body, /const origin = newUndoBatchId\(\)/, '要生成批次标识')
+  assert.equal((body.match(/insertAisleColAt\(at,/g) || []).length, 1,
+    '几何独立后只写当前视图那张表，不再两张都插')
+  // @pin student-frontend/src/views/SeatView.vue#*
+  assert.match(body, /const g = colMenuGrid\.value/, '按列右键菜单所在的表决定写哪张')
+  assert.match(body, /g\.insertAisleColAt\(at, \{ \.\.\.opts, capacityAck: ack \}\)/, '写入走当前表')
 
   const delStart = src.indexOf('async function applyAisleColRemove')
   const delBody = src.slice(delStart, delStart + 1400)
   // @pin student-frontend/src/views/SeatView.vue#shiftWeightCols
   assert.ok(delBody.indexOf('shiftWeightCols(at, -1)') < delBody.indexOf('removeColAt(at,'),
     '删列同理：先删权重那一列，再让座位表少一列')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(delBody, /restoreWeightCol\(at, removed\)/, '失败要把权重那一列原样插回')
 
   // 删除确认框由行/列共用，必须按 kind 分流（否则删列会去删一行）
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /if \(aisleConfirmKind\.value === 'col'\)/, '确认框要按 kind 分流')
   assert.match(src, /aisleConfirmKind\.value = 'col'/, '列删除要把 kind 设成 col')
 })
 
 test('GridView：colLabelMenu 必须映射进 ctx，否则右键直接抛 TypeError', () => {
   const src = fs.readFileSync(GRIDVIEW, 'utf8')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /colLabelMenu: \{ type: Boolean, default: false \}/, '要有 opt-in prop')
   assert.match(src, /colLabelMenu: toRef\(props, 'colLabelMenu'\)/,
     'ctx 必须映射 colLabelMenu（方法体读的是 ctx.colLabelMenu.value）')
+  // @pin student-frontend/src/views/SeatView.vue#*
   assert.match(src, /'col-label-menu'/, 'emit 列表要登记 col-label-menu')
   assert.match(src, /@contextmenu="onColLabelContextMenu\(\$event, colIdx\)"/, '列头 th 要接右键')
   // 历史坑：方法体读 ctx.X.value，而 ctx 里没映射 X → 右键直接抛 TypeError，

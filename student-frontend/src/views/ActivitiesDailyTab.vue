@@ -16,6 +16,8 @@
       :node-types="ctx.activityNodeTypes"
       :title="'活动时间轴'"
       :max-height="640"
+      search-placeholder="搜索活动"
+      fixed-height
       align-right
     >
       <template #content="{ node }">
@@ -28,7 +30,7 @@
       <template #ops="{ node }">
         <div class="flex items-center gap-1.5">
           <button @click="ctx.openEditActivity(ctx.activityByKey(node.key))" class="bg-info hover:bg-blue-700 text-text-inverse px-2.5 py-0.5 rounded text-xs transition-theme">编辑</button>
-          <button @click="ctx.goAlbum()" class="bg-surface-hover hover:bg-border text-text-secondary px-2.5 py-0.5 rounded text-xs border border-border transition-theme">查看相册</button>
+          <button @click="ctx.goAlbum(ctx.activityByKey(node.key))" class="bg-surface-hover hover:bg-border text-text-secondary px-2.5 py-0.5 rounded text-xs border border-border transition-theme">查看相册</button>
           <button @click="ctx.askDeleteActivity(ctx.activityByKey(node.key))" class="bg-danger hover:bg-red-700 text-text-inverse px-2.5 py-0.5 rounded text-xs transition-theme">删除</button>
         </div>
       </template>

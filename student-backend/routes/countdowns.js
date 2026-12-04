@@ -28,7 +28,7 @@ router.post('/', (req, res) => {
     const r = buildInsert('countdowns', data);
     renumber('countdowns');
     return r;
-  }, (result, hint) => ({ ...hint, row: { ...hint, id: result.lastInsertRowid } }));
+  }, (result, hint) => ({ ...hint, table: 'countdowns', row: { ...hint, id: result.lastInsertRowid } }));
   res.json({ id: result.lastInsertRowid, message: '添加倒计时成功', undoId: result.undoId });
 });
 

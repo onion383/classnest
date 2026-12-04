@@ -277,6 +277,8 @@ const importRequiredFields = computed(() => (activeTab.value === 'countdown'
 const { success } = useNotification()
 const resolveKey = () => (activeTab.value === 'countdown' ? 'countdowns' : 'activities')
 useUndoShortcut(resolveKey, {
+  domains: ['activities'],
+  onDataChanged: () => loadAll(),
   onAfterUndo: (label) => { loadAll(); success(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: (label) => { loadAll(); success(label ? `已重做：${label}` : '已重做') }
 })
@@ -509,9 +511,12 @@ async function onImportData({ fields, rows }) {
   }
 }
 // ---------- 跳转 ----------
-function goAlbum() {
-  // 活动相册未独立设计前，跳转到班级相册页
-  router.push('/album')
+// 活动时间轴「查看相册」：把活动日期带给相册页，由它定位到当天的照片组；
+// 日期缺失/格式不对时不要跳到一本无关的相册，直接提示没匹配到。
+function goAlbum(activity) {
+  const date = String(activity?.时间 || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return useNotification().info('暂无匹配相册')
+  router.push({ path: '/album', query: { date } })
 }
 // ---------- 工具 ----------
 function asTs(str) {

@@ -32,7 +32,7 @@ router.post('/', (req, res) => {
       const r = buildInsert('activities', data);
       renumber('activities');
       return r;
-    })(), (result, hint) => ({ ...hint, row: { ...hint, id: result.lastInsertRowid } }));
+    })(), (result, hint) => ({ ...hint, table: 'activities', row: { ...hint, id: result.lastInsertRowid } }));
     res.json({ id: result.lastInsertRowid, message: '添加活动成功', undoId: result.undoId });
   } catch (err) {
     sendError(res, err, req);

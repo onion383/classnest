@@ -83,9 +83,13 @@ test('§5-4：personKeyOfRecord —— 有 id 只认 id，缺 id 才退回姓名
 })
 
 test('§5-4 接线：请假统计按 personKeyOfRecord 汇总（不再拿姓名当 Map 键）', () => {
-  const src = fs.readFileSync(abs('student-frontend/src/views/LeaveManagement.vue'), 'utf8')
-  assert.match(src, /import \{ personKeyOfRecord \} from '\.\.\/utils\/dutyPersonKey\.js'/, '要复用「人」标识的单源实现')
+  // 2026-12-03：统计逻辑抽进 utils/leaveSummary.js（分页改造后统计读独立全量快照），
+  // 断言跟着真源走；组件只负责调用 buildLeaveStats。
+  const src = fs.readFileSync(abs('student-frontend/src/utils/leaveSummary.js'), 'utf8')
+  const view = fs.readFileSync(abs('student-frontend/src/views/LeaveManagement.vue'), 'utf8')
+  assert.match(src, /import \{ personKeyOfRecord \} from '\.\/dutyPersonKey\.js'/, '要复用「人」标识的单源实现')
   assert.match(src, /const key = personKeyOfRecord\(l\)/, '统计要以身份为键')
   assert.doesNotMatch(src, /const name = l\.姓名 \|\| '未知'\s*\n\s*let row = map\.get\(name\)/,
     '旧的「按姓名取行」写法应已消失')
+  assert.match(view, /buildLeaveStats\(allLeaves\.value\)/, '组件要调用这份按身份汇总的纯函数')
 })

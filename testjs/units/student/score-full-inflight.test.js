@@ -113,3 +113,42 @@ test('B-004 变异反证：抹掉在途判断 → 三次并发发出三次请求
   await Promise.all([r.load('personal'), r.load('personal'), r.load('personal')])
   assert.equal(r.calls.length, 3, '删掉单飞判断后必须真发出三次请求（证明判据真跑）')
 })
+
+// ---- V11.2-11：导出加分记录前必须等全量加载 ----
+function runOpenRecordsExport({ declOverride = null } = {}) {
+  const source = fs.readFileSync(abs(SRC), 'utf8').replace(/\r\n/g, '\n')
+  const decl = declOverride || bodyOf(source, 'async function openRecordsExport()')
+  const calls = []
+  const exportKind = { value: '' }
+  const exportVisible = { value: false }
+  // 首屏只有 1 行；loadFullOf 被 await 后才把 exportRows 补成 3 行
+  let loaded = false
+  const exportRows = { get value() { return { length: loaded ? 3 : 1 } } }
+  const deps = {
+    exportKind, exportRows, exportVisible,
+    scoreMode: { value: 'personal' },
+    loadFullOf: async (mode) => { calls.push(['loadFullOf', mode]); loaded = true; return true },
+    useNotification: () => ({ info: (m) => calls.push(['info', m]) }),
+  }
+  const fn = new Function(...Object.keys(deps),
+    `return async function openRecordsExport() {\n${decl.slice(decl.indexOf('{') + 1, decl.lastIndexOf('}'))}\n};`)(...Object.values(deps))
+  return { fn, calls, exportKind, exportVisible }
+}
+
+test('V11.2-11 真跑：导出前 await loadFullOf，拿到的是全量行数', async () => {
+  // @pin student-frontend/src/views/ScoreManagement.vue#openRecordsExport
+  const r = runOpenRecordsExport()
+  await r.fn()
+  assert.deepEqual(r.calls, [['loadFullOf', 'personal']], '必须先等全量')
+  assert.equal(r.exportKind.value, 'records')
+  assert.equal(r.exportVisible.value, true, '全量就位后才弹导出窗')
+})
+
+test('V11.2-11 变异反证：去掉 await loadFullOf 后首屏行数被当全量', async () => {
+  const src = fs.readFileSync(abs(SRC), 'utf8').replace(/\r\n/g, '\n')
+  const broken = bodyOf(src, 'async function openRecordsExport()').replace(/await loadFullOf\(scoreMode\.value\)\s*/, '')
+  const r = runOpenRecordsExport({ declOverride: broken })
+  await r.fn()
+  assert.deepEqual(r.calls, [], '变异后没有触发全量加载')
+  assert.ok(r.exportVisible.value, '首屏 1 行非空就弹窗——正是导出缺数据的形态')
+})

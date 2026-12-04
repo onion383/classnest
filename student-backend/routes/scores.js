@@ -1,5 +1,5 @@
 const express = require('express');
-const { shortName } = require('../utils/inputRules');
+const { strictShortName } = require('../utils/inputRules');
 const { sendError, clientError } = require('../utils/sendError');
 const router = express.Router();
 const { db } = require('../db');
@@ -52,7 +52,9 @@ router.post('/', (req, res) => {
       data.student_id = null;
       data.姓名 = null;
       data.学号 = null;
-      data.group_name = body.group_name ? shortName(body.group_name, '小组') : null;
+      // 三条写入口统一 50 字上限（V11.2-07）：单条此前 shortName 静默截断，
+      // 编辑/导入路径却没有同款上限，同一小组名落库长度不一致、统计归集对不上。
+      data.group_name = body.group_name ? strictShortName(body.group_name, '小组') : null;
       // 成员数没有列级规则，必须自己防 NaN：`Number(x) || 0` 会把「abc」静默变成 0
       data.成员数 = normNumber(body.成员数, '成员数') ?? 0;
     } else {
@@ -100,7 +102,7 @@ router.post('/', (req, res) => {
     data.加分时间 = sanitizeField(body.加分时间 || now(), 'score_records', '加分时间');
     data.created_at = now();
 
-    const result = writeWithUndo(spec, () => buildInsert('score_records', data), (result, hint) => ({ ...hint, row: { ...hint, id: result.lastInsertRowid } }));
+    const result = writeWithUndo(spec, () => buildInsert('score_records', data), (result, hint) => ({ ...hint, table: 'score_records', row: { ...hint, id: result.lastInsertRowid } }));
     res.json({ id: result.lastInsertRowid, message: '添加加分成功', undoId: result.undoId });
   } catch (err) {
     // 400 而不是 500：这个 handler 里只有入参清洗、跨列校验和一条插入，
@@ -120,6 +122,11 @@ router.put('/:id', (req, res) => {
   // better-sqlite3 会把 NaN 落成 NULL，于是成员数「凭空消失」。这里显式校验。
   if (row['成员数'] !== undefined && row['成员数'] !== null) {
     row['成员数'] = normNumber(row['成员数'], '成员数');
+  }
+  // 与单条录入/导入同一长度口径（V11.2-07）：cleanUp 的列级规则没给 group_name
+  // 设上限，这里补一道，超长抛 400 不静默入库。
+  if (row.group_name !== undefined && row.group_name !== null) {
+    row.group_name = strictShortName(row.group_name, '小组');
   }
   if (Object.keys(row).length === 0) return res.status(400).json({ error: '没有可更新的字段' });
 
@@ -298,7 +305,9 @@ router.post('/import', (req, res) => {
           加分时间: time,
           created_at: now(),
           source: isGroup ? 'group' : 'personal',
-          group_name: isGroup ? sanitizeField(groupName, 'score_records', 'group_name') : null,
+          // 与单条录入/编辑同一 50 字口径（V11.2-07）：此前导入走 sanitizeField
+          // 上限 10000，同一小组名从导入进来比单条录入长得多，统计归集对不上。
+          group_name: isGroup ? strictShortName(sanitizeField(groupName, 'score_records', 'group_name'), '小组') : null,
           成员数: memberCount,
         };
       });

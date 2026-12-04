@@ -222,6 +222,12 @@ export function useSettingsAppearance(ctx) {
       try {
         const { data } = await axios.get('/api/account/security-level')
         ctx.securityLevel.value = data.level || ''
+        // 逐班安全态（V11.2-08/09）：与等级并行拉取，失败不影响等级显示（best-effort）。
+        // 后端 /classes 已回传 encrypted / protect，前端按班标注明文与「加密但未开隐私」。
+        try {
+          const r = await axios.get('/api/account/classes')
+          ctx.classSecurity.value = (r.data && r.data.classes) || []
+        } catch (_) { ctx.classSecurity.value = [] }
       } catch (_) { /* best-effort: 读取失败保持空值 */ } finally {
         ctx.securityLevelLoading.value = false
       }

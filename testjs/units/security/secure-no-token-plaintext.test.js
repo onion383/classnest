@@ -126,9 +126,16 @@ async function interceptorGuard(mod) {
     assert.equal(typeof axios.reqFn, 'function', '安全通道开启时必须装上请求拦截器')
 
     const plain = { user: '登录页明文请求', password: 'p' }
-    const noToken = await axios.reqFn({
-      url: '/api/login', method: 'post', data: plain, headers: {}, __noToken: true,
-    })
+    // 加密拦截器现在是严格模式：加密失败会抛（不降级明文）。无 token 的公开写请求
+    // 必须靠 __noToken 早退绕过整条加密路径，连这一步都不能进。
+    let noTokenErr = null
+    let noToken = null
+    try {
+      noToken = await axios.reqFn({
+        url: '/api/login', method: 'post', data: plain, headers: {}, __noToken: true,
+      })
+    } catch (e) { noTokenErr = e }
+    assert.equal(noTokenErr, null, '无 token 请求体必须原样明文，不能被封成 { session, d }，也不能因加密失败被拦下')
     assert.equal(noToken.data, plain, '无 token 请求体必须原样明文，不能被封成 { session, d }')
     assert.equal(noToken.__origData, undefined, '无 token 请求不能进入加密路径')
 

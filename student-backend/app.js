@@ -268,7 +268,8 @@ app.use('/api/students', auth(['teacher']), createDynamicTableRouter('students',
       }
     });
 
-    // 删前影响预览：返回该生关联的 请假/加分/座位/值日 数量（学生本身不与它们建外键，靠 id/姓名弱关联）
+    // 删前影响预览：返回该生关联的 请假/加分/座位/值日 数量。
+    // 直接按表统计，不依赖外键：新库 student_id 有 ON DELETE CASCADE，老库靠 id/姓名弱关联，口径一致。
     router.get('/:id/relations', (req, res) => {
             const id = Number(req.params.id);
       const student = db.prepare('SELECT * FROM students WHERE id = ?').get(id);
@@ -306,12 +307,37 @@ app.use('/api/students', auth(['teacher']), createDynamicTableRouter('students',
 // Express 默认 404。命中就同步 flush 一次再 next()，本次请求可继续走到刚追加的 layer
 // （实测：请求处理期间 app.use 追加的路由，同一次请求就能命中）。
 // 定时到点与按需走同一个 flushLateLoaders，靠 lateLoaded 保证不重复 app.use。
+//
+// ② 让路链（deferredLoaders）同理：后端 listen 完就广播「就绪」，而这条链是一个 tick 挂一个；
+// 后端重启时页面还停在 /seats、/undo 这些页面上，会立刻重拉数据 —— 撞上还没挂上的前缀，
+// 拿到的是 Express 默认 404，而 404 在客户端表示「接口不存在」，不会重试，
+// 于是那块数据一直空着，直到用户手动刷新（实测：重启后座位表的撤销状态连续 404）。
+// 这个窗口一直都在，任何一次后端重启都会踩到，只是平时不容易注意到。
+const pendingDeferred = new Map();   // 前缀 -> 挂载函数（挂上即从表里摘掉）
+function deferredStep(prefix, mount) {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    pendingDeferred.delete(prefix);
+    mount();
+  };
+  pendingDeferred.set(prefix, run);
+  return run;
+}
 const LATE_PATH_PREFIXES = ['/api/data', '/api/fee-records'];
 let flushLateLoaders = null;
 app.use((req, res, next) => {
   const p = req.path;
   if (flushLateLoaders && LATE_PATH_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`))) {
     try { flushLateLoaders(); } catch (err) { console.error('[defer] 延后路由按需注册失败:', err); }
+  }
+  // 让路链里的前缀：命中就同步挂上再放行，同一次请求即可命中（express 会继续往后走新 layer）
+  for (const [prefix, mount] of pendingDeferred) {
+    if (p === prefix || p.startsWith(`${prefix}/`)) {
+      try { mount(); } catch (err) { console.error('[defer] 让路链按需注册失败:', err); }
+      break;
+    }
   }
   next();
 });
@@ -470,26 +496,26 @@ function startServer(port, attempt = 0) {
       // 分 tick 让路后首屏可能提前到达；若模块还没轮到，dashboard 的 handler
       // 会自己同步 require（功能不坏，但那笔成本就落进首屏等待里）。
       // 所以把首屏依赖集中在链首，把完全用不到的重模块挤到链尾。
-      () => { app.use('/api/schedule', auth(['teacher']), require('./routes/schedule')); },
-      () => { app.use('/api/leaves', auth(['teacher']), require('./routes/leaves')); },
-      () => { app.use('/api/album', auth(['teacher']), require('./routes/album')); },
-      () => { app.use('/api/scores', auth(['teacher']), require('./routes/scores')); },
-      () => { app.use('/api/duty', auth(['teacher']), require('./routes/duty')); },
-      () => { app.use('/api/activities', auth(['teacher']), require('./routes/activities')); },
-      () => { app.use('/api/countdowns', auth(['teacher']), require('./routes/countdowns')); },
+      deferredStep('/api/schedule', () => { app.use('/api/schedule', auth(['teacher']), require('./routes/schedule')); }),
+      deferredStep('/api/leaves', () => { app.use('/api/leaves', auth(['teacher']), require('./routes/leaves')); }),
+      deferredStep('/api/album', () => { app.use('/api/album', auth(['teacher']), require('./routes/album')); }),
+      deferredStep('/api/scores', () => { app.use('/api/scores', auth(['teacher']), require('./routes/scores')); }),
+      deferredStep('/api/duty', () => { app.use('/api/duty', auth(['teacher']), require('./routes/duty')); }),
+      deferredStep('/api/activities', () => { app.use('/api/activities', auth(['teacher']), require('./routes/activities')); }),
+      deferredStep('/api/countdowns', () => { app.use('/api/countdowns', auth(['teacher']), require('./routes/countdowns')); }),
       // ---- 首屏不需要：用户导航到对应页面之前注册完即可 ----
-      () => { app.use('/api/seats', auth(['teacher']), require('./routes/seats')); },
-      () => { app.use('/api/group-manage', auth(['teacher']), require('./routes/groupManage')); },
-      () => { app.use('/api/widget-settings', auth(['teacher']), require('./routes/widgetSettings')); },
-      () => { app.use('/api/undo', auth(['teacher']), require('./routes/undo/undo')); },
-      () => { app.use('/api/search', auth(['teacher']), require('./routes/search')); },
-      () => { app.use('/api/cadres', auth(['teacher']), require('./routes/cadres')); },
+      deferredStep('/api/seats', () => { app.use('/api/seats', auth(['teacher']), require('./routes/seats')); }),
+      deferredStep('/api/group-manage', () => { app.use('/api/group-manage', auth(['teacher']), require('./routes/groupManage')); }),
+      deferredStep('/api/widget-settings', () => { app.use('/api/widget-settings', auth(['teacher']), require('./routes/widgetSettings')); }),
+      deferredStep('/api/undo', () => { app.use('/api/undo', auth(['teacher']), require('./routes/undo/undo')); }),
+      deferredStep('/api/search', () => { app.use('/api/search', auth(['teacher']), require('./routes/search')); }),
+      deferredStep('/api/cadres', () => { app.use('/api/cadres', auth(['teacher']), require('./routes/cadres')); }),
       // 账号数据管理（设置页弹窗）：默认永久保留，清除只由用户显式触发
-      () => { app.use('/api/retention', auth(['teacher']), require('./routes/retention')); },
+      deferredStep('/api/retention', () => { app.use('/api/retention', auth(['teacher']), require('./routes/retention')); }),
       // ⚠️ /api/ai 是首屏依赖（App.vue 挂载后立刻拉 /api/ai/config）。它不许进
       // lateLoaders（那要等 800ms），但配置部分的路由已在「关键路由」区提前挂好，
       // 所以这里只负责完整 ai router 的注册与重模块预热，首屏不会等它。
-      () => { app.use('/api/ai', auth(['teacher']), require('./routes/ai/ai')); },
+      deferredStep('/api/ai', () => { app.use('/api/ai', auth(['teacher']), require('./routes/ai/ai')); }),
     ];
 
     // ---- 首屏用不到的重模块（延后注册）----

@@ -356,6 +356,8 @@ const onClearSearch = () => {
 
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销、重做本页班费表
 useUndoShortcut('fee_records', {
+  domains: ['fee'],
+  onDataChanged: () => { fetchRecords(); void loadStats() },
   onAfterUndo: (label, change) => { const ok = applyUndoChange(change); if (!ok) fetchRecords(); else void loadStats(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: (label, change) => { const ok = applyUndoChange(change); if (!ok) fetchRecords(); else void loadStats(); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })

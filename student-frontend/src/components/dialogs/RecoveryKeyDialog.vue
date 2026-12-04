@@ -3,7 +3,7 @@
       <div class="bg-surface rounded-lg p-6 border border-border shadow-lg dialog-card" style="width: 26rem; max-width: 92vw;">
         <h3 class="text-lg font-bold mb-1">{{ title }}</h3>
         <p class="text-xs text-text-muted mb-3">{{ description }}</p>
-        <div v-if="phrase" class="p-3 rounded-lg mb-3 font-mono text-sm leading-6 bg-bg border border-border select-all break-all">{{ phrase }}</div>
+        <div v-if="phrase" class="p-3 rounded-lg mb-3 font-mono text-sm leading-6 border border-border select-all subpanel-glass break-all">{{ phrase }}</div>
         <div class="flex gap-2 mb-3">
           <button type="button" @click="downloadTxt" class="bg-info hover:bg-info-hover text-text-inverse px-3 py-2 rounded-lg text-sm flex-1">下载文本</button>
           <button type="button" @click="copyPhrase" class="bg-info hover:bg-info-hover text-text-inverse px-3 py-2 rounded-lg text-sm flex-1">复制</button>

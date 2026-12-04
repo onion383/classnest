@@ -255,23 +255,74 @@ test.after(() => {
 // V11-Q-04：覆盖事件必须传达到前端。
 // renameKey 自己已经返回 overwrittenResidual，但返回值没人接就等于没发生 ——
 // 用户改个名字，凭空少了「登录保持 180 天」，界面上一点交代都没有。
-test('V11-Q-04 接线：改名路由把 overwrittenResidual 放进响应', () => {
-  const src = require('#testjs/paths').read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
-  // 这两串在全文件各只出现一次（改名路由内），不必再切片段 —— 切片起点一旦偏移，
-  // 断言会「因为没找到前缀」而不是「因为逻辑坏了」红，那种失败误导人。
-  // @pin student-backend/services/authPolicy.js#renameKey
-  assert.match(src, /const policyMove = authPolicy\.renameKey\(user\.username, newName\);/, '返回值必须接住')
-  // @pin student-backend/services/authPolicy.js#renameKey
-  assert.match(src, /overwrittenPolicyReset: !!\(policyMove && policyMove\.overwrittenResidual\)/,
-    '覆盖标记必须随响应回传，否则前端无从提示')
+//
+// V11.2-14：原判据是 read 源码 + 正则钉「const policyMove = ...」与响应字段，
+// 函数体被掏空/字段拼错但文本形态还在就假绿。改为真挂 PUT /username 发请求，
+// 直接断言响应体里的 overwrittenPolicyReset —— 断言对象是路由**输出**，不是源码文本。
+const Module = require('node:module')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+
+function loadRenameRouter(renameKeyResult) {
+  const dbm = new Proxy({
+    registryFindBySlug: () => ({}),
+    registryRename: () => {},
+    registryFindAllByUsername: () => [],
+    accountFindByUsername: () => null,
+  }, { get: (t, p) => (p in t ? t[p] : () => undefined) })
+  const authMw = () => (req, _res, next) => {
+    req.user = { username: 'oldname', userId: 1, dbSlug: '@a', sid: 'sid-1' }
+    next()
+  }
+  const userStore = { findById: () => ({ id: 1, username: 'oldname', password: '' }), findIdByUsername: () => null, updateUsername: () => {} }
+  const bcrypt = { compare: async () => true }
+  const secLevel = { resolveSecurityLevel: () => 'plain', securityLevelForBundle: () => 'plain', bundleNeedsNewPassword: () => false }
+  const cred = { revokeAccountSessions: () => {}, rotateAccountSessions: () => ({ sid: 'sid-1' }) }
+  const authPolicyStub = { renameKey: () => renameKeyResult, signOptsFor: () => ({}), daysFor: () => 30 }
+  const acctRename = { renameUsernameWithCompensation: () => ({ ok: true }) }
+  const jwt = { sign: () => 'signed-token' }
+  const sc = { bindAuth: () => {} }
+
+  const orig = Module._load
+  Module._load = function (req, parent, isMain) {
+    if (parent && /routes[\\/]account\.js$/.test(parent.filename || '')) {
+      if (req === '../middleware/auth') return { auth: authMw, SECRET: 's', TOKEN_COOKIE_MAX_AGE: 1, signMediaToken: () => 'media' }
+      if (req === '../services/userStore') return userStore
+      if (req === '../dbManager/dbManager') return dbm
+      if (req === '../utils/securityLevel') return secLevel
+      if (req === '../services/bcryptAsync') return bcrypt
+      if (req === '../services/credentialChange') return cred
+      if (req === '../services/authPolicy') return authPolicyStub
+      if (req === '../services/accountRename') return acctRename
+      if (req === '../services/secureChannel') return sc
+      if (req === 'jsonwebtoken') return jwt
+    }
+    return orig.call(this, req, parent, isMain)
+  }
+  const file = require.resolve('../../../student-backend/routes/account.js')
+  delete require.cache[file]
+  try { return require('../../../student-backend/routes/account.js') } finally { Module._load = orig }
+}
+
+test('V11-Q-04 真挂：改名路由把 overwrittenResidual 放进响应体', async () => {
+  // renameKey 返回带残留标记 → 响应必须带 overwrittenPolicyReset: true
+  const fx = createBackendDb({ label: 'auth-policy-rename' })
+  try {
+    const router = loadRenameRouter({ overwrittenResidual: true })
+    await fx.mount('/api/account', router)
+    const r = await fx.call('PUT', '/username', { newUsername: 'newname', password: '' })
+    assert.equal(r.status, 200, JSON.stringify(r.json))
+    // @pin student-backend/routes/account.js#renameKey
+    assert.equal(r.json.overwrittenPolicyReset, true, '残留标记必须真的回传，不能只在源码里写个字段')
+  } finally { fx.close() }
 })
 
-test('[变异反证] 把返回值丢掉（直接调 renameKey 不接），接线判据必须红', () => {
-  const { read } = require('#testjs/paths')
-  const src = read('student-backend/routes/account.js').replace(/\r\n/g, '\n')
-  const mutated = src.replace('const policyMove = authPolicy.renameKey(user.username, newName);',
-    'authPolicy.renameKey(user.username, newName);')
-  assert.notEqual(mutated, src, '变异没匹配到')
-  assert.equal(/const policyMove = authPolicy\.renameKey\(/.test(mutated), false,
-    '把返回值丢掉后，这条判据必须找不到「接住」的写法')
+test('V11-Q-04 变异反证：renameKey 返回无残留时响应标记必须为 false', async () => {
+  const fx = createBackendDb({ label: 'auth-policy-rename-neg' })
+  try {
+    const router = loadRenameRouter({ overwrittenResidual: false })
+    await fx.mount('/api/account', router)
+    const r = await fx.call('PUT', '/username', { newUsername: 'newname', password: '' })
+    assert.equal(r.status, 200, JSON.stringify(r.json))
+    assert.equal(r.json.overwrittenPolicyReset, false, '没有残留时不能误报覆盖（真跑能区分两种返回）')
+  } finally { fx.close() }
 })

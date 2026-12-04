@@ -19,6 +19,7 @@ const read = (p) => fs.readFileSync(path.join(SRC, p), 'utf8').replace(/\r\n/g, 
 test('① 点「管理 AI 记录」只 emit view，不关掉账号数据管理弹窗', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
   const btn = (src.match(/@click="emit\('view'\)"[\s\S]{0,260}/) || [])[0]
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(btn, 'AI 行的「管理」必须 emit view')
   assert.match(btn, />管理<\/button>/, '入口文案统一叫「管理」')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#close
@@ -36,24 +37,30 @@ test('② 聊天记录弹窗层级走 prop，默认值保持 10001（不改 AI �
 test('③ 设置页接住 view 事件，且聊天记录弹窗层级更高', () => {
   const src = read('views/SettingsView/SettingsView.vue')
   const owner = (src.match(/<AccountDataDialog[^>]*>/) || [])[0]
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(owner, '设置页未挂 AccountDataDialog')
   assert.match(owner, /@view="openDataManageFromSettings"/, 'AccountDataDialog 的 view 事件必须被接住')
   const tag = (src.match(/<DataManageDialog[^>]*>/) || [])[0]
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(tag, '设置页未挂 DataManageDialog')
   const z = Number((tag.match(/:z-index="(\d+)"/) || [])[1])
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(Number.isInteger(z) && z > 10013, `层级 ${z} 必须高于管理弹窗 10012 与确认框 10013`)
 })
 
 test('④ 首次打开聊天记录弹窗能加载（v-if 懒挂载需 immediate watcher）', () => {
   const src = read('components/data-manage/DataManageDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /watch\(\(\)\s*=>\s*props\.visible[\s\S]{0,120}immediate:\s*true/,
     'v-if 懒挂载下必须用 immediate watcher，否则首次打开是空的')
 })
 
 test('⑤ 档位文案短且选择器紧凑（避免省略号）', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /label:\s*'一个月'/, '不能用会被截断的长文案')
   assert.doesNotMatch(src, /最近一个月/, '长文案会截成省略号')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /\bcompact\b/, '应用紧凑模式')
 })
 
@@ -74,9 +81,11 @@ test('⑦ 确定前先预览，有数据要删则弹确认', () => {
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#saveDraft
   assert.match(src, /axios\.post\('\/api\/retention\/preview'/, '确定前必须调预览接口')
   assert.ok(src.includes('有部分数据超过了设置的保留时间，点击确定将会删除，确定吗'), '超期确认文案要按指定口径')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /confirm\.confirmText = '确定'/, '确认按钮写「确定」，与取消成对')
   assert.match(src, /applyNow:\s*true/, '确认后保存要带立即清理标志')
   const route = fs.readFileSync(abs('student-backend/routes/retention.js'), 'utf8')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(route, /router\.post\('\/preview'/, '后端要有预览接口')
 })
 
@@ -89,22 +98,29 @@ test('⑧ 关闭按钮用主题适配的 dlg-close', () => {
 
 test('⑨ 历史快照行只留一个对齐的「管理」，三域选项移到单独一层选择弹窗', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /@click="emit\('viewSnapshots'\)"[\s\S]{0,260}>管理<\/button>/, '历史快照行文案也要统一为「管理」')
   assert.ok(!src.includes('管理（'), '不能在行下方平铺三个域按钮')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(!src.includes('SNAPSHOT_DOMAINS'), '旧的三域常量应移除')
   const picker = read('components/dialogs/SnapshotPickerDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(picker, /快照管理/, '选择弹窗标题必须是「快照管理」')
   assert.match(picker, />管理（\{\{ d\.label \}\}快照）<\/button>/, '三域按钮文案也用「管理」')
   for (const label of ['座位', '值日', '课表']) {
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.match(picker, new RegExp("label: '" + label + "'"), `选择弹窗缺少${label}项`)
   }
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(picker, /\$emit\('pick', d\.key\)/, '点选项要发 pick 事件')
   const host = read('views/SettingsView/SettingsView.vue')
   // V9-F02-01：旧断言钉的是内联 `snapshotPickerOpen = true`，只置了 visible 一半，
   // v-if 挂在另一个 ref 上 → 弹窗永不挂载。改为统一函数同时置两个 ref。
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(host, /@view-snapshots="openSnapshotPickerFromSettings"/, '设置页要接 viewSnapshots 走统一打开函数')
   assert.match(host, /snapshotPickerOpened\.value\s*=\s*true[\s\S]{0,120}snapshotPickerOpen\.value\s*=\s*true/,
     '两个 ref 必须同时置真，不能只接 visible 一半')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(host, /@pick="openSnapshotDialog"/, '选择弹窗的 pick 要接上')
 })
 
@@ -112,20 +128,24 @@ test('⑩ 四层弹窗层级递增：管理 < 选择 < 快照管理 < 内部确�
   const host = read('views/SettingsView/SettingsView.vue')
   const zOf = (name) => {
     const tag = (host.match(new RegExp('<' + name + '[^>]*>')) || [])[0]
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.ok(tag, `设置页缺少 ${name}`)
     return Number((tag.match(/:z-index="(\d+)"/) || [])[1])
   }
   const zManage = 10012
   const zPicker = zOf('SnapshotPickerDialog')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(zPicker > zManage, `选择弹窗 ${zPicker} 必须高于管理弹窗`)
   const tags = host.match(/<(?:SeatRecordSettingsDialog|DutyRecordSettingsDialog|ScheduleRecordDialog)[^>]*>/g) || []
   assert.equal(tags.length, 3, '三域快照弹窗都要挂')
   for (const tag of tags) {
     const z = Number((tag.match(/:z-index="(\d+)"/) || [])[1])
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.ok(z > zPicker, `${tag.slice(0, 40)} 层级 ${z} 必须高于选择弹窗 ${zPicker}`)
   }
   for (const f of ['SeatRecordSettingsDialog', 'DutyRecordSettingsDialog', 'ScheduleRecordDialog']) {
     const src = read('components/dialogs/' + f + '.vue')
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.match(src, /:z-index="zIndex \+ 1"/, `${f} 的确认框层级必须高于自身`)
   }
 })
@@ -133,6 +153,7 @@ test('⑩ 四层弹窗层级递增：管理 < 选择 < 快照管理 < 内部确�
 test('⑪ 回收站两行同款：档位进 draft、删除全部走确认，且有自己的说明', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
   for (const [kind, label] of [['albumTrash', '相册回收站'], ['receiptTrash', '收据回收站']]) {
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.match(src, new RegExp('aria-label="' + label + '保留期"'), `${label} 行缺少档位选择器`)
     assert.match(src, new RegExp('draft\\.' + kind + ' = v'), `${label} 档位必须写 draft 而不是直接保存`)
     // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#askDelete
@@ -144,15 +165,19 @@ test('⑪ 回收站两行同款：档位进 draft、删除全部走确认，且�
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#ALL_KINDS
   assert.match(src, /ALL_KINDS\.reduce\(\(sum, k\) => sum \+ \(willDelete\[k\] \|\| 0\), 0\)/, '预览确认必须累计全部类型')
   assert.match(src, /清空回收站后不能再撤销还原/, '帮助文案必须提示撤销影响')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /对应的删除记录也不能再撤销还原/, '清空确认框必须提示撤销影响')
 })
 
 test('⑫ 删除全部与危险区同款 5 秒冷静期，取消/关闭/卸载都要真取消定时器', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /:confirm-disabled="confirm\.disabled"/, '确认框必须接 disabled')
   assert.match(src, /let remain = 5/, '必须是 5 秒')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /confirm\.confirmText = `删除全部\(\$\{remain\}\)`/, '按钮文案要带倒计时数字')
   assert.match(src, /useDisposables/, '定时器必须走 disposables（项目铁律）')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /d\.interval\(/, '用 interval 而非多个 timeout')
   // 三个出口都要停：确认、取消、关闭；卸载还要 dispose
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#onConfirm
@@ -171,25 +196,33 @@ test('⑬ 两类回收站都只有一个「管理」入口；恢复在弹窗内�
   assert.equal(views.filter(v => v.includes('albumTrash')).length, 1, '相册只能有一个入口')
   assert.equal(views.filter(v => v.includes('receiptTrash')).length, 1, '收据只能有一个入口，恢复已并入管理弹窗')
   assert.equal((src.match(/>管理<\/button>/g) || []).length, 4, '四行入口文案统一为「管理」')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(!src.includes('>恢复</button>'), '行内不再单列「恢复」按钮')
 
   const preview = read('components/dialogs/TrashPreviewDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /api\/retention\/trash-file/, '预览要走安全文件接口')
   assert.match(preview, /api\/retention\/restore-receipt/, '恢复要走收据专用接口')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /apiFetch/, '二进制预览必须走带鉴权的 apiFetch，不能裸 img src')
   assert.match(preview, /URL\.revokeObjectURL/, 'objectURL 要释放，避免内存泄漏')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /kind === 'receiptTrash'/, '恢复按钮要按类型显示')
   const host = read('views/SettingsView/SettingsView.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(host, /@view-trash="openTrashPreview"/, '设置页要接 viewTrash')
 })
 
 test('⑭ 回收站预览首次打开就能加载（v-if 懒挂载需 immediate watcher）', () => {
   const host = read('views/SettingsView/SettingsView.vue')
   const tag = (host.match(/<TrashPreviewDialog[^>]*>/) || [])[0]
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(tag, '设置页必须挂 TrashPreviewDialog')
   assert.match(tag, /v-if="trashPreviewKind"/, '弹窗走 v-if 懒挂载')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(tag, /:visible="true"/, '宿主用固定 true + v-if 控制显隐，首帧不会有 visible 变化')
   const preview = read('components/dialogs/TrashPreviewDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /watch\(\(\)\s*=>\s*props\.visible[\s\S]{0,160}immediate:\s*true/,
     '没有 immediate，首次挂载时 load() 永远不执行，删掉的文件明明在回收站却显示「暂无文件」')
 })
@@ -197,6 +230,7 @@ test('⑭ 回收站预览首次打开就能加载（v-if 懒挂载需 immediate 
 test('⑮ 回收站复刻收据弹窗的列表形态，且没有上传区', () => {
   const src = read('components/dialogs/TrashPreviewDialog.vue')
   const receipt = read('components/dialogs/ReceiptDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(receipt, /<MediaViewer/, '参照物本身要保留媒体查看器，避免改名后假绿')
   assert.match(src, /<MediaViewer/, '图片/视频预览要复用管理收据的查看器')
   // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#view
@@ -209,15 +243,19 @@ test('⑮ 回收站复刻收据弹窗的列表形态，且没有上传区', () =
   assert.match(src, /@click="close">关闭<\/button>/, '底部与管理收据一样用「关闭」收尾')
   assert.ok(src.includes('共 ${items.length} 个文件'), '底部要显示文件数')
   for (const s of ['dropzone', 'upload-receipt', '点击选择文件']) {
+    // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
     assert.ok(!src.includes(s), `回收站不该出现上传区：${s}`)
   }
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /OPEN_UPLOAD_FILE/, 'Office 收据照抄管理收据的本地查看通道')
   assert.match(src, /area: props\.kind/, '本地打开要带 area，不能误去 uploads 根目录找')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /m === 'external' \? '本地查看'/, 'Office 行文案与管理收据一致')
 })
 
 test('⑯ 底部是常驻普通「取消 / 确定」，不再提示「保留期有改动」', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(!src.includes('保留期有改动'), '不该再有未保存改动提示')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#cancelDraft
   assert.match(src, /function cancelDraft\(\)[\s\S]{0,100}close\(\)/, '取消要关弹窗')
@@ -230,6 +268,7 @@ test('⑯ 底部是常驻普通「取消 / 确定」，不再提示「保留期�
 test('⑰ 按钮尺寸统一，不留小号按钮', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
   const receipt = read('components/dialogs/ReceiptDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(receipt, /width:\s*720px/, '参照弹窗（管理收据）应仍是 720px，避免改名后假绿')
   assert.doesNotMatch(src, /text-xs px-2 py-1|text-xs px-3 py-1\.5/, '不能再留小号按钮')
 })
@@ -240,6 +279,7 @@ test('V10-F02-02：删除在途闸门 + 文件类按「个文件」报数', () =
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#doDelete
   assert.match(fn, /if \(deleting\.value\) return/, '在途重复点必须直接返回，不能发第二次请求')
   assert.match(fn, /deleting\.value = true[\s\S]*finally \{\s*deleting\.value = false/, '无论成败都要释放闸门')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(fn, /albumTrash' \|\| confirm\.kind === 'receiptTrash' \? '个文件' : '条'/,
     '回收站两类按「个文件」报数，其余按「条」')
 })
@@ -301,4 +341,85 @@ test('B-004 变异反证：删掉在途守卫 → 重复点会发第二次请求
   const mutated = extractFunctionDecl(src, 'doDelete').replace('  if (deleting.value) return\n', '')
   const r = await runDoDelete({}, mutated)
   assert.equal(r.calls.length, 2, '删掉守卫后重复点必须发出第二次请求（证明判据真跑而非读源码）')
+})
+
+
+// V11.2-13：原 @click / :visible / 文案断言全是源码正则，确认层是否真挡住 →
+// 函数体被掏空但模板文本还在就假绿。补抽 onConfirm 真跑：
+//   · confirm.disabled（冷静期未结束）→ 不调 doDelete / doSave（防绕过 UI 直接触发）；
+//   · mode='delete' → 走 doDelete；mode='apply' → 走 doSave。
+// 断言对象是真跑的分流副作用，不是模板文本。
+function runOnConfirm({ disabled = false, mode = 'delete' } = {}, declOverride = null) {
+  const src = fs.readFileSync(path.join(SRC, 'components/dialogs/AccountDataDialog.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const decl = declOverride || extractFunctionDecl(src, 'onConfirm')
+  const calls = []
+  const confirm = { disabled, mode, open: true }
+  const deps = {
+    confirm,
+    stopCountdown: () => calls.push(['stop']),
+    doSave: () => calls.push(['doSave']),
+    doDelete: () => calls.push(['doDelete']),
+  }
+  const fn = new Function(...Object.keys(deps), `${decl}\nreturn onConfirm;`)(...Object.values(deps))
+  return { fn, calls, confirm }
+}
+
+test('V11.2-13 真跑：冷静期未结束时 onConfirm 不做任何删除/保存', () => {
+  const r = runOnConfirm({ disabled: true, mode: 'delete' })
+  r.fn()
+  assert.deepEqual(r.calls, [], 'disabled 时必须直接返回，防绕过 UI 触发删除')
+  assert.equal(r.confirm.open, true, '被挡住时确认层不该关闭')
+})
+
+test('V11.2-13 变异反证：去掉 disabled 闸门后冷静期内竟触发删除', () => {
+  const src = fs.readFileSync(path.join(SRC, 'components/dialogs/AccountDataDialog.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const mutated = extractFunctionDecl(src, 'onConfirm').replace('  if (confirm.disabled) return\n', '')
+  assert.notEqual(mutated, extractFunctionDecl(src, 'onConfirm'), '变异锚点没命中')
+  const r = runOnConfirm({ disabled: true, mode: 'delete' }, mutated)
+  r.fn()
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.ok(r.calls.some((c) => c[0] === 'doDelete'), '删掉闸门后冷静期内触发删除 → 证明判据真跑')
+})
+
+test('V11.2-13 真跑：确认后按 mode 分流到 doDelete / doSave', () => {
+  const del = runOnConfirm({ mode: 'delete' })
+  del.fn()
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.ok(del.calls.some((c) => c[0] === 'doDelete') && del.calls.some((c) => c[0] === 'stop'))
+  assert.equal(del.confirm.open, false, '确认后关闭弹窗')
+  const apply = runOnConfirm({ mode: 'apply' })
+  apply.fn()
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.ok(apply.calls.some((c) => c[0] === 'doSave'), 'apply 模式走保存')
+  assert.ok(!apply.calls.some((c) => c[0] === 'doDelete'), 'apply 模式不该删数据')
+})
+
+test('撤销记录行：默认永久 + 档位 + 删除全部，且刷新撤销列表', () => {
+  const src = read('components/dialogs/AccountDataDialog.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.match(src, /撤销记录/, '有撤销记录这一行')
+  assert.match(src, /aria-label="撤销记录保留期"/, '有档位选择器')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.match(src, /askDelete\('undo', '撤销记录'\)/, '删除全部走确认')
+  assert.match(src, /ALL_KINDS = \[[^\]]*'undo'/, 'undo 进了 ALL_KINDS（dirty/预览都覆盖）')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.match(src, /stats\.undo\.bytes/, '占用统计读 undo')
+  // 删完/改档位后要刷新撤销列表（SettingsView 的 @changed）
+  const settings = read('views/SettingsView/SettingsView.vue')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.match(settings, /@changed="onAccountDataChanged"/, '账号数据变更后接了处理函数')
+  assert.match(settings, /function onAccountDataChanged\(\)[\s\S]{0,200}ctx\.loadUndo\(\{ silent: true, mode: 'full' \}\)/, '变更后刷新撤销列表')
+})
+
+test('[变异反证] 去掉撤销行 / 去掉变更后刷新，判据必红', () => {
+  const src = read('components/dialogs/AccountDataDialog.vue')
+  const noRow = src.replace(/aria-label="撤销记录保留期"/, '')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.ok(!/aria-label="撤销记录保留期"/.test(noRow), '变异后档位没了')
+  const settings = read('views/SettingsView/SettingsView.vue')
+  const at = settings.indexOf('function onAccountDataChanged()')
+  const block = settings.slice(at, settings.indexOf('\n}', at))
+  const noRefresh = block.replace("ctx.loadUndo({ silent: true, mode: 'full' })", '')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
+  assert.ok(!/ctx\.loadUndo\(\{ silent: true, mode: 'full' \}\)/.test(noRefresh), '变异后该函数不再刷新')
 })

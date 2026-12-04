@@ -196,6 +196,9 @@ function listClasses(username) {
     slug: rec.slug,
     className: rec.class_name || '',
     protect: rec.protect === 1,
+    // 逐班加密态（V11.2-08）：账号级聚合判 plain 时，界面要能列出「哪几个班明文」。
+    // 用 encrypted 与 protect 分列，前端才不会把「加密但未开隐私」误说成只能恢复词找回（V11.2-09）。
+    encrypted: rec.encrypted !== 0,
   }));
 }
 
@@ -293,7 +296,7 @@ function disablePrivacy(username, { password }) {
 // 改登录密码时同步换掉「密码包裹」（恢复词包裹不受影响）。
 // useMemoryKey：本次会话就是用恢复词解锁的（用户已忘记旧密码），直接用内存里的库钥匙重包裹，
 // 不再要求旧密码；否则必须用旧密码解包验证。
-function rewrapPassword(username, { oldPassword, newPassword, useMemoryKey = false, slug = '' }) {
+function rewrapPassword(username, { oldPassword, newPassword, mnemonic, useMemoryKey = false, slug = '' }) {
   // 多班级：显式 slug 时只重包该班（恢复链路逐班调用）；默认按账号遍历全部隐私班。
   // 此前只包首班 → 改密后其余班的钥匙仍用旧密码包裹，新密码打不开、旧密码已失效，
   // 整班被锁死（V11-INCR-03）。单班账号仍是一次循环，行为不变。
@@ -303,10 +306,14 @@ function rewrapPassword(username, { oldPassword, newPassword, useMemoryKey = fal
   if (!recs.length) return { changed: false };
 
   // 先把所有班都解开、再统一写：中途某班密码错误时不留下「首班已换、其余未换」的半状态。
+  // 解锁来源按「旧密码 → 恢复词 → 内存钥匙」兜底：恢复词路径（忘记旧密码）此前只带了
+  // useMemoryKey，但登录/定位只解锁首班（registryFindByUsername LIMIT 1），非首班内存无钥匙
+  // → 抛「密码错误」。恢复词本就能解每个班的 wrapped_by_mnemonic（enablePrivacy 逐班用同一词
+  // 包裹），传进来逐班兜底即可。写入仍留在第二个循环，不跨「两阶段写」的 P1 门槛（V11.2-01）。
   const opened = [];
   for (const rec of recs) {
     if (rec.protect !== 1) continue;
-    let unlocked = oldPassword ? unlockPrivacy(rec, { password: oldPassword }) : null;
+    let unlocked = unlockPrivacy(rec, { password: oldPassword, mnemonic });
     if (!unlocked && useMemoryKey) {
       const memKey = getUnlockedKey(rec.slug);
       if (memKey) unlocked = { key: memKey };
@@ -348,9 +355,31 @@ function resolveByDbFile(filename) {
   return { slug, username: row.username };
 }
 
+// 恢复词登录：把该账号名下所有隐私班的库钥匙都解出来装进内存表。
+// 背景（V11.2-01）：登录/定位只解当前班（registryFindByUsername LIMIT 1），但改密
+// rewrapPassword 要按账号遍历全部隐私班。用恢复词登录的用户忘记密码，发生在设置页
+// 的 byMnemonic 改密（PUT /password）又拿不到恢复词原文，只能靠内存钥匙——若只装了
+// 首班，非首班 getUnlockedKey 为空 → 抛「密码错误」。恢复词本就能解每个班的
+// wrapped_by_mnemonic（enablePrivacy 逐班用同一词包裹），故登录时逐班解好装内存。
+// 只装钥匙不开连接：N 个班就是 N 次 KDF（与登录本身同量级），不额外占 sqlite 连接。
+function unlockAllPrivacyWithMnemonic(username, mnemonic) {
+  if (!mnemonic) return [];
+  const slugs = [];
+  for (const rec of registryFindAllByUsername(username)) {
+    if (!rec || rec.protect !== 1) continue;
+    if (getUnlockedKey(rec.slug)) { slugs.push(rec.slug); continue; }
+    const unlocked = unlockPrivacy(rec, { mnemonic });
+    if (unlocked) {
+      setUnlockedKey(rec.slug, unlocked.key, 'mnemonic');
+      slugs.push(rec.slug);
+    }
+  }
+  return slugs;
+}
+
 module.exports = {
   registryListValid, createTeacher, deleteTeacher, resolveByUsername, resolveByDbFile,
   // 多班级
   resolveClass, listClasses, linkAccount, backfillPasswordHash,
-  isProtected, enablePrivacy, disablePrivacy, rewrapPassword,
+  isProtected, enablePrivacy, disablePrivacy, rewrapPassword, unlockAllPrivacyWithMnemonic,
 };

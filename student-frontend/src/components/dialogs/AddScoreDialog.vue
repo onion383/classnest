@@ -41,41 +41,30 @@
       <!-- 个人加分：学生选择（带候选列表） -- 仅新增模式 -->
       <div v-if="!isEdit && mode === 'personal'" class="mb-3">
         <label class="block text-sm text-text-secondary mb-1">选择学生 <span class="text-danger">*</span></label>
-        <div class="relative">
-          <input
-            v-model="keyword"
-            type="text"
-            placeholder="输入姓名搜索"
-            class="w-full px-3 py-2 text-sm rounded-lg bg-surface-hover border border-border focus:outline-none focus:border-primary"
-            @focus="listVisible = true"
-            @blur="delayHide" aria-label="输入姓名搜索"/>
-          <div
-            v-if="listVisible"
-            ref="studentListRef"
-            class="absolute left-0 right-0 top-full mt-1 bg-surface border border-border rounded-lg shadow-lg max-h-40 overflow-y-auto z-10 app-custom-scroll"
-          >
-            <div
-              v-for="s in filteredStudents"
-              :key="s.id"
-              class="px-3 py-2 text-sm cursor-pointer hover:bg-primary/10 transition-theme"
-              @mousedown.prevent="selectStudent(s)"
-            >
-              <span class="text-text">{{ s.姓名 }}</span>
-              <span v-if="s.学号" class="ml-2 text-xs text-text-muted">{{ s.学号 }}</span>
-              <span v-if="s.is_provisional" class="ml-2 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
-            </div>
-            <div v-if="!filteredStudents.length" class="px-3 py-2 text-sm text-text-muted">无匹配学生</div>
-          </div>
-          <!-- 候选学生：细滑块 + 淡入（与下拉同宽，覆盖层以 relative 外壳定位） -->
-          <CustomScrollbar
-            v-if="listVisible"
-            :target="studentListRef"
-            compact
-            :arrows="false"
-            auto-hide
-            :min-thumb="16"
-          />
-        </div>
+        <input
+          ref="studentInputRef"
+          v-model="keyword"
+          type="text"
+          placeholder="输入姓名搜索"
+          class="w-full px-3 py-2 text-sm rounded-lg bg-surface-hover border border-border focus:outline-none focus:border-primary"
+          @focus="onStudentFocus"
+          @blur="delayHide" aria-label="输入姓名搜索"/>
+        <!-- 候选浮层：Teleport + fixed，不占文档流、不推下方模式切换与分数控件 -->
+        <StudentCandidatePopup
+          :visible="listVisible"
+          :anchor-el="studentInputRef"
+          :items="filteredStudents"
+          :row-key-prefix="keyword"
+          :position="{ minWidth: 160 }"
+          empty-text="无匹配学生"
+          @select="selectStudent"
+        >
+          <template #row="{ item }">
+            <span class="text-text">{{ item.姓名 }}</span>
+            <span v-if="item.学号" class="ml-2 text-xs text-text-muted">{{ item.学号 }}</span>
+            <span v-if="item.is_provisional" class="ml-2 text-[10px] leading-4 px-1 rounded bg-warning/15 text-warning">临时</span>
+          </template>
+        </StudentCandidatePopup>
       </div>
 
       <!-- 小组加分：先选择分组，再选择小组 -- 仅新增模式 -->
@@ -169,7 +158,7 @@ import axios from 'axios'
 import { ref, computed, watch } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
 import AppSelect from '../base/AppSelect.vue'
-import CustomScrollbar from '../base/CustomScrollbar.vue'
+import StudentCandidatePopup from '../base/StudentCandidatePopup.vue'
 import DialogShell from '../base/DialogShell.vue'
 import '../../styles/dialog-transition.css'
 import { useNotification } from '../../composables/useNotification.js'
@@ -191,8 +180,8 @@ const emit = defineEmits(['cancel', 'delete', 'update', 'confirm', 'import'])
 
 const keyword = ref('');
 const listVisible = ref(false);
-// 候选学生列表滚动容器（自定义滚动条的目标）
-const studentListRef = ref(null)
+// 锚点输入框：公共浮层按它量视口坐标（不占文档流，不推下方控件）
+const studentInputRef = ref(null)
 const selected = ref(null);
 // 下拉延迟收起：可替换定时器（每次自动撤掉上一次），随组件卸载自动清
 const scheduleHide = useDisposables().defer();
@@ -328,6 +317,9 @@ function selectStudent(s) {
   selected.value = s;
   keyword.value = s.姓名 || '';
   listVisible.value = false;
+}
+function onStudentFocus() {
+  listVisible.value = true
 }
 function delayHide() {
   scheduleHide(() => { listVisible.value = false; }, 150);

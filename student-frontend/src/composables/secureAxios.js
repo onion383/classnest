@@ -3,11 +3,12 @@
 //
 // 只对 JSON 请求体加密，FormData（文件上传）与 GET（无 body）直通；
 // 响应若为 { d: 'iv.tag.ct' } 密文则自动解密后写回 res.data。
+// 加密失败**不降级明文**：安全模式下后端不认明文，放行等于泄露 + 必然 401（见 secureChannel）。
 // 会话过期（15 分钟）导致解密失败时，清空会话并重试一次（重新握手），
 // 避免一次请求因为被动过期而失败。
 
 import {
-  safe, encryptBody, decryptBody, clearSession,
+  safe, encryptBody, decryptBody, resetSession, secureUnavailable,
   markAuthBound, resetAuthBinding,
 } from './secureChannel'
 import { decideSecureRetry } from './secureRetry.js'
@@ -47,8 +48,11 @@ export function setupSecureAxios(axios) {
         config.data = await encryptBody(d, config.__perf)
         config.headers = config.headers || {}
         config.headers['Content-Type'] = 'application/json'
-      } catch (_) { // best-effort: 加密失败（如握手异常）时不阻断请求，回落到明文直通，保证功能可用
-
+      } catch (e) {
+        // 【严格】加密失败不再「明文直通」：安全模式下后端不认明文，
+        // 放行只会把整份请求体（成绩 / 学生名单 / 请假记录）裸放在回环上，还必然 401。
+        // 直接拦下这次请求，错误交给调用方提示用户。
+        throw secureUnavailable(e)
       }
       return config
     } finally {
@@ -99,7 +103,7 @@ export function setupSecureAxios(axios) {
         // 桌面组件把信封当课表/值日数据用（settings.sections）→ 渲染崩成白板。
         // 这里对所有方法统一：清会话、重建信道、原请求重发一次（GET 直接重发，
         // 有 body 的按新会话重新加密），彻底自愈。
-        clearSession()
+        resetSession()
         const cfg = res.config
         if (cfg && cfg.__retryDecrypt !== true) {
           cfg.__retryDecrypt = true
@@ -152,7 +156,7 @@ export function setupSecureAxios(axios) {
     if (retry === 'degraded') {
       cfg.__retryDegraded = true
       cfg.__forceAuthToken = true
-      clearSession()
+      resetSession()
       if (cfg.__origData) {
         cfg.__retrySecure = true
         try {
@@ -186,7 +190,9 @@ export function setupSecureAxios(axios) {
     if (retry === 'session') {
       cfg.__retrySession = true
       cfg.__retrySecure = true
-      clearSession()
+      // 过期类重置用 resetSession（不推进代次）：见 secureChannel.js 的说明 ——
+      // 推进会作废其它并发请求正在飞的握手，反而制造一串「session invalidated」。
+      resetSession()
       if (cfg.__origData) {
         try {
           // 带 body 的要按**新会话**重新加密（旧密文绑定的是旧会话密钥）

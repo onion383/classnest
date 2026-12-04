@@ -55,6 +55,7 @@ module.exports = {
   enablePrivacy: account.enablePrivacy,
   disablePrivacy: account.disablePrivacy,
   rewrapPassword: account.rewrapPassword,
+  unlockAllPrivacyWithMnemonic: account.unlockAllPrivacyWithMnemonic,
   // 超级隐私模式：解锁后的库钥匙只在内存；锁库用于登出
   getUnlockedKey: base.getUnlockedKey,
   setUnlockedKey: base.setUnlockedKey,

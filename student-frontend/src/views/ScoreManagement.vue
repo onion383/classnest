@@ -282,6 +282,8 @@ const importRequiredFields = computed(() => isGroup.value ? ['小组'] : ['姓�
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销、重做加分表
 const { success: n } = useNotification()
 useUndoShortcut('score_records', {
+  domains: ['scores'],
+  onDataChanged: () => loadAll(),
   onAfterUndo: (label) => { loadAll(); n(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: (label) => { loadAll(); n(label ? `已重做：${label}` : '已重做') }
 })
@@ -548,8 +550,12 @@ async function refreshRecords() {
   if (await loadAll()) useNotification().success(`已刷新${isGroup.value ? '小组' : '个人'}加分记录`)
 }
 // 导出加分记录（当前加分对象的全部记录，列与导入模板一致）
-function openRecordsExport() {
+async function openRecordsExport() {
   exportKind.value = 'records'
+  // 列表分页只加载首屏（PAGE_SIZE=50），全量仅在统计页签触发。若用户切到统计页后
+  // 在全量返回前就点导出，直接读 exportRows 只会拿到首屏 ≤50 行（V11.2-11）。
+  // loadFullOf 是单飞 Promise，已加载时在途/已完成都会立即返回，不重复请求。
+  await loadFullOf(scoreMode.value)
   if (exportRows.value.length === 0) return useNotification().info('暂无加分记录可导出')
   exportVisible.value = true
 }

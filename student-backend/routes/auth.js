@@ -298,6 +298,13 @@ router.post('/login', async (req, res) => {
   }
   // 登录成功：清掉该账号 + IP 的失败计数
   loginThrottle.resetLogin(String(username), req.ip);
+  // 恢复词登录：把该账号名下所有隐私班的钥匙都解出来装内存。登录/定位只解当前班，
+  // 之后设置页的 byMnemonic 改密（PUT /password）要按账号重包全部隐私班又拿不到恢复词，
+  // 只能靠内存钥匙——只装首班会让非首班抛「密码错误」（V11.2-01）。恢复词本就能解
+  // 每个班的包裹，这里逐班解好；只装钥匙不开连接，开销与登录本身同量级。
+  if (unlockedByMnemonic && mnemonic) {
+    dbManager.unlockAllPrivacyWithMnemonic(String(username), mnemonic);
+  }
   // 懒迁移：补 accounts 行 + 把同用户名的各库归属到该账号 + 回填密码哈希（三者都幂等）
   const accountId = dbManager.linkAccount(String(username), user.password || '');
   dbManager.backfillPasswordHash(accountId, user.password || '');
@@ -581,8 +588,10 @@ router.post('/recover-password', async (req, res) => {
     }
     if (!resolved) return res.status(404).json({ error: '账号不存在' });
     try {
-      // 先换密码包裹，再改 users 里的密码；顺序反了会出现新旧密码都解不开库
-      dbManager.rewrapPassword(name, { newPassword: String(newPassword), useMemoryKey: true });
+      // 先换密码包裹，再改 users 里的密码；顺序反了会出现新旧密码都解不开库。
+      // 多班隐私账号：恢复词能解每个班的 wrapped_by_mnemonic，传进去逐班兜底解锁
+      // （此前只靠首班内存钥匙，非首班抛「密码错误」→ V11.2-01）。
+      dbManager.rewrapPassword(name, { newPassword: String(newPassword), mnemonic: phrase, useMemoryKey: true });
       // 哈希是异步的：先算完再写库，避免把 Promise 对象写进 password 列
       const newHash = await bcryptHash(String(newPassword), 10);
       userStore.setPasswordByName(resolved.conn, name, newHash);

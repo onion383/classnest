@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { setupSecureAxios } from '../composables/secureAxios'
-import { applyAuthHeader, safe } from '../composables/secureChannel'
+import { applyAuthHeader, safe, SECURE_UNAVAILABLE } from '../composables/secureChannel'
 import { waitForBackendReady, isBackendUnreachable, resetBackendReady } from './backendReady'
 import { absorbRenewal } from './apiUrl'
 import { getToken as loadStoredToken } from './authStorage'
@@ -161,10 +161,10 @@ export function setupApiClient({
       })
       // 记录了「本次确实携带 token」，响应成功后据此把会话标记为已绑定身份
       if (carriedToken) config.__authProofToken = true
-      // 凭据降级：安全模式下 applyAuthHeader 握手失败会退回明文 Bearer，而后端在安全模式下
-      // 不收明文凭据 → 这次请求必然 401。标记出来，响应拦截器遇到这种 401 时**不**按「登录过期」
-      // 处理（否则一次握手抖动就把用户的 token 清掉、直接踢回登录页），而是让 secureAxios
-      // 重建会话后重试。
+      // 凭据降级标记（历史）：安全模式改为严格后，applyAuthHeader 握手失败会直接抛
+      // SECURE_UNAVAILABLE（本轮请求根本不发），不会再有「静默降级明文」的请求走到这里，
+      // 所以这个标记已不可能被置位。secureRetry 的 degraded 分支同理成了历史分支
+      // （保留是为了不牵动它的判据；下次清理连同 secure-retry.test.js 一起删）。
       if (safe() && !config.headers['X-Auth-Proof']) config.__credentialDegraded = true
       return config
     } finally {
@@ -210,6 +210,11 @@ export function setupApiClient({
 
       // 主动取消的请求不是故障，既不探测也不重试
       if (error.code === 'ERR_CANCELED') return Promise.reject(error)
+
+      // 安全通道建不起来：请求已被拦下，**绝不以明文发出**（见 secureChannel 的严格模式）。
+      // retryable 只对「握手没拿到 HTTP 应答」为真 —— 后端刚重启时值得按不可达再试一次；
+      // 4xx（后端没装握手端点）/ 本地故障（拿不到主密钥、登出竞态）重试无用，直接失败。
+      if (error.code === SECURE_UNAVAILABLE && !error.retryable) return Promise.reject(error)
 
       if (isBackendUnreachable(error) && config) {
         // 没拿到任何响应 = 后端可能已不可达。触发一次探测，把用户的每一次失败操作变成探针

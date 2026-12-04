@@ -57,6 +57,7 @@ const LOGICAL = Object.freeze({
   seat_template: 'seat_slots',
   seat_weight: 'seat_slots',
   seat_draft: 'seat_slots',
+  seat_draft_master: 'seat_slots',
 });
 
 const ALL_LOGICAL = Object.freeze(Object.keys(LOGICAL))

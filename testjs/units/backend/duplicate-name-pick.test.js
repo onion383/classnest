@@ -9,8 +9,8 @@
 //   ① 显示层：formatStudentLabel 对两个同名学生给出不同文案；
 //   ② 写入层：把 CadreTreeList 的 confirmAdd 抽出来、注入 props/emit 真跑 ——
 //      点选第二个「张敏」必须 emit 第二个（id=2），不能退回按姓名取第一个；
-//   ③ 手输同名 / 名册里查无此人：必须提示且不 emit（不能发 id:null）。
-//   ④ 变异反证：把点选分支改回「按姓名 find 第一个」，②那条判据必须失败。
+//   ③ 手输同名必须提示且不 emit；名册外姓名放行（id 留空，后端按姓名建临时学生）。
+//   ④ 变异反证：点选退回「按姓名 find 第一个」、临时学生放行改回拦截，对应判据必须失败。
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
@@ -31,11 +31,11 @@ function runConfirmAdd({ allStudents, keyword, picked, nodeId = 'n1' }, declOver
   const pickedStudent = { value: picked }
   const props = { allStudents, node: { id: nodeId } }
   const factory = new Function(
-    'addKeyword', 'pickedStudent', 'props', 'useNotification', 'closeSuggest', 'emit',
+    'keyword', 'pickedStudent', 'props', 'editTarget', 'editDialogVisible', 'useNotification', 'closeSuggest', 'emit',
     `${decl}\nreturn confirmAdd;`,
   )
   const confirmAdd = factory(
-    addKeyword, pickedStudent, props,
+    addKeyword, pickedStudent, props, { value: null }, { value: false },
     () => ({ error: (m) => errors.push(m) }),
     () => {},
     (ev, payload) => emits.push([ev, payload]),
@@ -85,11 +85,15 @@ test('写入层：手输同名不替用户挑人，提示从候选里选', () =>
   assert.equal(addKeyword.value, '张敏', '提示后要保留输入，让用户接着从候选里选')
 })
 
-test('写入层：名册里查无此人必须提示，不能发 id:null', () => {
-  const { emits, errors } = runConfirmAdd({ allStudents: TWINS, keyword: '李雷', picked: null })
-  assert.deepEqual(emits, [], '认不出人就不能写')
-  assert.equal(errors.length, 1)
-  assert.match(errors[0], /未找到学生/)
+test('写入层：名册外姓名按临时学生放行（id 留空，后端建档）', () => {
+  const { emits, errors, addKeyword } = runConfirmAdd({ allStudents: TWINS, keyword: '李雷', picked: null })
+  assert.deepEqual(errors, [], '名册外姓名不该弹「找不到学生」')
+  assert.equal(emits.length, 1, '要放行给后端按姓名建档')
+  const [ev, payload] = emits[0]
+  assert.equal(ev, 'add-student')
+  assert.equal(payload.student.id, null, 'id 留空才能走后端按姓名建档分支')
+  assert.equal(payload.student.姓名, '李雷')
+  assert.equal(addKeyword.value, '', '提交后清空输入框')
 })
 
 test('写入层：点选后改了输入框（姓名对不上）不冒充点选，仍按姓名认人', () => {
@@ -112,4 +116,17 @@ test('变异反证：点选分支退回「按姓名 find 第一个」后，点�
   assert.equal(emits.length, 1)
   assert.equal(emits[0][1].student.id, 1,
     '退回按姓名 find 后必然写成第一个张敏 —— 这正是②要拦的错人，说明判据有区分力')
+})
+
+test('变异反证：名册外放行改回拦截后，临时学生判据必须失败', () => {
+  const src = fs.readFileSync(TREE, 'utf8')
+  const decl = extractFunctionDecl(src, 'confirmAdd')
+  const mutated = decl.replace(
+    'if (!student) student = { id: null, 姓名: name }',
+    'if (!student) return',
+  )
+  assert.notEqual(mutated, decl, '变异没匹配到临时学生放行分支')
+
+  const { emits } = runConfirmAdd({ allStudents: TWINS, keyword: '李雷', picked: null }, mutated)
+  assert.equal(emits.length, 0, '改回拦截后真的没发出去 —— 说明判据有区分力')
 })

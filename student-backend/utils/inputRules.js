@@ -18,6 +18,16 @@ function shortName(value, label, fallback = '') {
   return s || fallback
 }
 
+/** 严格短名：清洗后超长抛 400（不静默截断），空值回 fallback。
+ *  V11.2-06/07：同一字段的多条写入入口必须同一口径 —— 有的截断到 50、有的 400 拒绝、
+ *  有的不设上限，导致超长名字在单条入口被悄悄砍短、换条入口却能原样入库。统一为
+ *  「>50 一律 400 拒绝并提示」，用户能看见失败并改短，不产生静默数据变化。 */
+function strictShortName(value, label, fallback = '') {
+  const raw = cleanText(value == null ? '' : value)
+  if (raw.length > MAX_SHORT_NAME) throw clientError(`${label}不能超过 ${MAX_SHORT_NAME} 个字`)
+  return raw || fallback
+}
+
 /** 整表排序用的 id 列表：正整数、去重、条数上限。 */
 function positiveIds(ids, label = 'ids', max = MAX_ID_LIST) {
   if (!Array.isArray(ids) || ids.length === 0) throw clientError(`${label} 不能为空`)
@@ -47,4 +57,4 @@ function assertEntryLimit(entries) {
   return n
 }
 
-module.exports = { MAX_SHORT_NAME, MAX_ID_LIST, MAX_ZIP_ENTRIES, shortName, positiveIds, dayParam, assertEntryLimit }
+module.exports = { MAX_SHORT_NAME, MAX_ID_LIST, MAX_ZIP_ENTRIES, shortName, strictShortName, positiveIds, dayParam, assertEntryLimit }

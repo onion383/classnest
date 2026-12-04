@@ -38,7 +38,7 @@
       <button @mouseenter="ctx.prefetch(ctx.loadExportExcel)" @click="ctx.openExport()" class="bg-warning hover:bg-warning-hover text-text-inverse px-4 py-2 rounded flex items-center gap-1 transition-theme"><IconGlyph name="download" :size="14" tint="current" /> 导出{{ ctx.isGroup ? '小组' : '个人' }}加分</button>
     </div>
 
-    <!-- 今日时间轴 -->
+    <!-- 今日时间轴：搜索行浮入动画由 LeaveTimeline 统一提供，本页自动获得，无需另写一份 -->
     <LeaveTimeline
       :nodes="ctx.timelineNodes"
       :node-types="ctx.timelineNodeTypes"

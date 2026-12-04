@@ -91,6 +91,30 @@ export function resetAuthBinding() { authBound = false }
 //   安全模式 → X-Auth-Proof 密文凭据（已绑定且未强制时凭据内不含 token）
 //   明文模式 → Authorization: Bearer（兼容未启用安全通道的环境）
 // forceToken：绑定失效后重试时必须带 token 重新建立绑定。
+// ===== 严格模式：安全通道建不起来就「不发」 =====
+//
+// 为什么不再以明文兜底：安全模式下后端只认 X-Auth-Proof（见 middleware/auth.js 的
+// resolveAuth：有主密钥时明文 Authorization 一律丢成 token: null），明文请求必然 401。
+// 也就是说降级的收益是 0，代价是把 token 和请求体（成绩、学生姓名、请假记录…）裸放在
+// 回环上——即使被 401 拒掉，字节也已经出去了。宁可这次请求失败。
+//
+// code 固定：请求层据此识别「这不是网络故障」，不要当「后端不可达」去探测重试
+// （那会白等好几轮）；retryable 只对「握手根本没拿到 HTTP 应答」为真——后端刚重启时
+// 值得再试，而 4xx（如明文模式后端没装握手端点）/ 本地故障（拿不到主密钥）重试无用。
+export const SECURE_UNAVAILABLE = 'SECURE_UNAVAILABLE'
+
+export function secureUnavailable(cause) {
+  const detail = String((cause && cause.message) || cause || '未知原因')
+  const err = new Error(`安全通道建立失败，本次请求已阻止（不会以明文发送）：${detail}`)
+  err.code = SECURE_UNAVAILABLE
+  // 上线文案：调用方原样展示给用户（AI 气泡 / 提示条），不被脱敏函数改写
+  err.expose = true
+  err.handshakeStatus = Number(cause && cause.handshakeStatus) || 0
+  err.retryable = !err.handshakeStatus && !(cause && cause.code === 'SECURE_LOCAL')
+  if (cause) err.cause = cause
+  return err
+}
+
 export async function applyAuthHeader(headers, token, { forceToken = false, perf = null } = {}) {
   const h = headers || {}
   delete h.Authorization
@@ -102,16 +126,13 @@ export async function applyAuthHeader(headers, token, { forceToken = false, perf
       h['X-Auth-Proof'] = await encryptAuthProof(withToken ? token : '', perf)
       return withToken
     } catch (e) {
-      // 握手异常时退化为明文头：后端会以 auth-required 拒绝并触发一次重建会话的重试。
-      // 注意：安全模式下后端不收明文 Bearer（resolveAuth 只认信道凭据），这条降级路径
-      // 必然 401——开发模式下在 console 里留痕，否则「拿不到 master key / 握手失败」
-      // 在桌面组件窗口里完全静默（console 由 main.widget.js 收进 desktop-layer.log）。
-      // 正式打包版不输出（import.meta.env.DEV 在构建期摇掉，不留运行时代码）。
+      // 【严格】不退回明文：直接拦下这次请求，由调用方把错误交给用户。
+      // 曾经这里是把 token 直接塞进 Authorization 头再 return true，配合后端 401 再重试
+      // 一轮——等于「注定失败的请求 + 凭据明文上路」。
       if (import.meta.env.DEV) {
-        console.warn('[secure-channel] 信道凭据生成失败，降级明文 Bearer：', e?.message || e)
+        console.warn('[secure-channel] 信道凭据生成失败，已阻止请求（不发明文）：', e?.message || e)
       }
-      h.Authorization = `Bearer ${token}`
-      return true
+      throw secureUnavailable(e)
     }
   }
   h.Authorization = `Bearer ${token}`
@@ -209,7 +230,7 @@ async function ensureSession() {
   pendingSession = (async () => {
     const master = await getMasterKey()
     seg('IPC')
-    if (!master) throw new Error('secure channel: no master key')
+    if (!master) throw Object.assign(new Error('secure channel: no master key'), { code: 'SECURE_LOCAL' })
 
     // 裸 fetch 绕开了 axios，也绕开了 axios 拦截器里的「等后端就绪」重试。启动期它常在
     // 后端 app.listen 之前发出 → 连接被拒 → Chromium 网络栈退避约 210ms（实测打包版
@@ -259,8 +280,10 @@ async function ensureSession() {
     const key = await subtle.importKey('raw', ke, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
     seg('derive')
     // 握手期间发生了登出/换号：这次会话属于旧用户，不能写回。
-    // 抛错让调用方重试（重试会走一次新的握手），而不是拿旧会话继续发请求。
-    if (gen !== sessionGen) throw new Error('secure channel: session invalidated')
+    // 抛错让调用方放弃这次请求（**不重试**：重试会拿新代次再握手，等于把刚登出的
+    // 用户/旧 token 重新建回一个会话，正是这条守卫要防的事）。
+    // 注意「代次变化」只由登出/换号触发；会话过期走 resetSession()，不动代次。
+    if (gen !== sessionGen) throw Object.assign(new Error('secure channel: session invalidated'), { code: 'SECURE_LOCAL' })
     sessionKey = key
     sessionId = peer.sessionId
     if (!hsEndMarked) { hsEndMarked = true; hsMark(`握手完成 ${Date.now() - _hsT0}ms 分段(${_seg.join(' / ')})`) }
@@ -285,14 +308,18 @@ async function requestHandshake(pub) {
       return { pub: res.pub, sessionId: res.sessionId }
     }
     // 失败原因由主进程给（main.ipc-contract 的 fail()），透出来便于定位
-    throw new Error('secure channel: ' + ((res && res.error) || 'handshake failed'))
+    const msg = String((res && res.error) || 'handshake failed')
+    const failed = new Error('secure channel: ' + msg)
+    const code = /handshake failed (\d{3})/.exec(msg)
+    if (code) failed.handshakeStatus = Number(code[1])
+    throw failed
   }
   const resp = await fetch(BASE() + '/api/secure/handshake', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ pub }),
   })
-  if (!resp.ok) throw new Error('secure channel: handshake failed ' + resp.status)
+  if (!resp.ok) throw Object.assign(new Error('secure channel: handshake failed ' + resp.status), { handshakeStatus: resp.status })
   return resp.json()
 }
 
@@ -323,14 +350,16 @@ export async function decryptBody(d, perf) {
 
 // --- 流式（SSE）专用封装 ---
 // 请求体：安全通道开启时加密整个 body（与其它 JSON API 一致）；否则原样返回。
-// 降级：握手失败时退回明文，保证「开关不一致」也能各自正常工作。
+// **不再降级明文**：握手失败就抛 SECURE_UNAVAILABLE，这一次对话请求直接失败。
+// 早先的行为是 catch 里 clearSession() 后 return obj —— 于是整段对话（含历史、附件）
+// 明文发出去，后端在安全模式下还必然 401，纯粹是泄露 + 必然失败。
 export async function encodeStreamRequest(obj) {
   if (!safe()) return obj
   try {
     return await encryptBody(obj)
-  } catch (_) {
-    clearSession()
-    return obj
+  } catch (e) {
+    resetSession()
+    throw secureUnavailable(e)
   }
 }
 
@@ -349,14 +378,25 @@ export async function decodeStreamEvent(raw) {
   return obj
 }
 
-// 会话失效（15 分钟超时等）后强制清空，下次请求重新握手
-export function clearSession() {
-  // 代次 +1：让在途的握手回来时发现「会话已作废」而不再写回
-  sessionGen++
+// 会话失效（服务端判定过期 / 响应解不开 / 桌面端 15 分钟被动过期）：清密钥与身份绑定，
+// **不推进代次**。
+//
+// 为什么必须区分：代次（sessionGen）表达的是「用户换了」，用来作废「旧用户的在途握手」。
+// 把它同时当作「会话过期」的标记，会让后端一重启（内存会话全丢）时，所有并发请求
+// 各清一次会话、各推一次代次，互相把对方正在飞的握手判成旧用户 → 全部降级明文 → 必然 401，
+// 也就是控制台里那一片「session invalidated + 降级明文」。过期只是换一把会话密钥，
+// 用户没变，在途握手理应能落地。
+export function resetSession() {
   sessionKey = null
   sessionId = null
   // 新会话在后端没有任何绑定，下一次请求必须重新携带 token 建立身份
   authBound = false
+}
+
+// 登出 / 换号：推进代次让旧用户的在途握手作废，再清会话。
+export function clearSession() {
+  sessionGen++
+  resetSession()
 }
 
 // 登出/换号必须清掉信道会话：会话密钥与「已绑定身份」标记都是**跟着用户走**的状态。

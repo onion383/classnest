@@ -44,6 +44,7 @@
           :editingCell="ctx.editingCell"
           :hideMoveButtons="true"
           :hideSelectAll="true"
+          show-row-number
           :maxRows="10"
           :opColumnWidth="190"
           @startEdit="ctx.startEdit"

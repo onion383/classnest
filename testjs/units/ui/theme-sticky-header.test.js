@@ -147,26 +147,27 @@ test('变异反证：图标改回 flex 居中 / 搜索色改回半透明后守�
   assert.throws(() => assertHeadCentered(pale), undefined, '改回半透明白后判据仍绿 = 假绿')
 })
 
-// ---- 数据行文字居中：只有带行拖柄的第一列留位，且左右对称 ----
-const CENTERED_TD = "fieldIndex === 0 && !hideMoveButtons && !readonly ? 'px-6' : 'px-2'"
+// ---- 数据行文字居中：拖柄已移入首列，数据列统一 px-2（无单侧 pl-6 导致偏右） ----
+// 旧实现是第一数据列挂 px-6 给行拖柄留位；拖柄并入首列后，数据列不再需要留位。
+const CENTERED_TD = "'px-2'"
 
 function assertCellCentered(src) {
   // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#onCellClick
-  assert.match(src, new RegExp(CENTERED_TD.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
-    '第一列用 px-6 左右对称留位、其余列 px-2，文字才真正居中')
+  assert.match(src, /\{ 'dt-col-src-hidden': colDragIndex === fieldIndex \},\s*'px-2'/,
+    '拖柄移入首列后，数据列统一 px-2，文字才真正居中')
   // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#onCellClick
-  assert.doesNotMatch(src, /text-center relative pl-6/, '全列 pl-6（左 24 / 右 8）会让整表文字偏右')
+  assert.doesNotMatch(src, /text-center relative pl-6|fieldIndex === 0 && !hideMoveButtons.*px-6/,
+    '任何单侧 pl-6 / 第一列 px-6 留位都会让整表文字偏右')
 }
 
-test('数据行文字居中，拖柄留位只在第一列且左右对称', () => {
+test('数据行文字居中，数据列无单侧留位', () => {
   assertCellCentered(fs.readFileSync(abs(DT), 'utf8'))
 })
 
-test('变异反证：改回全列 pl-6 后守卫必须红', () => {
+test('变异反证：改回第一列 pl-6 后守卫必须红', () => {
   const src = fs.readFileSync(abs(DT), 'utf8')
-  const broken = src.replace(CENTERED_TD, "'px-2' : 'px-2'")
-    .replace('class="border border-border py-1 text-center relative"',
-      'class="border border-border px-2 py-1 text-center relative pl-6"')
+  const broken = src.replace(/\{ 'dt-col-src-hidden': colDragIndex === fieldIndex \},\s*'px-2'/,
+    "{ 'dt-col-src-hidden': colDragIndex === fieldIndex }, fieldIndex === 0 ? 'pl-6 px-2' : 'px-2'")
   // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.vue#onCellClick
   assert.ok(broken !== src, '变异没匹配到单元格 padding')
   assert.throws(() => assertCellCentered(broken), undefined, '改回 pl-6 后判据仍绿 = 假绿')

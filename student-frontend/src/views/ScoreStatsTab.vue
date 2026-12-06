@@ -48,6 +48,7 @@
         :fields="ctx.scoreFields"
         :rows="ctx.scoreRows"
         :editing-cell="ctx.editingCell"
+        show-row-number
         hide-select-all
         hide-move-buttons
         hide-add-row

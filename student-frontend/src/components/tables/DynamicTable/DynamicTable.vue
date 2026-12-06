@@ -82,14 +82,16 @@
       <thead>
         <tr ref="theadRow">
           <TransitionGroup :name="colAnimDone ? 'col-flip' : 'static-col'" tag="">
-          <!-- 全选复选框（可通过 hideSelectAll 隐藏，但列始终存在；noSelect 可整列隐藏） -->
+          <!-- 首列：把本表已有的元素集中到同一格，表头顺序 #→全选。
+               只读且无序号时整列不渲染；noSelect 表只留序号。sticky 固定左侧（表头+数据行同列）。 -->
           <th
-            v-if="!readonly && !noSelect"
-            key="col-checkbox"
-            class="bg-primary text-text-inverse border border-border px-1 py-1 text-center w-8 col-static"
+            v-if="!readonly || showRowNumber"
+            key="col-leading"
+            class="bg-primary text-text-inverse border border-border px-1 py-1 text-center col-leading"
           >
+            <span v-if="showRowNumber" class="mr-2">#</span>
             <input
-              v-if="!hideSelectAll"
+              v-if="!readonly && !noSelect && !hideSelectAll"
               type="checkbox"
               aria-label="全选"
               :checked="isAllSelected"
@@ -127,7 +129,7 @@
                 @click.stop="$emit('search', field.name)"
                 class="dt-col-name-btn cursor-pointer bg-transparent border-0 p-0 text-inherit font-[inherit]"
               >
-                {{ field.label || (field.name === 'id' ? 'ID' : field.name) }}<span v-if="isProtectedField(field)" class="text-warning ml-0.5" title="核心字段，禁止删除">*</span>
+                {{ field.label || (field.name === 'id' ? 'ID' : field.name) }}<span v-if="isProtectedField(field)" class="text-warning ml-0.5" title="核心字段，禁止删除或改名">*</span>
               </button>
               <!-- 筛选入口：未筛选=放大镜，已筛选=漏斗；排序/值筛选都在面板里。
                    面板是懒加载 chunk，悬停按钮即预取，点开无需等待。
@@ -205,9 +207,19 @@
 
             <!-- 普通行 -->
             <template v-else>
-              <!-- 复选框 -->
-              <td v-if="!readonly && !noSelect" class="border border-border px-1 text-center align-middle w-8" @click.stop>
+              <!-- 首列：⠿ 拖柄 → # 序号 → ☑ 多选，sticky 固定左侧。
+                   表头是同一格（# + 全选），这里数据行多一个行拖柄。 -->
+              <td v-if="!readonly || showRowNumber" class="col-leading border border-border px-1 text-center align-middle whitespace-nowrap" @click.stop>
+                <span
+                  v-if="!readonly && !hideMoveButtons"
+                  class="drag-handle cursor-grab select-none text-text-muted hover:text-text-secondary mr-2"
+                  title="按住拖动行"
+                  @mousedown.prevent="onRowHandleDown($event, rowIndex)"
+                  @contextmenu.stop.prevent
+                >⠿</span>
+                <span v-if="showRowNumber" class="dt-rownum mr-2">{{ row._isNew ? '-' : rowNumAt(rowIndex) }}</span>
                 <input
+                  v-if="!readonly && !noSelect"
                   type="checkbox"
                   :aria-label="`选择第${rowIndex + 1}行`"
                   :checked="selectedKeySet.has(row._rowKey)"
@@ -225,24 +237,10 @@
                 class="border border-border py-1 text-center relative"
                 :class="[
                   { 'dt-col-src-hidden': colDragIndex === fieldIndex },
-                  // 只有第一列有行拖柄需要留位；左右对称加 padding 才不会把文字挤偏。
-                  // 原来所有列都挂 pl-6（左 24 / 右 8），整表文字看起来都偏右。
-                  fieldIndex === 0 && !hideMoveButtons && !readonly ? 'px-6' : 'px-2'
+                  'px-2'
                 ]"
                 @click="onCellClick($event, row, field)"
               >
-                <!-- 拖拽手柄（按住拖行）。上下移按钮去掉后，**行排序只剩这一个入口**，
-                     所以 hideMoveButtons 的语义变成了「禁用本表的行排序」——
-                     请假记录按时间排、不允许手动调序，那张表就把它设成 true。
-                     别把它和 hideEditButton 混用：前者关排序，后者关「修改」按钮。 -->
-                <span
-                  v-if="fieldIndex === 0 && !hideMoveButtons && !readonly"
-                  class="absolute left-1 top-1/2 -translate-y-1/2 drag-handle cursor-grab select-none text-text-muted hover:text-text-secondary"
-                  title="按住拖动行"
-                  @mousedown.prevent="onRowHandleDown($event, rowIndex)"
-                  @contextmenu.stop.prevent
-                >⠿</span>
-
                 <slot :name="field.slot || ('cell-' + field.name)" :row="row" :field="field" :value="row[field.name]" :index="rowIndex" :editing="isEditing(row, field.name)">
                 <template v-if="field.name === 'id'">{{ row._isNew ? '自动' : row.id }}</template>
                 <template v-else-if="field.name === 'position'"><span class="dt-index-fix">{{ row._isNew ? '-' : positionOf(rowIndex) }}</span></template>
@@ -427,6 +425,9 @@ const props = defineProps({
     editingCell: { type: Object, default: null },
     maxRows: { type: Number, default: 10 },
     hideSelectAll: { type: Boolean, default: false },
+    // 独立序号列（表头「#」）：展示层列，不进 fields，故不影响导出/导入/改名/列保护。
+    // 筛选后仍显示全表原始序号（复用 positionOf）。拖柄仍挂在原第一列数据列上。
+    showRowNumber: { type: Boolean, default: false },
     // 禁用本表的行排序：上下移按钮已移除，现在只作用于行首 ⠿ 拖拽手柄
     // （请假记录按时间排、不允许手动调序，那张表传 true）
     hideMoveButtons: { type: Boolean, default: false },
@@ -535,6 +536,11 @@ const emptyVisible = ref(false)
 const _emptyTimer = ref(null)
 const dragIndex = ref(null)
 const dragOverIndex = ref(null)
+      // 行拖动让位期间的序号改写表：渲染下标 → 该格现在该显示的序号。
+      // 与 GridView 的 colLabelOverride 同因（改 DOM 会被拖动引起的重渲染冲掉，必须数据驱动）：
+      // 让位只平移整行、不动文字，虚影显示落点号、被让位行还带旧号，相邻就重号。
+      // 只在拖动中非空，松手/取消即清回 null（见 drag.js 的 _fixRowNumbers / _restoreRowNumbers）。
+const rowNumOverride = ref(null)
 const colDragIndex = ref(null)
 const colDragOverIndex = ref(null)
 const _dragGhost = ref(null)
@@ -709,8 +715,10 @@ const padBottom = computed(() => {
     })
     // 垫片行 / 空状态行的跨列数
 const tableColSpan = computed(() => {
-      if (ctx.readonly.value) return ctx.fields.value.length + (ctx.actionsHeader.value ? 1 : 0);
-      return ctx.fields.value.length + (ctx.noSelect.value ? 1 : 2);
+      // 首列（多选+序号合并）与操作列各占一列；两列都按各自渲染条件计入。
+      const leading = !ctx.readonly.value || ctx.showRowNumber.value ? 1 : 0;
+      const op = !ctx.readonly.value || ctx.actionsHeader.value ? 1 : 0;
+      return ctx.fields.value.length + leading + op;
     })
     // 面板里的排序高亮态：只有当前列就是排序列时才显示升/降序选中
 const filterSortOrder = computed(() => {
@@ -758,6 +766,7 @@ const ctx = {
   editingCell: toRef(props, "editingCell"),
   maxRows: toRef(props, "maxRows"),
   hideSelectAll: toRef(props, "hideSelectAll"),
+  showRowNumber: toRef(props, "showRowNumber"),
   hideMoveButtons: toRef(props, "hideMoveButtons"),
   hideEditButton: toRef(props, "hideEditButton"),
   opColumnWidth: toRef(props, "opColumnWidth"),
@@ -791,6 +800,7 @@ const ctx = {
   emptyVisible,
   dragIndex,
   dragOverIndex,
+  rowNumOverride,
   colDragIndex,
   colDragOverIndex,
   addRowAnimated,
@@ -850,6 +860,8 @@ const ctx = {
   _estLocked: false,
   // 拖拽与交互的运行时字段：先声明再赋值，避免首次拖拽/滚动时给 ctx 新增键。
   _rowGeom: null, _rowGeomContainer: null, _rowEls: null, _rowGhost: null, _rowGrab: null,
+  // 松手后的落位动画记录 { el, from, to, rel }：父组件重排是 async，等 DOM 真换了顺序再播（见 drag.js）
+  _rowSlide: null,
   _rowSlotGhost: null, _rowSlotH: 0, _rowDropSig: null, _rowDropBox: null,
   _rowPending: null, _rowRaf: 0, _rowMove: null, _rowUp: null, _rowAutoScroll: null,
   _colGeom: null, _colGeomHeaderTop: null, _colGeomTblBottom: null, _colGeomContainer: null,
@@ -864,7 +876,7 @@ const ctx = {
 }
 
 // 拖拽模块（行/列拖拽、落点高亮框与交换 FLIP 动画）与组件自身方法统一挂上 ctx
-Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, matchColumnFilter, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
+Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, matchColumnFilter, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, rowNumAt, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
 
 // ===== 模板顶层绑定：拖拽模块提供、模板用到的方法 =====
 const { onRowHandleDown, onColHandleDown } = ctx
@@ -1159,6 +1171,18 @@ function positionOf(rowIndex) {
       if (ctx.displayIndexes.value) return ctx.displayIndexes.value[src];
       const row = ctx.rows.value[src];
       return row ? row._displayIndex : '';
+    }
+    // 首列序号文字：平时就是 positionOf（按位置/原始顺序编号）；
+    // 拖动让位期间优先用 rowNumOverride —— 让位只平移整行不改文字，
+    // 若照旧读 positionOf，虚影（落点号）与被让位行（旧号）会撞成两个相同的号。
+    // 让位几何保证「每一格都显示这一格自己的号」，松手后 positionOf 的结果与它一致，不会跳号。
+function rowNumAt(rowIndex) {
+      const ov = ctx.rowNumOverride.value;
+      if (ov) {
+        const n = ov[rowIndex];
+        if (n != null) return n;
+      }
+      return ctx.positionOf(rowIndex);
     }
     // 点面板外部收起
 function onFilterDocClick(e) {
@@ -1576,6 +1600,10 @@ watch(() => ctx.rows.value, (newVal, oldVal) => {
   // 从 watch 触发量到「下一帧渲染完成」，得到本次整表渲染+补丁的真实耗时，
   // 供 perf/probe.js 与 INP 交互时间窗做归因。
   _perfMeasureRender();
+  // 拖行松手后的落位动画：父组件换位是 async（useTableCRUD.onSwapRows 要先 await
+  // ensureFullRows），下一次 DOM 补丁可能在这里才发生 —— 交给它补一次 flush
+  // （本 watch 是 flush:'pre'，nextTick 才拿到打完补丁的 DOM）。drag.js 里有详细说明。
+  if (ctx._rowSlide) nextTick(() => ctx._flushRowSlide());
   // 先构建行键集合再过滤，避免选中项多 + 行数大时的 O(n×m) 逐条 some
   const keys = new Set(newVal.map(r => r._rowKey));
   selectedRowKeys.value = selectedRowKeys.value.filter(key => keys.has(key));
@@ -1737,6 +1765,27 @@ thead th {
   position: sticky;
   top: 0;
   z-index: 5;
+}
+/* 首列（拖柄+多选+序号）横向滚动时固定左侧：表头角格 z 最高，数据行次之。
+   不透明底色盖住滚过来的数据，避免内容透出造成错位观感。 */
+th.col-leading {
+  left: 0;
+  z-index: 7;
+}
+td.col-leading {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  background-color: var(--color-surface, #ffffff);
+}
+td.col-leading::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border);
 }
 /* 操作列宽度：按内容自适应，保证按钮在小窗口下不被截断（之前固定 150px 过窄时按钮溢出被截掉） */
 th.col-op,
@@ -1982,8 +2031,8 @@ th.col-header {
   opacity: 1;
   transform: translateY(0);
 }
-/* 序号列内容：必须是非行内元素才能做 transform —— 行让位时它反向位移，
-   留在原来的格子上，避免拖动中序号看起来整体错一行 */
+/* 旧 position 数据列序号：保留 inline-block（若还有拖动反向位移等 transform 用途）。
+   首列独立序号已改为跟整行一起平移，不需要 transform、不加专用 class。 */
 .dt-index-fix { display: inline-block; }
 /* 列拖拽的源列：整列直接留空（visibility 保留占位宽度），
    不留下半透明副本，避免原位置看起来还有一层影子 */

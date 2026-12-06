@@ -43,6 +43,7 @@
         hide-add-row
         :virtualFrom="0"
         class="leave-today-table leave-empty-sm"
+        show-row-number
         :fields="ctx.activeLeaveFields"
         :rows="ctx.activeLeaveRows"
         :editing-cell="ctx.editingCell"
@@ -91,6 +92,7 @@
         hide-add-row
         :virtualFrom="0"
         class="leave-today-table leave-empty-sm"
+        show-row-number
         :fields="ctx.returnedLeaveFields"
         :rows="ctx.returnedLeaveRows"
         :editing-cell="ctx.editingCell"

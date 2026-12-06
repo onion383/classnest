@@ -4,6 +4,7 @@ const aiConfigStore = require('../../services/aiConfigStore');
 const { publicToolError } = require('../../utils/publicToolError');
 const { sendError, clientError } = require('../../utils/sendError');
 const { privacy: aiPrivacy } = require('../../services/aiPrivacy');
+const { effectiveWindow, compressAtFor } = require('./ai.contextWindow');
 
 const router = express.Router();
 
@@ -24,6 +25,8 @@ function currentSettings() {
     model: m.model || '',
     api_key: m.api_key || '',
     reasoning: m.reasoning == null ? true : !!m.reasoning,
+    // 服务商声明过就带上，没声明为 0（调用方用 effectiveWindow 退回估算）
+    context_window: Number(m.context_window) || 0,
   };
 }
 
@@ -92,6 +95,19 @@ function discoverCacheKey(provider, base, apiKey) {
   return `${provider || ''}|${base}|${kh}`;
 }
 
+// /models 里可能带的「窗口」字段名（各家叫法不一）：命中就当作真值
+const CONTEXT_KEYS = ['context_length', 'context_window', 'max_context_length', 'max_input_tokens', 'max_context_tokens']
+function pickDiscoverMeta(items) {
+  const meta = {}
+  for (const it of items) {
+    for (const k of CONTEXT_KEYS) {
+      const v = it[k]
+      if (typeof v === 'number' && v > 0) { meta[it.id] = v; break }
+    }
+  }
+  return meta
+}
+
 // 识别指定服务商可用模型：调用 OpenAI 兼容的 GET /models 接口
 async function discoverModels(cfg) {
   if (!cfg.api_key) throw new Error('尚未填写 API Key');
@@ -101,7 +117,7 @@ async function discoverModels(cfg) {
   const base = normalizeAiBaseUrl(cfg.base_url || preset.base_url || '', opts);
   const cacheKey = discoverCacheKey(cfg.provider, base, cfg.api_key);
   const hit = discoverCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < DISCOVER_TTL_MS) return hit.models.slice();
+  if (hit && Date.now() - hit.at < DISCOVER_TTL_MS) return { models: hit.models.slice(), meta: { ...(hit.meta || {}) } };
   const r = await guardedFetch(`${base}/models`, {
     headers: { Authorization: `Bearer ${cfg.api_key}` },
     signal: AbortSignal.timeout(20000),
@@ -114,16 +130,21 @@ async function discoverModels(cfg) {
   // 兼容服务商返回非数组（如 {"data":{"models":[]}} 或错误信封）：不能直接 .map
   // 否则抛 TypeError，前端只看到「服务器错误」而不是可读的服务商响应异常（K01-09）
   const list = j && Array.isArray(j.data) ? j.data : [];
-  const models = list.map((x) => x && x.id).filter(Boolean);
+  const items = list.filter((x) => x && x.id);
+  const models = items.map((x) => x.id);
+  // 顺手把服务商**自己声明**的上下文窗口捡出来：OpenAI 兼容协议没有「查窗口」接口，
+  // 但部分网关会在 /models 的每条里带 context_length / context_window / max_input_tokens。
+  // 有就用真值，没有就交给本地估算表 —— 所以这里只做「有则采用」，不猜。
+  const meta = pickDiscoverMeta(items);
   if (models.length) {
     // 只缓存成功结果：失败不缓存，用户配好密钥重试时能立刻生效
-    discoverCache.set(cacheKey, { models, at: Date.now() });
+    discoverCache.set(cacheKey, { models, meta, at: Date.now() });
     // 简单容量上限：服务商/地址/密钥组合有限，超了淘汰最早插入的一条
     if (discoverCache.size > DISCOVER_CACHE_MAX) {
       discoverCache.delete(discoverCache.keys().next().value);
     }
   }
-  return models;
+  return { models, meta };
 }
 
 // 通用连通性测试：向模型发一条极短请求验证，返回 { ok, message }
@@ -204,9 +225,33 @@ router.get('/models', (req, res) => {
       is_active: !!r.is_active,
       hasApiKey: !!r.api_key,
       reasoning: r.reasoning == null ? true : !!r.reasoning,
+      // 上下文窗口与压缩阈值：随模型一起下发，界面画占比环用它，
+      // 后端真正触发压缩也用同一个函数（ai.contextWindow.js），两边不会各算一套。
+      // context_window 是「生效值」：服务商声明过就是真值，否则是按模型名估的。
+      // context_declared 是服务商原始声明（0 = 没采到），界面据此标注「声明」或「估算」。
+      context_window: effectiveWindow(r.provider, r.model, r.context_window),
+      context_declared: Number(r.context_window) || 0,
+      compress_at: compressAtFor(r.provider, r.model, r.context_window),
     })),
   });
 });
+
+// 后台采集窗口：保存模型后顺手问一次 GET /models，把服务商声明的 context_window 存进库里。
+// 为什么要后台：保存动作本身只等 testConnection，再叠一次 20s 超时的发现请求会把「添加模型」
+// 拖成两步握手；这里 fire-and-forget，失败就继续用估算值，模型照常可用。
+// discoverModels 有 5 分钟缓存，用户刚点过「识别」时这一步零成本。
+async function learnContextWindow(id, cfg) {
+  try {
+    const found = await discoverModels(cfg)
+    const meta = found.meta || {}
+    // 精确命中优先；命中不了按「服务商预设模型名」再试一次。
+    // 为什么需要这一步：legacy 名（如 deepseek-v4-flash）在 /chat/completions 仍被接受，
+    // 但 /models 只列当前名（deepseek-flash），按配置名精确查会永远查不到 → 采集静默落空。
+    const preset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS.custom
+    const win = Number(meta[cfg.model]) || Number(meta[preset.model]) || 0
+    if (win > 0) aiConfigStore.setContextWindow(id, win)
+  } catch (_) { /* best-effort: 采集失败不影响模型可用性，界面会退回估算 */ }
+}
 
 // POST /api/ai/models —— 添加模型：先自动测连通，通过才保存
 router.post('/models', async (req, res) => {
@@ -229,6 +274,8 @@ router.post('/models', async (req, res) => {
       api_key: key,
       is_active: isActive,
     });
+    // 后台把服务商声明的上下文窗口补上（不阻塞本次保存）
+    learnContextWindow(info.lastInsertRowid, { provider: provider || 'deepseek', base_url: base_url || '', api_key: key, model });
     // 并发首添时两个请求都可能读到 count===0 并各自置 1（K01-08）。
     // 插入后统一走 activateModel 的「先清其余、再置目标」事务，最终只会留下一条 active。
     if (isActive) aiConfigStore.activateModel(info.lastInsertRowid);
@@ -270,9 +317,10 @@ router.post('/models/discover', async (req, res) => {
     const { provider, base_url, api_key } = req.body;
     let key = api_key || '';
     if (!key) key = aiConfigStore.findReusableApiKey(provider || 'deepseek');
-    const models = await discoverModels({ provider, base_url, api_key: key });
-    if (!models.length) throw clientError('该服务商未返回可用模型');
-    res.json({ success: true, models });
+    const found = await discoverModels({ provider, base_url, api_key: key });
+    if (!found.models.length) throw clientError('该服务商未返回可用模型');
+    // meta: { 模型 id → 服务商声明的上下文窗口 }，没带的就不出现（前端回退本地估算）
+    res.json({ success: true, models: found.models, meta: found.meta });
   } catch (err) {
     sendError(res, err, req);
   }
@@ -303,7 +351,12 @@ router.put('/models/:id', async (req, res) => {
       base_url: nextBaseUrl,
       model,
       api_key: key,
+      // 只改显示名/密钥时保留已采集的窗口；换了模型名就清零重采 —— 旧窗口对新模型是错的，
+      // 宁可先按估算，也不能拿 1M 去跑一个 32k 模型（请求会被上游 400 拒掉）。
+      context_window: model === existing.model ? undefined : 0,
     });
+    // 后台重新采集窗口（采不到就继续用估算）
+    learnContextWindow(id, { provider: nextProvider, base_url: nextBaseUrl, api_key: key, model });
     res.json({ success: true, message: t.message + '，已保存' });
   } catch (err) { sendError(res, err, req); }
 });

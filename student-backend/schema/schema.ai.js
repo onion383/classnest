@@ -42,7 +42,10 @@ function migrateAi(conn) {
       model TEXT DEFAULT '',
       api_key TEXT DEFAULT '',
       is_active INTEGER DEFAULT 0,
-      reasoning INTEGER DEFAULT 1
+      reasoning INTEGER DEFAULT 1,
+      -- 服务商在 GET /models 里声明的上下文窗口（整数 token）。0 = 没采到，界面与压缩阈值
+      -- 退回按模型名估算。存下来是因为 /models 要联网、不能每次画占比环都去问一遍。
+      context_window INTEGER NOT NULL DEFAULT 0
     );
 
     -- AI 助手：对话记录（会话 + 消息）

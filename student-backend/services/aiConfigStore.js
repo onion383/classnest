@@ -170,7 +170,7 @@ function setFloatingEnabled(on) {
 }
 
 function listModels() {
-  return db.prepare('SELECT id, name, provider, base_url, model, is_active, api_key, reasoning FROM ai_models ORDER BY id').all()
+  return db.prepare('SELECT id, name, provider, base_url, model, is_active, api_key, reasoning, context_window FROM ai_models ORDER BY id').all()
 }
 
 // 已保存模型里出现过的 host = 用户显式授权过的出站目标（SSRF 白名单，2026-12-01）。
@@ -204,10 +204,10 @@ function countModels() {
   return db.prepare('SELECT COUNT(*) AS c FROM ai_models').get().c
 }
 
-function insertModel({ name, provider, base_url, model, api_key, is_active }) {
+function insertModel({ name, provider, base_url, model, api_key, is_active, context_window = 0 }) {
   return db.prepare(
-    'INSERT INTO ai_models (name, provider, base_url, model, api_key, is_active) VALUES (?,?,?,?,?,?)'
-  ).run(name, provider, base_url, model, api_key, is_active)
+    'INSERT INTO ai_models (name, provider, base_url, model, api_key, is_active, context_window) VALUES (?,?,?,?,?,?,?)'
+  ).run(name, provider, base_url, model, api_key, is_active, Number(context_window) || 0)
 }
 
 function findModelId(id) {
@@ -242,9 +242,20 @@ function findModel(id) {
   return db.prepare('SELECT * FROM ai_models WHERE id = ?').get(id)
 }
 
-function updateModel(id, { name, provider, base_url, model, api_key }) {
-  db.prepare('UPDATE ai_models SET name = ?, provider = ?, base_url = ?, model = ?, api_key = ? WHERE id = ?')
-    .run(name, provider, base_url, model, api_key, id)
+function updateModel(id, { name, provider, base_url, model, api_key, context_window }) {
+  // context_window 传 undefined 表示「这次不改它」：编辑名称/密钥不该顺手清掉已采集的窗口。
+  if (context_window === undefined) {
+    db.prepare('UPDATE ai_models SET name = ?, provider = ?, base_url = ?, model = ?, api_key = ? WHERE id = ?')
+      .run(name, provider, base_url, model, api_key, id)
+    return
+  }
+  db.prepare('UPDATE ai_models SET name = ?, provider = ?, base_url = ?, model = ?, api_key = ?, context_window = ? WHERE id = ?')
+    .run(name, provider, base_url, model, api_key, Number(context_window) || 0, id)
+}
+
+// 采集到（或用户手填）的窗口单独落库：与 updateModel 分开，后台学习失败不影响正常编辑。
+function setContextWindow(id, win) {
+  return db.prepare('UPDATE ai_models SET context_window = ? WHERE id = ?').run(Number(win) || 0, id)
 }
 
 function setReasoning(id, on) {
@@ -289,5 +300,6 @@ module.exports = {
   setModelActive,
   findModel,
   updateModel,
+  setContextWindow,
   setReasoning,
 }

@@ -8,7 +8,9 @@ const { guardedFetch } = require('../../services/aiEndpoint');
 const router = express.Router();
 
 // ---------------- 上下文压缩（长对话自动摘要） ----------------
-// 模型上下文窗口与压缩阈值：当最近一轮实际 prompt 用量达到窗口的 90% 时触发压缩
+// 上下文窗口与压缩阈值：**按当前模型现算**，见 ai.contextWindow.js（估算窗口 × 90%）。
+// 下面这两个常量只保留给「不绑定模型」的调用方（单测/兜底）参考，不再决定真实触发点：
+// 窗口写死 64000 的老做法换模型不会变，会让 8k 模型撑爆、128k 模型过早压缩。
 const CONTEXT_WINDOW_TOKENS = 64000;
 const CONTEXT_COMPRESS_AT = Math.floor(CONTEXT_WINDOW_TOKENS * 0.9);
 // 压缩时保留的最近消息条数（不参与摘要，保证近期细节不丢）
@@ -59,6 +61,9 @@ async function summarizeConversation(cfg, prevSummary, chunk, slug) {
 
 // 压缩：把「summary_upto 之后、最近 CONTEXT_KEEP_RECENT 条之前」的消息并入摘要并持久化
 //   effectiveRows 为该会话按 id 升序、且已排除更早摘要覆盖范围与空消息后的消息
+//   成功返回 { count, upto }（count = 本次被并入摘要的消息条数），失败/不需要压缩返回 false。
+//   为什么要返回条数：压缩以前是纯后台静默动作，用户只会在某轮突然发现「模型不记得前面了」。
+//   调用方把它带给前端，界面才能说清「刚才少了什么、为什么」。
 async function compressConversation(cfg, conversationId, effectiveRows, upto, slug) {
   if (!conversationId || !Array.isArray(effectiveRows) || effectiveRows.length <= CONTEXT_KEEP_RECENT) return false;
   const cutoff = effectiveRows[effectiveRows.length - CONTEXT_KEEP_RECENT - 1];
@@ -69,7 +74,7 @@ async function compressConversation(cfg, conversationId, effectiveRows, upto, sl
   const summary = await summarizeConversation(cfg, (conv && conv.summary) || '', chunk, slug);
   if (!summary) return false;
   aiConversationStore.updateSummary(conversationId, summary, cutoff.id);
-  return true;
+  return { count: chunk.length, upto: cutoff.id };
 }
 
 // 把落库的过程块还原成模型能读到的「事实清单」。

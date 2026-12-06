@@ -9,7 +9,10 @@ const { toolResultContent, hasUnbackedToolClaim } = require('./ai.helpers');
 const { privacy } = require('../../services/aiPrivacy');
 // 工具执行器惰性加载：仅在执行工具/取工具信息时才 require
 const tools = () => require('./ai.tools/tools');
-const { loadConversationContext, compressConversation, CONTEXT_COMPRESS_AT, compressingConvs } = require('./ai.memory');
+const { loadConversationContext, compressConversation, compressingConvs } = require('./ai.memory');
+// 压缩阈值按「当前模型估算窗口的 90%」现算，不再用全局部件常量：
+// 界面上的占比环与真正触发压缩的点必须同一个数（见 ai.contextWindow.js）。
+const { compressAtFor } = require('./ai.contextWindow');
 const { createBudget } = require('./ai.budget');
 // 安全通道：SSE 逐帧封包（仅在加密会话下生效，否则明文直通）
 const { encodeStreamEvent } = require('../../services/secureChannel');
@@ -196,6 +199,39 @@ router.post('/conversations/:id/messages/delete', (req, res) => {
 });
 
 
+// ===== 用户「插队纠正」：让运行中的流在工具轮次间隙看到用户补的话 =====
+// 场景：AI 正按错误方向推理/调工具，用户补一句纠正，希望模型下一步就改，
+// 而不是等整轮结束再发一条新消息（那时错误已经写进库了）。
+// 只存内存、不写库：落库由前端负责，避免同一条消息出现两次；按「班级 + 会话」隔离。
+const pendingInjections = new Map();
+function injectionKey(slug, id) { return `${slug || ''}:${id}`; }
+// 取走该会话本轮攒下的全部纠正消息，转成模型可直接接在 tool result 后的 user 消息。
+// splice(0) 取走即清，同一条不会在后续工具轮次重复注入；隐私替换与重建上下文同口径。
+function takeInjections(key, slug) {
+  const items = pendingInjections.get(key)
+  if (!items || !items.length) return []
+  return items.splice(0).map((item) => ({
+    id: item.id,
+    role: 'user',
+    content: privacy.substitute([{ role: 'user', content: item.text }], slug)[0].content,
+  }))
+}
+
+router.post('/chat/inject', (req, res) => {
+  try {
+    const id = Number(req.body && req.body.conversationId) || 0;
+    const text = typeof (req.body && req.body.text) === 'string' ? req.body.text.trim() : '';
+    if (!id || !text) return res.status(400).json({ error: '缺少会话或内容' });
+    if (!aiConversationStore.exists(id)) return res.status(404).json({ error: '会话不存在' });
+    const key = injectionKey(req.user && req.user.dbSlug, id);
+    const arr = pendingInjections.get(key) || [];
+    const item = { id: `ij${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, text };
+    arr.push(item);
+    pendingInjections.set(key, arr);
+    res.json({ success: true, id: item.id });
+  } catch (err) { sendError(res, err); }
+});
+
 // POST /api/ai/chat/stream —— body: { messages, attachments, conversationId }
 //   消息落库由前端另行负责；conversationId 存在时，后端按会话从库中重建完整上下文
 //   （全量历史消息 + 历史附件），并用已有摘要裁剪较早部分，接近上下文上限时自动压缩。
@@ -225,11 +261,14 @@ router.post('/chat/stream', async (req, res) => {
   res.on('close', () => { if (!res.writableEnded) clientGone.abort(); });
 
   let s;
+  let injectKey = ''; // 本流的「插队纠正」槽位，finally 里清掉，避免跨轮残留
   try { s = currentSettings(); } catch (_) {} // best-effort: 设置读不到时按未配置 AI 处理
   if (!s || !s.enabled || !s.api_key) {
     send({ type: 'err', message: '尚未启用 / 配置 AI，请先在【系统设置 → AI 助手设置】填写并启用' });
     return res.end();
   }
+  // 本轮生效的压缩阈值：服务商声明过窗口就用真值，否则按模型名估算（见 ai.contextWindow.js）
+  const compressAt = compressAtFor(s.provider, s.model, s.context_window);
 
   // 完整上下文：优先按会话从数据库重建（含全量历史消息与历史附件），并用已有摘要裁剪较早部分；
   // 无会话（conversationId 为 0）时回退到前端本次带来的消息与附件。
@@ -241,6 +280,10 @@ router.post('/chat/stream', async (req, res) => {
   // 「这轮对话凭空消失」。这里改成显式区分两种语义。
   const conversationId = Number(req.body && req.body.conversationId) || 0;
   const slug = req.user && req.user.dbSlug;
+  injectKey = injectionKey(slug, conversationId);
+  // 新一轮开始：上一轮没被消费掉的插队消息不再带进这一轮（那条已由前端落库，
+  // 会在下方 loadConversationContext 重建的上下文里出现，不需要再注入一次）。
+  pendingInjections.delete(injectKey);
   let convCtx = conversationId ? loadConversationContext(conversationId, slug) : null;
   if (conversationId && !convCtx) {
     // 传了会话 id 但库里查不到 → 会话已被删除或 id 无效，明确报错而不是静默降级。
@@ -255,10 +298,15 @@ router.post('/chat/stream', async (req, res) => {
     : (Array.isArray(req.body.attachments) ? req.body.attachments : []);
 
   // 安全网：上一轮实际用量已超过阈值时先同步压缩，避免本轮直接撑爆上下文
-  if (convCtx && convCtx.lastPromptTokens > CONTEXT_COMPRESS_AT && !compressingConvs.has(conversationId)) {
+  // compressInfo：本轮压缩结果的对外说明（{count, upto} 或 {pending:true}），随 done 事件下发，
+  // 让界面能显示「刚才有 N 条旧对话被并成摘要了」——压缩不再是用户无感的隐形动作。
+  let compressInfo = null;
+  if (convCtx && convCtx.lastPromptTokens > compressAt && !compressingConvs.has(conversationId)) {
     compressingConvs.add(conversationId);
     try {
-      if (await compressConversation(s, conversationId, convCtx.effectiveRows, convCtx.upto, slug)) {
+      const cr = await compressConversation(s, conversationId, convCtx.effectiveRows, convCtx.upto, slug);
+      if (cr) {
+        compressInfo = cr;
         convCtx = loadConversationContext(conversationId, slug);
         messages = convCtx.messages;
         attachments = convCtx.attachments;
@@ -321,6 +369,9 @@ router.post('/chat/stream', async (req, res) => {
       // tokens 取统一预算闸门的累计值（含子助手消耗）——原先只统计主对话自己那几轮
       tokens: budget.total() || tokenTotal.total,
       promptTokens: tokenTotal.prompt, completionTokens: tokenTotal.completion,
+      // 上下文压缩的可见说明：本轮真压过就报条数；仅触发后台压缩时报 pending。
+      // 前端据此在回复末尾显示一行「较早 N 条已压缩为摘要」，不让压缩继续是隐形动作。
+      compressed: compressInfo || (maxPromptTokens > compressAt ? { pending: true } : null),
     };
   };
 
@@ -328,7 +379,7 @@ router.post('/chat/stream', async (req, res) => {
   function afterRound() {
     if (!conversationId || maxPromptTokens <= 0) return;
     try { aiConversationStore.setLastPromptTokens(conversationId, maxPromptTokens); } catch (_) {} // best-effort: token 数回写失败不影响本轮对话
-    if (!convCtx || maxPromptTokens <= CONTEXT_COMPRESS_AT || compressingConvs.has(conversationId)) return;
+    if (!convCtx || maxPromptTokens <= compressAt || compressingConvs.has(conversationId)) return;
     compressingConvs.add(conversationId);
     const rows = convCtx.effectiveRows;
     const upto = convCtx.upto;
@@ -465,6 +516,12 @@ router.post('/chat/stream', async (req, res) => {
           }
 
         }
+        // 用户插队纠正：把流运行期间送进来的新用户消息并入下一轮模型请求。
+        // 位置在 tool result 之后、下一轮 assistant 之前，符合 tools API 的消息顺序。
+        for (const m of takeInjections(injectKey, slug)) {
+          history.push({ role: m.role, content: m.content });
+          send({ type: 'injected', id: m.id });
+        }
         continue;
       }
 
@@ -488,6 +545,8 @@ router.post('/chat/stream', async (req, res) => {
     const message = net ? net.message : (err && err.expose ? raw : publicToolError(raw));
     send({ type: 'err', ...(code ? { code } : {}), message });
     return res.end();
+  } finally {
+    if (injectKey) pendingInjections.delete(injectKey);
   }
 });
 

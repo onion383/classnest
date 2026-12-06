@@ -61,7 +61,8 @@ const EXPECTED = {
       "model": "TEXT DEFAULT ''",
       "api_key": "TEXT DEFAULT ''",
       "is_active": "INTEGER DEFAULT 0",
-      "reasoning": "INTEGER DEFAULT 1"
+      "reasoning": "INTEGER DEFAULT 1",
+      "context_window": "INTEGER NOT NULL DEFAULT 0"
     },
     "ai_settings": {
       "id": "INTEGER",
@@ -142,6 +143,7 @@ const EXPECTED = {
       "snap_date": "TEXT NOT NULL DEFAULT ''",
       "mode": "TEXT NOT NULL DEFAULT ''",
       "payload": "TEXT NOT NULL DEFAULT '{}'",
+      "origin": "TEXT NOT NULL DEFAULT 'real'",
       "created_at": "DATETIME DEFAULT CURRENT_TIMESTAMP"
     },
     "duty_slots": {

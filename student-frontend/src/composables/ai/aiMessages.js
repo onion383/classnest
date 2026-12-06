@@ -42,6 +42,8 @@ export function parseMessage(m) {
     // 待确认写提案 / 待回答提问的交互状态随过程块落库，刷新后恢复（否则只剩过程块，像被中断）
     if (m.process.proposal) parsed.proposal = m.process.proposal
     if (m.process.ask) parsed.ask = normalizeAsk(m.process.ask)
+    // 上下文压缩说明（落库时随过程块存，刷新后恢复）
+    if (m.process.compressed) parsed.compressed = m.process.compressed
   }
   // 自动反馈（回答提问 / 执行或取消提案）：标记为不渲染气泡，其内容并入相邻助手消息的思维链
   if (m.role === 'user' && m.process && m.process.auto) {
@@ -142,7 +144,7 @@ export function extractUserText(content) {
 // 提问轮会只剩过程块，看起来像被中断、任务丢失。
 export function buildProc(m) {
   if (!m) return null
-  const hasProcess = (m.steps && m.steps.length) || m.reasoning || m.processMs || m.tokens
+  const hasProcess = (m.steps && m.steps.length) || m.reasoning || m.processMs || m.tokens || m.compressed
   if (!hasProcess && !m.proposal && !m.ask) return null
   const proc = {
     steps: m.steps || [], reasoning: m.reasoning || '',
@@ -151,10 +153,29 @@ export function buildProc(m) {
   }
   if (m.proposal) proc.proposal = m.proposal
   if (m.ask) proc.ask = m.ask
+  // 上下文压缩说明随过程块落库：刷新后仍能看到「这条回复之前有 N 条旧对话被并成摘要」
+  if (m.compressed) proc.compressed = m.compressed
   return proc
 }
 
 export function tableLabel(t) { return LABELS[t] || t }
+
+// 上下文压缩的可见说明（后端 done 事件的 compressed 字段）：
+//   { count, upto } = 本轮真把 N 条旧消息合并进了摘要
+//   { pending: true } = 本轮触发了后台压缩，还没有具体条数
+// 以前压缩是纯静默的，用户只会在某轮突然发现「它不记得前面说过什么」，所以这里必须给出人话。
+export function compressNote(c) {
+  if (!c) return ''
+  return c.count > 0 ? `较早 ${c.count} 条已压缩` : '已触发压缩'
+}
+
+export function compressTip(c) {
+  if (!c) return ''
+  const head = c.count > 0
+    ? `较早的 ${c.count} 条对话已合并成一段摘要发给模型，不再逐条发送`
+    : '上下文接近上限，较早的对话正在后台合并成摘要'
+  return `${head}。原文仍完整保存在历史记录里，往上翻就能看到。`
+}
 
 // 逐行比较两段文本（markdown 技能正文等），返回行级 diff：
 // { added, removed, lines:[{type:'add'|'del'|'ctx', text}] }。

@@ -247,6 +247,9 @@
         <span v-if="m.interrupted" class="ai-glass-panel bg-white/55 backdrop-blur-md border border-border rounded-sm px-2 py-0.5 text-text-muted inline-flex items-center gap-1.5">
           <span class="stop-mark"></span> 已中断
         </span>
+        <span v-if="m.compressed" class="ai-glass-panel bg-white/55 backdrop-blur-md border border-border rounded-sm px-2 py-0.5 text-text-muted inline-flex items-center gap-1.5" :title="compressTip(m.compressed)">
+          <IconGlyph name="about" :size="11" tint="current" glyph /> {{ compressNote(m.compressed) }}
+        </span>
         <span v-if="!floating && (m.processMs || m.tokens)" class="ml-auto text-text-muted/80 flex items-center gap-3 whitespace-nowrap">
           <span v-if="m.processMs">用时 {{ (m.processMs / 1000).toFixed(1) }}s</span>
           <span v-if="tokenSpeed(m) != null" title="生成速度：输出 tokens ÷ 耗时">{{ tokenSpeed(m).toFixed(1) }} tokens/s</span>
@@ -376,6 +379,7 @@ import AiStreamTail from './AiStreamTail.vue'
 import {
   hasProcess, processTitle, stepIcon, stepClass, stepSeconds, stepLabel, toggleStepDetail,
   hasReasonStep, tokenSpeed, extractFileName, extractUserText, summarizeProposalChanges,
+  compressNote, compressTip,
 } from '../../composables/ai/aiMessages.js'
 import { TABLE_ROUTE } from '../../composables/ai/aiConstants.js'
 

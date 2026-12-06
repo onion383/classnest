@@ -82,7 +82,7 @@ classnest/
 - **定位**：后端 HTTP 路由层（`student-backend/routes/`），负责挂载点、接口清单与每个接口的处理链。
 - **公共逻辑**：所有业务接口经 `auth(['teacher'])`（鉴权中间件，只允许教师角色）→ `JWT`（登录令牌）校验 → `dbManager.withDb`（按当前库执行回调的包装函数）绑定当前库；路由内做参数校验、`sanitize`（数据清洗）清洗、事务写库、撤销登记与统一 JSON 响应。
 - **局限**：不展开数据层加密/多库细节、安全通道握手、AI 提案与撤销执行器内部实现；这些见 [data-layer.md](./data-layer.md)、[topics/security.md](../topics/security.md)、[topics/ai.md](../topics/ai.md)。
-- **规模**：共 265 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
+- **规模**：共 271 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
 
 
 ### 处理标准的写法
@@ -269,6 +269,7 @@ flowchart TD
 | DELETE | `/photo/:photoId` | 删除（移入应用内回收站，可撤销） |
 | POST | `/photos/move` | 照片索引移动到虚拟相册（可撤销 `album_photo_move`） |
 | GET | `/random-photo/thumb` | 随机一张照片的缩略图（首页配图；`exclude` 排掉当前张、排除后查不到仍退回不排除，不回 404；`X-Photo-Id` 带回 id 供点击定位） |
+| GET | `/date-exists` | `?date=YYYY-MM-DD` 跨相册查那天有没有照片（活动页「查看相册」跳转前用：没照片就原地提示、不切页；只查索引 `SELECT 1 LIMIT 1`） |
 | GET | `/:id/dates` | 该相册的「日期 → 张数」索引（时间轴年份尺与日期分页；`photo_date` 为空串的一组是未知时间） |
 | GET | `/photo/:photoId/locate` | 按 id 查所属相册与日期（首页随机图点击后跨页定位；只读索引一行，不 stat 源文件也不拉整册分页） |
 
@@ -313,7 +314,7 @@ flowchart TD
 | 文件 | 主要接口 |
 | --- | --- |
 | [`ai.config.js`](../../../student-backend/routes/ai/ai.config.js)（模型配置接口） | `GET/PUT /config`（读取/保存配置）、`GET /models`（模型列表）、`POST /models`（新增模型）、`PUT /models/:id/active`（启用模型）、`DELETE /models/:id`（删除模型）、`POST /models/discover`（发现模型）、`GET /models/:id/models`（模型清单）、`PUT /models/:id`（更新模型）、`PUT /models/:id/reasoning`（推理参数）、`GET/PUT /privacy`（数据保护配置）、`POST /config/test`（连通测试） |
-| [`ai.conversations.js`](../../../student-backend/routes/ai/ai.conversations.js)（对话与 SSE 接口） | `POST /chat/stream`（流式对话，`SSE`（服务器推送））、`POST /conversations`（新建会话）、`GET /conversations`（会话列表）、`DELETE /conversations/:id`（删除会话）、`GET /conversations/:id/messages`（消息列表）、`POST /conversations/:id/messages`（新增消息）、`PUT /conversations/:id/messages/:mid`（更新消息）、`DELETE /conversations/:id/messages/last-assistant`（删最后一条助手消息）、`POST /conversations/:id/messages/delete`（批量删消息） |
+| [`ai.conversations.js`](../../../student-backend/routes/ai/ai.conversations.js)（对话与 SSE 接口） | `POST /chat/stream`（流式对话，`SSE`（服务器推送））、`POST /chat/inject`（把用户纠正送进正在跑的流，下一轮工具调用前并入上下文）、`POST /conversations`（新建会话）、`GET /conversations`（会话列表）、`DELETE /conversations/:id`（删除会话）、`GET /conversations/:id/messages`（消息列表）、`POST /conversations/:id/messages`（新增消息）、`PUT /conversations/:id/messages/:mid`（更新消息）、`DELETE /conversations/:id/messages/last-assistant`（删最后一条助手消息）、`POST /conversations/:id/messages/delete`（批量删消息） |
 | [`ai.dataRoutes.js`](../../../student-backend/routes/ai/ai.dataRoutes.js)（数据与快照接口） | `GET /records/:table`（读表）、`POST /doc`（生成文档）、`POST /apply-batch`（批量落库）、`POST /snapshot`（创建快照）、`GET /snapshots`（快照列表）、`POST /snapshot/restore`（恢复快照） |
 | [`ai.memory.js`](../../../student-backend/routes/ai/ai.memory.js)（记忆接口） | `GET/PUT /memory`（读取/保存长期记忆） |
 | [`ai.skills.js`](../../../student-backend/routes/ai/ai.skills.js)（技能接口） | `GET /skills`（技能列表）、`GET /skills/:name`（技能详情）、`POST /skills`（新增技能）、`PUT/DELETE /skills/:name`（更新/删除技能） |
@@ -408,4 +409,6 @@ flowchart TD
 - 加密转换、导出/恢复等复杂接口的顺序不可随意调整（关连接 → 退 `WAL`（写前日志）→ 预检（完整性检查）→ 备份 → `rekey`（重设库密钥）→ 校验 → 回写（登记）→ 删备份）。
 - 接口路径或参数变化时，同步前端调用方与 [frontend/composables.md](../frontend/composables.md) 的标准。
 
+- `ai.contextWindow.js`：上下文窗口估算唯一来源（声明值 > 目录 > 容量后缀 > 模型族 > 64000）与压缩阈值计算。
+- `leaves.js` 新增 `GET /stats`（统计 + 时间轴）与 `GET /overdue`（逾期铃铛）；`scores.js` 新增 `GET /stats`；`seats.js` 新增 `POST /index`（座位指数）。
 ---

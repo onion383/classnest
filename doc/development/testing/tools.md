@@ -132,4 +132,5 @@ classnest/
 - **`docs-verify`（文档一致性校验脚本）只证文档一致**：只读、失败退出码 1，检查死链 / 源码覆盖 / 路由校验 / 依赖 / 计数，不代表代码行为正确。
 - **`code-stats.md`（代码与文档统计报告）是生成物**：数字与汇总表由 `code_stats.ps1`（统计脚本）产出，不要手改；需要更新就重跑脚本（报告自身按两遍法计入文档统计）。
 
+- `gen-context-catalog.mjs`：生成随包静态模型上下文目录 `contextCatalog.json`（OpenRouter 公开 /models，运行时不联网），`--check` 可对上游比对。
 ---

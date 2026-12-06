@@ -8,6 +8,7 @@ const { sanitizeField, normNumber } = require('../services/sanitize');
 const { readRowsByIds } = require('../services/createdRows');
 const { resolveOne, resolvePickedForImport } = require('../services/provisionalStudents');
 const scoreStore = require('../services/scoreStore');
+const scoreStats = require('../services/scoreStats');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
 const { fingerprintOf, findBatch, recordBatch } = require('../services/importBatch');
 
@@ -37,6 +38,16 @@ router.get('/', (req, res) => {
   const { limit, offset } = pageOf(req.query);
   const q = req.query || {};
   res.json(scoreStore.list({ source: q.source, date: q.date, limit, offset }));
+});
+
+// GET /api/scores/stats?source=personal|group → 统计页聚合（add/sub/net 一次返回）。
+// 统计页不再为了算汇总把整表拉到浏览器；一次请求下发三种口径的结果，
+// 前端切「加分/扣分/净分」只读本地结果，不重复请求。
+// 必须放在 '/' 之后、任何 '/:id' 之前（当前没有 GET /:id，留着防以后加）。
+router.get('/stats', (req, res) => {
+  const q = req.query || {};
+  const source = q.source === 'group' ? 'group' : 'personal';
+  res.json(scoreStats.statsBySource(source));
 });
 
 // POST /api/scores 添加加分（选学生自动带姓名学号；小组加分独立成一条 source='group' 记录）

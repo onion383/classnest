@@ -58,6 +58,7 @@
                 :rows="activeLoaded ? activeDisplayRows : []"
                 :hideMetaColumns="true"
                 :showRowNumber="true"
+                :positionalRowLabels="true"
                 :enableCandidate="true"
                 :candidateItems="allStudents"
                 :candidateExcludeIds="currentEditExcludeIds"
@@ -92,6 +93,7 @@
                 :rows="masterLoaded ? masterDisplayRows : []"
                 :hideMetaColumns="true"
                 :showRowNumber="true"
+                :positionalRowLabels="true"
                 :enableCandidate="true"
                 :candidateItems="allStudents"
                 :candidateExcludeIds="currentMasterEditExcludeIds"
@@ -149,6 +151,7 @@
               :rows="weightLoaded ? weightDisplayRows : []"
               :hideMetaColumns="true"
               :showRowNumber="true"
+              :positionalRowLabels="true"
               :minTableHeight="200"
               candidatePlaceholder="输入权重"
               :emptyReady="weightLoaded"
@@ -405,8 +408,6 @@ import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { shiftDateStr, localDateStr } from '../utils/dateTime.js'
 import { shouldReloadHistory } from '../utils/historyLoadGuard.js'
-import { getSemesterStart } from '../utils/semesterStart.js'
-import { aggregateSeatDaily, unionCutoff } from '../utils/seatDailyAggregate.js'
 import GridView from '../components/tables/GridView/GridView.vue'
 import ContextMenu from '../components/base/ContextMenu.vue'
 import EmptySnapshot from '../components/base/EmptySnapshot.vue'
@@ -1706,25 +1707,26 @@ function onWeekChange(week) {
   loadHistorySnapshot({ silent: true })
 }
 
-// ==================== 座位指数 / 座位账本（共用一份每日快照） ====================
+// ==================== 座位指数 / 座位账本（服务端结算） ====================
 // 结算口径：一天一个座位权重，把「截至所选周」之间每人坐过的位置权重逐天相加。
 // 不做乘法：临时调换座位只需按当天快照结算，累加即可。
 //
-// 两个消费方的上限口径**不同**，合并时必须显式保留：
+// 两个消费方的上限口径**不同**，请求里显式带上：
 //   · 座位指数（seatIndexRows）：到「所选周代表日」historySnapDate；该周没有快照时不设上限。
 //   · 位置公平账本（seatLedger）：到「昨日」（今天还没过完，不能算进去）。
-// 改造前各发一次 `/seats/daily`（区间只差一天），再把同一批快照扫两遍；现在取区间并集
-// `to = max(所选周, 昨日)` 只拉一次，在同一个循环里按各自上限分别累加。
-const seatDailyDays = ref([])
+// 几何/权重/截止日都属于前端运行时状态，作为请求体交给后端；历史快照不回传，
+// 后端从 domain_history 直接取并在服务端做 D×R×C 结算，渲染进程不再被这段计算堵住。
+const seatIndexResult = ref({ ledger: {}, acc: {}, accName: {} })
 const seatIndexCutoff = ref('')
 const seatLedgerCutoff = ref('')
-// 最近一次成功拉取的并集区间（'' = 不设上限）；两个消费方共用，命中就不再发请求
-let seatDailyKey = ''
-// 同一区间在途的请求：账本与指数几乎同时触发时共用同一个 Promise，不再各发一次
-let seatDailyInflight = null
-let seatDailyInflightKey = ''
-// 请求序号：切周 / 强制刷新时先发的请求可能后到，旧区间不能覆盖新区间（与 loadHistorySnapshot 同法）
-let seatDailySeq = 0
+// 指纹包含当前几何 + 权重 + 两个截止日：任一变化都按新口径重算。
+let seatIndexKey = ''
+let seatIndexInflight = null
+let seatIndexInflightKey = ''
+let seatIndexSeq = 0
+let seatIndexRequested = false
+const seatIndexDisposables = useDisposables()
+const scheduleSeatIndex = seatIndexDisposables.defer()
 
 function yesterdayStr() {
   const y = new Date(); y.setDate(y.getDate() - 1)
@@ -1733,46 +1735,59 @@ function yesterdayStr() {
 
 // 快照数据变更后（补存 / 删周）调用：下次消费重新拉取
 function invalidateSeatDaily() {
-  seatDailyKey = ''
+  seatIndexKey = ''
 }
 
 async function loadSeatDaily({ force = false } = {}) {
   const ledgerTo = yesterdayStr()
   const indexTo = historySnapDate.value || ''
-  const to = unionCutoff(indexTo, ledgerTo)
-  // 两个上限每次都写回：即使命中缓存、不发请求，累加口径也要跟着当前所选周更新
   seatLedgerCutoff.value = ledgerTo
   seatIndexCutoff.value = indexTo
-  if (!force) {
-    if (seatDailyKey === to) return
-    // 同一区间已在途中：共用同一个请求（否则「切周」与「打开智能排表」撞一起会发两次）
-    if (seatDailyInflight && seatDailyInflightKey === to) return seatDailyInflight
+  seatIndexRequested = true
+  const body = {
+    types: weightTypes.value,
+    weights: weightWeights.value,
+    rows: weightRows.value,
+    cols: weightCols.value,
+    ledgerTo,
+    indexTo,
   }
-  const my = ++seatDailySeq
+  const fingerprint = JSON.stringify(body)
+  if (!force) {
+    if (seatIndexKey === fingerprint) return
+    if (seatIndexInflight && seatIndexInflightKey === fingerprint) return seatIndexInflight
+  }
+  const my = ++seatIndexSeq
   const run = (async () => {
     try {
-      let from = ''
-      try {
-        from = await getSemesterStart()
-      } catch (_) { /* best-effort: 后端未就绪时忽略 */ }
-      const params = {}
-      if (from) params.from = from
-      if (to) params.to = to
-      const res = await axios.get(`${API_BASE}/seats/daily`, { params })
-      if (my !== seatDailySeq) return
-      seatDailyDays.value = res.data || []
-      seatDailyKey = to
+      const res = await axios.post(`${API_BASE}/seats/index`, body)
+      if (my !== seatIndexSeq) return
+      const d = res.data || {}
+      seatIndexResult.value = {
+        ledger: d.ledger || {},
+        acc: d.acc || {},
+        accName: d.accName || {},
+      }
+      seatIndexKey = fingerprint
     } catch (e) { console.error(e) } finally {
-      if (seatDailyInflight === run) {
-        seatDailyInflight = null
-        seatDailyInflightKey = ''
+      if (seatIndexInflight === run) {
+        seatIndexInflight = null
+        seatIndexInflightKey = ''
       }
     }
   })()
-  seatDailyInflight = run
-  seatDailyInflightKey = to
+  seatIndexInflight = run
+  seatIndexInflightKey = fingerprint
   return run
 }
+
+// 权重/几何改动后按新口径重算。只在已经请求过一次之后生效，
+// 否则页面刚打开、用户还在「值日表」页签时会被 loadWeight 的赋值白白触发一次。
+watch([weightWeights, weightRows, weightCols, weightTypes], () => {
+  if (!seatIndexRequested) return
+  seatIndexKey = ''
+  scheduleSeatIndex(() => loadSeatDaily(), 120)
+})
 
 // 座位指数：所选周变化后按新口径重拉（与账本共用，命中缓存则只更新上限）
 async function loadSeatIndex() {
@@ -1784,27 +1799,13 @@ async function loadSeatLedger() {
   await loadSeatDaily()
 }
 
-// 单遍累加：同一批每日快照同时产出账本（按学生 id）与指数（按姓名）。
-// 对位口径（v7 · 4-9）：历史坐标按「逻辑座位」重映射到当前布局后再取当前权重，
-// 布局插/删走廊或增删行列时指数不会串位（详见 seatDailyAggregate.js 顶部说明）。
-const seatAgg = computed(() => aggregateSeatDaily({
-  days: seatDailyDays.value,
-  weights: weightWeights.value,
-  weightsRows: weightRows.value,
-  weightsCols: weightCols.value,
-  weightsTypes: weightTypes.value,
-  ledgerTo: seatLedgerCutoff.value,
-  indexTo: seatIndexCutoff.value,
-  studentName: getStudentName,
-}))
-
-// 学生 id → 截至昨日的累计权重
-const seatLedger = computed(() => seatAgg.value.ledger)
+// 学生 id → 截至昨日的累计权重（由服务端结算下发）
+const seatLedger = computed(() => seatIndexResult.value.ledger)
 
 // 指数行：姓名 + 累计权重，按降序排；_max 供进度条按表内最大值做相对映射。
 // acc 的键是身份（id:xx / name:xx），显示名取 accName —— 同名两人各占一行（v7 §5-4）。
 const seatIndexRows = computed(() => {
-  const { acc, accName } = seatAgg.value
+  const { acc, accName } = seatIndexResult.value
   const rows = Object.keys(acc)
     .map(key => ({ key, name: accName[key] || key, value: acc[key] }))
     .filter(r => r.value !== 0)
@@ -1907,7 +1908,7 @@ async function refreshHistory() {
 // 补录完成后重新拉取周列表（保持当前选中周不变）
 // 两个记录弹窗（补录 / 管理周记录）改完快照后统一走这里：
 // 先作废账本/指数共用的每日快照缓存，再刷新周列表 —— 只刷周列表的话，
-// 账本与指数仍按 seatDailyKey 命中旧区间，用户看到的是改动前的数字（#26）。
+// 账本与指数仍按 seatIndexKey 命中旧指纹，用户看到的是改动前的数字（#26）。
 function onHistoryChanged() {
   invalidateSeatDaily()
   fetchHistoryWeeks()

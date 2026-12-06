@@ -92,12 +92,18 @@ test('§5-4：分值为 0 的行不出现（与旧实现的 filter 一致），_
   assert.equal(rows[0]._max, 3, '_max 取绝对值最大，负数条形也要有长度')
 })
 
-test('§5-4 接线：ScoreManagement 的统计与人数都走 scoreAggregate（不回到按姓名聚合）', () => {
+test('§5-4 接线：统计走服务端聚合，人数仍走 scoreAggregate 按身份去重', () => {
   const src = fs.readFileSync(path.join(SRC, 'views/ScoreManagement.vue'), 'utf8')
-  assert.match(src, /from '\.\.\/utils\/scoreAggregate\.js'/, '必须复用统一聚合（否则两套口径并存）')
-  assert.match(src, /aggregatePersonal\(scores\.value/, '个人统计行要走 aggregatePersonal')
+  assert.match(src, /from '\.\.\/utils\/scoreAggregate\.js'/, '人数统计仍要复用统一身份工具')
+  // @pin student-frontend/src/views/ScoreManagement.vue#*
+  assert.match(src, /axios\.get\(`\$\{API\}\/scores\/stats`/, '个人统计行要走服务端聚合，不在浏览器算全量')
+  // @pin student-frontend/src/views/ScoreManagement.vue#*
+  assert.match(src, /statsData\.value = \{ add: data\.add/, '统计行要由服务端结果填充')
+  // @pin student-frontend/src/views/ScoreManagement.vue#*
   assert.match(src, /countDistinctPeople\(todayAddRecords\.value\)/, '今日加分人数要按身份去重')
+  // @pin student-frontend/src/views/ScoreManagement.vue#*
   assert.match(src, /countDistinctPeople\(todaySubRecords\.value\)/, '今日扣分人数要按身份去重')
+  // @pin student-frontend/src/views/ScoreManagement.vue#*
   assert.doesNotMatch(src, /byId\[name\]/, '旧的「按姓名 into map」写法应已消失')
 })
 

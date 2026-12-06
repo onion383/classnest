@@ -88,7 +88,7 @@ router.get('/', (req, res) => {
   const activities = read('activities', () => require('./activities').readAll(), []);
   const album = read('album', () => require('./album').readAlbums(), []);
   // students / fee_records 只取首页要用的列与聚合（K03-09），不再整表读入内存。
-  const { studentsLite, feeSummary } = require('../services/dashboardAgg');
+  const { studentsLite, feeSummary, buildToday } = require('../services/dashboardAgg');
   const students = read('students', () => studentsLite(), []);
   const monthPrefix = today.slice(0, 7);
   const feeAgg = read('fees', () => feeSummary(monthPrefix), { count: 0, balance: 0, income: 0, expense: 0 });
@@ -96,7 +96,10 @@ router.get('/', (req, res) => {
   // 摘要化（v6 · 2-1）：整包从「全量 students/scores/fees」收敛到聚合值 + 轻量名册。
   // 名册只留 id/姓名 —— 首页值日卡片要按 id 显示姓名，其余字段（电话/备注等）一律不下发。
   const summary = buildSummary({ studentCount: students.length, scoreAgg, feeAgg, today });
-  const payload = { schedule, duty, countdowns, leaves, students, activities, album, summary };
+  // 今日卡片所需的派生视图在服务端一次算好：schedule/duty/leaves/activities/countdowns
+  // 不再整包下发，浏览器只拿到渲染直接需要的字段（students 仍要用于值日 id→姓名）。
+  const todayView = buildToday({ today, students, schedule, duty, countdowns, leaves, activities });
+  const payload = { students, album, summary, today: todayView };
 
   res.json(payload);
 

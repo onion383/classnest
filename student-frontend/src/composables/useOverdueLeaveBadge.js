@@ -50,10 +50,20 @@ function applyOverdue(inputRows, now) {
   return count.value
 }
 
+// 服务端已经按同一口径筛好，这里不再 filter：重复筛一遍只会在两端时钟有偏差时
+// 把刚命中的行又剔掉。数量以服务端为准，名单为空时也要把 count 归零。
+function applyOverduePayload(payload) {
+  const list = Array.isArray(payload && payload.rows) ? payload.rows : []
+  rows.value = list
+  const n = Number(payload && payload.count)
+  count.value = Number.isFinite(n) ? n : list.length
+  return count.value
+}
+
 /**
  * 刷新铃铛计数与名单。
  * 传 inputRows 时直接用现成数据（请假页 loadAll 成功后调用，不额外发请求）；
- * 不传才拉 /api/leaves（全局定时 / 窗口回焦 / 登录后用）。
+ * 不传才拉 /api/leaves/overdue（全局定时 / 窗口回焦 / 登录后用）。
  */
 export function refreshOverdueLeaveBadge(inputRows) {
   const now = formatDateTime(new Date())
@@ -64,11 +74,10 @@ export function refreshOverdueLeaveBadge(inputRows) {
   if (inflight) return inflight
   const gen = userScopedGeneration()
   const rev = revision
-  inflight = axios.get('/api/leaves')
+  inflight = axios.get('/api/leaves/overdue')
     .then((res) => {
       if (gen !== userScopedGeneration() || rev !== revision) return count.value
-      const list = (res && res.data && res.data.data) || []
-      return applyOverdue(list, now)
+      return applyOverduePayload(res && res.data)
     })
     .catch(() => count.value) // 后端未就绪 / 网络抖动：保留上次计数，不闪成 0
     .finally(() => { inflight = null })

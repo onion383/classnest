@@ -135,9 +135,11 @@ test('接线：请假页首屏走分页、今日页走 scope=today、记录表�
   // 今日页 / 铃铛的数据必须来自 scope=today 的独立集合
   assert.match(main, /scope: 'today'/, '今日 scoped 必须单独拉')
   assert.match(main, /activeLeaves = computed\(\(\) => todayLeaves\.value/, '今日页不能读分页数组')
-  // 统计条/时间轴走独立全量快照，不读分页的 leaves
-  assert.match(main, /buildLeaveStats\(allLeaves\.value\)/, '统计条要读整表快照')
-  assert.match(main, /buildLeaveTimeline\(allLeaves\.value\)/, '时间轴要读整表快照')
+  // 统计条/时间轴走服务端聚合，不读分页的 leaves（原来为它们单独拉全量是长任务来源）
+  assert.match(main, /axios\.get\(`\$\{API\}\/leaves\/stats`\)/, '统计条要走 /api/leaves/stats')
+  assert.match(main, /leaveStatRows\.value = data\.stats/, '统计行要由服务端结果填充')
+  assert.match(main, /timelineNodes\.value = data\.timeline/, '时间轴要由服务端结果填充')
+  assert.doesNotMatch(main, /allLeaves/, '不该再为统计拉整表快照')
   // 记录表必须接滚动钩子才能续页
   assert.match(tab, /@scroll-end="ctx\.loadMoreRecords\(\)"/, '表格没接 scroll-end，滚到底不会加载')
 })

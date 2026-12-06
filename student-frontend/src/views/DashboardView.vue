@@ -336,7 +336,6 @@ const loadClassInfoDialog = () => import('../components/dialogs/ClassInfoDialog.
 const ClassInfoDialog = defineAsyncComponent(loadClassInfoDialog)
 import { useNotification } from '../composables/useNotification.js'
 import { pad2, formatDate } from '../utils/dateTime.js'
-import { leavesOn } from '../utils/leaveState.js'
 
 // 2-18 归因：Vue 挂载完成 → 首页数据发起 之间约 57ms 一直没人拆开过。这条标记
 // 「本组件模块已求值、setup 开始」，与下面 onMounted 那条一起把这段切成三截：
@@ -348,32 +347,21 @@ mark('DashboardView 加载')
 const router = useRouter()
 const { success: notifySuccess, error: notifyError } = useNotification()
 
-// 返回当天的课表列索引（周一=0…周五=4），周末返回 -1；兼容传入 Date 或星期数字(0-6，周日=0)
-function getWeekDayIndex(d) {
-  const day = typeof d === 'number' ? d : d.getDay()
-  if (day === 0 || day === 6) return -1
-  return day - 1
-}
-
 // ========== 数据 ==========
-const now = ref(new Date())
-const today = computed(() => {
-  return formatDate(now.value)
-})
-const todayWeekIndex = computed(() => getWeekDayIndex(now.value))
 
-const schedule = ref({ cells: [], settings: { periods: [], days: ['周一', '周二', '周三', '周四', '周五'] } })
-const duty = ref({ cells: {}, settings: { days: [], items: [] } })
-const countdowns = ref([])
-const leaves = ref([])
 const students = ref([])
-// 首页聚合值（v6 · 2-1）：人数 / 今日加分 Top4 / 班费三个口径都由后端算好，
-// 不再把全量加分与班费记录下发到首页（真实班级 1000 条加分会占整包 91%）。
+// 首页聚合值：人数 / 今日加分 Top4 / 班费三个口径 + 7 张今日卡片的派生视图
+// 全部由后端 /api/dashboard 算好；原来的 schedule/duty/leaves/activities/countdowns
+// 整包不再下发，浏览器也不再逐条筛（口径见 services/dashboardAgg.buildToday）。
 const summary = ref({
   studentCount: 0, scoreCount: 0, feeCount: 0,
   topScores: [], feeBalance: 0, monthIncome: 0, monthExpense: 0,
 })
-const activities = ref([])
+const todayData = ref({
+  attendance: { total: 0, onLeave: 0, present: 0 },
+  currentLeaveList: [], todayCourses: [], todayCourseCount: 0, todayCourseList: [],
+  todayDuties: [], nearestCountdown: null, todayActivities: [],
+})
 const albumPhoto = ref('')
 // 首页配图抽中的照片 id（后端随缩略图一起放在 X-Photo-Id 响应头里）。
 // 有它才能从首页直接「跳到这张图片」；拿不到头（旧后端 / 被代理剥掉）就退化成只跳相册页。
@@ -519,101 +507,20 @@ async function saveClassInfo(data) {
   }
 }
 
-// 出勤统计
-// 口径必须与下面的「今日请假」卡片一致：**今天在请假中**（跨天假今天仍在假内）。
-// 原来这里数的是「所有状态=请假中」的记录（不看日期），于是右上角「请假 3」
-// 而今日请假卡片空着 —— 同一屏两个数字互相矛盾。
-const attendance = computed(() => {
-  const total = students.value.length
-  const onLeave = leavesOn(leaves.value, today.value).length
-  // 名册外的残留请假记录可能让 onLeave > total；「在校人数」不能出现负数（F06-07）
-  return { total, onLeave, present: Math.max(0, total - onLeave) }
-})
+// 今日派生视图全部由后端算好，这里只做响应式透传。
+// 口径（跨天假首尾都算、周末无课、值日中文星期名优先、最近倒计时天数）
+// 收敛在 student-backend/services/dashboardAgg.buildToday，不再在前端另算一份。
+const attendance = computed(() => todayData.value.attendance)
 
-// 今日课程
-const todayCourses = computed(() => {
-  if (todayWeekIndex.value < 0) return []
-  const cells = schedule.value.cells
-  if (!Array.isArray(cells) || cells.length === 0) return []
-  return cells.map(row => {
-    const cell = Array.isArray(row) ? row[todayWeekIndex.value] : null
-    return cell && cell.course ? cell.course : ''
-  })
-})
-const todayCourseCount = computed(() => todayCourses.value.filter(Boolean).length)
+const todayCourseCount = computed(() => todayData.value.todayCourseCount)
 
 // 今日值日
-const todayDuties = computed(() => {
-  const cells = duty.value.cells
-  const items = duty.value.settings.items || []
-  if (!Array.isArray(items) || items.length === 0) return []
-  const dayOfWeek = getWeekDayIndex(now.value)
-  // 值日 cells 的键是中文星期名（如 '周二'），优先用 settings.days 取星期名，缺失时回退数字索引
-  const days = duty.value.settings.days || ['周一', '周二', '周三', '周四', '周五']
-  const todayDayName = days[dayOfWeek]
-  const result = []
-  for (const item of items) {
-    const task = typeof item === 'string' ? item : (item.名称 || item.name || item)
-    let people = []
-    if (cells && cells[task]) {
-      const dayCell = todayDayName ? cells[task][todayDayName] : null
-      people = (dayCell !== undefined && dayCell !== null) ? dayCell : (cells[task][dayOfWeek] || [])
-    }
-    result.push({ task, people })
-  }
-  return result.filter(r => (typeof r.task === 'string' && r.task) || r.people.length > 0)
-})
+const todayDuties = computed(() => todayData.value.todayDuties)
 
-// 最近倒计时
-const nearestCountdown = computed(() => {
-  if (countdowns.value.length === 0) return null
-  const todayDate = new Date(today.value)
-  todayDate.setHours(0, 0, 0, 0)
-  let nearest = null
-  let nearestDays = Infinity
-  for (const c of countdowns.value) {
-    if (!c.截止日) continue
-    const deadline = new Date(c.截止日)
-    deadline.setHours(0, 0, 0, 0)
-    const diff = Math.ceil((deadline - todayDate) / (1000 * 60 * 60 * 24))
-    if (diff >= 0 && diff < nearestDays) {
-      nearestDays = diff
-      nearest = { ...c, days: c.包含这一天 ? diff + 1 : diff }
-    }
-  }
-  return nearest
-})
-
-// 今日活动（时间轴）
-const todayActivities = computed(() => {
-  return activities.value.filter(a => {
-    const dateStr = a.开始时间 || a.created_at
-    return String(dateStr).startsWith(today.value)
-  })
-})
-
-// 当前请假列表（今日请假中）
-// 与上面的 attendance.onLeave 共用 leavesOn —— 两处各写一份筛选条件，
-// 就是「数字和卡片对不上」的根源。
-const currentLeaveList = computed(() => leavesOn(leaves.value, today.value))
-
-// 今日课程列表（带时间段）
-const todayCourseList = computed(() => {
-  if (todayWeekIndex.value < 0) return []
-  const cells = schedule.value.cells
-  const periods = schedule.value.settings.periods || []
-  if (!Array.isArray(cells) || cells.length === 0) return []
-  const result = []
-  for (let i = 0; i < cells.length; i++) {
-    const cell = Array.isArray(cells[i]) ? cells[i][todayWeekIndex.value] : null
-    const course = cell && cell.course ? cell.course : ''
-    if (!course) continue
-    const p = periods[i] || {}
-    const time = `${p.start || '00:00'}${p.end ? `~${p.end}` : ''}`
-    result.push({ no: i + 1, course, time })
-  }
-  return result
-})
+const nearestCountdown = computed(() => todayData.value.nearestCountdown)
+const todayActivities = computed(() => todayData.value.todayActivities)
+const currentLeaveList = computed(() => todayData.value.currentLeaveList)
+const todayCourseList = computed(() => todayData.value.todayCourseList)
 
 // 加分排行榜：后端已按「今日 + 分值降序 + 前 4」算好（口径见 routes/dashboard.js buildSummary）
 const topScores = computed(() => summary.value.topScores || [])
@@ -845,13 +752,9 @@ async function loadData(force = false) {
     // 首屏分段（v6 · P1-01）：从数据就绪到 DOM patch 完成，是 95ms 黑洞的最后一段。
     // 只标首次首屏；切回首页/后台刷新不重复打，避免日志噪音。
     const renderAt = perfNow()
-    schedule.value = d.schedule
-    duty.value = d.duty
-    countdowns.value = d.countdowns
-    leaves.value = d.leaves
     students.value = d.students
     summary.value = d.summary
-    activities.value = d.activities
+    todayData.value = d.today
     dashboardAlbums.value = Array.isArray(d.album) ? d.album : []
     // 相册：后端随机抽一张；这份列表留给「换一张」判断有没有相册，不必重拉 dashboard
     loadRandomPhoto(dashboardAlbums.value)
@@ -875,7 +778,13 @@ let timer = null
 let firstActivate = true
 // 首屏渲染段只打一次（后台刷新/切页回来不重复）
 let firstRenderMarked = false
-const refreshNow = () => { now.value = new Date() }
+// 今日视图由后端按「今天」算好，跨午夜必须重拉才有新的一天。
+// 只在日期真的变了才发请求，别把每分钟的定时器变成每分钟一次全量刷新。
+let lastDay = formatDate(new Date())
+const refreshNow = () => {
+  const d = formatDate(new Date())
+  if (d !== lastDay) { lastDay = d; void loadData(true) }
+}
 
 onMounted(() => {
   // 与 setup 首行那条配对，把「挂载 → 数据发起」再切一刀（见文件内 2-18 归因注释）
@@ -889,7 +798,7 @@ onMounted(() => {
   } else {
     loadClassInfo()
   }
-  // 每分钟刷新当前时间，让今日名单、窗口时间等随时间变化
+  // 每分钟对一次日期，跨午夜时重拉今日视图
   timer = setInterval(refreshNow, 60000)
 })
 

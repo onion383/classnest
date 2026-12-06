@@ -80,7 +80,7 @@ import axios from 'axios'
 import AppSelect from '../components/base/AppSelect.vue'
 import Tabs from '../components/base/Tabs.vue'
 import { zhCollator } from '../utils/collator.js'
-import { aggregatePersonal, countDistinctPeople } from '../utils/scoreAggregate.js'
+import { countDistinctPeople } from '../utils/scoreAggregate.js'
 import { useNotification } from '../composables/useNotification.js'
 import { recordCellUndo, recordRowInsert, recordRowDelete, recordRowUpdate, recordRowsBatchInsert, useUndoShortcut } from '../composables/useUndo.js'
 import { formatDate } from '../utils/dateTime.js'
@@ -218,28 +218,14 @@ const todaySubPeople = computed(() => isGroup.value
 const addPeopleLabel = computed(() => isGroup.value ? '加分小组' : '加分人数')
 const subPeopleLabel = computed(() => isGroup.value ? '扣分小组' : '扣分人数')
 const allRecords = computed(() => activeData.value.slice().sort((a, b) => zhCollator.compare(String(b.加分时间), String(a.加分时间))))
-const statRows = computed(() => {
-  // 小组模式：按小组名聚合
-  if (isGroup.value) {
-    const byGroup = {}
-    for (const r of groupScores.value) {
-      const name = r.group_name || '未命名小组'
-      if (!byGroup[name]) byGroup[name] = { name, add: 0, sub: 0 }
-      if (r.类型 === '扣分') byGroup[name].sub += Number(r.分值) || 0
-      else byGroup[name].add += Number(r.分值) || 0
-    }
-    const rows = Object.values(byGroup)
-      .map(o => ({ key: `group:${o.name}`, name: o.name, value: statMode.value === 'sub' ? o.sub : statMode.value === 'net' ? o.add - o.sub : o.add }))
-      .filter(o => o.value !== 0)
-      .sort((a, b) => b.value - a.value)
-    const max = Math.max(...rows.map(r => Math.abs(r.value)))
-    rows.forEach(r => { r._max = max || 1 })
-    return rows
-  }
-  // 个人模式：按**身份**聚合（student_id 优先），姓名只用于显示。
-  // 原先按姓名聚合会把名册里两个同名学生的加减分合成一条（v7 §5-4 / #20）。
-  return aggregatePersonal(scores.value, statMode.value)
-})
+// 统计聚合已下沉到 GET /api/scores/stats：add/sub/net 三种口径一次下发，
+// 这里只按当前统计方式取结果 —— 切统计方式零请求、零前端计算。
+// 口径（id 优先、同名补学号/#id、降序、_max）在后端 services/scoreStats.js，
+// 声明位置必须在模块顶层 loadAll() 之前（与 fullLoaded 同理，别踩 TDZ）。
+const statsData = ref({ add: [], sub: [], net: [] })
+const statsLoaded = ref(false)
+let statsInFlight = null
+const statRows = computed(() => statsData.value[statMode.value] || [])
 const exportRows = computed(() => {
   if (exportKind.value === 'stats') {
     const col = statMode.value === 'add' ? '加分' : statMode.value === 'sub' ? '扣分' : '净分'
@@ -362,6 +348,8 @@ function resetPaging() {
   }
   fullLoaded.personal = false
   fullLoaded.group = false
+  // 统计改走服务端聚合：标记失效但不清空旧结果，刷新期间统计条不闪空。
+  statsLoaded.value = false
 }
 
 // 拉某一页并追加/替换到对应加分对象的数组
@@ -431,8 +419,27 @@ function loadFullOf(mode) {
   fullInFlight[mode] = task
   return task
 }
-async function loadFullForStats() {
-  return loadFullOf(scoreMode.value)
+// 统计页聚合：单飞、按加分对象区分。loadFullOf 仍保留给导出/跨页定位，
+// 但统计本身不再为此把整表拉到浏览器（那是那 6 条长任务的来源）。
+function loadStats(force = false) {
+  if (!force && statsLoaded.value) return Promise.resolve(true)
+  if (statsInFlight) return statsInFlight
+  const task = (async () => {
+    try {
+      const { data } = await axios.get(`${API}/scores/stats`, { params: { source: scoreMode.value } })
+      statsData.value = { add: data.add || [], sub: data.sub || [], net: data.net || [] }
+      statsLoaded.value = true
+      return true
+    } catch (err) {
+      console.error('[score] 统计加载失败:', err)
+      useNotification().error('统计加载失败')
+      return false
+    } finally {
+      statsInFlight = null
+    }
+  })()
+  statsInFlight = task
+  return task
 }
 
 async function loadAll() {
@@ -446,8 +453,8 @@ async function loadAll() {
       loadToday(),
     ])
     students.value = stuRes.data.data || []
-    // 统计页签还开着：它要的是全量，光第一页会让汇总变小
-    if (activeTab.value === 'stats') await loadFullForStats()
+    // 统计页签开着：重新拉服务端聚合（列表第一页不够算汇总）
+    if (activeTab.value === 'stats') await loadStats(true)
     return true
   } catch (err) {
     console.error('[score] 加载失败:', err)
@@ -462,14 +469,14 @@ async function refresh() {
   if (await loadAll()) useNotification().success('已刷新 加分管理 数据')
 }
 // 切换加分对象：该对象还没加载过就先拿第一页（否则列表空着像没数据）；
-// 统计页签开着时还要补全量，否则换对象后统计仍停在第一页的范围。
+// 统计页签开着时重拉服务端聚合，否则统计仍停在上一对象。
 watch(scoreMode, async (mode) => {
   if (!pageState[mode].offset) await fetchPage(mode, 0, { replace: true })
-  if (activeTab.value === 'stats' && !fullLoaded[mode]) await loadFullForStats()
+  if (activeTab.value === 'stats') await loadStats(true)
 })
-// 切到「加分统计」时才拉全量：进页面只看列表的话，没必要为汇总读整表
+// 切到「加分统计」才拉聚合：进页面只看列表的话，没必要为汇总读整表。
 watch(activeTab, async (tab) => {
-  if (tab === 'stats' && !fullLoaded[scoreMode.value]) await loadFullForStats()
+  if (tab === 'stats' && !statsLoaded.value) await loadStats()
 })
 
 // 异步 tab 子组件共享的 reactive 上下文：字段都是本组件的 ref / 函数，
@@ -490,7 +497,7 @@ const tabCtx = reactive({
 // 跨天：今日卡片的日期变了，要重拉今日那份（列表不受影响）
 watch(todayStart, () => { void loadToday() })
 async function refreshStats() {
-  if (await loadAll()) useNotification().success('已刷新 加分统计 数据')
+  if (await loadStats(true)) useNotification().success('已刷新 加分统计 数据')
 }
 async function onImportData({ fields, rows, studentIds }, force = false) {
   importDialogVisible.value = false
@@ -552,8 +559,7 @@ async function refreshRecords() {
 // 导出加分记录（当前加分对象的全部记录，列与导入模板一致）
 async function openRecordsExport() {
   exportKind.value = 'records'
-  // 列表分页只加载首屏（PAGE_SIZE=50），全量仅在统计页签触发。若用户切到统计页后
-  // 在全量返回前就点导出，直接读 exportRows 只会拿到首屏 ≤50 行（V11.2-11）。
+  // 列表分页只加载首屏（PAGE_SIZE=50），导出整表必须先补全量。
   // loadFullOf 是单飞 Promise，已加载时在途/已完成都会立即返回，不重复请求。
   await loadFullOf(scoreMode.value)
   if (exportRows.value.length === 0) return useNotification().info('暂无加分记录可导出')

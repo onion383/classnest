@@ -60,17 +60,25 @@ const EMPTY_SUMMARY = {
   monthIncome: 0,
   monthExpense: 0,
 }
+// 今日卡片的 8 个字段由后端 /api/dashboard 算好（见 services/dashboardAgg.buildToday）；
+// 原来的 schedule/duty/countdowns/leaves/activities 整包不再下发，也就不再在浏览器逐条筛。
+const EMPTY_TODAY = {
+  attendance: { total: 0, onLeave: 0, present: 0 },
+  currentLeaveList: [],
+  todayCourses: [],
+  todayCourseCount: 0,
+  todayCourseList: [],
+  todayDuties: [],
+  nearestCountdown: null,
+  todayActivities: [],
+}
 function normalize(d) {
   const summary = (d && d.summary) || EMPTY_SUMMARY
   return {
-    schedule: (d && d.schedule) || { cells: [], settings: {} },
-    duty: (d && d.duty) || { cells: {}, settings: {} },
-    countdowns: (d && d.countdowns) || [],
-    leaves: (d && d.leaves) || [],
     students: (d && d.students) || [],
-    activities: (d && d.activities) || [],
     album: (d && d.album) || [],
     summary: { ...EMPTY_SUMMARY, ...summary },
+    today: (d && d.today) || EMPTY_TODAY,
   }
 }
 

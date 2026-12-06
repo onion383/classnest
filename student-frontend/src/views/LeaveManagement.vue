@@ -92,7 +92,6 @@ import { useNotification } from '../composables/useNotification.js'
 import { recordCellUndo, recordRowDelete, recordRowInsert, recordRowUpdate, recordRowReorder, recordRowsBatchInsert, newUndoBatchId, flushUndoStatus, useUndoShortcut } from '../composables/useUndo.js'
 import { formatDate, formatDateTime } from '../utils/dateTime.js'
 import { nextHasMoreState, shouldLoadMore } from '../utils/tablePaging.js'
-import { buildLeaveStats, buildLeaveTimeline } from '../utils/leaveSummary.js'
 import { applyRouteRowFocus, createRowFocusHost } from '../composables/useRowFocus.js'
 import { refreshOverdueLeaveBadge } from '../composables/useOverdueLeaveBadge.js'
 
@@ -149,9 +148,6 @@ const students = ref([])
 // 与加分页同构：一页一页看，统计/导出/跨页定位等要整表的动作才 ensureFull 补成全量。
 const leaves = ref([])
 const todayLeaves = ref([])
-// 统计条 / 时间轴的整表快照：与分页的 leaves 分开，按需要从全量接口拉一次，
-// 不随记录页滚动长大。loadAll 首屏用「今日 scoped ∪ 当前页」兜底，切记录页再补全。
-const allLeaves = ref([])
 const RECORDS_PAGE_SIZE = 50
 const leavePage = reactive({ offset: 0, hasMore: false, loading: false, fullLoaded: false })
 let fullInFlight = null
@@ -207,7 +203,6 @@ const leaveFields = ref([
 ])
 // 今日到班两张表的列定义（顺序可拖动并保存到后端；slot 指向模板里的自定义单元格）
 const activeLeaveFields = ref([
-  { name: 'position', label: '#' },
   { name: '姓名' },
   { name: '类型', slot: 'cell-type' },
   { name: '请假时段', slot: 'cell-range' },
@@ -216,7 +211,6 @@ const activeLeaveFields = ref([
   { name: '备注', slot: 'cell-dash' }
 ])
 const returnedLeaveFields = ref([
-  { name: 'position', label: '#' },
   { name: '姓名' },
   { name: '请假时段', slot: 'cell-range' },
   { name: '家长联系电话', slot: 'cell-dash' },
@@ -278,20 +272,21 @@ const exportFilename = computed(() => {
   if (exportKind.value === 'stats') return '请假统计'
   return '请假记录'
 })
-// 请假统计：按**身份**汇总（student_id 优先，姓名只作显示）。
-// 按姓名当 key 会把名册里两个同名学生的假合成一条（v7 §5-4 / #20）。
-// 统计条 / 时间轴从整表快照派生（纯函数可在 Node 下真跑，见 utils/leaveSummary.js）。
-// 不读分页的 leaves —— 否则统计随滚动变化、时间轴漏记录。
-const leaveStatRows = computed(() => buildLeaveStats(allLeaves.value))
+// 请假统计 / 时间轴已下沉到 GET /api/leaves/stats：服务端按身份汇总后一次下发。
+// 按姓名当 key 会把名册里两个同名学生的假合成一条（v7 §5-4 / #20），
+// 口径在后端 services/leaveStats.js（与前端旧纯函数逐项对拍）。
+// 声明必须在顶层 loadAll() 之前，别踩 TDZ。
+const leaveStatRows = ref([])
+const timelineNodes = ref([])
+const leaveStatsLoaded = ref(false)
+let leaveStatsInFlight = null
 // 统计条长度基准：出现次数最多的学生
 const maxLeaveStat = computed(() => leaveStatRows.value.reduce((m, r) => Math.max(m, r.合计), 0))
-const timelineNodes = computed(() => buildLeaveTimeline(allLeaves.value))
 
 // 懒加载弹窗保活：首次打开后保持挂载，关闭只降 visible，保留退出动画
-// 切到「请假记录」时补全统计条与时间轴的整表快照（首屏不付这个代价）。
-// 只填 allLeaves，不动分页的 leaves —— 表格仍按游标逐页加载。
+// 切到「请假记录」时才拉服务端统计聚合（首屏不付这个代价）。
 watch(activeTab, (tab) => {
-  if (tab === 'records' && !leavePage.fullLoaded) loadStats().catch(() => {})
+  if (tab === 'records') void loadStats()
 })
 
 watch(addDialogVisible, (n) => { if (n) addDialogMounted.value = true })
@@ -421,13 +416,8 @@ async function loadAll() {
       ? { offset: rows.length, hasMore: false, loading: false, fullLoaded: true }
       : nextHasMoreState({ mode: 'replace', loaded: rows.length, hasMore: leavesRes.data.hasMore }))
     fullInFlight = null
-    // 统计兜底：今日 scoped ∪ 当前页去重，首屏不额外拉全量；切到记录页再 loadStats 补全
-    if (!leavePage.fullLoaded) {
-      const byId = new Map()
-      for (const l of todayLeaves.value) byId.set(l.id, l)
-      for (const l of rows) byId.set(l.id, l)
-      allLeaves.value = [...byId.values()]
-    }
+    // 数据变了：统计缓存失效，切到记录页/导出时重新拉服务端聚合
+    leaveStatsLoaded.value = false
     // 铃铛吃今日 scoped（请假中 + 今日返校），与今日页同源、不额外发请求
     refreshOverdueLeaveBadge(todayLeaves.value)
     return true
@@ -456,9 +446,9 @@ async function loadMoreRecords() {
   }
 }
 
-// 撤销快照 / 跨页排序 / 跨页定位 / 导出要整表——把 leaves 补成全量。
+// 撤销快照 / 跨页排序 / 跨页定位 / 导出整表记录——把 leaves 补成全量。
 // 在途单飞：同一轮并发调用共享一个 Promise；补过后 fullLoaded 常驻，后续 loadAll 也走全量。
-// 同时填 allLeaves（统计/时间轴也就能用这份全量）。
+// 统计条/时间轴不依赖这里（走 /api/leaves/stats）。
 function ensureFullLeaves() {
   if (leavePage.fullLoaded) return Promise.resolve(true)
   if (fullInFlight) return fullInFlight
@@ -467,7 +457,6 @@ function ensureFullLeaves() {
       const res = await axios.get(`${API}/leaves`)
       const rows = res.data.data || []
       leaves.value = rows
-      allLeaves.value = rows
       Object.assign(leavePage, { offset: rows.length, hasMore: false, loading: false, fullLoaded: true })
       return true
     } catch (err) {
@@ -481,13 +470,27 @@ function ensureFullLeaves() {
   return task
 }
 
-// 统计条 / 时间轴只需整表快照，不该把分页的 leaves 撑成全量（那会让表格一次渲染几千行）。
-// 单独拉一次填 allLeaves；与 ensureFullLeaves 共享在途单飞，避免重复请求。
-async function loadStats() {
-  if (leavePage.fullLoaded) return true
-  const res = await axios.get(`${API}/leaves`)
-  allLeaves.value = res.data.data || []
-  return true
+// 统计条 / 时间轴走服务端聚合，不再为这两份视图把整表拉到浏览器。
+// 单飞：切页签、导出、刷新可能同轮并发，避免重复请求。
+function loadStats(force = false) {
+  if (!force && leaveStatsLoaded.value) return Promise.resolve(true)
+  if (leaveStatsInFlight) return leaveStatsInFlight
+  const task = (async () => {
+    try {
+      const { data } = await axios.get(`${API}/leaves/stats`)
+      leaveStatRows.value = data.stats || []
+      timelineNodes.value = data.timeline || []
+      leaveStatsLoaded.value = true
+      return true
+    } catch (err) {
+      notifyError('统计加载失败')
+      return false
+    } finally {
+      leaveStatsInFlight = null
+    }
+  })()
+  leaveStatsInFlight = task
+  return task
 }
 async function refresh() {
   // 失败时 loadAll 已提示「加载失败」，不能再走成功分支
@@ -895,17 +898,14 @@ function statBarWidth(row) {
   if (!maxLeaveStat.value) return 0
   return Math.max(4, Math.round(row.合计 / maxLeaveStat.value * 100))
 }
-// 刷新请假统计：与表格共用同一份请假数据
-// loadAll 失败时内部已提示「加载失败」并 return false（不抛），所以不能用 try/catch 判断——
-// 原来那个 catch 是死代码，失败时会同时弹「加载失败」和「已刷新 请假统计 数据」。
-// 与同文件 refresh() 的写法保持一致。
+// 刷新请假统计：走服务端聚合，force 跳过本地缓存
+// loadStats 自己吞错并提示，返回 false 表示失败，不能再套一层 try/catch 重复弹窗。
 async function refreshStats() {
-  try { await loadStats(); notifySuccess('已刷新 请假统计 数据') }
-  catch (_) { notifyError('加载失败') }
+  if (await loadStats(true)) notifySuccess('已刷新 请假统计 数据')
 }
-// 导出请假统计：要整表汇总，先补成全量快照（不碰表格分页）
+// 导出请假统计：统计行已由服务端按全量算好，不需要把整表拉到浏览器
 async function openStatsExport() {
-  try { await loadStats() } catch (_) { return notifyError('加载失败') }
+  if (!await loadStats()) return notifyError('加载失败')
   if (leaveStatRows.value.length === 0) return notifyInfo('暂无请假统计可导出')
   exportKind.value = 'stats'
   exportVisible.value = true

@@ -3,6 +3,7 @@ const { sendError } = require('../utils/sendError')
 const router = express.Router();
 const { db } = require('../db');
 const store = require('../services/slotStore');
+const seatIndex = require('../services/seatIndex');
 const { validateRow, seatCapacityOf, assertSeatCapacityForOverride } = require('../services/businessRules');
 const { normalizeSeats, normalizeCellTypes } = require('../services/sanitize');
 // 单格写入的唯一入口（坐标 / 值形状 / 可坐性 / 引用关系都在它里面）
@@ -494,6 +495,7 @@ router.get('/history/:weekStart', (req, res) => {
     week_start: rec.week_start,
     snap_date: rec.snap_date,
     mode: rec.mode,
+    origin: rec.origin || 'real',
     rows: p.rows,
     cols: p.cols,
     seats: p.seats || [],
@@ -516,6 +518,7 @@ router.get('/daily', (req, res) => {
       snap_date: rec.snap_date,
       week_start: rec.week_start,
       mode: rec.mode,
+      origin: rec.origin || 'real',
       rows: p.rows,
       cols: p.cols,
       seats: p.seats || [],
@@ -527,6 +530,16 @@ router.get('/daily', (req, res) => {
 
 // 补存历史快照：仅学期范围内。过去日期缺失才补（沿用最近一天座位），
 // includeToday=true 时今天总是用当前临时表覆盖（启动时静默补全用）。
+// POST /api/seats/index —— 座位指数 / 位置公平账本的服务端结算。
+// 前端上传「当前几何 + 权重 + 两个截止日」这份运行时快照；历史快照从库里取。
+router.post('/index', (req, res) => {
+  const b = req.body || {};
+  if (!Array.isArray(b.types) || !Array.isArray(b.weights)) {
+    return res.status(400).json({ error: '座位指数结算需要 types 与 weights 矩阵' });
+  }
+  res.json(seatIndex.calculate(b));
+});
+
 router.post('/snapshot/backfill', (req, res) => {
   try {
     const includeToday = !!(req.body && req.body.includeToday);
@@ -558,10 +571,10 @@ router.post('/snapshot/backfill', (req, res) => {
         const exists = store.histFind('seat', cur, null);
         if (isToday && includeToday && layoutPayload) {
           // 今天：总是覆盖为当前临时表
-          if (exists) store.histUpdateByDate('seat', cur, null, layoutPayload);
+          if (exists) store.histUpdateByDate('seat', cur, null, layoutPayload, 'real');
           else store.histInsert('seat', {
             weekStart: mondayOf(cur), snapDate: cur, mode: layoutPayload.mode,
-            payload: { ...layoutPayload, aisleCols: [], groupsConfig: [] },
+            payload: { ...layoutPayload, aisleCols: [], groupsConfig: [] }, origin: 'real',
           });
           inserted++;
         } else if (!exists) {
@@ -571,7 +584,7 @@ router.post('/snapshot/backfill', (req, res) => {
           if (payload) {
             store.histInsert('seat', {
               weekStart: mondayOf(cur), snapDate: cur, mode: payload.mode || 'single',
-              payload: { ...payload, aisleCols: [], groupsConfig: [] },
+              payload: { ...payload, aisleCols: [], groupsConfig: [] }, origin: 'backfill',
             });
             inserted++;
           }
@@ -625,7 +638,7 @@ router.post('/history/week', (req, res) => {
         if (!payload) continue;
         store.histInsert('seat', {
           weekStart, snapDate: date, mode: payload.mode || 'single',
-          payload: { ...payload, aisleCols: [], groupsConfig: [] },
+          payload: { ...payload, aisleCols: [], groupsConfig: [] }, origin: 'manual',
         });
         inserted++;
       }

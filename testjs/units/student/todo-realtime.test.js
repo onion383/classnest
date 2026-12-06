@@ -122,7 +122,7 @@ test('行为：事件到达后两类待办都真的重拉，且连发只算一�
     // 由 debounce 与两个 refresh 各自的 inflight 去重共同保证 —— 单测无法区分是谁的功劳。
     for (let i = 0; i < 3; i++) listeners.get('classnest:todo-changed')()
     await new Promise((r) => setTimeout(r, 300))
-    assert.equal(calls.filter((u) => u === '/api/leaves').length, 1, '销假只拉一次')
+    assert.equal(calls.filter((u) => u === '/api/leaves/overdue').length, 1, '销假名单只拉一次，且不再拉整表')
     assert.equal(calls.filter((u) => u.includes('/api/students/provisional')).length, 1, '临时学生只拉一次')
   } finally {
     m.stopTodoCenter()

@@ -7,7 +7,7 @@
 //      已改为守恒断言 + 不依赖复刻的单热点用例，复刻代码删除）；
 //   ② 上限独立：并集多拉的天数不会串口径 —— 账本不含今日，指数不含所选周之后；
 //   ③ 并集取值：'' = 不设上限，不能被某一天收窄；
-//   ④ 接线：SeatView 只保留一处 `/seats/daily`，两个消费方共用同一次拉取。
+//   ④ 接线：SeatView 不再拉 `/seats/daily`，两个消费方共用一次服务端结算。
 // =========================================================================
 const test = require('node:test')
 const { abs, read } = require('#testjs/paths')
@@ -193,16 +193,15 @@ test('unionCutoff：取较大日期，任一为空则不设上限', async () => 
   assert.equal(unionCutoff('2026-11-11', ''), '', '同理')
 })
 
-test('接线：/seats/daily 只保留一处，账本与指数共用', () => {
+test('接线：账本与指数共用一次服务端结算，不再下载每日快照', () => {
   const view = read('student-frontend/src/views/SeatView.vue')
-  const hits = view.match(/axios\.get\(`\$\{API_BASE\}\/seats\/daily`/g) || []
-  assert.equal(hits.length, 1, `SeatView 里 /seats/daily 请求应只有 1 处，实际 ${hits.length}`)
+  assert.doesNotMatch(view, /axios\.get\(`\$\{API_BASE\}\/seats\/daily`/, '历史快照不再拉回前端')
+  assert.match(view, /axios\.post\(`\$\{API_BASE\}\/seats\/index`, body\)/, '改由服务端一次结算')
   assert.match(view, /function loadSeatIndex\(\) \{\s*await loadSeatDaily\(\)/)
   assert.match(view, /function loadSeatLedger\(\) \{\s*await loadSeatDaily\(\)/)
-  assert.match(view, /seatDailyKey === to/, '命中同一并集区间时不应重复发请求')
-  assert.match(view, /seatDailyInflightKey === to/, '同一区间在途时必须复用同一个请求')
-  assert.doesNotMatch(view, /seatIndexDaily/, '旧的「再扫一遍」数据源必须移除')
-  assert.match(view, /const seatLedger = computed/, '账本改为单遍结果的派生值')
+  assert.match(view, /seatIndexKey === fingerprint/, '同一份运行时状态命中缓存')
+  assert.match(view, /seatIndexInflightKey === fingerprint/, '同一份状态在途时必须复用同一个请求')
+  assert.match(view, /const seatLedger = computed/, '账本改为服务端结果的派生值')
 })
 
 // ———————————————— §5-4：指数按身份归并，不按姓名 ————————————————

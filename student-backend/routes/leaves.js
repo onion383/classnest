@@ -10,6 +10,8 @@ const { validateRow } = require('../services/businessRules');
 const { reorderRows } = require('../services/tableService');
 const { readRowsByIds } = require('../services/createdRows');
 const leaveStore = require('../services/leaveStore');
+const leaveStats = require('../services/leaveStats');
+const leaveOverdue = require('../services/leaveOverdue');
 const { resolveOne, resolvePickedForImport } = require('../services/provisionalStudents');
 
 // 允许前端更新的字段白名单
@@ -49,6 +51,18 @@ router.get('/', (req, res) => {
   const { rows, hasMore } = leaveStore.readList({ scope: q.scope, date: q.date, limit, offset });
   if (!limit) return res.json({ data: rows });
   res.json({ data: rows, hasMore });
+});
+
+// GET /api/leaves/stats → { stats, timeline }。
+// 统计条与时间轴由服务端一次派生，列表继续按游标分页，互不拖累。
+router.get('/stats', (req, res) => {
+  res.json(leaveStats.stats());
+});
+
+// GET /api/leaves/overdue → { count, rows }。
+// 标题铃铛的待销假名单：口径与前端 isOverdueLeave 一致，只回命中行。
+router.get('/overdue', (req, res) => {
+  res.json(leaveOverdue.overdue());
 });
 
 // POST /api/leaves 添加请假（学生联系方式从学生表自动带出）

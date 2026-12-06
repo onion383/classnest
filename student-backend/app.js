@@ -215,7 +215,10 @@ app.use('/api/widget-overview', auth(['teacher']), require('./routes/widgetOverv
 // 两处复用同一个 ai.config 模块，配置读写只有一份实现。
 app.use('/api/ai', auth(['teacher']), require('./routes/ai/ai.config'));
 app.use('/api/students', auth(['teacher']), createDynamicTableRouter('students', {
-  protectedColumns: ['学号', '姓名'],
+  // 内置列全保护：除学号/姓名外，电话两列被请假弹窗（AddLeaveDialog/leaves.js）带出，
+  // 年级/班级/年龄/备注被导出固定列使用。删/改这些列会让那些功能读不到值。
+  // 与前端 ClassroomView 的 PROTECTED_COLUMNS 同口径，只留自定义列给用户增删。
+  protectedColumns: ['学号', '年级', '班级', '姓名', '年龄', '家长联系电话', '学生联系电话', '备注'],
   // 学生管理表格只列正式学生：临时学生是「在值日/座位/分组里直接填名字」自动建的档，
   // 混在名单里既分辨不出、也会被算进人数与导出。它们由工具栏「临时学生」入口统一转正。
   // 其它使用方（分组/座位/值日候选、点名器、桌面小组件）不传 formal，照旧拿到全量。
@@ -566,6 +569,9 @@ function startServer(port, attempt = 0) {
         });
         app.use('/api/fee-records', auth(['teacher']), createDynamicTableRouter('fee_records', {
           minCount: 1,
+          // 核心列：删掉 table_meta 登记后 UI 不再展示，而首页汇总/导出/校验仍硬编码读这些列，
+          // 会出现「统计有数、表格填不了」的分裂。与前端 FeeManagement 的 PROTECTED_COLUMNS 同口径。
+          protectedColumns: ['收据', '收支编码', '收支类型', '收支金额', '收支时间'],
           fieldTypeOverrides: { '收支金额': '小数', '收支时间': '日期' },
           extraRoutes: (router) => {
             router.post('/upload-receipt', upload.array('receipts', 20), (req, res) => {

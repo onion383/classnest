@@ -86,7 +86,8 @@
       :rows="displayRows"
       :displayIndexes="displayIndexes"
       :newRow="newRow"
-      :protectedColumns="['学号', '姓名']"
+      show-row-number
+      :protectedColumns="PROTECTED_COLUMNS"
       :max-height="500"
       emptyLabel="学生"
       empty-import-text="从表格批量导入"
@@ -226,6 +227,9 @@ const addMounted = ref(false)
 const provisionalOpen = ref(false)
 
 const API_BASE = '/api'
+// 内置列全保护：与后端 students 路由的 protectedColumns 同口径。电话两列被请假弹窗带出，
+// 其余被导出固定列使用；删/改会让那些功能读不到值。只留自定义列给用户增删。
+const PROTECTED_COLUMNS = ['学号', '年级', '班级', '姓名', '年龄', '家长联系电话', '学生联系电话', '备注']
 const DEFAULT_FIELDS = [
   { name: 'id', type: '整数' },
   { name: 'position', type: '整数' },
@@ -234,6 +238,8 @@ const DEFAULT_FIELDS = [
   { name: '班级', type: '文字' },
   { name: '姓名', type: '文字' },
   { name: '年龄', type: '整数' },
+  { name: '家长联系电话', type: '文字' },
+  { name: '学生联系电话', type: '文字' },
   { name: '备注', type: '文字' }
 ]
 
@@ -241,7 +247,8 @@ const dynamicTable = ref(null)
 
 const table = useTableCRUD(`${API_BASE}/students`, DEFAULT_FIELDS, {
   requiredField: '姓名',
-  protectedColumns: ['学号', '姓名'],
+  protectedColumns: PROTECTED_COLUMNS,
+  enableRenameColumn: true,
   undoTableKey: 'students',
   // 只取正式学生：临时学生（在值日/座位/分组里直接填名字自动建档的）不进这张名单，
   // 否则看不出谁是临时、也会被算进人数和导出。它们走工具栏「临时学生」入口统一转正。

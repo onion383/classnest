@@ -9,7 +9,7 @@
           <input
             :value="columnName"
             @input="$emit('update:columnName', $event.target.value)"
-            class="w-4/5 border border-border rounded px-2 py-1 mt-1"
+            class="w-full border border-border rounded px-2 py-1 mt-1"
           />
         </label>
         <label class="block mb-2">数据类型：
@@ -17,7 +17,7 @@
             aria-label="数据类型"
             :model-value="columnType"
             @change="$emit('update:columnType', $event)"
-            class="w-4/5 mt-1"
+            class="w-full mt-1"
             :options="[{ value: '文字', label: '文字' }, { value: '整数', label: '整数' }, { value: '小数', label: '小数' }, { value: '日期', label: '日期' }]"
           />
         </label>
@@ -30,7 +30,7 @@
           <input
             :value="columnName"
             @input="$emit('update:columnName', $event.target.value)"
-            class="w-4/5 border border-border rounded px-2 py-1 mt-1"
+            class="w-full border border-border rounded px-2 py-1 mt-1"
           />
         </label>
         <p v-if="errorMsg" class="text-danger text-sm mt-1">{{ errorMsg }}</p>

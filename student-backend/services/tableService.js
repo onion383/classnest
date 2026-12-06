@@ -450,13 +450,17 @@ function importRows(tableName, fields, rows) {
   return { count: rows.length, created: readRowsByIds(tableName, ids) };
 }
 
-function renameColumn(tableName, oldName, newName) {
+function renameColumn(tableName, oldName, newName, options = {}) {
   assertValidTable(tableName);
   if (!oldName || !newName) throw clientError('缺少参数');
   // 新旧列名都必须走白名单：oldName 会原样拼进 SQL，只校验 newName 会被引号闭合注入。
   assertValidColumn(oldName);
   assertValidColumn(newName);
   if (oldName === newName) throw clientError('新列名与旧列名相同');
+  // 受保护列禁止改名：renameColumn 是真 ALTER TABLE RENAME（物理列一起改），汇总/导出/
+  // 校验仍按旧列名硬编码 —— 删列只是 UI 看不见，改名会让那些 SQL 直接报「列不存在」。
+  const { protectedColumns = [] } = options;
+  if (protectedColumns.includes(oldName)) throw clientError('该字段受保护，无法改名');
 
   const existing = db.prepare('SELECT column_name FROM table_meta WHERE table_name = ? AND column_name = ?').get(tableName, newName);
   if (existing) throw clientError('该列名已存在');

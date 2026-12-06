@@ -190,7 +190,7 @@ function createDynamicTableRouter(tableName, options = {}) {
   router.post('/rename-column', (req, res) => {
     try {
       const { oldName, newName } = req.body;
-      renameColumn(tableName, oldName, newName);
+      renameColumn(tableName, oldName, newName, { protectedColumns });
       clearTableColumnsCache(tableName);
       res.json({ message: `列名已从"${oldName}"改为"${newName}"` });
     } catch (err) {

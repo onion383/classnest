@@ -563,9 +563,10 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
   }
 
   function startRenameColumn(field) {
+    if (protectedColumns.includes(field.name)) return showAlert(`"${field.name}"是核心字段，禁止改名。`)
     renameOldName.value = field.name
     columnForm.value = { name: field.name, dataType: '', after: '', error: '' }
-    dialog.value = { visible: true, type: 'columnRename', showCancel: true, message: `请输入新列名（当前：${field.name}）` }
+    dialog.value = { visible: true, type: 'columnRename', showCancel: true, message: '修改列名' }
   }
 
   async function confirmRenameColumn() {
@@ -627,7 +628,11 @@ export function useTableCRUD(apiBase, defaultFields, options = {}) {
       const field = payload
       if (field.name !== 'id' && field.name !== 'position') {
         if (enableRenameColumn) {
-          items.push({ label: '修改列名', action: () => startRenameColumn(field) })
+          if (protectedColumns.includes(field.name)) {
+            items.push({ label: '修改列名（受保护）', action: () => showAlert(`"${field.name}"是核心字段，禁止改名。`) })
+          } else {
+            items.push({ label: '修改列名', action: () => startRenameColumn(field) })
+          }
         }
         items.push({ label: '在左侧插入列', action: () => startAddColumn('left', field) })
         items.push({ label: '在右侧插入列', action: () => startAddColumn('right', field) })

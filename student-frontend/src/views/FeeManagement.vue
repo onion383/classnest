@@ -91,13 +91,14 @@
       :rows="displayRows"
       :displayIndexes="displayIndexes"
       :newRow="newRow"
+      show-row-number
       :sortField="sortField"
       :sortOrder="sortOrder"
       :editingCell="editingCell"
       :search-active="searchActive"
       :search-no-result="searchNoResult"
       @clear-search="onClearSearch"
-      :protectedColumns="['收据']"
+      :protectedColumns="PROTECTED_COLUMNS"
       emptyLabel="班费"
       empty-import-text="从表格批量导入"
       :load-error="loadError"
@@ -223,6 +224,9 @@ const addMounted = ref(false)
 const addDialogVisible = ref(false)
 
 const API_BASE = '/api'
+// 与后端 fee-records 路由的 protectedColumns 同口径：核心列删掉后 UI 不再展示，
+// 但汇总/导出/校验仍硬编码读它们，会变成「统计有数、表格填不了」。
+const PROTECTED_COLUMNS = ['收据', '收支编码', '收支类型', '收支金额', '收支时间']
 const DEFAULT_FIELDS = [
   { name: 'id', type: '整数' },
   { name: 'position', type: '整数' },
@@ -249,7 +253,8 @@ const table = useTableCRUD(`${API_BASE}/fee-records`, DEFAULT_FIELDS, {
   requiredField: '收支编码',
   customValidate,
   undoTableKey: 'fee_records',
-  protectedColumns: ['收据'],
+  protectedColumns: PROTECTED_COLUMNS,
+  enableRenameColumn: true,
   // 首屏只拉第一页（与学生表同口径）；顶部三张统计卡走后端 /stats 聚合，不依赖已加载行。
   // 导出/去重/跨页定位前由本页补成全量。
   paging: { pageSize: 50 }

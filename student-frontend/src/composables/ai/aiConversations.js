@@ -4,6 +4,7 @@ import { AI_PERMISSION_FULL } from './aiConstants.js'
 import { reportError } from '../../utils/reportError.js'
 import { createLatest } from '../../utils/latestOnly.js'
 import { computed, nextTick } from 'vue'
+import { describePendingExport } from './aiFiles.js'
 
 // 恢复 / 切换会话时默认只取最近若干条；更早的消息在滚动到顶部时按需补载
 const INITIAL_MSG_LIMIT = 10
@@ -65,9 +66,22 @@ export function useAiConversations(ctx) {
       if (!p || p.executed || p.dismissed) return null
       // 完全权限：写入由前端在流结束后自动执行，不再弹确认浮窗
       // （否则执行期间会闪一个「执行中…」的框，等于又通知了用户一次）
-      // 例外：技能（md 指令文件）变更即使在全权限下也必须老师确认，故照常弹窗。
-      if (ctx.permissionMode.value === AI_PERMISSION_FULL && p.kind !== 'skill') return null
+      // 例外：技能（md 指令文件）变更即使在全权限下也必须老师确认，故照常弹窗；
+      //      超过量级闸门的提案（needConfirm，见 aiProposalScale.js）同样必须弹窗，
+      //      否则它会被跳过自动执行却又不显示，变成一条谁也看不见的僵尸提案。
+      if (ctx.permissionMode.value === AI_PERMISSION_FULL && p.kind !== 'skill' && !p.needConfirm) return null
       return p
+    }),
+    // 待确认的导出（AI 生成的文件还停在内存里，没落盘）：同样只看最后一条助手消息。
+    // 之后已经有新的真实用户消息 = 这一轮翻篇，卡片不该再冒出来；
+    // 权限挡位不影响它——存文件一律要老师点一下「保存」。
+    pendingExport: computed(() => {
+      const last = ctx._lastAssistant()
+      if (!last) return null
+      const list = ctx.messages.value
+      const after = list.slice(list.indexOf(last) + 1)
+      if (after.some((m) => m.role === 'user' && !ctx._isAutoMessage(m))) return null
+      return describePendingExport(last)
     }),
 
     // ===== 方法组 =====

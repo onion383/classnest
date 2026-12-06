@@ -310,7 +310,7 @@ const exportTool = {
   type: 'function',
   function: {
     name: 'export_file',
-    description: '把数据导出为文件并保存到本地（支持 Excel/CSV/Markdown/TXT/JSON）。当用户要求「导出成 Excel」「保存成表格文件」「打包下载」等时调用。先用 query 取数或自行整理好二维数据，再调用本工具；界面会弹出系统保存对话框，用户确认后文件即保存到本地。',
+    description: '把数据导出为文件并保存到本地（支持 Excel/CSV/Markdown/TXT/JSON）。当用户要求「导出成 Excel」「保存成表格文件」「打包下载」等时调用。先用 query 取数或自行整理好二维数据，再调用本工具；界面会生成一张待保存的文件卡，用户点「保存」后才弹系统对话框写盘（调用本工具不等于已保存）。',
     parameters: {
       type: 'object',
       properties: {
@@ -523,7 +523,7 @@ const exportImageTool = {
   type: 'function',
   function: {
     name: 'export_image',
-    description: '把课表、座位表、值日表导出为 PNG 图片（export_file 只能导出表格数据，导不出这些「看的」排布图）。界面会弹出系统保存对话框，用户确认后保存到本地。',
+    description: '把课表、座位表、值日表导出为 PNG 图片（export_file 只能导出表格数据，导不出这些「看的」排布图）。界面会生成一张待保存的文件卡，用户点「保存」后才弹系统对话框写盘。',
     parameters: {
       type: 'object',
       properties: {

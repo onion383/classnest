@@ -3,6 +3,8 @@ import { useNotification } from '../useNotification.js'
 import { saveBlobWithDialog } from '../../utils/saveFile.js'
 import { csvCell } from '../../utils/csvCell.js'
 import { decodeTextBuffer } from '../../utils/textDecode.js'
+import { AI_LOCAL_TEXT_EXTS } from '../../utils/aiFileTypes.js'
+import { buildStoreZip } from '../../utils/zipStore.js'
 
 export function readAsDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -120,9 +122,8 @@ async function readFileInner(file) {
     return { name, isImage: true, dataUrl, textContent: '', sizeLabel, sourceFile: file }
   }
 
-  // 文本类文件：直接在前端读取
-  const textExts = ['txt', 'csv', 'md', 'json', 'xml', 'html', 'htm', 'js', 'py', 'rb', 'php', 'java', 'ts', 'tsx', 'jsx', 'css', 'scss', 'less', 'yaml', 'yml', 'log', 'sh', 'bat', 'env', 'ini', 'cfg', 'conf', 'sql', 'r', 'go', 'rs', 'swift', 'kt', 'toml']
-  if (textExts.includes(ext)) {
+  // 文本类文件：直接在前端读取（清单与类型入口校验同源于 utils/aiFileTypes.js）
+  if (AI_LOCAL_TEXT_EXTS.includes(ext)) {
     const text = await readAsText(file)
     const truncated = text.length > 100000 ? text.slice(0, 100000) + '\n\n...（文件太长，已截断）' : text
     return { name, isImage: false, dataUrl: '', textContent: truncated, sizeLabel, sourceFile: file }
@@ -133,75 +134,81 @@ async function readFileInner(file) {
   return { name, isImage: false, dataUrl: '', textContent: result.text, sizeLabel, sourceFile: file }
 }
 
-// ===== AI 导出文件：由 export_file 工具下发规格，前端生成字节并弹系统保存对话框 =====
+// ===== AI 导出：由 export_file / export_image 工具下发规格，用户确认后前端生成字节并保存 =====
 // 保存走 utils/saveFile 的统一出口（saveBlobWithDialog），返回保存到的路径（取消/失败为空串）
+//
+// 为什么不自动存：AI 主动弹系统保存框会抢焦点，且用户不知道文件是谁给的、里面是什么。
+// 流程是「挂起待办 → 输入框上方出卡片 → 用户点保存才真正生成并弹框」，
+// 见 describePendingExport / savePendingExport。
+//
+// 一回合可能调用多次导出（「成绩导成 Excel、请假导成 CSV」）：规格全部挂在消息上，
+// 卡片聚合显示；保存时 1 个直接存，多个打成一个 zip 一次存完（utils/zipStore.js）。
 
-// 按规格生成文件并保存：xlsx 用 ExcelJS，其余为纯文本序列化
-async function saveAiExport(spec) {
-  const { success: notify, error: notifyError } = useNotification()
-  if (!spec || !Array.isArray(spec.columns) || !spec.columns.length) return
+// 卡片上的格式名（中文，短一点；未知格式回退大写后缀）
+const FORMAT_LABEL = {
+  xlsx: 'Excel 表格', csv: 'CSV 表格', md: 'Markdown', txt: '纯文本', json: 'JSON',
+}
+
+// 按规格生成字节（不落盘）：返回 { name, blob }；规格缺列时返回 null。
+// xlsx 用 ExcelJS，其余为纯文本序列化。
+async function buildAiExportFile(spec) {
+  if (!spec || !Array.isArray(spec.columns) || !spec.columns.length) return null
   const { format, filename, columns, title } = spec
   const name = filename || 'AI导出'
   const dataRows = Array.isArray(spec.rows) ? spec.rows : []
-  try {
-    let blob
-    let ext = format
-    if (format === 'xlsx') {
-      const { default: ExcelJS } = await import('exceljs')
-      const wb = new ExcelJS.Workbook()
-      const ws = wb.addWorksheet('Sheet1')
-      if (title) {
-        const tRow = ws.addRow([title])
-        ws.mergeCells(1, 1, 1, columns.length)
-        tRow.font = { bold: true, size: 14 }
-        tRow.alignment = { horizontal: 'center', vertical: 'middle' }
-        tRow.height = 22
-      }
-      const headRow = ws.addRow(columns)
-      headRow.eachCell((c) => {
-        c.font = { bold: true, color: { argb: 'FFFFFFFF' } }
-        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4CAF50' } }
-        c.alignment = { horizontal: 'center', vertical: 'middle' }
-        c.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }
-      })
-      dataRows.forEach((row) => {
-        const dr = ws.addRow(row)
-        // 逐列取单元格写样式：eachCell 会跳过空值/null 单元格，这些格子会缺边框
-        for (let i = 1; i <= columns.length; i++) {
-          ws.getCell(dr.number, i).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }
-        }
-      })
-      for (let i = 1; i <= columns.length; i++) ws.getColumn(i).width = 18
-      const buf = await wb.xlsx.writeBuffer()
-      blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-    } else if (format === 'csv') {
-      const csv = '\uFEFF' + [columns, ...dataRows].map((row) => row.map(csvCell).join(',')).join('\r\n')
-      blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    } else if (format === 'md') {
-      const esc = (v) => String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
-      const line = (cells) => `| ${cells.map(esc).join(' | ')} |`
-      const md = [`# ${esc(title || name)}`, '', line(columns), `| ${columns.map(() => '---').join(' | ')} |`, ...dataRows.map(line)].join('\n') + '\n'
-      blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' })
-    } else if (format === 'json') {
-      const obj = dataRows.map((row) => { const o = {}; columns.forEach((c, i) => { o[c] = row[i] == null ? '' : row[i] }); return o })
-      blob = new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json;charset=utf-8;' })
-    } else {
-      ext = 'txt'
-      const line = (cells) => cells.map((c) => String(c == null ? '' : c).replace(/\t/g, ' ').replace(/\r?\n/g, ' ')).join('\t')
-      blob = new Blob([line(columns) + '\r\n' + dataRows.map(line).join('\r\n') + '\r\n'], { type: 'text/plain;charset=utf-8;' })
+  let blob
+  let ext = format
+  if (format === 'xlsx') {
+    const { default: ExcelJS } = await import('exceljs')
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Sheet1')
+    if (title) {
+      const tRow = ws.addRow([title])
+      ws.mergeCells(1, 1, 1, columns.length)
+      tRow.font = { bold: true, size: 14 }
+      tRow.alignment = { horizontal: 'center', vertical: 'middle' }
+      tRow.height = 22
     }
-    const savedPath = await saveBlobWithDialog(`${name}.${ext}`, blob)
-    if (savedPath) notify(`已导出文件：${name}.${ext}`)
-  } catch (err) {
-    notifyError('导出失败：' + (err.message || '未知错误'))
+    const headRow = ws.addRow(columns)
+    headRow.eachCell((c) => {
+      c.font = { bold: true, color: { argb: 'FFFFFFFF' } }
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4CAF50' } }
+      c.alignment = { horizontal: 'center', vertical: 'middle' }
+      c.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }
+    })
+    dataRows.forEach((row) => {
+      const dr = ws.addRow(row)
+      // 逐列取单元格写样式：eachCell 会跳过空值/null 单元格，这些格子会缺边框
+      for (let i = 1; i <= columns.length; i++) {
+        ws.getCell(dr.number, i).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }
+      }
+    })
+    for (let i = 1; i <= columns.length; i++) ws.getColumn(i).width = 18
+    const buf = await wb.xlsx.writeBuffer()
+    blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  } else if (format === 'csv') {
+    const csv = '\uFEFF' + [columns, ...dataRows].map((row) => row.map(csvCell).join(',')).join('\r\n')
+    blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+  } else if (format === 'md') {
+    const esc = (v) => String(v == null ? '' : v).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+    const line = (cells) => `| ${cells.map(esc).join(' | ')} |`
+    const md = [`# ${esc(title || name)}`, '', line(columns), `| ${columns.map(() => '---').join(' | ')} |`, ...dataRows.map(line)].join('\n') + '\n'
+    blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' })
+  } else if (format === 'json') {
+    const obj = dataRows.map((row) => { const o = {}; columns.forEach((c, i) => { o[c] = row[i] == null ? '' : row[i] }); return o })
+    blob = new Blob([JSON.stringify(obj, null, 2) + '\n'], { type: 'application/json;charset=utf-8;' })
+  } else {
+    ext = 'txt'
+    const line = (cells) => cells.map((c) => String(c == null ? '' : c).replace(/\t/g, ' ').replace(/\r?\n/g, ' ')).join('\t')
+    blob = new Blob([line(columns) + '\r\n' + dataRows.map(line).join('\r\n') + '\r\n'], { type: 'text/plain;charset=utf-8;' })
   }
+  return { name: `${name}.${ext}`, blob }
 }
 
 // ===== AI 导出图片：由 export_image 工具下发规格，前端用 html2canvas 渲染成 PNG =====
 // 规格 items 内每项含 title + columns + rows（行是字符串数组），可多项纵向堆叠为一张图
-async function saveAiImage(spec) {
-  const { success: notify, error: notifyError } = useNotification()
-  if (!spec || !Array.isArray(spec.items) || !spec.items.length) return
+async function buildAiImageFile(spec) {
+  if (!spec || !Array.isArray(spec.items) || !spec.items.length) return null
   const esc = (str) => {
     const s = str == null ? '' : String(str)
     return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;')
@@ -237,28 +244,109 @@ async function saveAiImage(spec) {
     const canvas = await html2canvas(wrap, { scale: 2, backgroundColor: '#ffffff' })
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
     if (!blob) throw new Error('生成图片失败')
-    const name = spec.filename || 'AI导出'
-    const savedPath = await saveBlobWithDialog(`${name}.png`, blob)
-    if (savedPath) notify(`已导出图片：${name}.png`)
-  } catch (err) {
-    notifyError('导出图片失败：' + (err.message || '未知错误'))
+    return { name: `${spec.filename || 'AI导出'}.png`, blob }
   } finally {
     document.body.removeChild(wrap)
   }
 }
 
-// 流结束后触发一次（每个导出规格只处理一次）
-export function triggerPendingExport(m) {
-  const ef = m && m.exportFile
-  if (!ef || ef.handled) return
-  ef.handled = true
-  saveAiExport(ef)
+// 消息上还没处理的导出（保存/取消过的跳过）。坏规格直接忽略：
+// 一个缺列的规格不该让整批文件都存不出来。
+function collectPendingExports(m) {
+  const out = []
+  const files = m && Array.isArray(m.exportFiles) ? m.exportFiles : []
+  for (const spec of files) {
+    if (spec && !spec.saved && !spec.dismissed && Array.isArray(spec.columns) && spec.columns.length) {
+      out.push({ kind: 'file', spec })
+    }
+  }
+  const images = m && Array.isArray(m.exportImages) ? m.exportImages : []
+  for (const spec of images) {
+    if (spec && !spec.saved && !spec.dismissed && Array.isArray(spec.items) && spec.items.length) {
+      out.push({ kind: 'image', spec })
+    }
+  }
+  return out
 }
 
-// 图片导出规格同样只处理一次
-export function triggerPendingImage(m) {
-  const ei = m && m.exportImage
-  if (!ei || ei.handled) return
-  ei.handled = true
-  saveAiImage(ei)
+function exportItemName({ kind, spec }) {
+  if (kind === 'image') return `${spec.filename || 'AI导出'}.png`
+  return `${spec.filename || 'AI导出'}.${spec.format || 'txt'}`
+}
+
+function exportItemMeta({ kind, spec }) {
+  if (kind === 'image') {
+    const rows = spec.items.reduce((n, it) => n + ((it && Array.isArray(it.rows)) ? it.rows.length : 0), 0)
+    return `PNG 图片 · ${spec.items.length} 块 · ${rows} 行`
+  }
+  const ext = spec.format || 'txt'
+  const rows = Array.isArray(spec.rows) ? spec.rows.length : 0
+  return `${FORMAT_LABEL[ext] || ext.toUpperCase()} · ${rows} 行 · ${spec.columns.length} 列`
+}
+
+// 待确认的导出：把消息上挂的规格整理成卡片要显示的样子。
+// 返回 null = 没有待办（没导出 / 全保存完 / 全取消）；只有最后一条助手消息会用到它。
+// 多个文件时聚合成一张卡（不排队逐个弹），保存时打成一个 zip。
+export function describePendingExport(m) {
+  const items = collectPendingExports(m).map((it) => ({
+    kind: it.kind, spec: it.spec, name: exportItemName(it), meta: exportItemMeta(it),
+  }))
+  if (!items.length) return null
+  const zipped = items.length > 1
+  return {
+    count: items.length,
+    zipped,
+    items,
+    name: zipped ? `AI导出-${items.length}个文件.zip` : items[0].name,
+    meta: zipped ? '打包成一个 ZIP，解压后逐个查看' : items[0].meta,
+    saving: items.some((it) => it.spec.saving),
+  }
+}
+
+// 用户点「保存」：生成字节 → 1 个直接存，多个打成 zip 一次存 → 弹系统保存对话框。
+// 成功才置 saved（卡片随之消失）；取消/失败保持待办，点了还能再试。
+export async function savePendingExport(m) {
+  const pending = collectPendingExports(m)
+  if (!pending.length || pending.some((it) => it.spec.saving)) return false
+  const { success: notify, error: notifyError } = useNotification()
+  pending.forEach((it) => { it.spec.saving = true })
+  try {
+    const built = []
+    for (const it of pending) {
+      const one = it.kind === 'image' ? await buildAiImageFile(it.spec) : await buildAiExportFile(it.spec)
+      if (one) built.push(one)
+    }
+    if (!built.length) {
+      notifyError('导出失败：没有可保存的内容')
+      return false
+    }
+    let savedPath
+    let label
+    if (built.length === 1) {
+      label = built[0].name
+      savedPath = await saveBlobWithDialog(label, built[0].blob)
+    } else {
+      const entries = []
+      for (const f of built) {
+        entries.push({ name: f.name, data: new Uint8Array(await f.blob.arrayBuffer()) })
+      }
+      label = `AI导出-${built.length}个文件.zip`
+      savedPath = await saveBlobWithDialog(label, new Blob([buildStoreZip(entries)], { type: 'application/zip' }))
+    }
+    // 用户在保存对话框点了取消：保持待办，不弹错误
+    if (!savedPath) return false
+    pending.forEach((it) => { it.spec.saved = true })
+    notify(built.length === 1 ? `已导出文件：${label}` : `已导出 ${built.length} 个文件（ZIP）`)
+    return true
+  } catch (err) {
+    notifyError('导出失败：' + (err.message || '未知错误'))
+    return false
+  } finally {
+    pending.forEach((it) => { it.spec.saving = false })
+  }
+}
+
+// 用户点「取消」：把这一轮所有待办一起收掉，不打扰 AI（导出没有后端待办，不需要续跑反馈）
+export function dismissPendingExport(m) {
+  for (const it of collectPendingExports(m)) it.spec.dismissed = true
 }

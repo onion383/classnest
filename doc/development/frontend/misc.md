@@ -180,7 +180,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，96 个）
+### 4. 工具（`src/utils/`，99 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -202,6 +202,7 @@ classnest/
 | [`collator.js`](../../../student-frontend/src/utils/collator.js) | `zhCollator`、`naturalCollator`（复用 `Intl.Collator`） | 表格排序、文件名自然排序 |
 | [`numSetting.js`](../../../student-frontend/src/utils/numSetting.js) | 数值型 `localStorage` 设置的**唯一解析规则**：`parseNumSetting(raw, fallback)`（`Number.isFinite` 判定，`0` 是合法值）、`readNumSetting(key, fallback)`。**不能用 `parseFloat(x) || 默认值`**：透明度滑块 `min=0`，`0` 是 falsy 会被当成「没读到」→ 重载后变回默认值。入口 `main.js`、主题 store 与回归探针共用同一份，避免各写副本后漂移 | `main.js`、`stores/theme.js`、`testjs/smoke/theme-setting-probe.mjs` |
 | [`saveFile.js`](../../../student-frontend/src/utils/saveFile.js) | 保存对话框与写文件（经主进程 `save-file`） | 导出组件 |
+| [`zipStore.js`](../../../student-frontend/src/utils/zipStore.js) | 最小 ZIP 写入器（store 不压缩）：`buildStoreZip(entries)` 自己拼本地头 / 中央目录 / EOCD，文件名置 UTF-8 标志位（否则 Windows 解压中文名乱码），同名条目自动加序号。给「AI 一回合导出多个文件时打成一个 zip」用——字节都在渲染层，传后端再打包是白跑一趟 | `aiFiles`（AI 导出） |
 | [`base64.js`](../../../student-frontend/src/utils/base64.js) | Uint8Array/Blob → base64（分块拼接，避免大文件参数展开爆栈） | 数据管理导出、班费导出 |
 | [`renameOutcome.js`](../../../student-frontend/src/utils/renameOutcome.js) | `readRenameOutcome(res)`：把后端改名响应的 `renamed.skipped` 翻译成可展示提示。学生改名时后端会一并级联「只存姓名」的关联表，旧名有同名学生时跳过级联（宁可不同步也不能改错人）；此前前端**完全不看这个字段** → 用户以为改名全部生效，实际值日表/座位表还挂着旧名，历史值日指数从此归不到他名下，且界面不报错 | `useTableCRUD` 的单格保存 |
 | [`fileName.js`](../../../student-frontend/src/utils/fileName.js) | 文件名校验/清洗、默认名生成 | 导出组件 |
@@ -339,4 +340,6 @@ classnest/
 - **主题 CSS 按需加载**：主题样式由 `themeLoader.js`（主题样式加载器）按主题加载。夜间配色按「主题 + 日/夜」精确拆分：`theme-base-night.css` / `theme-glass-night.css` / `theme-glass2-night.css` 三份互不重叠（各自只含共用块 + 本主题专属块），避免任一方白下对方专属段；新增主题或配色要落到对应 `theme-*.css`（各主题样式文件），改完跑 `radius-audit.js`（圆角使用审计脚本）与主题切换检查。
 - **新增窗口入口要登记构建**：独立窗口的 HTML 入口必须写进 `vite.config.js`（Vite 构建配置）的 `rollupOptions.input`（Rollup 打包入口清单），否则打包后找不到页面；入口脚本按 `widgets.md` 的做法先 `applyTheme()`（应用主题函数）再挂载。
 
+- `aiFileTypes.js`：AI 附件入口的文件类型白名单与上限（10 个），上传前拦截不支持的格式。
+- `retentionPolicy.js`：保留期档位与文案单一来源（7 天 / 一个月 / 半年 / 永久），设置页与账号数据管理弹窗共用。
 ---

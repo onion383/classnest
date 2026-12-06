@@ -173,6 +173,9 @@
            悬浮窗比主页面矮，用单独的更紧限高。 -->
       <div class="proposal-pop-body min-h-0 flex-1 overflow-y-auto app-custom-scroll px-4">
         <div class="text-xs text-text-muted mb-2">{{ frontProposalHint(pendingProposal) }}</div>
+        <!-- 量级闸门：完全权限下本会自动执行，改动过大时才退回这张卡。
+             不写这句用户会以为权限设置坏了（明明开了完全权限却要确认）。 -->
+        <div v-if="pendingProposal.needConfirm" class="text-xs text-danger mb-2">{{ bulkConfirmNote(pendingProposal) }}</div>
         <!-- 待写入数据用同款表格组件展示（新增/修改=待写入值，删除=将被删除的现有记录） -->
         <AiProposalTable :proposal="pendingProposal" />
       </div>
@@ -187,6 +190,49 @@
           :disabled="pendingProposal.executing"
           class="bg-primary hover:bg-primary-hover text-text-inverse text-sm px-4 py-2 rounded-sm transition-theme disabled:opacity-50"
         >{{ pendingProposal.executing ? '执行中…' : '确认执行' }}</button>
+      </div>
+    </div>
+    <!-- 待确认的导出：AI 生成的文件先挂在这里，点「保存…」才出系统保存框。
+         与写提案同一位置/皮肤，但走的是前端存文件，不经过提案执行与撤销。
+         v-if 里挡掉提案：两者都是 absolute bottom-full，同屏会叠在一起，
+         提案优先，等它处理完（pendingProposal 变 null）这张卡再浮上来。 -->
+    <div
+      v-if="pendingExport && !pendingProposal"
+      class="proposal-pop absolute bottom-full left-0 right-0 mb-2 z-20 text-left rounded-lg border border-border shadow-lg bg-white/55 backdrop-blur-md ai-glass-panel"
+      :class="floating ? 'proposal-pop-float' : 'proposal-pop-page'"
+    >
+      <div class="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2 flex-shrink-0">
+        <span class="text-sm font-semibold text-warning">{{ pendingExport.count > 1 ? `AI 想保存 ${pendingExport.count} 个文件` : 'AI 想保存一份文件' }}</span>
+        <button
+          @click="$emit('dismiss-export')"
+          class="text-text-muted hover:text-text text-base leading-none cursor-pointer"
+          title="取消"
+        >✕</button>
+      </div>
+      <div class="px-4 pb-3">
+        <!-- 多文件：列前 4 个名字（再多只报数量），保存时打成一个 zip；
+             单文件：文件名 + 格式/行数，和以前一样 -->
+        <template v-if="pendingExport.count > 1">
+          <div v-for="(it, i) in pendingExport.items.slice(0, 4)" :key="i" class="text-sm text-text break-all">{{ it.name }}</div>
+          <div v-if="pendingExport.count > 4" class="text-sm text-text-muted">另有 {{ pendingExport.count - 4 }} 个</div>
+          <div class="text-xs text-text-muted mt-1.5">{{ pendingExport.meta }}</div>
+        </template>
+        <template v-else>
+          <div class="text-sm text-text break-all">{{ pendingExport.name }}</div>
+          <div class="text-xs text-text-muted mt-1">{{ pendingExport.meta }}</div>
+        </template>
+      </div>
+      <div class="flex-shrink-0 px-4 py-3 flex justify-end gap-2 border-t border-border">
+        <button
+          @click="$emit('dismiss-export')"
+          :disabled="pendingExport.saving"
+          class="text-sm px-4 py-2 rounded-sm border border-border bg-surface text-text-muted hover:text-text hover:bg-surface-hover transition-theme cursor-pointer disabled:opacity-50 disabled:cursor-default"
+        >取消</button>
+        <button
+          @click="$emit('save-export')"
+          :disabled="pendingExport.saving"
+          class="bg-primary hover:bg-primary-hover text-text-inverse text-sm px-4 py-2 rounded-sm transition-theme disabled:opacity-50"
+        >{{ pendingExport.saving ? '保存中…' : (pendingExport.count > 1 ? '保存 ZIP…' : '保存…') }}</button>
       </div>
     </div>
     <!-- 技能候选：输入框打「/」时在输入区上方弹出，按技能 md 文件名匹配（点中即启用） -->
@@ -241,7 +287,7 @@
       ref="fileInput"
       type="file"
       multiple
-      accept="image/*,.pdf,.doc,.docx,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.xml,.html"
+      :accept="AI_ATTACHMENT_ACCEPT"
       class="hidden"
       @change="onFileSelected"
     />
@@ -314,6 +360,10 @@
             >
               <span class="text-text-muted/70 flex-shrink-0">等待发送</span>
               <span class="min-w-0 flex-1 truncate">{{ q.text || queuedLabel(q) }}</span>
+              <!-- ↑ 插队：提到队首，当前回复（含工具调用）结束后先发这条；复用 ✕ 的小图标样式 -->
+              <span class="skill-chip-x inline-flex items-center" title="立即发给 AI 纠正" @click="$emit('promote-queued', q.id)">
+                <IconGlyph name="arrowUp" :size="12" tint="current" />
+              </span>
               <span class="skill-chip-x" title="从队列移除" @click="$emit('remove-queued', q.id)">✕</span>
             </div>
           </div>
@@ -423,6 +473,16 @@
             class="!w-36 !text-xs"
             title="切换当前模型"
             @update:model-value="$emit('update:modelId', $event)"
+          />
+          <!-- 上下文占比环：紧挨发送按钮——「本轮还能装多少」和「发不发」是同一个决策。
+               已用为 0（新会话/还没跑过）时不出现，避免一枚空环占位。 -->
+          <AiContextRing
+            v-if="contextWindow > 0 && contextUsed > 0"
+            :used="contextUsed"
+            :total="contextWindow"
+            :compress-at="contextCompressAt"
+            :declared="contextDeclared"
+            :model-label="contextModelLabel"
           />
           <!-- AI 回复中：输入框有内容 → 主按钮变「发送」（排队），空 → 仍是「中断」。
                排队后输入框清空，按钮自动变回「中断」，随时能停下当前回复。 -->
@@ -688,10 +748,13 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, defineAsyncComponent } from 'vue'
 import { useDisposables } from '../../../utils/disposables.js'
 import AiProposalTable from '../../tables/AiProposalTable.vue'
+import AiContextRing from '../AiContextRing.vue'
 import AppSelect from '../../base/AppSelect.vue'
 import { useNotification } from '../../../composables/useNotification.js'
 import { readFile, readAsDataURL, shrinkImage } from '../../../composables/ai/aiFiles.js'
+import { AI_ATTACHMENT_ACCEPT, isSupportedAiAttachment } from '../../../utils/aiFileTypes.js'
 import { frontProposalHint } from '../../../composables/ai/aiMessages.js'
+import { bulkConfirmNote } from '../../../composables/ai/aiProposalScale.js'
 import { ASK_OTHER_KEY, ASK_OTHER_LABEL, AI_PERMISSION_FULL } from '../../../composables/ai/aiConstants.js'
 import { _slashToken } from './AiComposer.skill.js'
 import { isPicked, _isSingleUnpicked } from './AiComposer.ask.js'
@@ -712,6 +775,8 @@ const props = defineProps({
   askCanSubmit: { type: Boolean, default: false },
   askCanAdvance: { type: Boolean, default: false },
   pendingProposal: { type: Object, default: null },
+  // 待确认的导出（AI 生成的文件还没落盘）：{ kind, name, meta, spec }
+  pendingExport: { type: Object, default: null },
   // 悬浮窗模式：提案浮层限高更紧，避免超出浮窗被裁掉
   floating: { type: Boolean, default: false },
   // 写入权限挡位（由父侧持久化）：'approve' 全部审批 / 'full' 完全权限
@@ -728,12 +793,20 @@ const props = defineProps({
   selectedSkills: { type: Array, default: () => [] },
   // AI 回复期间排队的下一句话：[{ id, text }]，显示在输入框上方，回复结束后自动依次发送
   queued: { type: Array, default: () => [] },
+  // 上下文用量：已用（上游 usage 真值）/ 估算窗口 / 估算压缩点。窗口为 0 时不显示环。
+  contextUsed: { type: Number, default: 0 },
+  contextWindow: { type: Number, default: 0 },
+  contextCompressAt: { type: Number, default: 0 },
+  // 服务商声明值（0 = 没采到 → 环上标「估算」）
+  contextDeclared: { type: Number, default: 0 },
+  contextModelLabel: { type: String, default: '' },
 })
 const emit = defineEmits([
   'update:input', 'send', 'interrupt', 'screenshot', 'attach',
   'pick', 'other', 'next', 'submit', 'skip', 'dismiss', 'confirm', 'dismiss-proposal',
+  'save-export', 'dismiss-export',
   'pick-permission', 'update:modelId', 'select-skill', 'remove-skill', 'toggle-search',
-  'remove-queued', 'remove-attachment',
+  'remove-queued', 'promote-queued', 'remove-attachment',
 ])
 
 // 模板 ref（与模板 ref="xxx" 同名自动绑定）
@@ -1126,12 +1199,23 @@ function openFilePicker() {
 function focusInput() {
   if (textareaRef.value) textareaRef.value.focus()
 }
+// 三条入口共用：先滤掉不支持的类型，再读盘/上传（一批只提示一次）
+function pickSupported(files) {
+  const supported = []
+  let rejected = 0
+  for (const file of files) {
+    if (isSupportedAiAttachment(file)) supported.push(file)
+    else rejected++
+  }
+  if (rejected) useNotification().warning('文件暂不支持')
+  return supported
+}
 async function onFileSelected(e) {
   const picked = e.target.files ? Array.from(e.target.files) : []
   if (!picked.length) return
   e.target.value = ''
   // 多选：逐个读，单个读失败不影响其它文件
-  for (const file of picked) {
+  for (const file of pickSupported(picked)) {
     // readFile 在读盘失败时会 reject：不接住就是未处理的 Promise 拒绝，
     // 用户点了「选择文件」却什么都没发生（连报错都没有）。
     try {
@@ -1168,7 +1252,7 @@ async function onDrop(e) {
   dragActive.value = false
   const dropped = e.dataTransfer.files ? Array.from(e.dataTransfer.files) : []
   // 拖进来几个就收几个（父侧统一限个数与重名处理）
-  for (const file of dropped) {
+  for (const file of pickSupported(dropped)) {
     try {
       emit('attach', await readFile(file))
     } catch (err) {
@@ -1198,8 +1282,10 @@ async function onPaste(e) {
   // 非文件（纯文本等）→ 不拦截，走默认粘贴
   if (!files.length) return
   e.preventDefault()
-  // 一次粘贴可能带多张图/多个文件：全部收下（个数上限与重名由父侧统一处理）
-  await Promise.all(files.map(async (file) => {
+  // 一次粘贴可能带多张图/多个文件：类型先过滤，个数上限与重名由父侧统一处理
+  const accepted = pickSupported(files)
+  if (!accepted.length) return
+  await Promise.all(accepted.map(async (file) => {
     if ((file.type || '').startsWith('image/')) {
       // readAsDataURL 在读盘失败时会 reject：不接住就会变成未处理的 Promise 拒绝
       try {

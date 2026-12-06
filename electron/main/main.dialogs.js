@@ -426,11 +426,14 @@ function registerDialogsIpc(opts = {}) {
   }))
 
   // ===== 截屏选区（AI 对话里「截屏发图」用）=====
-  // 三步配合完成「主窗口保持可见 → 框选区域 → 确定/取消」：
-  //   1) screenshot-region：主窗口保持可见（截屏画面带上应用界面），仅把工具箱临时透明后截取主屏，返回冻结画面
-  //   2) screenshot-region-show：渲染层画好冻结画面后，主窗口铺满整屏并置顶，作为选区遮罩
+  // 三步配合完成「截取整屏 → 框选区域 → 确定/取消」：
+  //   1) screenshot-region：截取主屏返回冻结画面。浮窗模式主窗口保持可见（画面带上应用界面），
+  //      仅把工具箱临时透明；主页面模式带 hideMain: true，主窗口也临时全透明（截图不带应用界面，
+  //      不能用 hide —— 隐藏窗口不产生渲染帧，渲染层的 rAF 等待会卡死）。
+  //      主窗口上的 AI 浮窗面板由渲染层在调用前先收起，避免浮窗被截进画面。
+  //   2) screenshot-region-show：渲染层画好冻结画面后，主窗口铺满整屏并置顶（screen-saver 档，
+  //      盖过 Windows 任务栏，否则框选画面下方会露出一条真任务栏），作为选区遮罩
   //   3) screenshot-region-end：把主窗口还原到截屏前的尺寸/层级
-  // 主窗口上的 AI 浮窗由渲染层在调用前先收起，避免浮窗被截进画面。
   // 裁剪由渲染层用 canvas 完成，不必把整屏数据再传回主进程。
   //
   // ===== 状态归属（审查 v4 · B01-05）=====
@@ -500,7 +503,7 @@ function registerDialogsIpc(opts = {}) {
     if (st.widgetWasVisible) setWinOpacity(getWidgetWindow(), 1)
   }
 
-  IPC.handle(CH.SCREENSHOT_REGION, contract.safe(async () => {
+  IPC.handle(CH.SCREENSHOT_REGION, contract.safe(async (event, options) => {
     const mainWindow = getMainWindow()
     if (!mainWindow || mainWindow.isDestroyed()) return contract.fail('主窗口不可用')
     // 上一次会话若还在，说明渲染层没走完流程。
@@ -512,6 +515,10 @@ function registerDialogsIpc(opts = {}) {
     }
 
     const widgetWindow = getWidgetWindow()
+    // 主页面模式：截屏期间主窗口临时全透明，让截图画面不带应用界面；
+    // 浮窗模式（缺省）：主窗口保持可见。只在 hideMain 明确为 true 时才碰主窗口，
+    // 老调用方（不传参）行为完全不变。
+    const hideMain = !!(options && options.hideMain)
     const display = screen.getPrimaryDisplay()
     const st = {
       window: mainWindow,
@@ -544,9 +551,14 @@ function registerDialogsIpc(opts = {}) {
     } catch (_) { /* best-effort: 窗口已销毁时注册 closed 监听失败可忽略 */ }
 
     try {
-      // 1. 主窗口保持可见（截屏画面带上应用界面），只有工具箱（若可见）会进入截图，先临时透明；
-      //    等一帧让合成器更新
+      // 1. 浮窗模式主窗口保持可见（截屏画面带上应用界面），只有工具箱（若可见）会进入截图，先临时透明；
+      //    主页面模式（hideMain）把主窗口临时全透明（截图不带应用界面），选区遮罩阶段由 region-show
+      //    恢复不透明并铺满整屏。**不能用 hide()**：窗口一隐藏 Chromium 就停止为它产生渲染帧，
+      //    渲染层里「等遮罩画好一帧」的 requestAnimationFrame 永远不触发，流程卡死在 show 之前
+      //    （窗口一直藏到看门狗超时才被拉回来）。透明只是视觉消失，窗口仍在正常合成 ——
+      //    与工具箱的透明排除同源，restoreAfterRegion / region-show 本来就会写主窗口透明度。
       if (st.widgetWasVisible) setWinOpacity(widgetWindow, 0)
+      if (hideMain) setWinOpacity(mainWindow, 0)
       await new Promise((resolve) => setTimeout(resolve, 150))
 
       // 2. 截取整个主屏（物理像素，供渲染层按显示尺寸比例裁剪）
@@ -578,12 +590,15 @@ function registerDialogsIpc(opts = {}) {
       return contract.fail('截屏选区已失效')
     }
     const display = screen.getPrimaryDisplay()
-    // 铺满整屏并置顶作为选区遮罩；渲染层此时已画好冻结画面，再恢复不透明度就不会露出原界面
+    // 铺满整屏作为选区遮罩；渲染层此时已画好冻结画面，再恢复不透明度就不会露出原界面
     st.window.setBounds({
       x: display.bounds.x, y: display.bounds.y,
       width: display.bounds.width, height: display.bounds.height,
     })
-    st.window.setAlwaysOnTop(true)
+    // 置顶用 screen-saver 档：Windows 任务栏自己也是置顶的，默认档压不住它，
+    // 框选画面下方会露出一条真任务栏（真任务栏和冻结画面混在一起，框不准）。
+    // restoreAfterRegion 会用截屏前记录的 alwaysOnTop 布尔值还原，无需手动降档
+    st.window.setAlwaysOnTop(true, 'screen-saver')
     setWinOpacity(st.window, 1)
     st.window.show()
     st.window.focus()

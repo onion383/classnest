@@ -121,7 +121,7 @@ function fakeWindow(overrides = {}) {
     isAlwaysOnTop() { return false },
     getOpacity() { return 1 },
     setOpacity(v) { calls.push(['setOpacity', v]) },
-    setAlwaysOnTop(v) { calls.push(['setAlwaysOnTop', v]) },
+    setAlwaysOnTop(v, level) { calls.push(['setAlwaysOnTop', v, level]) },
     setBounds(v) { calls.push(['setBounds', v]) },
     show() { calls.push(['show']) },
     focus() { calls.push(['focus']) },
@@ -289,6 +289,68 @@ test('变异反证：看门狗回调里不还原窗口后，超时自愈判据�
   const restored = await waitFor(() => mainWin.calls.slice(shown).some((c) => c[0] === 'setBounds'))
   assert.equal(restored, false,
     '回调里不还原就不会有 setBounds —— 说明「超时必须还原」这条判据抓得住（旧的正则判据抓不住）')
+})
+
+// ---- 截屏选区：hideMain 分档与 screen-saver 置顶 ----
+// 注意：主页面模式的实现是「临时全透明」而不是 hide() —— 隐藏窗口不产生渲染帧，
+// 渲染层等遮罩画好的 requestAnimationFrame 会永远挂起，流程卡死到看门狗超时。
+// 所以这里必须断言 setOpacity(0)（截图拍不到全透明窗口，工具箱排除同款手法）；
+// 如果实现改回 hide()/isVisible 分支，这两条用例立刻红。
+
+test('B01-05 截屏选区：主页面模式（hideMain）截屏时主窗口临时全透明，结束后恢复不透明', async () => {
+  const mainWin = fakeWindow()
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => null,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: () => {},
+  })
+  const region = handlers.get('screenshot-region')
+  const regionEnd = handlers.get('screenshot-region-end')
+  const before = mainWin.calls.length
+  await withCapturableSources(async () => {
+    const r = await region({ sender: {} }, { hideMain: true })
+    assert.strictEqual(contract.isOk(r), true, 'hideMain 截屏应成功')
+  })
+  const during = mainWin.calls.slice(before)
+  assert.ok(during.some((c) => c[0] === 'setOpacity' && c[1] === 0),
+    '主页面模式截屏时必须把主窗口临时全透明（截图不带应用界面）')
+  assert.ok(!during.some((c) => c[0] === 'hide'),
+    '绝不能 hide() 主窗口（隐藏窗口不产生渲染帧，渲染层 rAF 会卡死）')
+  await regionEnd({ sender: {} })
+  const restores = mainWin.calls.slice(before + during.length)
+  assert.ok(restores.some((c) => c[0] === 'setOpacity' && c[1] === 1),
+    'region-end 还原时必须把主窗口恢复不透明')
+})
+
+test('B01-05 截屏选区：缺省（浮窗模式）不动主窗口透明度，region-show 用 screen-saver 档置顶', async () => {
+  const mainWin = fakeWindow()
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => null,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: () => {},
+  })
+  const region = handlers.get('screenshot-region')
+  const regionShow = handlers.get('screenshot-region-show')
+  await withCapturableSources(async () => {
+    await region({ sender: {} })
+    await regionShow({ sender: {} })
+  })
+  // 浮窗模式：主窗口保持可见（画面带上应用界面）。region-show 恢复不透明（setOpacity 1）
+  // 是原有流程的一部分，允许出现；透明化（setOpacity 0）和 hide 只能来自 hideMain 分支
+  assert.ok(!mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 0),
+    '浮窗模式（缺省）绝不能把主窗口变透明')
+  assert.ok(!mainWin.calls.some((c) => c[0] === 'hide'),
+    '浮窗模式（缺省）绝不能隐藏主窗口')
+  // 选区遮罩必须用 screen-saver 档置顶：默认档压不住 Windows 任务栏，
+  // 框选画面下方会露出一条真任务栏（改成普通 setAlwaysOnTop(true) 这条就红）
+  const aot = mainWin.calls.find((c) => c[0] === 'setAlwaysOnTop')
+  assert.ok(aot, 'region-show 必须设置置顶')
+  assert.strictEqual(aot[1], true)
+  assert.strictEqual(aot[2], 'screen-saver',
+    'region-show 必须用 screen-saver 档置顶（盖过 Windows 任务栏）')
+  await handlers.get('screenshot-region-end')({ sender: {} })
 })
 
 test('B01-10 screenshot-capture：sources 为空时返回可读错误而不是抛异常', async () => {

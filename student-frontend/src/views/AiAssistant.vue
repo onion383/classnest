@@ -309,7 +309,15 @@
   cursor: crosshair;
   user-select: none;
   overflow: hidden;
+  /* 主窗口是无边框自绘标题栏，顶栏整条是 -webkit-app-region: drag 的拖拽区
+     （App.vue .window-title-bar）。Electron 的拖拽区按布局树计算，盖在上面的遮罩挡不住它：
+     工具条压在拖拽条里，按钮上半截的点击会被当成「拖动窗口」吞掉（所以只有字的下半截点得动），
+     双击拖拽条还会触发系统的双击最大化 → 表现为「退出全屏冒出任务栏」。
+     这里整层显式 no-drag 把拖拽区抠掉；app-region 不继承，遮罩与其子元素都要覆盖
+     （同 App.vue .titlebar-left 的处理）。 */
+  -webkit-app-region: no-drag;
 }
+.region-overlay * { -webkit-app-region: no-drag; }
 .region-shot {
   position: absolute;
   inset: 0;
@@ -796,19 +804,21 @@ function onConvSelect(id) {
   ctx.switchConversation(id)
   convDrawerOpen.value = false
 }
-// 截屏：主进程先隐藏窗口截取整屏，本组件铺满整屏显示冻结画面供框选，确定后作为图片附件交给 AI
+// 截屏：主进程截取整屏返回冻结画面，本组件铺满整屏显示冻结画面供框选，确定后作为图片附件交给 AI
 async function captureScreenshot() {
   const { error: notifyError } = useNotification()
   if (capturing.value || regionShot.value) return
   capturing.value = true
   try {
-    // 窗口模式：截屏时主窗口保持可见（画面带上应用界面），先把 AI 浮窗收起到图标位置，
-    // 等收起动画走完再截，避免浮窗被截进画面；截屏结束后由 endRegionSelect 通知宿主重新展开
+    // 浮窗模式：主窗口保持可见（画面带上应用界面），先把 AI 浮窗收起到图标位置，
+    // 等收起动画走完再截，避免浮窗被截进画面；截屏结束后由 endRegionSelect 通知宿主重新展开。
+    // 主页面模式：把 hideMain 传给主进程，截屏期间主窗口临时隐藏（截图不带应用界面），
+    // 选区遮罩阶段再由 region-show 把窗口铺满整屏重新显示出来。
     if (props.floating) {
       emit('capture-start')
       await new Promise((r) => setTimeout(r, 160))
     }
-    const res = await window.electron.invoke(INVOKE.SCREENSHOT_REGION)
+    const res = await window.electron.invoke(INVOKE.SCREENSHOT_REGION, { hideMain: !props.floating })
     if (!res || !res.success) throw new Error((res && res.error) || '截屏失败')
     regionShot.value = res.dataUrl
     regionRect.value = null

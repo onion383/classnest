@@ -19,6 +19,7 @@ const assert = require('node:assert/strict')
 const { pathToFileURL } = require('node:url')
 
 const { createBackendDb, ROOT } = require('#testjs/units/_db-express-fixture.cjs')
+const { loadMutated } = require('#testjs/units/_mechanism.cjs')
 
 const fx = createBackendDb({
   label: 'consistency',
@@ -235,4 +236,47 @@ test('album 的 DELETE /:id：两条 DELETE 中途失败不能留下「照片没
     photos, 1,
     '照片索引必须还在（实际 ' + photos + ' 条）—— 删一半会让相册变成空壳且再删也删不掉'
   )
+})
+
+// ---------------------------------------------------------------------------
+// 活动页「查看相册」的前置检查：跨相册按日期查有没有照片
+// ---------------------------------------------------------------------------
+
+function seedOnePhoto(conn, date) {
+  conn.prepare(
+    "INSERT INTO albums (id, name, folder_path, kind, sort_order, created_at, updated_at) VALUES (1, '相册甲', 'C:/x', 'folder', 0, '', '')"
+  ).run()
+  conn.prepare(
+    "INSERT INTO album_photos (album_id, file_path, file_name, file_size, mtime, photo_date, exif_date, date_src, thumb_path) VALUES (1, 'C:/x/a.jpg', 'a.jpg', 1, 0, ?, '', 'exif', '')"
+  ).run(date)
+}
+
+test('date-exists：有那天的照片才回 true，别的日期回 false，非法日期 400', async () => {
+  const conn = fx.reset()
+  seedOnePhoto(conn, '2026-11-28')
+
+  const hit = await fx.call('GET', '/api/album/date-exists?date=2026-11-28')
+  assert.equal(hit.status, 200, hit.text)
+  assert.equal(hit.json.data.exists, true)
+
+  const miss = await fx.call('GET', '/api/album/date-exists?date=2026-12-11')
+  assert.equal(miss.status, 200, miss.text)
+  assert.equal(miss.json.data.exists, false, '没照片的日期必须回 false，前端才不会跳过去')
+
+  const bad = await fx.call('GET', '/api/album/date-exists?date=oops')
+  assert.equal(bad.status, 400)
+})
+
+test('[变异反证] 日期过滤被改坏时，photoDateExists 必须给出相反答案', () => {
+  const conn = fx.reset()
+  seedOnePhoto(conn, '2026-11-28')
+
+  const guard = albumStore.photoDateExists
+  assert.equal(guard('2026-11-28'), true)
+  const broken = loadMutated('student-backend/services/albumStore.js', (src) => src.replace(
+    'SELECT 1 FROM album_photos WHERE photo_date = ? LIMIT 1',
+    'SELECT 1 FROM album_photos WHERE photo_date <> ? LIMIT 1',
+  ))
+  assert.equal(broken.photoDateExists('2026-11-28'), false, '变异后仍与原实现同答案 = 假绿')
+  assert.notEqual(broken.photoDateExists('2026-11-27'), guard('2026-11-27'))
 })

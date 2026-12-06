@@ -184,4 +184,5 @@ classnest/
   - 例外说明：`search-sources-probe.cjs` 不依赖桌面、跑得也快，但它的验证对象是一次真实路由调用，按 [units.md](./units.md) 的分层规则（该层不覆盖 HTTP 路由）仍归在探针层手动运行。
 - **桌面窗口类探针会动真实窗口**：`widget-bottom-regression.ps1`（置底回归探针）会合成真实拖动、`widget-shot.ps1`（组件截图探针）会把组件临时提到最前截图；运行前先收好正在使用的窗口，避免误操作。
 
+- `dt-row-drag-probe.cjs`（表格拖行探针）：真 Chromium 里验行状表与座位表的让位动画、序号按格刷新与虚影落点；用打补丁的 `Element.prototype.animate` 确认播放时 DOM 已重排。
 ---

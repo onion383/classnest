@@ -14,12 +14,16 @@
 // 宿主身份稳定（内部按 host 记签名去重）即可，字段显式传递。
 import { useDisposables } from '../utils/disposables.js'
 
-// 闪动样式：沿用设置页搜索跳转的「圆角荧光边框呼吸」（内描边 + 内发光）。
+// 闪动样式：圆角荧光边框呼吸（内描边 + 内发光）。
 // 用 box-shadow 实现：主题对 <td> 底色是 !important，会盖掉 background 动画，
 // 而 box-shadow 未被强制，且内阴影绘制在底色之上、文字之下；内描边也不会像外阴影那样
 // 被相邻单元格的背景遮住。节奏放慢为 3 次 × 1s 的呼吸。
+// box-shadow 本身没有「圆角」参数，它跟着元素的 border-radius 走。所以闪动期间
+// 临时给目标加圆角：WAAPI 默认 fill:none，动画一结束自动恢复元素原本的圆角，
+// 不会留下副作用。圆角档与项目 rounded-xl 一致（12px）。
 const BLINK_COUNT = 3
 const BLINK_MS = 1000
+const BLINK_RADIUS = '12px'
 const BLINK_ON = 'inset 0 0 0 3px rgba(37, 99, 235, 0.7), inset 0 0 16px 2px rgba(37, 99, 235, 0.5)'
 const BLINK_OFF = 'inset 0 0 0 3px rgba(37, 99, 235, 0), inset 0 0 16px 2px rgba(37, 99, 235, 0)'
 
@@ -109,11 +113,11 @@ function playBlink(el) {
     }
     return
   }
-  // 网格单元格 / 时间轴节点等独立元素：自身一圈内描边
+  // 网格单元格 / 日期分组 / 时间轴节点等独立元素：自身一圈圆角内描边
   el.animate([
-    { boxShadow: BLINK_OFF, offset: 0 },
-    { boxShadow: BLINK_ON, offset: 0.5 },
-    { boxShadow: BLINK_OFF, offset: 1 },
+    { boxShadow: BLINK_OFF, borderRadius: BLINK_RADIUS, offset: 0 },
+    { boxShadow: BLINK_ON, borderRadius: BLINK_RADIUS, offset: 0.5 },
+    { boxShadow: BLINK_OFF, borderRadius: BLINK_RADIUS, offset: 1 },
   ], ANIM_OPTS)
 }
 

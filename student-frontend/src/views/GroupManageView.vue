@@ -114,8 +114,8 @@
                   >
                     <td class="px-1 w-6 text-center text-text-secondary cursor-grab select-none" @mousedown="onMemberHandleDown($event, g, m, i)">⠿</td>
                     <td class="px-3 py-1.5">
-                      <span v-if="i === 0" class="text-info font-medium whitespace-nowrap">{{ active.dimension.leader_title || '舍长' }}</span>
-                      <span v-else class="text-text-muted tabular-nums">{{ i + 1 }}</span>
+                      <span v-if="i === 0" class="grp-member-num text-info font-medium whitespace-nowrap">{{ memberNumText(g, i) }}</span>
+                      <span v-else class="grp-member-num text-text-muted tabular-nums">{{ memberNumText(g, i) }}</span>
                     </td>
                     <td class="px-3 py-1.5">
                       <input v-model="m.member_name" @input="onMemberInput(m, $event)" @focus="captureMemberOld(m)" @keydown="onMemberKeydown(m, $event)" @change="commitMember(m)" @blur="onMemberBlur(m)" :placeholder="i === 0 ? '' : '成员'" aria-label="成员姓名" :ref="(el) => setMemberInput(m, el)" :class="'bg-transparent w-full outline-none focus:bg-bg px-1 py-0.5 rounded ' + (i === 0 ? 'text-text font-medium' : 'text-text')" />
@@ -204,8 +204,8 @@
               >
                 <td class="px-1 w-6 text-center text-text-secondary cursor-grab select-none" @mousedown="onMemberHandleDown($event, g, m, i)">⠿</td>
                 <td class="px-3 py-1.5">
-                  <span v-if="i === 0" class="text-info font-medium whitespace-nowrap">{{ active.dimension.leader_title || '舍长' }}</span>
-                  <span v-else class="text-text-muted tabular-nums">{{ i + 1 }}</span>
+                  <span v-if="i === 0" class="grp-member-num text-info font-medium whitespace-nowrap">{{ memberNumText(g, i) }}</span>
+                  <span v-else class="grp-member-num text-text-muted tabular-nums">{{ memberNumText(g, i) }}</span>
                 </td>
                 <td class="px-3 py-1.5">
                   <input v-model="m.member_name" @input="onMemberInput(m, $event)" @focus="captureMemberOld(m)" @keydown="onMemberKeydown(m, $event)" @change="commitMember(m)" @blur="onMemberBlur(m)" :placeholder="i === 0 ? '' : '成员'" aria-label="成员姓名" :ref="(el) => setMemberInput(m, el)" :class="'bg-transparent w-full outline-none focus:bg-bg px-1 py-0.5 rounded ' + (i === 0 ? 'text-text font-medium' : 'text-text')" />
@@ -432,8 +432,10 @@
       :groups="active?.groups || []"
       :leader-title="activeDim?.leader_title || '组长'"
       :per-group-limit="activeDim?.members_per_group || 0"
+      :is-dormitory="!!activeDim?.is_default"
       @cancel="showSmartGroup = false"
       @confirm="handleSmartGroupResult"
+      @go-students="onGoStudentsFromSmartGroup"
     />
 
     <!-- ============ 导出弹窗（复用 ExportExcel，选择导出的小组） ============ -->
@@ -465,7 +467,7 @@
 import { prefetch } from '../utils/dialogPrefetch.js'
 import { ref, reactive, shallowReactive, computed, onMounted, onActivated, onBeforeUnmount, nextTick, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { applyRowShift, clearShift } from '../composables/tableDragFx.js';
+import { applyRowShift, clearShift, computeRowReorder } from '../composables/tableDragFx.js';
 import Tabs from '../components/base/Tabs.vue';
 import CustomScrollbar from '../components/base/CustomScrollbar.vue';
 import StudentCandidatePopup from '../components/base/StudentCandidatePopup.vue';
@@ -1268,8 +1270,55 @@ function createMemberGhost(tr, rect) {
 function clearRowShift() {
   if (!_memDrag) return;
   if (_memDrag.list) clearShift(_memDrag.list);
+  clearMemberNumFx();
   // 复位：让位被清掉后，下一次进入同组必须重新算一遍，否则 draggedTo 还是旧值会跳过
   _memDrag.draggedTo = -1;
+}
+
+// ============ 让位期间的行号改写（与行状表序号 / 座位表「第N行」同一条逻辑） ============
+// 行号是**位置型**的：第 1 格永远显示组长称谓、第 n 格显示 n。让位只平移整行、不改文字，
+// 于是拖到哪儿都会出现「两格同一个号」；松手后才按新位置重排，正是「拖动时不刷新数字」。
+// 走 shallowReactive 映射而不是直接改 DOM：拖动中让位/高亮会触发重渲染，改 DOM 会被冲掉。
+const memberNumFx = shallowReactive({});
+function memberSlotLabel(i) {
+  return i === 0 ? (active.value?.dimension?.leader_title || '舍长') : i + 1;
+}
+function memberNumText(g, i) {
+  const v = memberNumFx[g.id + ':' + i];
+  return v != null ? v : memberSlotLabel(i);
+}
+function clearMemberNumFx() {
+  for (const k of Object.keys(memberNumFx)) delete memberNumFx[k];
+}
+// 按让位几何 seq 反推「每一格现在该显示第几」；源行原件留在原格，它显示的本来就是这一格的文字
+function applyMemberNumFx() {
+  const d = _memDrag;
+  if (!d) return;
+  const from = d.fromIdx;
+  const to = dragState.overIndex;
+  clearMemberNumFx();
+  if (from == null || to == null || from === to || !d.geom) { updateMemberGhostNum(); return; }
+  const seq = (computeRowReorder(d.geom, from, to).seq) || [];
+  const lo = Math.min(from, to);
+  for (let k = 0; k < seq.length; k++) {
+    const idx = seq[k];
+    if (idx === from) continue;
+    memberNumFx[d.fromGid + ':' + idx] = memberSlotLabel(lo + k);
+  }
+  updateMemberGhostNum();
+}
+// 跟手虚影上的号也要跟着走（虚影是源行的克隆，不刷就永远顶着源行号，和落点那一格对不上）
+function updateMemberGhostNum() {
+  const d = _memDrag;
+  const to = dragState.overIndex;
+  if (!d || !d.ghost || to == null) return;
+  const el = d.ghost.querySelector('.grp-member-num');
+  if (!el) return;
+  const leader = to === 0;
+  const t = String(memberSlotLabel(to));
+  if (el.textContent !== t) el.textContent = t;
+  // 落到组长格/普通格，样式也要跟着换（组长格是强调色 + 不换行）
+  el.className = 'grp-member-num ' + (leader ? 'text-info font-medium whitespace-nowrap' : 'text-text-muted tabular-nums');
 }
 
 function onMemberHandleDown(e, g, m, index) {
@@ -1391,6 +1440,7 @@ function dropAtEdge(listEls, target, cgid, same) {
     if (d.draggedTo !== target) {
       d.draggedTo = target;
       applyRowShift(d.rows, d.fromIdx, target, d.geom, d.avgH);
+      applyMemberNumFx();
     }
   } else {
     clearRowShift();
@@ -1446,6 +1496,7 @@ function applyMemberMove() {
     if (to !== d.draggedTo) {
       d.draggedTo = to;
       applyRowShift(d.rows, d.fromIdx, to, d.geom, d.avgH);
+      applyMemberNumFx();
     }
     return;
   }
@@ -1561,7 +1612,12 @@ function commitMemberMove(override) {
   const g = findGroupById(gid);
   if (!g) return Promise.resolve(false);
   const limit = activeDim.value?.members_per_group || 0;
-  if (fromGid !== gid && limit > 0 && g.members.length >= limit) {
+  // 同组=只调顺序，不占名额：容量校验只该拦「跨组移入」。
+  // **必须 String 比**：fromGid 来自接口 JSON（数字），gid 来自 dataset（字符串），
+  // 用 `!==` 永远判成「跨组」——组一满就弹「人数已达上限，无法移入」并直接 return，
+  // 表现就是「拖动后顺序不保存」（用户实测；本文件其它几处（findGroupById / ghostFlyTarget /
+  // applyMemberMove）早就统一按 String 比，只有这里漏了）。
+  if (String(fromGid) !== String(gid) && limit > 0 && g.members.length >= limit) {
     info('该组人数已达上限 ' + limit + ' 人，无法移入');
     return Promise.resolve(false);
   }
@@ -1571,6 +1627,7 @@ function commitMemberMove(override) {
 }
 
 function clearDrag() {
+  clearMemberNumFx();
   dragState.fromMemberId = null;
   dragState.fromGid = null;
   dragState.overGid = null;
@@ -1791,6 +1848,12 @@ async function handleSmartGroupResult(result) {
   } catch (e) {
     error(e.message);
   }
+}
+
+// 宿舍智能分组里点「转到学生表设置」：关掉弹窗去补性别，补完再回来排
+function onGoStudentsFromSmartGroup() {
+  showSmartGroup.value = false
+  router.push({ path: '/students' }).catch((e) => { console.warn('[group] 跳转学生表失败', e) })
 }
 
 // ============ 导出（复用 ExportExcel 弹窗，选择导出的小组） ============

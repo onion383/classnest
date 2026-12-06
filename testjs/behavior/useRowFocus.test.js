@@ -15,8 +15,30 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
+const { read: readSrc } = require('#testjs/paths')
+const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
 const loadMod = () => import(pathToFileURL(path.join(__dirname, '../../student-frontend/src/composables/useRowFocus.js')).href)
+
+const FOCUS_SRC = 'student-frontend/src/composables/useRowFocus.js'
+
+// 抽出 playBlink 真跑、捕获交给 WAAPI 的关键帧：box-shadow 本身没有圆角参数，
+// 只有元素带 borderRadius 时内描边才跟着弯成圆角框，所以每帧都必须带它。
+function blinkFrames(src) {
+  const body = extractFunctionInner(src, 'playBlink')
+  let frames = null
+  const fn = new Function('el', 'BLINK_ON', 'BLINK_OFF', 'BLINK_RADIUS', 'ANIM_OPTS', body)
+  fn(
+    { tagName: 'DIV', animate: (f) => { frames = f } },
+    'inset ON', 'inset OFF', '12px', { duration: 1000, iterations: 3, easing: 'ease-in-out' },
+  )
+  return frames
+}
+
+function assertRoundedBlink(frames) {
+  assert.ok(frames && frames.length >= 3, '应给出完整的关键帧')
+  assert.ok(frames.every(k => k.borderRadius === '12px'), '每帧都要带圆角，否则内描边是方角')
+}
 
 // ---- 桩件 ----
 function fakeWin() {
@@ -163,4 +185,15 @@ test('useRowFocus：flashRowById 对缺失元素/容器返回 false', async () =
   assert.equal(flashRowById(null, 'x'), false)
   assert.equal(flashRowById(fakeContainer(false), 'x'), false)
   assert.equal(flashRowById(fakeContainer(true), ''), false)
+})
+
+test('useRowFocus：独立元素的定位闪动是圆角内描边', () => {
+  assertRoundedBlink(blinkFrames(readSrc(FOCUS_SRC)))
+})
+
+test('[变异反证] 摘掉圆角后判据必须红', () => {
+  const src = readSrc(FOCUS_SRC)
+  const broken = src.replace(/borderRadius: BLINK_RADIUS, /g, '')
+  assert.notEqual(broken, src, '变异没匹配到圆角代码，不能算反证')
+  assert.throws(() => assertRoundedBlink(blinkFrames(broken)), undefined, '摘掉圆角仍绿 = 假绿')
 })

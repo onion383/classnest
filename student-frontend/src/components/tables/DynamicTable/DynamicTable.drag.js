@@ -5,7 +5,7 @@
 // 方法体经 ctx 闭包调用（script setup）。
 // =========================================================================
 
-import { applyRowShift, applyColShift, clearShift, createEdgeAutoScroll } from '../../../composables/tableDragFx';
+import { applyRowShift, applyColShift, clearShift, createEdgeAutoScroll, computeRowReorder } from '../../../composables/tableDragFx';
 import { nextTick } from 'vue'
 
 // 表头/行内「数据列」的起始下标：有勾选框列时是 1，no-select 时勾选框整列不渲染，必须从 0 开始。
@@ -16,7 +16,10 @@ import { nextTick } from 'vue'
 // 于是 _colGeom 从复选框列开始收集，整体比 colEls / colDragIndex 偏一列：
 // 命中判定偏列、让位用了邻列宽度、落点框偏列，表现就是「列拖动全是乱的」。必须先 unref。
 const unrefBool = (v) => (v && typeof v === 'object' && 'value' in v ? !!v.value : !!v)
-const thOffsetOf = (vm) => (!unrefBool(vm.readonly) && !unrefBool(vm.noSelect) ? 1 : 0);
+// 首列（拖柄+多选+序号）现在是表头第一个 th，列拖拽几何必须跳过它。
+// 首列渲染条件与模板一致：非只读 或 开了行号。
+const thOffsetOf = (vm) =>
+  (!unrefBool(vm.readonly) || unrefBool(vm.showRowNumber) ? 1 : 0);
 
 // ctx 契约：状态/computed/props ref 用 .value 访问，组件根节点取 ctx.rootEl.value（模板 ref），
 // _ 开头临时字段（拖拽几何/ghost/RAF 句柄）为 ctx 普通字段，跨模块方法经 ctx 运行时解析。
@@ -246,6 +249,8 @@ export function useDynamicTableDrag(ctx) {
       // 上一次拖动若没正常收尾（窗口外松开、切窗口失焦），window 上的 mousemove/mouseup
       // 与虚影会留着：再拖就叠在旧位移上，卸载时也拿不到这些监听（v7 §5-6 / #22a）。
       if (ctx._rowGhost || ctx._rowEls) ctx._abortRowDrag();
+      // 上一次落位动画若还挂着（父级重排一直没回来），这次拖动以新记录为准
+      ctx._rowSlide = null;
       // index 是「渲染顺序」下标（列筛选后与 rows 下标不一致），回查行对象须走 rowAt
       const row = ctx.rowAt(index);
       if (!row || row._isNew || row._isSeparator) return;
@@ -381,19 +386,80 @@ export function useDynamicTableDrag(ctx) {
       // 边缘自动滚动（上下左右）：滚起来后由 _onRowScrolled 同步几何缓存，保持跟手
       if (ctx._rowAutoScroll) ctx._rowAutoScroll.update(ev.clientX, ev.clientY);
     },
-    // 行让位（移动语义）：按几何逐行补偿，行高不等也不会错位
-    // 序号列（#）内容反向位移：序号留在原来的格子里，只有行内容在滑动，
-    // 否则让位时序号跟着行走，看上去像整体错了一行。
+    // 行让位（移动语义）：按几何逐行补偿，行高不等也不会错位。
+    // 序号是数据行里的一个单元格，跟着整行 tr 一起平移 —— 不像值日表的表头是独立一行、
+    // 不动才需要 colLabelOverride 按位置改写文字。但**只平移不改数字**会撞号：
+    // 虚影显示「落点该有的号」，被让位的那一行还带着自己原来的号，两者相邻就重号
+    // （用户实测：虚影编号与它下一行相同）。所以这里同时改写块内各行的序号文字，
+    // 让「每一格显示的都是这一格自己的号」，与松手后的编号口径一致。
     _syncRowShift() {
       applyRowShift(
-        ctx._rowEls, ctx.dragIndex.value, ctx.dragOverIndex.value, ctx._rowGeom, ctx._rowSlotH,
-        (el) => el.querySelector('td[data-col="position"] > span.dt-index-fix')
+        ctx._rowEls, ctx.dragIndex.value, ctx.dragOverIndex.value, ctx._rowGeom, ctx._rowSlotH
       );
+      ctx._fixRowNumbers();
+      // 跟手虚影的序号实时改成「目标位置」的号 —— 与值日表拖列时
+      // _fixColLabels 调 _updateColGhostLabel 改虚影表头文字完全对称。
+      // 虚影是手动克隆的 tr，改文字不会被 Vue 重渲染冲掉。
+      ctx._updateRowGhostNumber();
+    },
+    // 让位期间按「这一格现在排第几」改写序号，与 GridView._fixColLabels 同构（轴换成行）：
+    // 让位几何 seq 已经给出「块内第 k 个位置由哪一行填」，把那个位置该显示的号写给这一行。
+    // 走 rowNumOverride（数据驱动）而不是直接改 DOM：拖动中 dragIndex/dragOverIndex 变化
+    // 会触发 Vue 重渲染行，改 DOM 会被冲掉（GridView 当初选 colLabelOverride 同因）。
+    // 源行残影留在原格（见 applyRowShift 里 i===from 的 dy=0），它不是「填到别处」的行，
+    // 本来就显示着这一格的号，跳过即可 —— 跳过也不会漏号，那格由残影自己顶着。
+    _fixRowNumbers() {
+      const from = ctx.dragIndex.value;
+      const to = ctx.dragOverIndex.value;
+      const g = ctx._rowGeom;
+      if (from == null || to == null || from === to || !Array.isArray(g)) {
+        ctx._restoreRowNumbers();
+        return;
+      }
+      const seq = (computeRowReorder(g, from, to).seq) || [];
+      if (!seq.length) { ctx._restoreRowNumbers(); return; }
+      const lo = Math.min(from, to);
+      const ov = {};
+      let changed = false;
+      const prev = ctx.rowNumOverride.value;
+      for (let k = 0; k < seq.length; k++) {
+        const idx = seq[k];
+        if (idx === from) continue;
+        const num = ctx.positionOf(lo + k);
+        ov[idx] = num;
+        if (!prev || prev[idx] !== num) changed = true;
+      }
+      // 目标格没变就不写：拖动中每个 mousemove 都换一次 ref 会让整表行重渲染
+      if (!changed && prev) return;
+      ctx.rowNumOverride.value = ov;
+    },
+    _restoreRowNumbers() {
+      if (ctx.rowNumOverride.value) ctx.rowNumOverride.value = null;
+    },
+    // 把跟手虚影 + 落点框里的虚影序号都改成目标位置的序号（positionOf(to)），
+    // 于是「手上的行拖到第几格就显示第几」，松手后表格重排也落同一个号。
+    // 落点虚影（_rowSlotGhost）是**一次性克隆**，只克隆了当时的号 —— 之后每次换格
+    // 不跟着刷就会出现「蓝框里还是上一格的号」，与被让位行撞号（同上一条 bug 的表现）。
+    // 多选虚影是胶囊、没有 dt-rownum，querySelector 返回 null 时安全跳过。
+    _updateRowGhostNumber() {
+      const to = ctx.dragOverIndex.value;
+      if (to == null) return;
+      const num = ctx.positionOf(to);
+      if (num == null || num === '') return;
+      ctx._setGhostNumber(ctx._rowGhost, num);
+      ctx._setGhostNumber(ctx._rowSlotGhost, num);
+    },
+    _setGhostNumber(ghost, num) {
+      if (!ghost) return;
+      const span = ghost.querySelector('td.col-leading > span.dt-rownum');
+      if (!span) return;
+      if (span.textContent !== String(num)) span.textContent = num;
     },
     // 清让位位移（拖拽结束/取消）：transform 与 transition 一起清掉，避免出现回弹动画
     _clearRowShiftFx() {
       const tbody = ctx.tbodyRef.value;
       if (tbody) clearShift(tbody);
+      ctx._restoreRowNumbers();
       ctx._rowEls = null;
       ctx._rowSlotH = 0;
     },
@@ -430,6 +496,7 @@ export function useDynamicTableDrag(ctx) {
       ctx.dragIndex.value = null;
       ctx.dragOverIndex.value = null;
       ctx._suppressCellClick = false;
+      ctx._rowSlide = null;
       ctx._clearRowShiftFx();
     },
     finishRowDrag() {
@@ -460,13 +527,16 @@ export function useDynamicTableDrag(ctx) {
       if (ctx._rowDropBox) { ctx._rowDropBox.remove(); ctx._rowDropBox = null; }
       const from = ctx.dragIndex.value;
       const to = ctx.dragOverIndex.value;
+      // 被拖行的 DOM 节点：在清让位之前抓住。Vue 是 keyed v-for，父组件重排只是**移动**同一个
+      // 节点，节点引用不变 —— 落位动画用它当身份，不依赖「重排什么时候发生」。
+      const movedEl = ctx._rowEls && from != null ? ctx._rowEls[from] : null;
       ctx.dragIndex.value = null;
       ctx.dragOverIndex.value = null;
       if (from === null || to === null) { ctx._clearRowShiftFx(); return; }
       if (from === to) {
         ctx._clearRowShiftFx();
         // 没换行但拖动位置变了：让虚影滑回这一行的位置，而不是松手瞬间消失
-        if (relRow) nextTick(() => ctx._slideInRow(from, relRow));
+        ctx._scheduleRowSlide(movedEl, from, to, relRow);
         return;
       }
       const movedRow = ctx.rowAt(from);
@@ -474,7 +544,7 @@ export function useDynamicTableDrag(ctx) {
       // 让位交给拖动期完成；松手只做一段「从松手位置落位」的收尾动画
       ctx._clearRowShiftFx();
       // 对外抛的是 rows 原始下标（列筛选下 from/to 是渲染顺序，须换算），
-      // 否则父组件会挪错行；落位动画仍用渲染下标 to（DOM 顺序）
+      // 否则父组件会挪错行
       const srcFrom = ctx.srcIndex(from);
       const srcTo = ctx.srcIndex(to);
       if (ctx.selectedRowKeys.value.length > 1 && ctx.selectedRowKeys.value.includes(movedRow._rowKey)) {
@@ -483,22 +553,49 @@ export function useDynamicTableDrag(ctx) {
       } else {
         ctx.emit('swapRows', srcFrom, srcTo);
       }
-      if (relRow) nextTick(() => ctx._slideInRow(to, relRow));
+      ctx._scheduleRowSlide(movedEl, from, to, relRow);
     },
-    // 落位动画：被移动的这一行从「松手位置」滑进落点（X/Y 双向）
-    _slideInRow(to, rel) {
-      if (!rel) return;
-      const tbody = ctx.tbodyRef.value;
-      if (!tbody) return;
-      // 只取真实数据行：虚拟滚动的垫片行会占掉下标位置
-      const tr = tbody.querySelectorAll('tr.data-drag-item')[to];
-      if (!tr || typeof tr.animate !== 'function') return;
-      const r = tr.getBoundingClientRect();
+    // 松手落位：把被移动的那一行从「松手位置」滑进落点。**必须等父组件的重排真正写进 DOM**。
+    //
+    // 为什么不能像值日表(GridView)那样直接 nextTick：
+    //   那边的父级 swapItems 是同步换位，nextTick 时 DOM 已经是新顺序，按渲染下标取 tr 取得准；
+    //   本表的父级是 useTableCRUD.onSwapRows，async 且要先 await ensureFullRows
+    //   （分页时还是一整趟网络）：nextTick 跑在父级 splice 之前，按老下标 to 取到的
+    //   是**旁边那一行**——重排后它正好落在蓝框位置的上一格，于是表现成
+    //   「动画弹到选定位置的上一个」（用户实测）。
+    // 所以这里只登记 pending，落点等「这一行真的挪了位置」之后再量：
+    //   同步换位的父级 → 紧随的 nextTick 里就能落位；
+    //   异步换位的父级 → 由 DynamicTable.vue 里 rows 变化的 watch 补一次 flush。
+    _scheduleRowSlide(el, from, to, rel) {
+      if (!rel || !el) { ctx._rowSlide = null; return; }
+      ctx._rowSlide = { el, from, to: to == null ? from : to, rel };
+      nextTick(() => ctx._flushRowSlide());
+    },
+    _flushRowSlide() {
+      const p = ctx._rowSlide;
+      if (!p) return;
+      // 节点被卸载（行被删/整表重取换掉了节点）：没有可动画的对象，收掉记录
+      if (!p.el.isConnected) { ctx._rowSlide = null; return; }
+      if (p.from !== p.to) {
+        const tbody = ctx.tbodyRef.value;
+        if (!tbody) { ctx._rowSlide = null; return; }
+        // 还停在原位 = 父级重排尚未落到 DOM：留着等下一次（不按老位置瞎算，否则就是上面那个 bug）
+        const trs = tbody.querySelectorAll('tr.data-drag-item');
+        if (trs[p.from] === p.el) return;
+      }
+      ctx._rowSlide = null;
+      ctx._slideInEl(p.el, p.rel);
+    },
+    // 落位动画：被移动的这一行从「松手位置」滑进落点（X/Y 双向）。传元素而不是下标：
+    // 下标在异步重排后随时会指到别人身上（见 _scheduleRowSlide 的说明）。
+    _slideInEl(el, rel) {
+      if (!rel || !el || typeof el.animate !== 'function') return;
+      const r = el.getBoundingClientRect();
       if (!r.width && !r.height) return;
       const dx = Math.round(rel.left - r.left);
       const dy = Math.round(rel.top - r.top);
       if (!dx && !dy) return;
-      tr.animate(
+      el.animate(
         [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
         { duration: 200, easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)' }
       );

@@ -563,6 +563,12 @@ export function useGridViewDrag(ctx) {
       // 固定行的「不能动」体现在两处：不作落点（isRowDropTarget）、落位时不换数据。
       ctx._rowEls = Array.from(ctx.gridContainer.value.querySelectorAll('tbody tr'));
       ctx._collectPeriodCells();
+      // 行标签的「槽位文本快照」：位置型标签（座位表 第N行 / 课表 第N节）拖动中要按格改写，
+      // 不按位置存一份就没法知道「这一格该显示什么」。身份型标签（值日表的劳动项目名）
+      // 不该改写，调用方不传 positionalRowLabels 就整段跳过（见 _fixRowLabels）。
+      ctx._rowLabelSnapshot = ctx.positionalRowLabels.value
+        ? ctx.rows.value.map((r) => (r && r.label != null ? String(r.label) : ''))
+        : null;
       const rg0 = ctx._rowGeom ? ctx._rowGeom[rowIdx] : null;
       ctx._rowSlotH = rg0 ? Math.round(rg0.bottom - rg0.top) : 0;
       ctx._rowAutoScroll = createEdgeAutoScroll(
@@ -694,11 +700,72 @@ export function useGridViewDrag(ctx) {
       // 整行 <tr> 平移（唯一可靠的做法：td 上做 transform 会被 Chromium 拽出行列网格、文字堆到别的格）。
       applyRowShift(ctx._rowEls, ctx.rowDragIdx.value, ctx.rowDragOverIdx.value, ctx._rowGeom, ctx._rowSlotH);
       ctx._fixPeriodCells();
+      // 行标签按格改写（与列头 _fixColLabels 同构，轴换成行）
+      ctx._fixRowLabels();
+    },
+    // 让位期间按「这一格原来是哪一行」改写行标签，与 _fixColLabels（列）完全同构：
+    //   位置型标签（座位表 第1行/第2行、课表 第1节）是该格的固定文本，
+    //   让位只平移整行、不改文字 → 会出现「第3行跑到第2行上面、两格都写第2行」，
+    //   松手后数据落位才刷新，就是用户报的「第1行第2行不自动刷新」。
+    // 口径：块的每个槽位按拖动开始时的标签快照逐格赋回（固定行占住自己的槽，
+    // 所以「走廊」「讲台」这类非位置标签也会原样落回它自己的格子，不会被搬走）。
+    // 走 rowLabelOverride（数据驱动）：拖动中 rowDragOverIdx 变化会触发重渲染，改 DOM 会被冲掉。
+    _fixRowLabels() {
+      const from = ctx.rowDragIdx.value;
+      const to = ctx.rowDragOverIdx.value;
+      const snap = ctx._rowLabelSnapshot;
+      const g = ctx._rowGeom;
+      if (!snap || from == null || to == null || from === to || !Array.isArray(g)) {
+        ctx._restoreRowLabels();
+        return;
+      }
+      const seq = (computeRowReorder(g, from, to).seq) || [];
+      if (!seq.length) { ctx._restoreRowLabels(); return; }
+      const lo = Math.min(from, to);
+      const ov = {};
+      let changed = false;
+      const prev = ctx.rowLabelOverride.value;
+      for (let k = 0; k < seq.length; k++) {
+        const idx = seq[k];
+        // 源行原件留在原格（applyRowShift 里 i===from 的 dy=0），它显示的就是这一格的文本
+        if (idx === from) continue;
+        const label = snap[lo + k];
+        if (label == null) continue;
+        ov[idx] = label;
+        if (!prev || prev[idx] !== label) changed = true;
+      }
+      if (!changed && prev) return;
+      ctx.rowLabelOverride.value = ov;
+      // 虚影上的行标签同样要刷（跟手虚影 + 落点框虚影），与列那边 _updateColGhostLabel 对称：
+      // 虚影是源的克隆，不刷就永远顶着「源行是第几行」，和它落进去的那一格的号对不上
+      // —— 用户实测「虚影的数字没有刷新」，就是这一步。
+      ctx._updateRowGhostLabel();
+    },
+    // 把虚影里的行标签改成「它即将落进去的那一格」的文字（snap[to]）。
+    // 用 querySelectorAll：课表那种一表两处标签（节次列 + 行号列）要一起改（虽然课表不开这个 prop，
+    // 但别埋一个「只改一半」的坑）。虚影是手动克隆的 DOM 节点，改文字不会被 Vue 冲掉。
+    _updateRowGhostLabel() {
+      const to = ctx.rowDragOverIdx.value;
+      const snap = ctx._rowLabelSnapshot;
+      if (!snap || to == null) return;
+      const label = snap[to];
+      if (label == null) return;
+      for (const ghost of [ctx._rowGhost, ctx._rowSlotGhost]) {
+        if (!ghost) continue;
+        for (const el of ghost.querySelectorAll('span.grid-row-label')) {
+          if (el.textContent !== label) el.textContent = label;
+        }
+      }
+    },
+    _restoreRowLabels() {
+      if (ctx.rowLabelOverride.value) ctx.rowLabelOverride.value = null;
     },
     _clearRowShiftFx() {
       const tbody = ctx.gridContainer.value ? ctx.gridContainer.value.querySelector('tbody') : null;
       if (tbody) clearShift(tbody);
       ctx._resetPeriodCells();
+      ctx._restoreRowLabels();
+      ctx._rowLabelSnapshot = null;
       ctx._rowEls = null;
       ctx._rowSlotH = 0;
     },

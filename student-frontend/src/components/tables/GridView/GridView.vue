@@ -127,7 +127,7 @@
                     :style="rowDragLocked ? 'opacity: 0.3;' : ''"
                     :title="rowDragLocked ? '编辑中，暂不可拖动' : '按住拖动行'"
                     @mousedown.prevent.stop="onRowHandleDown($event, rowIdx)" @contextmenu.stop.prevent>⠿</span>
-                    <span>{{ row.label }}</span>
+                    <span class="grid-row-label">{{ rowLabelAt(rowIdx) }}</span>
                   </div>
                 </td>
                 <td v-if="!hideMetaColumns" class="border border-border px-2 py-1 text-center text-sm" style="width: 130px;">
@@ -142,7 +142,7 @@
                     :style="rowDragLocked ? 'opacity: 0.3;' : ''"
                     :title="rowDragLocked ? '编辑中，暂不可拖动' : '按住拖动行'"
                     @mousedown.prevent.stop="onRowHandleDown($event, rowIdx)" @contextmenu.stop.prevent>⠿</span>
-                    <span>{{ row.label }}</span>
+                    <span class="grid-row-label">{{ rowLabelAt(rowIdx) }}</span>
                   </div>
                 </td>
                 <td v-else-if="hideMetaColumns && showRowNumber" class="hidden"></td>
@@ -347,6 +347,11 @@ const props = defineProps({
     // 才内部滚动 —— 即「正常表格零变化，超长才滚」。
     maxHeight: { type: Number, default: 560 },
     rowHeaderLabel: { type: String, default: '行号' },  // 新增：行号/首列表头文案（座位用「行号」，值日用「劳动项目」）
+    // 行标签是「按位置排的固定文本」还是「跟着数据走的身份文本」，决定拖动行时要不要按格改写：
+    //   座位表 第1行/第2行、课程表 第1节 —— 位置型，拖到第几格就该显示第几格的字（传 true）；
+    //   值日表 扫地/擦窗 —— 身份型，标签跟着数据走，改写反而会把项目名弄错（保持 false）。
+    // 不传就当身份型：宁可不刷新，也不能把项目名改成别的项目。
+    positionalRowLabels: { type: Boolean, default: false },
     disableRowDrag: { type: Boolean, default: false },  // 新增：禁用行号列的整行拖拽排序（值日多行分组时关闭，避免拖单个子行）
     // 画笔模式（座位「设置空位」）：单击即切换格子类型，**不进入编辑、不框选、不拖拽**。
     // 做成 prop 而不是让调用方自己在外面拦事件：拖拽/框选/长按换位都挂在 td 的 mousedown 上，
@@ -384,6 +389,11 @@ const colDragOverIdx = ref(null)
 // 位置 i 上看到的其实是 th[j]，所以必须改 th[j] 的文字才会显示在位置 i。
 // null = 常规渲染。
 const colLabelOverride = ref(null)
+// 行拖动期间的「行标签覆盖」：下标是 **行自己的索引**，值是它让位后所在那一格该显示的文字。
+// 与 colLabelOverride 同因（让位只改 transform、DOM 顺序不变，且改 DOM 会被拖动引起的重渲染冲掉）：
+// 座位表 第1行/第2行、课表 第1节 是**位置型**标签，不按格改写就会出现「第3行跑到第2行上面、
+// 两格都写第2行」。值日表的劳动项目名是身份型标签，此时保持 null（见 positionalRowLabels）。
+const rowLabelOverride = ref(null)
 const displayHeaders = computed(() => {
   const list = props.colHeaders || []
   const ov = colLabelOverride.value
@@ -434,6 +444,7 @@ const ctx = {
   gridContainer,
   selecting, selectionStart, selectionEnd, longPressTimer, longPressActive,
   dragSource, dragTarget, rowDragIdx, rowDragOverIdx, colDragIdx, colDragOverIdx, colLabelOverride,
+  rowLabelOverride,
   firstActivate, rowsAnimEnabled, vScroll, editingCell, editingCellData,
   candidateHighlightIndex, showCandidatePopup, candidateAnchorEl, cellRefs,
   colHeaders: toRef(props, 'colHeaders'),
@@ -459,6 +470,7 @@ const ctx = {
   errorText: toRef(props, 'errorText'),
   maxHeight: toRef(props, 'maxHeight'),
   rowHeaderLabel: toRef(props, 'rowHeaderLabel'),
+  positionalRowLabels: toRef(props, 'positionalRowLabels'),
   disableRowDrag: toRef(props, 'disableRowDrag'),
   paintMode: toRef(props, 'paintMode'),
   // 必须映射：方法体里读的是 ctx.rowLabelMenu.value，漏了这行右键会直接抛
@@ -487,6 +499,8 @@ const ctx = {
   _colGeomHeaderTop: null, _colGeomDataTop: null, _colGeomTblBottom: null, _colGeomContainer: null,
   _colEls: null, _rowDropSig: null, _colDropSig: null, _colSlotSig: null,
   _noRowFlipOnce: false, _rowSlotH: 0, _colSlotW: 0, _periodCells: null,
+  // 拖动开始时的「槽位文本快照」（位置型行标签才存）：行标签按格改写与虚影文字都取它
+  _rowLabelSnapshot: null,
   emit,
 }
 
@@ -565,6 +579,19 @@ Object.assign(ctx, {
 // 没有该字段就说明这行本身就是数据行，回退显示下标。
 function dataRowIdxOf(row, displayIdx) {
   return row && row._lessonIdx != null ? row._lessonIdx : displayIdx
+}
+
+// 行标签：平时就是 row.label；拖动让位期间优先用 rowLabelOverride（按格改写的文本）。
+// 位置型标签（座位表 第N行 / 课表 第N节）靠它做到「拖到第几格就显示第几」，
+// 松手落位后数据重排，row.label 与它一致，不会跳字。
+function rowLabelAt(rowIdx) {
+  const ov = rowLabelOverride.value
+  if (ov) {
+    const v = ov[rowIdx]
+    if (v != null) return v
+  }
+  const row = props.rows ? props.rows[rowIdx] : null
+  return row && row.label != null ? row.label : ''
 }
 
 // 空位格（座位表里被墙/门占掉、types 恒为 HOLE 的格）。

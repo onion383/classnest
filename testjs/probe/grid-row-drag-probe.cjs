@@ -28,7 +28,10 @@ app.whenReady().then(() => {
     // 必须可见：隐藏窗口里 getBoundingClientRect 宽高为 0，
     // createRowSliceGhost 会直接返回 null，拖动压根启动不了（探针会“什么都没发生”）
     show: true,
-    webPreferences: { contextIsolation: true, sandbox: true },
+    // backgroundThrottling:false —— 探针窗口常被终端挡在后面，被判定遮挡时
+    // requestAnimationFrame 会被节流，拖动（rAF 驱动的让位）就冻在半路，
+    // 探针读到的是「让位发生前」的状态 → 行标签/重叠检查全部假绿。
+    webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false },
   })
 
   // Electron 新旧版本 console-message 的参数形态不同，两种都兼容
@@ -47,6 +50,10 @@ app.whenReady().then(() => {
     finish(1)
   })
 
+  // 窗口被终端完全盖住时 Chromium 会**停掉** rAF（不只是节流），拖动就只在松手那一帧
+  // 才生效，探针读到的全是「让位前」的状态 —— 所有 mid 判定都会假绿。置顶 + 聚焦保证真有帧。
+  win.setAlwaysOnTop(true)
+  win.focus()
   win.loadURL(URL)
   setTimeout(() => { console.log('[probe] TIMEOUT'); finish(2) }, TIMEOUT)
 })

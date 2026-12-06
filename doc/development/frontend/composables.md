@@ -17,7 +17,7 @@ classnest/
         │   │   ├── aiLiveMirror.js  # 进行中任务的只读镜像：主页面发布、悬浮窗接管
         │   │   ├── aiHumanRequest.js  # 人工请求信号：pending ask/proposal 弹窗 + 关窗拒绝 + 待处理锁住
         │   │   ├── aiExec.js  # 提案执行：确认后调用既有 CRUD、登记撤销、回填消息
-        │   │   ├── aiFiles.js  # 附件上传与文件列表管理
+        │   │   ├── aiFiles.js  # 附件读取 + AI 导出（确认后保存）
         │   │   ├── aiMarkdown.js  # Markdown 渲染：懒加载 marked + dompurify，模块级单例
         │   │   └── aiMessages.js  # 消息解析与展示辅助：parseMessages、lastAssistant、buildPro…
         │   ├── albumPhotoPages.js  # 相册日期分页纯逻辑
@@ -57,7 +57,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-41 个文件：根目录 32 个 + `ai/` 子目录 9 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
+42 个文件：根目录 32 个 + `ai/` 子目录 9 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
 
 ---
 
@@ -260,7 +260,7 @@ classnest/
 | [`aiLiveMirror.js`](../../../student-frontend/src/composables/ai/aiLiveMirror.js) | 进行中任务的只读镜像：主页面发布活跃 `messages`，悬浮窗挂载时接管，解决答复未落库只看得到用户消息 |
 | [`aiHumanRequest.js`](../../../student-frontend/src/composables/ai/aiHumanRequest.js) | 人工请求信号：待回答/待确认提案时通知宿主弹浮窗 + 提示条；关窗发 reject 让任务按「拒绝」继续；待处理时点外部锁住 |
 | [`aiExec.js`](../../../student-frontend/src/composables/ai/aiExec.js) | 提案执行：确认后调用既有 CRUD、登记撤销、回填消息 |
-| [`aiFiles.js`](../../../student-frontend/src/composables/ai/aiFiles.js) | 附件上传与文件列表管理 |
+| [`aiFiles.js`](../../../student-frontend/src/composables/ai/aiFiles.js) | 附件读取与解析；AI 导出（`export_file` / `export_image` 规格 → 输入框上方的待保存文件卡，用户点「保存」才真正生成并写盘，流结束不再自动弹系统对话框；一回合多个导出聚合成一张卡、打成一个 zip 一次保存） |
 | [`aiMarkdown.js`](../../../student-frontend/src/composables/ai/aiMarkdown.js) | Markdown 渲染：懒加载 `marked` + `dompurify`，模块级单例 |
 
 ---
@@ -271,4 +271,5 @@ classnest/
 - 写操作登记撤销时，撤销键与对应页面/表格保持一致，否则 `Ctrl+Z`（撤销快捷键）无法回退。
 - `composables/ai/`（AI 专用组合式函数目录）只服务 AI 页面与组件，不要在其他页面直接复用其流式状态。
 
+- `aiProposalScale.js`：AI 提案量级闸门唯一口径（超过 20 行或整库还原退回手动确认），供 `aiChat.js` 收尾判断与确认卡文案共用。
 ---

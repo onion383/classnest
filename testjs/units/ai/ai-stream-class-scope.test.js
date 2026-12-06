@@ -29,13 +29,14 @@ test('aiChat 引入 classScopeKey 并在 _streamReply 开头捕获发起代次',
 // 静态源码判据只数作用域变量出现次数；把比较改成 `= true` 照样绿。
 const GATE_START = 'const scopeStillCurrent' // 起点用短锚点：变异把比较改成 true 后仍找得到
 const GATE_END = "ctx.sendNextQueued().catch((e) => console.error('[aiChat] 发送排队消息失败', e))"
-function loadFinallyGate(src = read(CHAT), scopeNow = 'A') {
+function loadFinallyGate(src = read(CHAT), scopeNow = 'A', opts = {}) {
   const start = src.indexOf(GATE_START)
   const end = src.indexOf(GATE_END, start)
   assert.ok(start >= 0 && end > start, '找不到 finally 收尾段锚点：源码写法变了，需同步更新')
-  // 切片止于最后一个 if 的调用行，补它的收尾括号才是一段合法 JS
-  const code = src.slice(start, end + GATE_END.length) + '\n}'
-  const calls = { proposals: [], lists: 0, nexts: 0, errors: [] }
+  // 切片止于 sendNextQueued 调用行；现在它包在「插队纠正兜底」的 if/else 里，
+  // 要补内层 else 与外层 if 两个收尾括号才是一段合法 JS
+  const code = src.slice(start, end + GATE_END.length) + '\n  }\n}'
+  const calls = { proposals: [], lists: 0, nexts: 0, errors: [], updates: [], notes: [] }
   const ctx = {
     permissionMode: { value: 'full' },
     executeProposal: async (m) => { calls.proposals.push(m) },
@@ -43,12 +44,27 @@ function loadFinallyGate(src = read(CHAT), scopeNow = 'A') {
     loadConversationList: async () => { calls.lists += 1 },
     streamDepth: { value: 1 },
     sendNextQueued: async () => { calls.nexts += 1 },
+    // 插队纠正兜底分支：本文件钉代次校验，pending 为空即走原来的队列路径
+    pendingCorrections: { value: [] },
+    sendFollowUp: async () => { calls.nexts += 1 },
+    // 闸门命中时会先把 needConfirm 落库；这里只要一个能记账的空实现
+    updateMessage: async (id) => { calls.updates.push(id) },
+    _buildProc: () => ({}),
   }
-  const last = { proposal: { kind: 'data', executed: false, dismissed: false }, interrupted: false }
+  const last = { _id: 5, proposal: { kind: 'data', executed: false, dismissed: false }, interrupted: false }
   const quiet = { error: (...a) => calls.errors.push(a) }
-  const run = new Function('ctx', 'classScopeKey', 'myScope', 'last', 'AI_PERMISSION_FULL', 'console',
+  // 量级闸门用桩：本文件钉的是代次校验，闸门自身的判据在 ai-bulk-gate.test.js。
+  // gated=true 模拟「改动过大」—— 用来验证真切片里确实会停下并落库。
+  const needsManualConfirm = () => !!opts.gated
+  const proposalScale = () => ({ rows: 30, deletes: 30, kind: 'delete' })
+  const bulkConfirmNote = () => '本次将删除 30 条记录，已暂停等你确认'
+  const useNotification = () => ({ warning: (msg) => calls.notes.push(msg) })
+  const run = new Function(
+    'ctx', 'classScopeKey', 'myScope', 'last', 'AI_PERMISSION_FULL', 'console',
+    'needsManualConfirm', 'proposalScale', 'bulkConfirmNote', 'useNotification',
     `return async function finallyGate() {\n${code}\n};`)(
-    ctx, { value: scopeNow }, 'A', last, 'full', quiet)
+    ctx, { value: scopeNow }, 'A', last, 'full', quiet,
+    needsManualConfirm, proposalScale, bulkConfirmNote, useNotification)
   return { run, calls, last }
 }
 
@@ -64,8 +80,17 @@ test('[行为] 切班后旧流不执行旧提案，也不发排队消息', async
   const g = loadFinallyGate(read(CHAT), 'B')
   await g.run()
   assert.deepEqual(g.calls.proposals, [], '旧班的提案绝不能写进新班')
-  assert.equal(g.calls.nexts, 0, '切班后旧流不能继续消费队列')
+  assert.equal(g.calls.nexts, 0, '切班后旧流不能继续消费排队消息')
   assert.equal(g.calls.lists, 1, '会话列表刷新与班级无关，照常')
+})
+
+test('[行为] 量级闸门命中：不执行提案，把待确认状态落库后交给用户', async () => {
+  const g = loadFinallyGate(read(CHAT), 'A', { gated: true })
+  await g.run()
+  assert.deepEqual(g.calls.proposals, [], '超过阈值的提案在完全权限下也不能自动执行')
+  assert.equal(g.last.proposal.needConfirm, true, '要标记成待确认，确认卡才认它')
+  assert.equal(g.calls.updates.length, 1, 'needConfirm 必须落库，否则刷新后提案会凭空消失')
+  assert.equal(g.calls.notes.length, 1, '要告诉用户为什么停下来')
 })
 
 test('onUnmounted abort 在途流（第二道防线）', () => {

@@ -185,4 +185,5 @@ classnest/
 - **桌面窗口类探针会动真实窗口**：`widget-bottom-regression.ps1`（置底回归探针）会合成真实拖动、`widget-shot.ps1`（组件截图探针）会把组件临时提到最前截图；运行前先收好正在使用的窗口，避免误操作。
 
 - `dt-row-drag-probe.cjs`（表格拖行探针）：真 Chromium 里验行状表与座位表的让位动画、序号按格刷新与虚影落点；用打补丁的 `Element.prototype.animate` 确认播放时 DOM 已重排。
+- `mcp-live-full-test.cjs`（MCP 全量体检探针）：连运行中的后端覆盖七个工具、鉴权、stdio 转发器与提案闭环；默认只读，写测试须显式 `MCP_TEST_ALLOW_WRITES=1`，令牌只从 `CLASSNEST_MCP_TOKEN` 读。
 ---

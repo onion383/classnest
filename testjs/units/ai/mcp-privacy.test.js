@@ -148,6 +148,42 @@ test('方向B U6：混淆作用于 MCP 读写入站出站', async (t) => {
     assert.match(String(rr.result.after['姓名']), /^S-[0-9a-f]{6,}/, 'after 里的姓名必须换成代号')
   })
 
+  await t.test('proposal_id 原样出站：脱敏不许改写提案 id', async () => {
+    // 真实事故：开启数据保护后，maskResult 会把 proposal_id 里的数字片段当成
+    // 姓名/电话替换成 S- 代号，外部 AI 拿返回的 id 查 get_proposal_result 必然查不到。
+    // 这里用 mock 稳定复现事故形态（id 随机，不能靠碰运气撞上敏感值）。
+    const aiConfigStore = backendRequire(path.join(BACKEND, 'services/aiConfigStore.js'))
+    const origPrefs = aiConfigStore.readMcpPrefs()
+    const origSubstitute = aiPrivacy.privacy.substitute
+    aiConfigStore.setMcpPrefs({ auto_confirm: true })
+    aiPrivacy.privacy.substitute = (value, slug, kind) => {
+      const out = origSubstitute(JSON.parse(JSON.stringify(value)), slug, kind)
+      if (out && typeof out.proposal_id === 'string') {
+        out.proposal_id = out.proposal_id.replace(/\d{4,}/g, (m) => `S-${m.slice(0, 6)}`)
+      }
+      return out
+    }
+    try {
+      // auto 分支：propose_write 返回值经过 maskResult
+      const r = await client.callTool({ name: 'propose_write', arguments: {
+        table: 'students', operation: 'update', id: 1, data: { 姓名: '张三' },
+      } })
+      const p = JSON.parse(r.content[0].text)
+      assert.equal(p.ok, true, JSON.stringify(p))
+      // @pin student-backend/services/mcpTools.js#maskResult
+      assert.ok(mcpProposalStore.get(p.proposal_id), '返回的 proposal_id 必须是库里的原 id')
+      // get_proposal_result 同样过 maskResult：拿返回的 id 要能查到
+      const got = await client.callTool({ name: 'get_proposal_result', arguments: { proposal_id: p.proposal_id } })
+      const g = JSON.parse(got.content[0].text)
+      // @pin student-backend/services/mcpTools.js#maskResult
+      assert.equal(g.ok, true, '用返回的 proposal_id 必须查得到提案')
+      assert.equal(g.proposal_id, p.proposal_id)
+    } finally {
+      aiPrivacy.privacy.substitute = origSubstitute
+      aiConfigStore.setMcpPrefs({ auto_confirm: !!origPrefs.auto_confirm })
+    }
+  })
+
   await t.test('关闭混淆后出站是原值', async () => {
     fx.conn.prepare("UPDATE ai_settings SET mcp_privacy_json = ? WHERE id = 1").run(JSON.stringify({ enabled: false }))
     aiPrivacy.privacy.invalidate(SLUG)

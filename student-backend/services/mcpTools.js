@@ -41,8 +41,16 @@ function fail(error) { return { ok: false, error: String(error) }; }
 // 失败**不返回原文** —— 那是把真实姓名/电话交给外部模型（#1）。
 // 也不让整个 MCP 读表挂掉：返回不含真实数据的占位结果，让外部客户端知道数据暂不可用。
 function maskResult(result, slug) {
-  try { return privacy.substitute(stripVersionDeep(result), slug, 'mcp'); }
-  catch (_) { return { ok: false, error: '数据保护脱敏失败，本次结果暂不可用' }; }
+  try {
+    const masked = privacy.substitute(stripVersionDeep(result), slug, 'mcp');
+    // proposal_id 是库内记账用的标识符，不是学生身份：replaceKnown 会把里面的数字片段
+    // 当姓名/电话替成 S-/P- 代号，外部 AI 拿返回的 id 就再也查不到提案。
+    // 出站后把顶层 id 原样回填（get_proposal_result 的回显同样需要）。
+    if (masked && typeof masked === 'object' && result && typeof result.proposal_id === 'string') {
+      masked.proposal_id = result.proposal_id;
+    }
+    return masked;
+  } catch (_) { return { ok: false, error: '数据保护脱敏失败，本次结果暂不可用' }; }
 }
 // 入站：外部 AI 从读接口看到的是代号，写回时先还原成真值；认不出的 S-/P- 代号必须拒绝，
 // 否则会把代号写进库（与本地 AI 工具 runTool 的守卫同一口径）。

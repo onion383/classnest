@@ -271,6 +271,7 @@ node testjs/run-smoke.cjs --bail     # 第一个失败就停
 | `widget-shot.ps1` | 把组件窗口临时提到最前截图（`-Out` 指定路径），截完自动按「第一个可见窗口之下」压回去，用于核对圆角/透明/蓝色 |
 | `toplevel-bottom-probe.cjs` | 「顶层置底」最小原型：顶层窗口 + 透明 CSS 圆角 + 真实鼠标拖动 + z 序自检，不含业务代码，可独立跑 |
 | `inject-drag.ps1` | 用 `SetCursorPos` + `mouse_event` 合成一次真实左键拖动（虚拟化坐标），配合上面几个脚本做输入验证 |
+| `mcp-live-full-test.cjs` | MCP 服务全量体检：七个工具 + 鉴权 + stdio 转发器 + 提案增删改批量闭环；需运行中的后端与令牌，写测试须显式 `MCP_TEST_ALLOW_WRITES=1`，不进 CI 白名单 |
 
 > **关于已删除的 `pipe-*` 评估脚本**：它们曾用于「命名管道 + ACL 通信层方案」的评估与实测。
 > 该方案已因引入 5 层间接而收益仅约 1ms、且 axios fetch adapter 对 204 响应误判导致页面闪跳，

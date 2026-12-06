@@ -194,6 +194,14 @@ function photoDateCounts(albumId) {
     `).all(albumId)
 }
 
+// 活动页「查看相册」跳转前的前置检查：库里任意相册是否有这一天的照片。
+// 只查 photo_date 索引（命中 1 行就返回），不拉照片行、不按相册分组 ——
+// 活动页只需要 yes/no，真要定位到哪一本由相册页的 applyDateFocus 负责。
+function photoDateExists(date) {
+  if (!date) return false
+  return !!db.prepare('SELECT 1 FROM album_photos WHERE photo_date = ? LIMIT 1').get(date)
+}
+
 // 日期游标分页第一步：候选日期 + 每天张数（多取一条用于判「还有更多日期」）。
 // 走 idx_album_photos_album_date 的 COVERING INDEX，不读照片行，代价与天数成正比。
 function photoDateCountsPage(albumId, days, before) {
@@ -254,6 +262,7 @@ module.exports = {
   deletePhotosOfAlbum,
   updateThumbPath,
   photoDateCounts,
+  photoDateExists,
   photoDateCountsPage,
   randomPhotoId,
 }

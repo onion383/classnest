@@ -65,30 +65,43 @@
          再变成列表 —— 那个按钮一闪而过，反而像故障。
          只在「首次就绪前」挡：数据已经落过一次之后（哪怕是空态），刷新时再切到「加载中…」
          会让卡片高度先缩后弹，看起来就是时间轴在闪动。 -->
-    <div v-else-if="loading && !settled" class="tl-empty">
+    <div v-else-if="loading && !settled" class="tl-empty" :style="emptyStyle">
       <p class="tl-empty-text">加载中…</p>
     </div>
-    <div v-else class="tl-empty">
-      <p class="tl-empty-text">{{ filteredOut ? '暂无匹配的时间轴记录' : emptyText }}</p>
-      <!-- 空态两条出路：主操作（去加分）在上，「从表格批量导入」在下。
-           两者间距 18px（.empty-actions），避免两个按钮挤在一起。 -->
-      <div
-        v-if="!filteredOut && (emptyActionText || emptySecondaryActionText)"
-        class="empty-actions"
-      >
-        <button
-          v-if="emptyActionText"
-          type="button"
-          class="empty-action-btn"
-          @click="emit('emptyAction')"
-        >{{ emptyActionText }}</button>
-        <button
-          v-if="emptySecondaryActionText"
-          type="button"
-          class="empty-import-btn"
-          @click="emit('emptySecondaryAction')"
-        >{{ emptySecondaryActionText }}</button>
-      </div>
+    <div v-else class="tl-empty" :style="emptyStyle">
+      <!-- 搜索无结果：与表格 / 全局搜索空态同款版式（放大镜 + 文案 + 清除搜索）。
+           数据本来就在，只是被关键字或下拉筛掉了，所以这里不给「去新增」——
+           加一条新记录并不能回答「为什么看不见」，清除筛选才是出口。 -->
+      <template v-if="filteredOut">
+        <svg class="tl-empty-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="21" cy="21" r="12" opacity="0.75" />
+          <path d="M30 30l10 10" stroke-linecap="round" opacity="0.85" />
+        </svg>
+        <p class="tl-empty-text">暂无匹配的时间轴记录</p>
+        <button type="button" class="empty-action-btn" @click="clearFilters">清除搜索</button>
+      </template>
+      <template v-else>
+        <p class="tl-empty-text">{{ emptyText }}</p>
+        <!-- 空态两条出路：主操作（去加分）在上，「从表格批量导入」在下。
+             两者间距 18px（.empty-actions），避免两个按钮挤在一起。 -->
+        <div
+          v-if="emptyActionText || emptySecondaryActionText"
+          class="empty-actions"
+        >
+          <button
+            v-if="emptyActionText"
+            type="button"
+            class="empty-action-btn"
+            @click="emit('emptyAction')"
+          >{{ emptyActionText }}</button>
+          <button
+            v-if="emptySecondaryActionText"
+            type="button"
+            class="empty-import-btn"
+            @click="emit('emptySecondaryAction')"
+          >{{ emptySecondaryActionText }}</button>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -157,6 +170,22 @@ const timelineStyle = computed(() => {
     ? { height: props.maxHeight + 'px', maxHeight: 'none' }
     : { maxHeight: props.maxHeight + 'px' }
 })
+
+// 固定窗格时光轴本身是 height:maxHeight，空态若只按内容撑，搜不到时卡片会先缩一截、
+// 清掉筛选后再弹回去 —— 窗格高度应当恒定，所以给空态补同一个 minHeight。
+// fillHeight 不用管：卡片已被外层钉死，空态由 .tl-fill .tl-empty 的 flex:1 吃掉剩余高度。
+const emptyStyle = computed(() => {
+  if (props.fillHeight || !props.fixedHeight) return null
+  return { minHeight: props.maxHeight + 'px' }
+})
+
+// 空态里的「清除搜索」：关键字 + 两个下拉都是过滤条件，只清关键字的话
+// 下拉仍可能挡着，按钮点了还是「暂无匹配」，等于没生效。一次全清回全量列表。
+function clearFilters() {
+  keyword.value = ''
+  filterType.value = ''
+  filterNode.value = ''
+}
 
 // 与设置搜索 / 数据管理搜索同款：稳定 key 下 DOM 复用，CSS 动画不会自动重播，
 // 每次关键字变化把已有动画拨回 0，逐条错开的节奏由行内 animation-delay 保留。
@@ -264,15 +293,25 @@ function badgeClass(node) {
 </script>
 
 <style scoped>
-/* 空态：文案 +（可选）引导按钮垂直堆叠。
-   尺寸沿用改造前那句 py-8 / text-sm / text-text-muted 的观感，不额外加高。 */
+/* 空态：图标 + 文案 +（可选）按钮垂直堆叠、整体居中。
+   尺寸沿用改造前那句 py-8 / text-sm / text-text-muted 的观感，不额外加高；
+   高度由调用方决定（fixedHeight 给 minHeight，fillHeight 由 .tl-fill 撑满）。 */
 .tl-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 14px;
   padding: 32px 20px;
+  box-sizing: border-box;
   text-align: center;
+}
+/* 搜索无结果时的放大镜：与表格 / 全局搜索空态同一套图形与尺寸 */
+.tl-empty-icon {
+  width: 44px;
+  height: 44px;
+  color: var(--color-text-muted, #94a3b8);
+  opacity: 0.9;
 }
 .tl-empty-text {
   margin: 0;
@@ -296,6 +335,11 @@ function badgeClass(node) {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none;
+}
+/* fillHeight 下空态同样吃掉剩余高度：列表与空态互切时，窗格高度不变 */
+.tl-fill .tl-empty {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .timeline::before {
   content: '';

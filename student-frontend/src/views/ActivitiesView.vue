@@ -511,11 +511,18 @@ async function onImportData({ fields, rows }) {
   }
 }
 // ---------- 跳转 ----------
-// 活动时间轴「查看相册」：把活动日期带给相册页，由它定位到当天的照片组；
-// 日期缺失/格式不对时不要跳到一本无关的相册，直接提示没匹配到。
-function goAlbum(activity) {
+// 活动时间轴「查看相册」：先把活动日期问一遍相册库，确实有那天的照片才跳，
+// 由相册页定位到当天的照片组。没有照片（含查询失败）就停在活动页弹提示，
+// 不要跳过去让用户对着一本无关相册发愣。日期缺失/格式不对连查都不用查。
+async function goAlbum(activity) {
   const date = String(activity?.时间 || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return useNotification().info('暂无匹配相册')
+  try {
+    const res = await axios.get(`${API}/album/date-exists`, { params: { date } })
+    if (!res?.data?.data?.exists) return useNotification().info('暂无匹配相册')
+  } catch (_) {
+    return useNotification().info('暂无匹配相册')
+  }
   router.push({ path: '/album', query: { date } })
 }
 // ---------- 工具 ----------

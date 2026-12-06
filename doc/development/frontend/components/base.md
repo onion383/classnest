@@ -138,9 +138,9 @@ classnest/
 - 注意：新增图标要同时补 lucide 与 emoji，否则切换主题时缺图。
 
 ### [LeaveTimeline.vue](../../../../student-frontend/src/components/base/LeaveTimeline.vue) · 通用时间轴
-- **定位**：请假/加减分/活动的时间轴展示，支持右侧操作区与空态。
-- **对外接口**：`props: nodes / typeOptions / title('🗓️ 请假时间轴') / alignRight(false) / maxHeight(420) / fillHeight(false) / emptyText('暂无匹配的时间轴记录') / emptyActionText / emptySecondaryActionText / loading`；`emits: emptyAction / emptySecondaryAction`；插槽 `content`、`ops`。
-- **内部实现**：按节点日期分组渲染，虚拟化省略（数据量有限）。
+- **定位**：请假/加减分/活动的时间轴展示，支持右侧操作区与两种空态（真没数据 / 搜索无结果）。
+- **对外接口**：`props: nodes / typeOptions / nodeTypes / title('请假时间轴') / searchPlaceholder('按学生姓名筛选') / alignRight(false) / maxHeight(420) / fixedHeight(false) / fillHeight(false) / emptyText('暂无匹配的时间轴记录') / emptyActionText / emptySecondaryActionText / loading / searchExtras`；`emits: emptyAction / emptySecondaryAction`；插槽 `content`、`ops`。
+- **内部实现**：按日期倒序渲染，虚拟化省略（数据量有限）；关键字搜全字段（含状态 label 与 `searchExtras` 补词）+ 类型/事件下拉过滤。搜索无结果时走与表格、全局搜索同款空态（放大镜 + 「暂无匹配的时间轴记录」+「清除搜索」），清除按钮一次清掉关键字与两个下拉；`fixedHeight` 下空态补 `minHeight=maxHeight`、`fillHeight` 下由 `.tl-fill .tl-empty` 的 `flex:1` 撑满，与列表互切时窗格高度不变。
 - **使用方**：`LeaveManagement`、`ScoreManagement`、`ActivitiesView`。
 
 ### [MediaViewer.vue](../../../../student-frontend/src/components/base/MediaViewer.vue) · 媒体查看器

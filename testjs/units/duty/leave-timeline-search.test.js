@@ -169,3 +169,101 @@ test('变异反证：去掉 label / 去掉 extras / 缓存不比对，三处都�
     assert.equal(match(fn, FUTURE, '未到'), false, '缓存不比对 label 就会一直吃旧串')
   }, /缓存不比对/)
 })
+
+// =========================================================================
+// 搜索无结果的空态（B 轮追加）：图标 + 结果文案 + 清除搜索，且窗格高度不缩。
+// 数据本来就在，只是被关键字/下拉筛掉了 —— 空态要给的是「清筛选」，
+// 不是「去新增」；固定窗格（fixedHeight / fillHeight）下空态必须与列表同高，
+// 否则搜一下卡片就塌半截、清掉再弹回来。
+// =========================================================================
+
+const EMPTY_BLOCK = emptyBlockOf(TIMELINE)
+const CLEAR_SRC = extractFn(TIMELINE, 'clearFilters')
+const EMPTY_STYLE_SRC = extractConstComputed(TIMELINE, 'emptyStyle')
+
+function emptyBlockOf(src) {
+  const from = src.indexOf('<template v-if="filteredOut">')
+  assert.ok(from >= 0, '搜索无结果的空态分支必须存在')
+  const to = src.indexOf('</template>', from)
+  assert.ok(to > from, '空态分支必须闭合')
+  return src.slice(from, to)
+}
+
+// 抽 `const xxx = computed(() => {...})` 整段：模板里的绑定是 computed，跑真函数才不是文本断言
+function extractConstComputed(src, name) {
+  const start = src.indexOf(`const ${name} = computed(`)
+  assert.ok(start >= 0, `找不到 ${name} 的 computed 定义`)
+  const end = src.indexOf('\n})', start)
+  assert.ok(end > start, `${name} 的 computed 必须闭合`)
+  return src.slice(start, end + 3)
+}
+
+function buildClear(src = CLEAR_SRC) {
+  const ctx = { keyword: { value: '张三' }, filterType: { value: '病假' }, filterNode: { value: 'return' } }
+  vm.createContext(ctx)
+  vm.runInContext(`${src}\nglobalThis.__clear = clearFilters;`, ctx)
+  ctx.__clear()
+  return ctx
+}
+
+function buildEmptyStyle(src = EMPTY_STYLE_SRC) {
+  const ctx = {
+    // 不缓存，每次读都重算 —— 本测试要连续改 props 看分支，缓存会把上一轮结果还回来
+    computed: (fn) => ({ get value() { return fn() } }),
+    props: { fillHeight: false, fixedHeight: true, maxHeight: 640 }
+  }
+  vm.createContext(ctx)
+  vm.runInContext(`${src}\nglobalThis.__style = emptyStyle;`, ctx)
+  return ctx
+}
+
+test('搜索无结果的空态：放大镜 + 「暂无匹配的时间轴记录」+「清除搜索」，不引导去新增', () => {
+  assert.match(EMPTY_BLOCK, /class="tl-empty-icon"/, '空态要有图标')
+  assert.match(EMPTY_BLOCK, /暂无匹配的时间轴记录/)
+  assert.match(EMPTY_BLOCK, /class="empty-action-btn"[\s\S]{0,40}@click="clearFilters"/, '按钮走统一空态样式并真的清筛选')
+  assert.match(EMPTY_BLOCK, />清除搜索</)
+  assert.doesNotMatch(EMPTY_BLOCK, /emit\('emptyAction'\)|emit\('emptySecondaryAction'\)/, '搜不到时不能再引导去新增')
+})
+
+test('清除搜索：关键字与两个下拉一起清空（留一个下拉就仍然「暂无匹配」）', () => {
+  const ctx = buildClear()
+  assert.equal(ctx.keyword.value, '')
+  assert.equal(ctx.filterType.value, '')
+  assert.equal(ctx.filterNode.value, '')
+})
+
+test('窗格高度不变：两个占位块都绑 emptyStyle，fixedHeight 补 minHeight，fillHeight 交给 flex', () => {
+  assert.match(TIMELINE, /v-else-if="loading && !settled" class="tl-empty" :style="emptyStyle"/)
+  assert.match(TIMELINE, /v-else class="tl-empty" :style="emptyStyle"/)
+  assert.match(TIMELINE, /\.tl-fill \.tl-empty \{[^}]*flex: 1 1 auto/, 'fillHeight 下空态要吃掉剩余高度')
+
+  const ctx = buildEmptyStyle()
+  // 跨 realm 的对象原型不同，deepEqual 会假红，逐字段比
+  assert.equal(ctx.__style.value?.minHeight, '640px', '固定的 640 窗格，空态也要 640')
+  ctx.props.fixedHeight = false
+  assert.equal(ctx.__style.value, null, '默认 max-height 模式不该被撑成 640')
+  ctx.props.fixedHeight = true
+  ctx.props.fillHeight = true
+  assert.equal(ctx.__style.value, null, 'fillHeight 由 .tl-fill 撑，不该再写死 minHeight')
+})
+
+test('变异反证：少清一个下拉 / 空态不补高度 / 空态没图标，三处都会让判据变红', () => {
+  const noFilterType = mutate(CLEAR_SRC, "filterType.value = ''", '')
+  assert.throws(() => {
+    const ctx = buildClear(noFilterType)
+    assert.equal(ctx.filterType.value, '', '下拉没清掉，仍然「暂无匹配」')
+  }, /下拉没清掉/)
+
+  const noFixedGuard = mutate(EMPTY_STYLE_SRC, 'if (props.fillHeight || !props.fixedHeight) return null', 'if (props.fillHeight) return null')
+  assert.throws(() => {
+    const ctx = buildEmptyStyle(noFixedGuard)
+    ctx.props.fixedHeight = false
+    assert.equal(ctx.__style.value, null, '非固定窗格不该被撑到 640')
+  }, /非固定窗格/)
+
+  const noIcon = mutate(TIMELINE, 'class="tl-empty-icon"', 'class="tl-empty-pic"')
+  assert.throws(() => {
+    assert.match(emptyBlockOf(noIcon), /class="tl-empty-icon"/, '空态缺图标')
+  }, /空态缺图标/)
+})
+

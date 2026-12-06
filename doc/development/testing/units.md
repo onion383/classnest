@@ -403,7 +403,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），480 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），498 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -748,6 +748,7 @@ classnest/
 | [`undo-insert-position.test.js`](../../../testjs/units/backend/undo-insert-position.test.js) | 撤销快照必须记住服务端分配的 `position`：`insertRow` 回传真实槽位进 `row_insert` payload，撤销回放按该槽位插回不漂到 SQLite `DEFAULT 1`；去掉 `buildPayload` 的 position 必红 | 真路由 + 真撤销回放 + 变异反证；3 条用例 |
 | [`widget-settings-bool.test.js`](../../../testjs/units/backend/widget-settings-bool.test.js) | 设置 PUT 的 bool 统一走 `normBool`：字符串 `"0"` / `"false"` 落 0，`true` / `"true"` 落 1，非法值 400 且不落库；换回 `x ? 1 : 0` 会让「关掉工具箱」刷新后弹回 | 真路由 + 源码接线 + 变异反证；4 条用例 |
 | [`cadre-tree-drag.test.js`](../../../testjs/units/student/cadre-tree-drag.test.js) | 班干部职务树指针拖拽：块级 `measurePitch`（相邻块 top 差，不是行高）、带死区的 `insertIndexAt`、块铺开与落点 payload 全部真跑；变异体改坏算法必红，另钉手柄走指针拖拽、块标记在位 | 前端 ESM 真跑纯函数 + 变异反证 + 组件接线；9 条用例 |
+| [`zip-store.test.js`](../../../testjs/units/ui/zip-store.test.js) | 渲染层最小 zip 写入器（`utils/zipStore.js`）：AI 一回合导出多个文件时打成一个包一次保存。用后端已有的 yauzl 真解压读回条目名与内容（中文名靠 0x0800 标志位，不能乱码）、同名条目自动加序号（包里出现两个同名条目 = 解压时后者覆盖前者，静默丢文件）、空列表直接报错；中央目录的 CRC-32 与 node 自带 `zlib.crc32` 独立实现对账；变异反证改坏中央目录签名，解压器必须拒绝打开 | 真跑 ESM 工具 + 真解压器读回 + 变异反证；5 条用例 |
 | [`dedupe-selection-sync.test.js`](../../../testjs/units/ui/dedupe-selection-sync.test.js) | 去重弹窗「已选 N 行」必须和复选框一致：`DynamicTable` 暴露 `setSelection(keys)` 写内部 ref，弹窗改调方法；原来给实例赋未暴露的 `selectedRowKeys` 会出现计数 50 行、复选框一个没勾 | 抽函数体真跑 + 源码接线判据；9 条用例 |
 | [`import-preview-no-add-row.test.js`](../../../testjs/units/ui/import-preview-no-add-row.test.js) | 导入预览表不显示「＋ 点击添加一行」：文件里的行才是导入来源，手动加行不参与合并保存；接线守 `ImportExcel` 的 `DynamicTable` 传 `hideAddRow` | 静态接线判据；3 条用例 |
 | [`opacity-clamp.test.js`](../../../testjs/units/ui/opacity-clamp.test.js) | 透明度三入口共用 `clampNumSetting`：越界夹回 [0,1]、0/1 端点保留、非数值回落默认；启动读取 / store setter / AI 执行三处都过闸，任一处摘掉必红（AI 传 1.5 曾把遮罩写全遮） | 纯函数真跑 + 源码接线 + 变异反证；5 条用例 |
@@ -761,4 +762,19 @@ classnest/
 | [`activity-timeline-search.test.js`](../../../testjs/units/ui/activity-timeline-search.test.js) | 活动时间轴与设置搜索同款交互：活动页搜索占位文案、固定窗格、逐条浮入回放；「查看相册」按活动日期定位（`goAlbum` 取 `时间` 前 10 位跳 `/album?date=`，日期缺失不乱跳），`pickAlbumForDate` 以当前相册优先找含那天的相册；三处变异反证必红 | 抽函数体真跑 + 源码接线 + 变异反证；8 条用例 |
 | [`capacity-prompt-consistency.test.js`](../../../testjs/units/ui/capacity-prompt-consistency.test.js) | 三表容量提示交互对齐（2026-12-05）：值日排表/设置、分组设置、座位设置与智能排表在人数不足时都给行内提示 + 确定告知框，但**不拦截设置与排表**（确认后照常保存/照排），后端守卫与截断语义不变；真跑座位的 `formulaTypes` + `usableSeatCount`（`localCols` 是先经 `seatColsToGrid` 转网格列才喂公式）；五件事的接线 + 两处变异反证 | 源码接线 + 前端几何纯函数真跑 + 变异反证；11 条用例 |
 
+- `ai-attachment-intake.test.js`：AI 附件入口白名单与 10 个上限的行为判据。
+- `ai-bulk-gate.test.js`：AI 大批量改动闸门（量级计算 + 确认文案 + 接线）。
+- `ai-context-compress-notice.test.js`：上下文压缩结果在过程块可见的接线判据。
+- `ai-context-window.test.js`：上下文窗口估算、目录兜底与声明值落库的判据。
+- `ai-inject-correction.test.js`：插队纠正的后端注入函数真跑与注入点接线判据。
+- `smart-group-dormitory.test.js` / `smart-group-dormitory-ui.test.js`：宿舍智能分池、末段归位与排表前性别提示的判据。
+- `column-rename-guard.test.js`：保护列禁止删改的真路由判据与前后端口径一致性。
+- `duty-snapshot-origin.test.js`：历史快照来源标记（real/backfill/manual）的真库真路由判据。
+- `dashboard-today.test.js`：首页今日 7 派生下沉后端的对拍判据。
+- `seat-index-backend.test.js`：座位指数后端聚合与旧前端算法对拍（含走廊列重映射）。
+- `group-dorm-gender-guard.test.js`：宿舍分组性别隔离的后端守卫判据。
+- `group-member-drag.test.js`：分组子表拖动顺序保存（跨组判定改字符串比较）的真跑判据。
+- `leave-overdue.test.js`：逾期请假铃铛新接口的分钟边界与后端口径判据。
+- `leave-stats.test.js` / `score-stats.test.js`：请假与加分统计下沉后端的旧算法对拍判据。
+- `row-number-column.test.js`：行状表首列序号、拖动让位与虚影刷新的接线 + 真跑纯函数判据。
 ---

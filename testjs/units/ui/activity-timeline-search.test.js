@@ -17,7 +17,7 @@ function read(file) { return fs.readFileSync(abs(file), 'utf8') }
 
 // 从源码里取一个自包含顶层函数真跑（不是只搜字符串），便于给桩对象验行为。
 function loadFn(src, name) {
-  const m = src.match(new RegExp(`function ${name}\\s*\\([\\s\\S]*?\\n\\}`))
+  const m = src.match(new RegExp(`(?:async\\s+)?function ${name}\\s*\\([\\s\\S]*?\\n\\}`))
   assert.ok(m, `源码里找不到函数 ${name}`)
   return { fn: new Function(`${m[0]}\nreturn ${name}`)(), text: m[0] }
 }
@@ -71,25 +71,80 @@ test('[变异反证] 摘掉回放 / 高度固定后判据必须红', () => {
   assert.throws(() => assertFixedHeight(noHeight), undefined, '高度退回 max-height 仍绿 = 假绿')
 })
 
-test('[行为] 查看相册带活动日期跳转，日期不可用才提示暂无匹配相册', () => {
+// 造一个 goAlbum 的独立副本：注入 router / 提示 / axios 桩，真跑异步分支。
+function makeGoAlbum(fn, axiosStub, pushed, notes) {
+  return new Function('router', 'useNotification', 'axios', 'API', `${fn.toString()}\nreturn goAlbum`)(
+    { push: to => pushed.push(to) },
+    () => ({ info: msg => notes.push(msg) }),
+    axiosStub,
+    '/api',
+  )
+}
+
+test('[行为] 查看相册先查当天有无照片：有才带日期跳，没有停在活动页只弹提示', async () => {
   const { fn } = loadFn(read(ACTS), 'goAlbum')
   const pushed = []
   const notes = []
-  const go = new Function('router', 'useNotification', `${fn.toString()}\nreturn goAlbum`)(
-    { push: to => pushed.push(to) },
-    () => ({ info: msg => notes.push(msg) }),
-  )
-  go({ 时间: '2026-11-12 09:30' })
-  go({ 时间: '2026-11-13T18:00:00' })
+  const checked = []
+  let exists = true
+  let fail = false
+  const axiosStub = {
+    get: async (url, cfg) => {
+      checked.push([url, cfg])
+      if (fail) throw new Error('offline')
+      return { data: { data: { exists } } }
+    },
+  }
+  const go = makeGoAlbum(fn, axiosStub, pushed, notes)
+
+  await go({ 时间: '2026-11-12 09:30' })
+  await go({ 时间: '2026-11-13T18:00:00' })
   assert.deepEqual(pushed, [
     { path: '/album', query: { date: '2026-11-12' } },
     { path: '/album', query: { date: '2026-11-13' } },
   ])
+  assert.deepEqual(checked.map(([url, cfg]) => [url, cfg.params.date]), [
+    ['/api/album/date-exists', '2026-11-12'],
+    ['/api/album/date-exists', '2026-11-13'],
+  ])
   assert.deepEqual(notes, [])
-  go({})
-  go({ 时间: '刚刚' })
-  assert.equal(pushed.length, 2, '没日期不许跳到一本无关的相册')
-  assert.deepEqual(notes, ['暂无匹配相册', '暂无匹配相册'])
+
+  exists = false
+  await go({ 时间: '2026-11-14' })
+  assert.equal(pushed.length, 2, '没照片不许跳到一本无关的相册')
+  assert.deepEqual(notes, ['暂无匹配相册'])
+
+  checked.length = 0
+  await go({})
+  await go({ 时间: '刚刚' })
+  assert.equal(checked.length, 0, '没日期连查都不用查')
+  assert.equal(pushed.length, 2)
+  assert.deepEqual(notes, ['暂无匹配相册', '暂无匹配相册', '暂无匹配相册'])
+
+  fail = true
+  await go({ 时间: '2026-11-15' })
+  assert.equal(pushed.length, 2, '查询失败也不能乱跳')
+  assert.equal(notes.length, 4, '查询失败也要给提示')
+})
+
+test('[变异反证] 摘掉「没照片不跳」的前置检查 guard 必须红', async () => {
+  const { fn, text } = loadFn(read(ACTS), 'goAlbum')
+  const broken = text.replace(
+    "if (!res?.data?.data?.exists) return useNotification().info('暂无匹配相册')",
+    ''
+  )
+  assert.notEqual(broken, text, '变异没匹配到前置检查，不能算反证')
+  const brokenFn = new Function(`${broken}\nreturn goAlbum`)()
+  const pushed = []
+  const notes = []
+  const go = makeGoAlbum(
+    brokenFn,
+    { get: async () => ({ data: { data: { exists: false } } }) },
+    pushed, notes,
+  )
+  await go({ 时间: '2026-11-14' })
+  assert.equal(pushed.length, 1, '变异后应当错误地跳到相册页')
+  assert.equal(notes.length, 0, '变异后应当不再提示')
 })
 
 test('[行为] 按日期找相册时优先当前相册，没有命中返回 null', () => {

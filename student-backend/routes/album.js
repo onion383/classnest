@@ -722,6 +722,20 @@ function markMediaType(photos) {
   return photos;
 }
 
+// GET /api/album/date-exists?date=YYYY-MM-DD —— 活动页「查看相册」跳转前的前置检查。
+// 没有那天的照片时活动页应该原地弹提示、不要切到相册页；有照片才带 ?date= 跳过去，
+// 由相册页自己的 applyDateFocus 决定选中哪一本、滚到哪一天。
+// 只查 photo_date 索引（SELECT 1 LIMIT 1），不拉照片行。
+router.get('/date-exists', (req, res) => {
+  try {
+    const date = String((req.query && req.query.date) || '')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: 'date 必须是 YYYY-MM-DD' })
+    res.json({ data: { exists: albumStore.photoDateExists(date) } })
+  } catch (err) {
+    sendError(res, err)
+  }
+});
+
 // GET /api/album/:id/dates —— 照片的「日期索引」：每个日期各有多少张。
 // 只回日期与张数，不回照片行：5 万张 / 469 个日期也只有十几 KB。
 // 前端拿到它就能一次算准总高度、年刻度尺和跳转位置，之后只按需补照片行，

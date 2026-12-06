@@ -59,8 +59,15 @@
           >导出</button>
         </label>
         <div v-if="!tables.length" class="dm-state text-sm text-text-muted">没有可导出的数据表</div>
-        <div v-else-if="!filteredTables.length" class="dm-state text-sm text-text-muted">
-          没有匹配「{{ keyword.trim() }}」的表
+        <!-- 搜索无结果：与表格 / 时间轴空态同款（放大镜 + 结果 + 清除搜索）。
+             面板本身已固定高度，空态沿用 .dm-state 铺满居中，打字时下方卡片不跳。 -->
+        <div v-else-if="!filteredTables.length" class="dm-state dm-search-empty">
+          <svg class="dm-empty-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <circle cx="21" cy="21" r="12" opacity="0.75" />
+            <path d="M30 30l10 10" stroke-linecap="round" opacity="0.85" />
+          </svg>
+          <p class="dm-empty-text">没有匹配「{{ keyword.trim() }}」的表</p>
+          <button type="button" class="empty-action-btn" @click="keyword = ''">清除搜索</button>
         </div>
       </template>
     </div>
@@ -391,6 +398,23 @@ async function runZip({ format, filename, reportProgress }) {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+/* 搜索无结果：图标 + 结果 + 清除搜索竖排，沿用 .dm-state 的铺满居中（高度不变） */
+.dm-search-empty {
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+}
+.dm-empty-icon {
+  width: 44px;
+  height: 44px;
+  color: var(--color-text-muted, #94a3b8);
+  opacity: 0.9;
+}
+.dm-empty-text {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-muted, #94a3b8);
 }
 /* 与设置搜索同款逐条浮入：延迟由行内 animation-delay 控制（30ms 错开） */
 .dm-row {

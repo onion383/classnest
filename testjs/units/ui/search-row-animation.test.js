@@ -162,3 +162,49 @@ test('[变异反证] 数据管理摘掉高度固定或回放后守卫必须红',
   assert.throws(() => assert.match(noReplay, /replayCssAnimations\(listEl\.value, 'dmRowIn'\)/),
     undefined, '摘掉回放后判据仍绿 = 假绿')
 })
+
+// ---------------- 数据导出搜索空态：图标 + 结果 + 清除搜索 ----------------
+
+function dmEmptyBlock(src) {
+  const from = src.indexOf('v-else-if="!filteredTables.length"')
+  assert.ok(from >= 0, '搜索无结果的空态分支必须存在')
+  // 分支内只有 svg / p / button，没有嵌套 div，第一个 </div> 就是分支结束
+  const to = src.indexOf('</div>', from)
+  assert.ok(to > from, '空态分支必须闭合')
+  return src.slice(from, to)
+}
+
+test('数据导出搜索无结果：放大镜 + 结果文案 + 清除搜索，且仍铺满固定面板', () => {
+  const src = read(DATA)
+  const block = dmEmptyBlock(src)
+  assert.match(block, /class="dm-empty-icon"/, '空态要有放大镜')
+  assert.match(block, /没有匹配「\{\{ keyword\.trim\(\) \}\}」的表/, '结果要带上搜索词')
+  assert.match(block, /class="empty-action-btn"[\s\S]{0,40}@click="keyword = ''"/, '按钮走统一空态样式并真清关键字')
+  assert.match(block, />清除搜索</)
+  assert.doesNotMatch(block, /openZipDialog|exportBtn/, '搜不到时不该引导导出')
+
+  const style = src.slice(src.indexOf('<style scoped>'))
+  assert.match(style, /\.dm-search-empty\s*\{[^}]*flex-direction:\s*column/, '图标/文案/按钮竖排')
+  assert.match(style, /\.dm-state\s*\{[^}]*min-height:\s*100%/, '空态仍铺满固定高度面板')
+})
+
+test('[变异反证] 空态去掉图标 / 按钮不清搜索 / 不铺满高度，三处判据都必须红', () => {
+  const src = read(DATA)
+
+  const noIcon = src.replace('class="dm-empty-icon"', 'class="dm-empty-pic"')
+  assert.notEqual(noIcon, src)
+  assert.throws(() => assert.match(dmEmptyBlock(noIcon), /class="dm-empty-icon"/),
+    undefined, '去掉图标后判据仍绿 = 假绿')
+
+  const noClear = src.replace('@click="keyword = \'\'"', '@click="void 0"')
+  assert.notEqual(noClear, src)
+  assert.throws(() => assert.match(dmEmptyBlock(noClear), /@click="keyword = ''"/),
+    undefined, '按钮不清空关键字后判据仍绿 = 假绿')
+
+  const noFill = src.replace('  min-height: 100%;', '  min-height: 0;')
+  assert.notEqual(noFill, src)
+  assert.throws(() => {
+    const style = noFill.slice(noFill.indexOf('<style scoped>'))
+    assert.match(style, /\.dm-state\s*\{[^}]*min-height:\s*100%/)
+  }, undefined, '空态不铺满面板后判据仍绿 = 假绿')
+})

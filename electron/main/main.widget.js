@@ -71,13 +71,64 @@ function isWidgetIgnoreMouseNow() {
   return widgetIgnoreMouseMap.get(widgetWindow) === true
 }
 
+// 穿透态下「内容矩形」：渲染层随每次穿透切换上报（屏幕坐标，已含 6px 容差）。
+// 主进程明面上看不到 DOM，只能靠这份矩形判断光标是否回到图标/面板上。
+const widgetIgnoreRectMap = new WeakMap()   // win -> [{ x, y, w, h }]
+let widgetCursorTimer = null
+// 30ms：穿透期间唯一的「光标回到图标」感知手段，太稀会在悬停后立刻点击时把点击漏给下层窗口
+const WIDGET_CURSOR_POLL_MS = 30
+
+function stopWidgetCursorPoll() {
+  if (widgetCursorTimer) {
+    clearInterval(widgetCursorTimer)
+    widgetCursorTimer = null
+  }
+}
+
+/** 穿透期间轮询真实光标位置：进入内容矩形 → 取消穿透，把后续判定交回渲染层 */
+function startWidgetCursorPoll() {
+  if (widgetCursorTimer) return
+  widgetCursorTimer = setInterval(() => {
+    const win = widgetWindow
+    if (!win || win.isDestroyed() || !isWidgetIgnoreMouseNow()) {
+      stopWidgetCursorPoll()
+      return
+    }
+    // 隐藏态（opacity 0）不轮询：这时不该让一个看不见的窗口把点击收回来。
+    // 重新显示时由 WIDGET_SET_VISIBLE 再启动（见下方 set-visible 分支）。
+    if (!win.isVisible() || win.getOpacity() === 0) {
+      stopWidgetCursorPoll()
+      return
+    }
+    const rects = widgetIgnoreRectMap.get(win)
+    if (!rects || !rects.length) return   // 还没收到内容矩形：继续穿透，等渲染层上报
+    const p = screen.getCursorScreenPoint()
+    for (const r of rects) {
+      if (p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) {
+        setWidgetIgnoreMouse(win, false)
+        return
+      }
+    }
+  }, WIDGET_CURSOR_POLL_MS)
+}
+
 // 设置当前浮窗的穿透态（同时真正作用到窗口上）
-function setWidgetIgnoreMouse(win, ignore) {
+//
+// **不要给 setIgnoreMouseEvents 传 { forward: true }**：转发会把 mousemove 同时送给
+// 本窗口和下层窗口，两个 Chromium 各按自己的命中结果调 SetCursor —— 鼠标在下层窗口的
+// 链接/按钮上移动时，光标就在「手型 / 箭头」之间反复横跳。浮窗是 552×816 的大透明窗，
+// 图标贴左缘时大半个屏幕左侧都在它身下（主窗口侧栏正好被盖住），症状极明显。
+// 现在穿透态不转发、改由主进程按光标位置轮询（见 startWidgetCursorPoll）：回到图标/面板
+// 就取消穿透，渲染层随即重新收到真实 mousemove，之后的判定照旧交回渲染层。
+function setWidgetIgnoreMouse(win, ignore, rects) {
   if (!win || win.isDestroyed()) return
+  if (Array.isArray(rects)) widgetIgnoreRectMap.set(win, rects)
   widgetIgnoreMouseMap.set(win, !!ignore)
   try {
-    win.setIgnoreMouseEvents(!!ignore, { forward: true })
+    win.setIgnoreMouseEvents(!!ignore)
   } catch (_) { /* best-effort: 不支持鼠标事件透传的平台忽略即可 */ }
+  if (ignore) startWidgetCursorPoll()
+  else stopWidgetCursorPoll()
 }
 
 // 小组件窗口四周留出的阴影绘制边距（px）。
@@ -178,6 +229,7 @@ function createWidgetWindow() {
   const self = widgetWindow
   widgetWindow.on('closed', () => {
     if (widgetWindow === self) widgetWindow = null
+    stopWidgetCursorPoll()
   })
 
   // 启动耗时打点跟着「真正建窗」走：工具箱改为按需创建后，启动路径上通常不再建它
@@ -188,6 +240,7 @@ function createWidgetWindow() {
 // 重新启用时按需重建并恢复上次位置；重建后浮窗自身会重新拉取状态，无需外部还原。
 function hideWidgetWindow() {
   if (!widgetWindow || widgetWindow.isDestroyed()) return
+  stopWidgetCursorPoll()   // 穿透态轮询只服务于这个窗口实例，销毁前先停
   try { lastWidgetBounds = widgetWindow.getBounds() } catch (_) { /* best-effort: 窗口已销毁时取边界失败可忽略 */ }
   try { widgetWindow.destroy() } catch (_) { /* best-effort: 窗口已销毁时销毁失败可忽略 */ }
   widgetWindow = null
@@ -705,9 +758,19 @@ function registerWidgetIpc(opts = {}) {
   })
 
   // 切换鼠标穿透：图标态整窗穿透，只让图标区域接收点击；菜单/工具态关闭穿透。
-  IPC.on(CH.WIDGET_SET_IGNORE_MOUSE, (event, ignore) => {
-    if (fromWidgetWindow(event) && typeof ignore === 'boolean') {
-      setWidgetIgnoreMouse(widgetWindow, ignore)
+  // 载荷两种口径都收：布尔（老调用方 / 截图流程）+ { ignore, rects }（渲染层，带内容矩形
+  // 供穿透态的光标轮询使用）。布尔时沿用上次的矩形，不影响轮询。
+  IPC.on(CH.WIDGET_SET_IGNORE_MOUSE, (event, payload) => {
+    if (!fromWidgetWindow(event)) return
+    if (typeof payload === 'boolean') {
+      setWidgetIgnoreMouse(widgetWindow, payload)
+      return
+    }
+    if (payload && typeof payload.ignore === 'boolean') {
+      const rects = Array.isArray(payload.rects)
+        ? payload.rects.filter((r) => r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.w) && Number.isFinite(r.h))
+        : undefined
+      setWidgetIgnoreMouse(widgetWindow, payload.ignore, rects)
     }
   })
 
@@ -759,10 +822,14 @@ function registerWidgetIpc(opts = {}) {
         widgetWindow.setOpacity(1)
         // 穿透态完全由渲染层 hover 检测驱动（见 widget-set-ignore-mouse）：
         // 这里不再改穿透，避免 checkToolboxEnabled 的重复 SET_VISIBLE 把它冲掉。
+        // 隐藏期间轮询是停着的，重新显示时补回来 —— 否则穿透态下渲染层收不到 mousemove，
+        // 光标回到图标上也没人取消穿透，图标会一直点不动。
+        if (isWidgetIgnoreMouseNow()) startWidgetCursorPoll()
         widgetWindow.focus()
       } else {
         widgetWindow.setOpacity(0)
         setWidgetIgnoreMouse(widgetWindow, true)
+        stopWidgetCursorPoll()   // 先按穿透记录状态，再停轮询：隐藏窗口不该拦点击
       }
     }
   })

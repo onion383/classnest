@@ -17,11 +17,14 @@ export const LAYOUT = Object.freeze({
   ICON_OFF_Y: 368,
 })
 
+const { ICON, GAP, PANEL_W, PANEL_H } = LAYOUT
+
 // 面板预留区左上角相对「图标左上角」的偏移，与 CSS 四向端部对齐一一对应：
-// right: left:292 top:368 → (+56, +0)；left: left:0 top:368 → (-236, +0)
-// down:  left:292 top:424 → (+56, +56)
-// up:    面板底边贴「图标底边-间隙」，即面板顶 = iy + ICON - GAP - PANEL_H = iy - 270。
-//        这样上展开时面板底边与图标底边齐平，能一起贴住任务栏（不再差一个图标高度）。
+//   right: left:292 top:368 → (+56, +0)   —— 图标顶边与面板顶边齐平
+//   down:  left:292 top:424 → (+56, +56)  —— 图标底边与面板顶边齐平
+//   left:  left:0   top:368 → (-236, +0)  —— 图标顶边与面板顶边齐平
+//   up:    面板底边贴「图标底边-间隙」→ 面板顶 = iy + ICON - GAP - PANEL_H = iy - 270
+//          —— 图标底边与面板底边齐平（一起贴任务栏）
 export const PANEL_OFFSET = Object.freeze({
   right: Object.freeze([56, 0]),
   down: Object.freeze([56, 56]),
@@ -31,8 +34,6 @@ export const PANEL_OFFSET = Object.freeze({
 
 // 优先级：用户要的默认布局是「图标 面板」右展开；放不下才依次退到 下 / 左 / 上。
 export const DIRS = Object.freeze(['right', 'down', 'left', 'up'])
-
-const { ICON, PANEL_W, PANEL_H } = LAYOUT
 
 // 面板预留区在屏幕上的矩形（DIP）。ix/iy 是图标左上角。
 // 锚点固定：面板按 PANEL_OFFSET 贴图标，展开后方向/锚点都不再变，
@@ -84,6 +85,20 @@ export function clampIconWithPanel(ix, iy, wa, dir) {
   const hiY = Math.min(wa.y + wa.h - ICON, wa.y + wa.h - PANEL_H - off[1])
   if (loX > hiX || loY > hiY) return base
   return [Math.max(loX, Math.min(base[0], hiX)), Math.max(loY, Math.min(base[1], hiY))]
+}
+
+// 只夹 X、不夹 Y：给「上展开」用。
+// 上展开的纵向不行（面板在图标上方 318px，联合限位会形成距顶 318px 的空气墙，
+// 图标永远贴不到屏幕底部），所以纵向只夹图标本身；但横向必须按面板夹——
+// 否则把一个已展开的图标沿底边拖到屏幕右缘，面板（宽 228）会被整个推到工作区外，
+// 屏幕上只剩图标、看起来就是「打不开面板」。
+export function clampIconPanelX(ix, iy, wa, dir) {
+  const base = clampIcon(ix, iy, wa)
+  const off = PANEL_OFFSET[dir] || PANEL_OFFSET.right
+  const loX = Math.max(wa.x, wa.x - off[0])
+  const hiX = Math.min(wa.x + wa.w - ICON, wa.x + wa.w - PANEL_W - off[0])
+  if (loX > hiX) return base // 工作区比面板还窄：退化为只夹图标，不为限位把图标挪出屏
+  return [Math.max(loX, Math.min(base[0], hiX)), base[1]]
 }
 
 // 四向都放不下时的兜底：在四个「图标 + 面板」可行域里挑离当前图标最近的位置。

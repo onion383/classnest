@@ -26,7 +26,7 @@ const cssBlock = (src, marker) => src.slice(src.indexOf(marker), src.indexOf('\n
 
 test('工具箱四向限位', async (t) => {
   const L = await import(pathToFileURL(MOD).href)
-  const { LAYOUT, PANEL_OFFSET, DIRS, panelRect, freeMargin, clampIcon, clampIconWithPanel, pickDir, nearestFeasibleIcon } = L
+  const { LAYOUT, PANEL_OFFSET, DIRS, panelRect, freeMargin, clampIcon, clampIconWithPanel, clampIconPanelX, pickDir, nearestFeasibleIcon } = L
 
   await t.test('面板几何与 CSS 定位、主进程窗口尺寸一一对应', () => {
     const vue = fs.readFileSync(VUE, 'utf8')
@@ -44,25 +44,28 @@ test('工具箱四向限位', async (t) => {
     assert.match(fab, /top: 368px/, '图标 Y 偏移必须是 368')
     const panel = cssBlock(vue, '.menu-panel {')
     assert.match(panel, /left: 292px/, '右展开面板左缘 = 236 + 48 + 8')
-    assert.match(panel, /top: 368px/, '右展开面板顶边与图标顶边端部对齐')
+    assert.match(panel, /top: 368px/, '右展开面板顶边与图标顶边齐平')
     assert.match(panel, /width: 228px/, '面板宽必须与 PANEL_W 一致')
     // 面板实际高度必须 = 几何限位用的 PANEL_H，否则限位算的「面板底贴边」与真实底边差一截
     assert.match(panel, /min-height: 310px/, '面板实际高度必须与 PANEL_H=310 一致（不撑高，保持原视觉）')
 
     // 其余三向用「图标左上角 + 偏移」换算，钉死 PANEL_OFFSET 不是拍脑袋写的
-    assert.match(cssBlock(vue, '.widget-wrapper.panel-left .menu-panel {'), /left: 0/,
-      '左展开面板右缘贴图标：236 - 236 = 0')
-    assert.match(cssBlock(vue, '.widget-wrapper.panel-down .menu-panel {'), /top: 424px/,
-      '下展开面板顶边 = 368 + 48 + 8')
+    const leftBlock = cssBlock(vue, '.widget-wrapper.panel-left .menu-panel {')
+    assert.match(leftBlock, /left: 0/, '左展开面板右缘贴图标：236 - 236 = 0')
+    assert.match(leftBlock, /top: 368px/, '左展开面板顶边与图标顶边齐平')
+    const downBlock = cssBlock(vue, '.widget-wrapper.panel-down .menu-panel {')
+    assert.match(downBlock, /left: 292px/, '下展开面板左缘 = 236 + 48 + 8（与右展开同列）')
+    assert.match(downBlock, /top: 424px/, '下展开面板顶边 = 图标底边 + 间隙 = 368+48+8')
     const upBlock = cssBlock(vue, '.widget-wrapper.panel-up .menu-panel {')
+    assert.match(upBlock, /left: 292px/, '上展开面板左缘 = 236 + 48 + 8（与右展开同列）')
     const upBottom = Number(/bottom:\s*(\d+)px/.exec(upBlock)[1])
     // bottom 相对窗口内容区底部（内容 784 + 阴影 32 = 816）算：
     // 面板底边 = 816 - bottom，必须等于图标底 (368+48=416) - 间隙 8 = 408。
-    // 这样上展开时面板底边和图标底边齐平，能一起贴住任务栏。
-    assert.equal(816 - upBottom, LAYOUT.ICON_OFF_Y + LAYOUT.ICON - 8,
-      '上展开面板底边必须贴图标底边-8（与图标一起贴任务栏）')
+    // 这样上展开时图标底边与面板底边齐平，能一起贴住任务栏。
+    assert.equal(816 - upBottom, LAYOUT.ICON_OFF_Y + LAYOUT.ICON - LAYOUT.GAP,
+      '上展开面板底边必须与图标底边齐平（一起贴任务栏）')
     assert.deepEqual(PANEL_OFFSET, { right: [56, 0], down: [56, 56], left: [-236, 0], up: [56, -270] },
-      '上展开偏移 = ICON - GAP - PANEL_H = 48-8-310 = -270')
+      '端部对齐：右/左展开顶边齐平，下展开接图标底边，上展开底边齐平')
     assert.deepEqual([...DIRS], ['right', 'down', 'left', 'up'])
   })
 
@@ -99,7 +102,7 @@ test('工具箱四向限位', async (t) => {
       '图标被挡在距底 PANEL_H 处，面板底边正好贴住工作区底（任务栏）——稳定不翻转')
     const r = panelRect(dir, clamped[0], clamped[1])
     assert.equal(r.y + r.h, wa.y + wa.h, '面板底边贴工作区底')
-    assert.equal(r.y, wa.h - LAYOUT.PANEL_H, '面板顶仍在图标顶，方向没翻')
+    assert.equal(r.y, wa.h - LAYOUT.PANEL_H, '面板顶不在图标顶，方向没翻')
 
     // 左展开同样稳定：底边贴工作区底就停
     const lclamped = clampIconWithPanel(900, overBottom, wa, 'left')
@@ -113,6 +116,28 @@ test('工具箱四向限位', async (t) => {
     const at = nearestFeasibleIcon(500, 460, small)
     const d2 = pickDir(at[0], at[1], small)
     assert.ok(freeMargin(panelRect(d2, at[0], at[1]), small) >= 0)
+  })
+
+  await t.test('上展开拖动：横向按面板夹，面板不会被整块推出工作区', () => {
+    const wa = workArea()
+    // 图标贴底、展开态被拖到屏幕右缘之外（用户把图标沿底边一路推到底）
+    const dragTo = [wa.x + wa.w + 400, wa.y + wa.h - LAYOUT.ICON - 30]
+    const fixed = clampIconPanelX(dragTo[0], dragTo[1], wa, 'up')
+    const r = panelRect('up', fixed[0], fixed[1])
+    assert.ok(r.x + r.w <= wa.x + wa.w, '上展开拖到右缘时面板右缘必须在工作区内')
+    assert.ok(fixed[0] + LAYOUT.ICON <= wa.x + wa.w, '图标本身也要完整在屏内')
+    // 纵向不夹：up 方向允许面板顶部出屏，图标停在鼠标落点（不被面板抬高成空气墙）
+    assert.equal(fixed[1], dragTo[1], '上展开不能出现纵向空气墙')
+    // 幂等：每帧都夹不会持续漂移
+    assert.deepEqual(clampIconPanelX(fixed[0], fixed[1], wa, 'up'), fixed)
+
+    // 变异反证：只夹图标（旧实现）时同一个拖动会让面板大半出屏 ——
+    // 屏幕上只剩图标和一条面板边，「菜单打不开」正是用户报的现象。
+    const onlyIcon = clampIcon(dragTo[0], dragTo[1], wa)
+    const oldRect = panelRect('up', onlyIcon[0], onlyIcon[1])
+    const oldVisibleW = Math.min(oldRect.x + oldRect.w, wa.x + wa.w) - Math.max(oldRect.x, wa.x)
+    assert.ok(oldVisibleW < LAYOUT.PANEL_W / 2,
+      '只夹图标时面板只剩一窄条可见（红：说明这条守卫不能省）')
   })
 
   await t.test('小工作区 / 图标态：限位只保图标完整，不凭空把图标挪走', () => {
@@ -220,15 +245,27 @@ test('工具箱四向限位', async (t) => {
       '只在展开时选方向；拖动过程不许换边')
     assert.ok((vue.match(/if \(state\.value === 'menu'\) clampExpandedPanel\(\)/g) || []).length >= 2,
       '两条拖拽路径（面板 drag-bar / 图标）都只限位、不换方向')
-    const clampFn = vue.slice(vue.indexOf('function clampExpandedPanel()'), vue.indexOf('function clampExpandedPanel()') + 520)
+    const clampFn = vue.slice(vue.indexOf('function clampExpandedPanel()'), vue.indexOf('function clampExpandedPanel()') + 1000)
     assert.match(clampFn, /expandDir\.value === 'up'/, '上展开单独走只夹图标的分支')
     assert.match(clampFn, /if \(expandDir\.value === 'up'\)[\s\S]*clampIconToWorkArea\(\)/,
-      '上展开只夹图标：按预留区联合限位会形成距顶 368px 的空气墙')
+      '上展开只夹图标纵向：按预留区联合限位会形成距顶 318px 的空气墙')
+    assert.match(clampFn, /clampIconPanelX\(iconScreen\.value\[0\], iconScreen\.value\[1\], workArea\(\), 'up'\)/,
+      '上展开横向必须按面板夹，否则拖到右缘时面板整块出屏（有图标没菜单）')
     assert.match(clampFn, /clampIconWithPanel\(iconScreen\.value\[0\], iconScreen\.value\[1\], wa, expandDir\.value\)/,
       '其余方向固定方向联合限位，面板顶到边界就停')
     assert.doesNotMatch(clampFn, /pickAnchor|panelAnchor/, '不许随位置翻转锚点：用户要稳定不翻转')
     assert.doesNotMatch(vue, /const needH = /, '不许在组件里再写一套方向尺寸计算')
     assert.doesNotMatch(vue, /anchor-bottom/, '锚点翻转 CSS 已移除')
+
+    // 2026-12-06 实测 bug：背景图主题的 `:root.has-bg-image .panel { position: relative }`
+    // 权重高于 .menu-panel，把菜单面板从 absolute 改成了 relative —— relative 的 left/top
+    // 是「相对 flex 流起点(wrapper padding 16px)」，而图标是 absolute 相对 (0,0)，
+    // 两者差 16px，表现就是「图标和菜单栏怎么调都不对齐」（实测面板跑到 308,440）。
+    const bgPanel = cssBlock(vue, ':root.has-bg-image .panel {')
+    assert.doesNotMatch(bgPanel, /position:\s*relative/,
+      '背景图主题不许把 .panel 整体改成 relative（菜单面板会偏移 16px）')
+    const bgPanelTool = cssBlock(vue, ':root.has-bg-image .panel:not(.menu-panel) {')
+    assert.match(bgPanelTool, /position:\s*relative/, '工具态面板仍需 relative 作为 ::before 包含块')
 
     // 工具态拖拽：按窗口左上角跟手，不能用过时的 iconScreen 摆窗口
     const dragFn = vue.slice(vue.indexOf('function onDragMouseDown('), vue.indexOf('function onFabMouseDown('))

@@ -207,6 +207,26 @@ const navRef = ref(null)
 .nav-item .nav-emoji {
   flex-shrink: 0;
 }
+/* 命中区补缝：手型光标只跟着每个导航项自己的盒子走，而 nav 上的 space-y-1 在
+   相邻两项之间留了 4px 间距 —— 那 4px 不属于任何 <a>，鼠标沿列表缓慢移动时
+   光标就在这条细缝里掉回默认箭头，挪回来又变手型。
+   这里用一层不画背景、不改盒模型的伪元素把命中区向下多撑 5px（4px 缝隙 + 1px
+   亚像素余量）：相邻两项的手型区在缝里接上，点击也落到上一项，视觉与布局不变。
+   伪元素超出到下一项顶部的那 1px 无害：后面的导航项在绘制顺序上更靠前，
+   命中判定仍归下一项。::before 已被选中态左色条占用（theme-base / base-accent），故用 ::after。
+   注意左右不外扩：手型区必须与高亮块的左右边缘重合，否则会在留白里多出一条看不见的切换线。 */
+.nav-item {
+  position: relative;
+  cursor: pointer;
+}
+.nav-item::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: -5px;
+}
 /* Emoji 图标：与 :size="16" 的 IconGlyph **物理等宽**。
    原来写 20px，而 .nav-item 是 flex + gap:10px，切换图标样式时
    文字会横向跳 4px；改成 16px 后两档盒子一致。

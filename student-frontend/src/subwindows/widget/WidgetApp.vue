@@ -71,7 +71,7 @@ import IconGlyph from '../../components/base/IconGlyph.vue'
 import { SEND, INVOKE, RECEIVE } from '../../electronChannels.js'
 import { useDisposables } from '../../utils/disposables.js'
 import {
-  LAYOUT, freeMargin, panelRect, pickDir, clampIcon, clampIconWithPanel, nearestFeasibleIcon,
+  LAYOUT, freeMargin, panelRect, pickDir, clampIcon, clampIconWithPanel, clampIconPanelX, nearestFeasibleIcon,
 } from './widgetLayout.js'
 
 // 浮窗里的定时器/拖拽监听全部走统一登记表：窗口销毁即释放，动态排期自动撤上一次
@@ -150,12 +150,14 @@ function ensurePanelFits() {
 }
 
 // 展开态拖动：方向锁死在展开时选定的那一边，只做限位、不换方向、不翻转。
-// - 上展开：面板占图标上方 368px，联合限位会把图标挡在距顶 368px 形成空气墙 →
-//   只夹图标本身，允许面板顶部出屏（这是 up 方向的固有取舍）。
+// - 上展开：纵向不能按面板夹（面板占图标上方 318px，联合限位会形成距顶 318px 的空气墙，
+//   图标贴不到屏幕底部），纵向只夹图标；但横向必须按面板夹 —— 否则把展开态的图标
+//   沿底边拖到屏幕右缘，面板会被整个推出工作区，屏幕上只剩图标（看起来像「打不开面板」）。
 // - 其余方向：图标 + 面板联合限位，面板顶到工作区边界就停（稳定不翻转）。
 function clampExpandedPanel() {
   if (expandDir.value === 'up') {
     clampIconToWorkArea()
+    iconScreen.value = clampIconPanelX(iconScreen.value[0], iconScreen.value[1], workArea(), 'up')
     return
   }
   const wa = workArea()
@@ -208,39 +210,74 @@ function closeMenu() {
   }, 110)
 }
 
+// 「有内容的可见元素」= 图标 + 菜单面板 + 工具面板。隐藏态（opacity:0 / pointer-events:none）
+// 的元素不算，不参与命中判定，也不进上报给主进程的矩形表。
+// 加 6px 容差：图标有 box-shadow / 圆形抗锯齿，视觉可点区略大于 DOM 矩形；
+// 实测像素质心可能比 DOM 底边低 1~2px，不留容差会把「点在图标上」误判成透明区。
+const CONTENT_PAD = 6
+function visibleContentEls() {
+  const out = []
+  for (const el of document.querySelectorAll('.fab, .panel')) {
+    if (el.classList.contains('fab-hidden') ||
+        el.classList.contains('menu-hidden') ||
+        el.classList.contains('tool-hidden')) continue
+    out.push(el)
+  }
+  return out
+}
+
+// 内容矩形（屏幕坐标）：窗口屏幕位置 + 窗口内偏移。穿透期间主进程要靠这份表判断
+// 「光标是否回到图标上」——它看不见 DOM，只能吃这份数据。
+function contentScreenRects() {
+  const wx = window.screenX
+  const wy = window.screenY
+  const rects = []
+  for (const el of visibleContentEls()) {
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) continue
+    rects.push({
+      x: Math.round(wx + r.left - CONTENT_PAD),
+      y: Math.round(wy + r.top - CONTENT_PAD),
+      w: Math.round(r.width + CONTENT_PAD * 2),
+      h: Math.round(r.height + CONTENT_PAD * 2),
+    })
+  }
+  return rects
+}
+
 // 鼠标穿透：图标态整窗穿透，只有鼠标落在图标/面板上时才切回可点。
-// forward 让穿透态仍收到 mousemove；用 lastIgnore 去重，避免每次移动都发 IPC。
-let lastIgnore = null
+//
+// 穿透态**不用 setIgnoreMouseEvents 的 forward 转发**：转发会把 mousemove 同时送给浮窗和
+// 下层窗口，两个 Chromium 各按自己的命中结果设光标，鼠标在下层窗口的链接/按钮上移动时
+// 光标就在「手型 / 箭头」之间反复横跳（浮窗 552×816 的透明区盖得住主窗口侧栏）。
+// 现在随每次切换把内容矩形一起上报，主进程在穿透期间按真实光标位置轮询，进入矩形就
+// 取消穿透；取消后本窗口重新收到真实 mousemove，判定照旧回到这里。
+//
+// 去重键必须带矩形：窗口挪动 / 面板开合后矩形变了但穿透态没变，不重报会让主进程拿旧矩形判断。
+let lastIgnoreKey = ''
 function setIgnoreMouse(ignore) {
-  if (lastIgnore === ignore) return
-  lastIgnore = ignore
-  window.electron.send(SEND.WIDGET_SET_IGNORE_MOUSE, ignore)
+  const rects = contentScreenRects()
+  const key = (ignore ? '1|' : '0|') + rects.map((r) => `${r.x},${r.y},${r.w},${r.h}`).join(';')
+  if (key === lastIgnoreKey) return
+  lastIgnoreKey = key
+  window.electron.send(SEND.WIDGET_SET_IGNORE_MOUSE, { ignore, rects })
 }
 
 // 拖拽期间冻结穿透切换：拖拽靠 mousemove 跟手、窗口摆位经 IPC 往返有几帧延迟，
 // 若 onHoverMove 此刻按鼠标位置判定，会误判「落在透明区」→ 切穿透 →
-// 穿透态不转发 mousedown/mouseup → mouseup 丢失、下一次 mousedown 穿过去 → 拖不动/点不动。
+// 穿透态收不到 mousedown/mouseup → mouseup 丢失、下一次 mousedown 穿过去 → 拖不动/点不动。
 let draggingWidget = false
 
-// 分区恒定穿透：所有「有内容的可见元素」（图标 + 菜单面板 + 工具面板）矩形内不穿透，
-// 其余透明区恒定穿透。用屏幕坐标判定：e.screenX/Y 与 window.screenX/Y 同为 DIP、同坐标系；
-// 穿透态 forward 出的 mousemove 其 clientX/Y 会被 DPI 放大、与 getBoundingClientRect 对不上，
-// 所以一律换算到屏幕坐标再比。元素矩形 = 窗口屏幕位置 + 窗口内偏移。
-// 隐藏态（opacity:0 / pointer-events:none）的元素不算「有东西」，不参与判定。
+// 分区恒定穿透：所有「有内容的可见元素」矩形内不穿透，其余透明区恒定穿透。
+// 用屏幕坐标判定：e.screenX/Y 与 window.screenX/Y 同为 DIP、同坐标系；
+// clientX/Y 会被 DPI 放大、与 getBoundingClientRect 对不上，所以一律换算到屏幕坐标再比。
 function isOverVisibleContent(sx, sy) {
   const wx = window.screenX
   const wy = window.screenY
-  const els = document.querySelectorAll('.fab, .panel')
-  for (const el of els) {
-    if (el.classList.contains('fab-hidden') ||
-        el.classList.contains('menu-hidden') ||
-        el.classList.contains('tool-hidden')) continue
+  for (const el of visibleContentEls()) {
     const r = el.getBoundingClientRect()
-    // 加 6px 容差：图标有 box-shadow / 圆形抗锯齿，视觉可点区略大于 DOM 矩形；
-    // 实测像素质心可能比 DOM 底边低 1~2px，不留容差会把「点在图标上」误判成透明区。
-    const pad = 6
-    if (sx >= wx + r.left - pad && sx <= wx + r.right + pad &&
-        sy >= wy + r.top - pad && sy <= wy + r.bottom + pad) return true
+    if (sx >= wx + r.left - CONTENT_PAD && sx <= wx + r.right + CONTENT_PAD &&
+        sy >= wy + r.top - CONTENT_PAD && sy <= wy + r.bottom + CONTENT_PAD) return true
   }
   return false
 }
@@ -667,7 +704,7 @@ watch(
 .menu-panel {
   position: absolute;
   /* 默认往右：面板左缘贴图标右缘+间隙 (236+48+8=292)，
-     顶边与图标顶边对齐 (368) —— 图标在面板左上角旁，不是垂直居中。 */
+     顶边与图标顶边齐平 (368) —— 图标顶边与面板顶边在一条线上。 */
   left: 292px;
   top: 368px;
   width: 228px;
@@ -690,23 +727,23 @@ watch(
 }
 
 /* 面板始终贴着图标的左/右侧，垂直方向贴顶或贴底（图标落在该侧端部，不居中）。 */
-/* 往左展开（图标靠右缘）：面板在图标左侧，顶边对齐图标顶边。 */
+/* 往左展开（图标靠右缘）：面板在图标左侧，顶边与图标顶边齐平。 */
 .widget-wrapper.panel-left .menu-panel {
   left: 0;
   top: 368px;
   transform-origin: right top;
 }
-/* 往下展开：面板在图标右下方，顶边接图标底边+间隙 (416+8=424)。 */
+/* 往下展开：面板在图标右下方，顶边接图标底边+间隙 (416+8=424)，图标底边与面板顶边齐平。 */
 .widget-wrapper.panel-down .menu-panel {
   left: 292px;
   top: 424px;
   transform-origin: left top;
 }
-/* 往上展开：面板在图标右上方，底边贴「图标底边-间隙 8」，和图标一起贴任务栏。
+/* 往上展开：面板在图标右上方，底边贴「图标底边-间隙 8」，图标底边与面板底边齐平、
+   和图标一起贴任务栏。
    bottom 相对窗口内容区底部算，窗口内容区 = 内容 784 + 阴影留边 32 = 816；
    图标底 = 368+48 = 416，面板底要在 416-8 = 408 → bottom = 816-408=408。
-   旧值 456 让面板底贴图标顶（360），比图标底高 56px → 面板悬在图标上方、离任务栏差一截。
-   面板高度由内容撑开（约 310），用 bottom 定位才能让底边恒定贴图标底。 */
+   面板高度由内容撑开（约 319），用 bottom 定位才能让底边恒定贴图标底。 */
 .widget-wrapper.panel-up .menu-panel {
   left: 292px;
   top: auto;
@@ -1029,9 +1066,15 @@ watch(
    isolation 只让这一层落在「面板背景」与「面板内容」之间（不会糊到菜单文字），
    也不会为工具面板内 position:fixed 的全屏层（如注释工具）建立包含块。 */
 :root.has-bg-image .panel {
-  position: relative;
   isolation: isolate;
   background-image: none;
+}
+/* ⚠️ position: relative 只能给「不靠 left/top 定位」的面板（工具态）。菜单面板是
+   absolute 定位、靠 widgetLayout.js 的坐标贴在图标四向，一旦被这条规则改成 relative，
+   它会从「flex 流里的起点（wrapper padding 16px）+ left/top」算位置，比图标多偏 16px ——
+   表现就是「图标和菜单栏没对齐」，且叠加在 4 向偏移上越调越偏。 */
+:root.has-bg-image .panel:not(.menu-panel) {
+  position: relative;
 }
 :root.has-bg-image .panel::before {
   content: '';

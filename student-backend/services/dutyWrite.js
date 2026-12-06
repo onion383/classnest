@@ -128,7 +128,7 @@ function hitDayMatcher(mode) {
 // 这样「指定周补录」与「自动补存学期范围」共用同一份事务循环，不再各写一条路
 // （V9-K03-03：手动路由的裸 7 天循环中途失败留半截周）。
 // 事务体全是同步调用（没有 await），可以安全放进 better-sqlite3 的同步事务。
-function backfillHistory({ mode, start, upper, today, includeToday, weekStart } = {}) {
+function backfillHistory({ mode, start, upper, today, includeToday, weekStart, origin = 'backfill' } = {}) {
   const layout = store.getDoc('duty_layout')
   const layoutPayload = {
     cells: layout ? unpackMode(layout.cells, mode) : {},
@@ -155,15 +155,15 @@ function backfillHistory({ mode, start, upper, today, includeToday, weekStart } 
       const isToday = cur === today
       const exists = store.histFind('duty', cur, mode)
       if (isToday && includeToday) {
-        // 今天：总是覆盖为当前值日表
-        if (exists) store.histUpdateByDate('duty', cur, mode, layoutPayload)
-        else store.histInsert('duty', { weekStart: snapWeek(cur), snapDate: cur, mode, payload: layoutPayload })
+        // 今天：总是覆盖为当前值日表；它是真实快照，不是补存推定值
+        if (exists) store.histUpdateByDate('duty', cur, mode, layoutPayload, 'real')
+        else store.histInsert('duty', { weekStart: snapWeek(cur), snapDate: cur, mode, payload: layoutPayload, origin: 'real' })
         inserted++
       } else if (!exists) {
         // 过去日期：缺失才补，沿用最近一天该模式的值日表；没有更早快照则用当前值日表
         const src = store.histPrev('duty', cur, mode)
         const payload = src ? { cells: src.payload.cells || {}, settings: src.payload.settings || {} } : layoutPayload
-        store.histInsert('duty', { weekStart: snapWeek(cur), snapDate: cur, mode, payload })
+        store.histInsert('duty', { weekStart: snapWeek(cur), snapDate: cur, mode, payload, origin })
         inserted++
       }
       cur = shiftDateStr(cur, 1)

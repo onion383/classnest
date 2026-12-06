@@ -455,6 +455,6 @@ classnest/
 - `scoreStats.js`：加分统计服务端聚合（`source=personal|group`），按 id 认人、同名补学号，返回 `{add,sub,net}`。
 - `leaveStats.js`：请假统计与时间轴服务端聚合，逐行对应旧前端 `utils/leaveSummary.js` 口径。
 - `personKey.js`：前后端共用的人员身份键（id 优先、姓名兜底），与前端 `utils/dutyPersonKey.js` 同口径。
-- `seatIndex.js`：座位指数服务端聚合，含走廊列几何重映射与双 cutoff 累加；改口径必须跑 `seat-index-backend.test.js` 对拍。
+- `seatIndex.js`：座位指数服务端聚合，含走廊列几何重映射与双 cutoff 累加；`excludeBackfill` 只剔除 `origin=backfill` 的自动补存快照（manual 与老快照照常计入），指数与账本同源；改口径必须跑 `seat-index-backend.test.js` 与 `seat-index-exclude-backfill.test.js` 对拍。
 - `leaveOverdue.js`：逾期请假铃铛的后端计数与名单，SQL 口径 = 状态「请假中」且结束时间 <= 现在。
 ---

@@ -176,6 +176,7 @@
             <!-- 工具栏：刷新 / 导出（与上方座位表、权重表保持同一套 opbar 写法）。
                  常驻渲染：没有快照时也保留按钮，否则用户只能从下方「座位记录」那排去操作 -->
             <div class="mb-4 flex flex-wrap items-center gap-3 opbar">
+              <button @click="openIndexSettings()" @mouseenter="prefetch(loadSeatIndexSettingsDialog)" class="bg-primary text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"><IconGlyph name="settings" :size="14" tint="current" /> 设置</button>
               <button @click="refreshSeatIndex()" class="bg-text-muted text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 btn-refresh"><IconGlyph name="refresh" :size="14" tint="current" /> 刷新</button>
               <button @click="openSeatIndexExport()" class="bg-warning text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"><IconGlyph name="download" :size="14" tint="current" /> 导出 Excel</button>
             </div>
@@ -191,6 +192,13 @@
               <StatBarList :rows="seatIndexRows" :bar-width="seatIndexBarWidth" :value-text="(row) => row.value.toFixed(2)" empty-text="暂无座位指数数据" />
             </div>
             <ExportExcel v-if="seatIndexExportMounted" :is-visible="seatIndexExportVisible" :rows="seatIndexExportRows" :fields="seatIndexExportFields" defaultFilename="座位指数" @update:is-visible="seatIndexExportVisible = $event" />
+            <SeatIndexSettingsDialog
+              v-if="indexSettingsMounted"
+              :visible="indexSettingsVisible"
+              :exclude-backfill="excludeBackfill"
+              @update:exclude-backfill="excludeBackfill = $event"
+              @close="indexSettingsVisible = false"
+            />
           </div>
 
           <!-- 座位记录：标题 + 菜单栏（设置 / 刷新 / 导出 Excel / 补录记录） -->
@@ -445,6 +453,8 @@ const loadWeightAlgorithmDialog = () => import('../components/dialogs/WeightAlgo
 const WeightAlgorithmDialog = defineAsyncComponent(loadWeightAlgorithmDialog)
 const loadSeatRecordSettingsDialog = () => import('../components/dialogs/SeatRecordSettingsDialog.vue')
 const SeatRecordSettingsDialog = defineAsyncComponent(loadSeatRecordSettingsDialog)
+const loadSeatIndexSettingsDialog = () => import('../components/dialogs/SeatIndexSettingsDialog.vue')
+const SeatIndexSettingsDialog = defineAsyncComponent(loadSeatIndexSettingsDialog)
 const loadSeatBackfillDialog = () => import('../components/dialogs/SeatBackfillDialog.vue')
 const SeatBackfillDialog = defineAsyncComponent(loadSeatBackfillDialog)
 
@@ -1719,7 +1729,15 @@ function onWeekChange(week) {
 const seatIndexResult = ref({ ledger: {}, acc: {}, accName: {} })
 const seatIndexCutoff = ref('')
 const seatLedgerCutoff = ref('')
-// 指纹包含当前几何 + 权重 + 两个截止日：任一变化都按新口径重算。
+// 「屏蔽补存数据」只改结算口径：不动快照本身，指数与位置公平账本同源过滤。
+// 老库没有 origin 时按 real 解释，开关打开不会让历史指数突然掉数。
+const SEAT_INDEX_EXCLUDE_KEY = 'class-seat-index-exclude-backfill'
+const excludeBackfill = ref(localStorage.getItem(SEAT_INDEX_EXCLUDE_KEY) === '1')
+const indexSettingsVisible = ref(false)
+const indexSettingsMounted = ref(false)
+watch(() => indexSettingsVisible.value, v => { if (v) indexSettingsMounted.value = true })
+function openIndexSettings() { indexSettingsVisible.value = true }
+// 指纹包含当前几何 + 权重 + 两个截止日 + 来源口径：任一变化都按新口径重算。
 let seatIndexKey = ''
 let seatIndexInflight = null
 let seatIndexInflightKey = ''
@@ -1751,6 +1769,7 @@ async function loadSeatDaily({ force = false } = {}) {
     cols: weightCols.value,
     ledgerTo,
     indexTo,
+    excludeBackfill: excludeBackfill.value,
   }
   const fingerprint = JSON.stringify(body)
   if (!force) {
@@ -1784,6 +1803,12 @@ async function loadSeatDaily({ force = false } = {}) {
 // 权重/几何改动后按新口径重算。只在已经请求过一次之后生效，
 // 否则页面刚打开、用户还在「值日表」页签时会被 loadWeight 的赋值白白触发一次。
 watch([weightWeights, weightRows, weightCols, weightTypes], () => {
+  if (!seatIndexRequested) return
+  seatIndexKey = ''
+  scheduleSeatIndex(() => loadSeatDaily(), 120)
+})
+watch(excludeBackfill, (v) => {
+  localStorage.setItem(SEAT_INDEX_EXCLUDE_KEY, v ? '1' : '0')
   if (!seatIndexRequested) return
   seatIndexKey = ''
   scheduleSeatIndex(() => loadSeatDaily(), 120)

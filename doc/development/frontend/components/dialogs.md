@@ -288,4 +288,5 @@ classnest/
 - **保持懒加载**：弹窗按 `chunk`（代码分包）懒加载、页面按钮用 `@mouseenter="prefetch(loader)"`预取，不要在首屏静态 `import`（导入语句）。
 
 - `DutyIndexSettingsDialog.vue`：值日指数设置弹窗，`AppSwitch` + `AppHelp` 控制指数计算是否屏蔽自动补存（`backfill`）快照。
+- `SeatIndexSettingsDialog.vue`：座位指数设置弹窗，开关同时作用于座位指数与位置公平账本，只屏蔽自动补存快照，手动补录照常计入。
 ---

@@ -18,11 +18,13 @@ function migrateHistory(conn) {
       snap_date TEXT NOT NULL DEFAULT '',
       mode TEXT NOT NULL DEFAULT '',
       payload TEXT NOT NULL DEFAULT '{}',
+      origin TEXT NOT NULL DEFAULT 'real',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_domain_history_week ON domain_history (domain, week_start DESC);
     CREATE INDEX IF NOT EXISTS idx_domain_history_date ON domain_history (domain, snap_date, mode);
-
+  `);
+  conn.exec(`
     DROP VIEW IF EXISTS schedule_history;
     DROP TABLE IF EXISTS schedule_history;
     CREATE VIEW schedule_history AS

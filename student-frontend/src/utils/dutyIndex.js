@@ -17,6 +17,7 @@
  * @param {object} [opts]
  * @param {(v: string|number) => string} [opts.resolveName] 格子值 → 显示姓名
  * @param {(v: string|number) => (number|null)} [opts.resolveId] 格子值 → 学生 id；认不出返回 null
+ * @param {string[]} [opts.excludeOrigins] 要屏蔽的快照来源（如 ['backfill']）；缺省不屏蔽
  * @returns {{ byId: Record<string, number>, byName: Record<string, number>, unresolved: Record<string, number> }}
  */
 export function accumulateDutyIndex(dailyRows, weights, opts) {
@@ -28,9 +29,12 @@ export function accumulateDutyIndex(dailyRows, weights, opts) {
   // 默认不转换：调用方没给 resolveName 时保持旧行为（0 / 空串这类 falsy 值一律跳过）
   const toName = typeof o.resolveName === 'function' ? o.resolveName : (v) => v
   const toId = typeof o.resolveId === 'function' ? o.resolveId : null
+  // 缺省空集合 = 老行为全算。老快照没有 origin 时按 real 解释，升级后指数不会突然掉数。
+  const excluded = new Set(Array.isArray(o.excludeOrigins) ? o.excludeOrigins : [])
   if (!weights || typeof weights !== 'object') return { byId, byName, unresolved }
 
   for (const day of Array.isArray(dailyRows) ? dailyRows : []) {
+    if (excluded.has((day && day.origin) || 'real')) continue
     const cells = day && day.cells
     if (!cells || typeof cells !== 'object') continue
     for (const item of Object.keys(cells)) {

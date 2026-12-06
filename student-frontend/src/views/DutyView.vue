@@ -189,6 +189,7 @@
               <span class="text-xs text-text-muted">按每人所做值日项目的权重逐天累加 · 截至 {{ historySnapDate || '—' }}</span>
             </div>
             <div class="mb-4 flex flex-wrap items-center gap-3 opbar">
+              <button @click="openIndexSettings()" @mouseenter="prefetch(loadDutyIndexSettingsDialog)" class="bg-primary text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"><IconGlyph name="settings" :size="14" tint="current" /> 设置</button>
               <button @click="refreshDutyIndex()" class="bg-text-muted text-text-inverse px-4 py-2 rounded flex items-center gap-1.5 btn-refresh"><IconGlyph name="refresh" :size="14" tint="current" /> 刷新</button>
               <button @click="openIndexExport()" class="bg-warning text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"><IconGlyph name="download" :size="14" tint="current" /> 导出 Excel</button>
             </div>
@@ -196,6 +197,13 @@
               <StatBarList :rows="dutyIndexRows" name-key="label" :row-key="(row) => row.key" :bar-width="dutyIndexBarWidth" :value-text="(row) => row.value.toFixed(2)" empty-text="暂无值日指数数据" />
             </div>
             <ExportExcel v-if="indexExportMounted" :is-visible="indexExportVisible" :rows="indexExportRows" :fields="indexExportFields" defaultFilename="值日指数" @update:is-visible="indexExportVisible = $event" />
+            <DutyIndexSettingsDialog
+              v-if="indexSettingsMounted"
+              :visible="indexSettingsVisible"
+              :exclude-backfill="excludeBackfill"
+              @update:exclude-backfill="excludeBackfill = $event"
+              @close="indexSettingsVisible = false"
+            />
           </div>
 
           <!-- 值日记录：标题 + 菜单栏（设置 / 刷新 / 导出 Excel / 补录记录） -->
@@ -357,6 +365,7 @@ import { buildWeekDateMap } from '../utils/weekDates.js'
 import { useWeekDates } from '../composables/useWeekDates.js'
 import { getSemesterStart } from '../utils/semesterStart.js'
 import { accumulateDutyIndex } from '../utils/dutyIndex.js'
+import { unionCutoff } from '../utils/seatDailyAggregate.js'
 import { createSerialSaver } from '../utils/serialSaver.js'
 import { createLatest } from '../utils/latestOnly.js'
 import Tabs from '../components/base/Tabs.vue'
@@ -393,6 +402,8 @@ const loadDutyRecordSettingsDialog = () => import('../components/dialogs/DutyRec
 const DutyRecordSettingsDialog = defineAsyncComponent(loadDutyRecordSettingsDialog)
 const loadDutyBackfillDialog = () => import('../components/dialogs/DutyBackfillDialog.vue')
 const DutyBackfillDialog = defineAsyncComponent(loadDutyBackfillDialog)
+const loadDutyIndexSettingsDialog = () => import('../components/dialogs/DutyIndexSettingsDialog.vue')
+const DutyIndexSettingsDialog = defineAsyncComponent(loadDutyIndexSettingsDialog)
 
 const API_BASE = '/api'
 const route = useRoute()
@@ -1527,19 +1538,63 @@ async function onApplyWeightAlgorithm(weights) {
 
 // ==================== 值日指数（公平账本） ====================
 // 逐天累加：对每一天的每个值日槽位，取 dutyWeights[项目][星期] 累加到该学生名下
-const dutyIndexDaily = ref([])
+// 「屏蔽补存数据」是前端口径开关：不动快照本身，只让展示指数与排表账本都不吃 backfill 推定值。
+const DUTY_INDEX_EXCLUDE_KEY = 'class-duty-index-exclude-backfill'
+const excludeBackfill = ref(localStorage.getItem(DUTY_INDEX_EXCLUDE_KEY) === '1')
+const excludedOrigins = computed(() => (excludeBackfill.value ? ['backfill'] : []))
+watch(excludeBackfill, (v) => {
+  localStorage.setItem(DUTY_INDEX_EXCLUDE_KEY, v ? '1' : '0')
+  // 指数与排表账本都是 computed，读到同一份快照后自己按新过滤条件重算，不用重取。
+})
+
+// 展示指数截止「所选周代表日」，排表账本截止「昨日」。原来这两处各拉一次
+// /duty/daily，区间高度重叠；这里按并集只拉一次，再用各自上限截取，口径不变。
+// 与 SeatView 的 unionCutoff 同一规则：任一端为空 = 不设上限，并集也取空。
+let dutyDailyKey = ''
+let dutyDailyInflight = null
+let dutyDailyInflightKey = ''
+const dutyDailyRows = ref([])
+const dutyLedgerTo = ref('')
+function dutyRowsUpTo(to) {
+  const rows = dutyDailyRows.value
+  if (!to) return rows
+  return rows.filter(r => !r || !r.snap_date || r.snap_date <= to)
+}
+async function loadDutyDailyUnion({ force = false } = {}) {
+  const ledgerTo = shiftDateStr(localDateStr(new Date()), -1)
+  const indexTo = historySnapDate.value || ''
+  const to = unionCutoff(indexTo, ledgerTo)
+  const from = await getSemesterStart().catch(() => '')
+  const key = `${dutyMode.value}|${from}|${to}`
+  if (!force) {
+    if (dutyDailyKey === key) return
+    if (dutyDailyInflight && dutyDailyInflightKey === key) return dutyDailyInflight
+  }
+  const run = (async () => {
+    try {
+      const params = { mode: dutyMode.value }
+      if (from) params.from = from
+      if (to) params.to = to
+      const res = await axios.get(`${API_BASE}/duty/daily`, { params })
+      dutyDailyRows.value = res.data || []
+      dutyLedgerTo.value = ledgerTo
+      dutyDailyKey = key
+    } catch (e) { console.error(e) } finally {
+      if (dutyDailyInflight === run) {
+        dutyDailyInflight = null
+        dutyDailyInflightKey = ''
+      }
+    }
+  })()
+  dutyDailyInflight = run
+  dutyDailyInflightKey = key
+  return run
+}
 async function loadDutyIndex() {
   if (!historyCurrentWeek.value) return
-  try {
-    const from = await getSemesterStart()
-    const to = historySnapDate.value || ''
-    const params = { mode: dutyMode.value }
-    if (from) params.from = from
-    if (to) params.to = to
-    const res = await axios.get(`${API_BASE}/duty/daily`, { params })
-    dutyIndexDaily.value = res.data || []
-  } catch (e) { console.error(e) }
+  await loadDutyDailyUnion()
 }
+const dutyIndexDaily = computed(() => dutyRowsUpTo(historySnapDate.value || ''))
 const dutyIndexRows = computed(() => {
   // 按**学生 id** 归集：两个同名的人各算各的（此前按姓名归集，两人的次数会合并成一个数，
   // 谁都分不清自己做了几次）。历史快照里的姓名字符串按「唯一命中」折算成 id；
@@ -1547,6 +1602,7 @@ const dutyIndexRows = computed(() => {
   const { byId, unresolved } = accumulateDutyIndex(dutyIndexDaily.value, dutyWeights.value, {
     resolveName: cellDisplayName,
     resolveId: cellStudentId,
+    excludeOrigins: excludedOrigins.value,
   })
   const info = studentInfoById.value
   const rows = []
@@ -1577,7 +1633,8 @@ function dutyIndexBarWidth(row) {
 // 只刷前两者会让界面上的指数更新、排表仍拿旧账本，口径就此分叉。
 async function refreshDutyIndex() {
   try {
-    await Promise.all([loadWeight(), loadDutyIndex(), loadDutyLedger()])
+    // 指数与账本同源：一份 daily 快照 + 一份权重，不再各拉一次 daily。
+    await Promise.all([loadWeight(), loadDutyDailyUnion({ force: true })])
     notifySuccess('已刷新值日指数')
   } catch (e) { notifyError('刷新值日指数失败'); console.error(e) }
 }
@@ -1600,36 +1657,22 @@ function openIndexExport() {
 }
 
 // 载入「权重公平」所需账本：统计学期范围内、截至昨日每人累计的值日权重
-const dutyLedger = ref({})
-// 认不出身份的那份账本（名册外的人 / 历史快照里同名分不清的字符串），排表时按姓名兜底
-const dutyLedgerByName = ref({})
+// 排表账本按「昨日」上限从同一份并集快照派生，与展示指数同源但截止日不同。
+// 改成 computed 后，切周 / 屏蔽补存 / 权重变化都会自动重算，不必再单独发请求。
 async function loadDutyLedger() {
-  try {
-    const y = new Date(); y.setDate(y.getDate() - 1)
-    const to = localDateStr(y)
-    let from = ''
-    try {
-      from = await getSemesterStart()
-    } catch (_) { /* best-effort: 后端未就绪时忽略 */ }
-    const params = { mode: dutyMode.value, to }
-    if (from) params.from = from
-    const res = await axios.get(`${API_BASE}/duty/daily`, { params })
-    // 排表算法内部一律以**姓名**标识人（participants / assigned / cells 全是姓名，
-    // 见 DutyArrangementDialog.pipeline.js），所以这里取 byName 那份账本。
-    // 同名两人在这里只能合并计算 —— 合并账本会把「合计做得很多」同时算给两人，
-    // 结果是两人都被少排（对其他人略不公平，但不会把已做很多的人又排上去）；
-    // 反过来按 id 硬拆、姓名映射不到就给 0，会让同名的人被误当成「一次没做过」而被过量安排。
-    // 要真正按身份排表，得先把 pipeline 的人标识换成 id（连带 cells 存 id），另立一项。
-    const { byId, unresolved } = accumulateDutyIndex(res.data || [], dutyWeights.value, {
-      resolveName: cellDisplayName,
-      resolveId: cellStudentId,
-    })
-    // 账本按**学生身份**给排表用：两个同名的人各算各的，不会再出现「一人做两次、
-    // 两人都被少排」。认不出身份的那部分单独给一份姓名账本兜底。
-    dutyLedger.value = byId
-    dutyLedgerByName.value = unresolved
-  } catch (e) { console.error(e) }
+  await loadDutyDailyUnion()
 }
+const dutyLedgerAccounts = computed(() => accumulateDutyIndex(dutyRowsUpTo(dutyLedgerTo.value), dutyWeights.value, {
+  resolveName: cellDisplayName,
+  resolveId: cellStudentId,
+  excludeOrigins: excludedOrigins.value,
+}))
+// 账本按**学生身份**给排表用：两个同名的人各算各的，不会再出现「一人做两次、两人都被少排」。
+const dutyLedger = computed(() => dutyLedgerAccounts.value.byId)
+// 认不出身份的那份（名册外的人 / 历史快照里同名分不清的字符串），排表时按姓名兜底。
+// 排表算法内部一律以姓名标识人（participants / assigned / cells 全是姓名），
+// 同名两人在这里只能合并计算 —— 按 id 硬拆会把映射不到的人误当「一次没做过」而过量安排。
+const dutyLedgerByName = computed(() => dutyLedgerAccounts.value.unresolved)
 
 async function fetchHistoryWeeks(options = {}) {
   try {
@@ -1727,6 +1770,12 @@ async function confirmDeleteHistorySnapshot() {
     notifyError('删除快照失败，请重试'); console.error(e)
   }
 }
+
+// ==================== 值日指数设置（刷新按钮左侧） ====================
+const indexSettingsVisible = ref(false)
+const indexSettingsMounted = ref(false)
+watch(() => indexSettingsVisible.value, v => { if (v) indexSettingsMounted.value = true })
+function openIndexSettings() { indexSettingsVisible.value = true }
 
 // ==================== 值日记录：设置 / 补录 / 导出 / 刷新 ====================
 const historySettingsVisible = ref(false)

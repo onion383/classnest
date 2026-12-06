@@ -163,15 +163,15 @@ function histDaily(domain, { from, to, mode } = {}) {
   return rows.map(toRec);
 }
 
-function histInsert(domain, { weekStart = '', snapDate = '', mode = '', payload = {} } = {}) {
-  const info = db.prepare('INSERT INTO domain_history (domain, week_start, snap_date, mode, payload) VALUES (?,?,?,?,?)')
-    .run(domain, weekStart, snapDate, mode, packJson(payload, 'payload'));
+function histInsert(domain, { weekStart = '', snapDate = '', mode = '', payload = {}, origin = 'real' } = {}) {
+  const info = db.prepare('INSERT INTO domain_history (domain, week_start, snap_date, mode, payload, origin) VALUES (?,?,?,?,?,?)')
+    .run(domain, weekStart, snapDate, mode, packJson(payload, 'payload'), origin);
   return Number(info.lastInsertRowid);
 }
 
 // 幂等写入：schedule 按 week_start；duty 按 snap_date + mode；seat 按 snap_date
 function histUpsert(domain, rec = {}) {
-  const { weekStart = '', snapDate = '', mode = '', payload = {} } = rec;
+  const { weekStart = '', snapDate = '', mode = '', payload = {}, origin = 'real' } = rec;
   let row;
   if (domain === 'schedule') {
     row = db.prepare('SELECT id FROM domain_history WHERE domain = ? AND week_start = ?').get(domain, weekStart);
@@ -184,8 +184,8 @@ function histUpsert(domain, rec = {}) {
   if (row) {
     // created_at 随每次写入刷新：保留档位按「最后写入时间」算，正在用的快照不该因为
     // 最初创建得早就被自动清掉（否则「保留最近 7 天」会把活跃快照误删）。
-    db.prepare('UPDATE domain_history SET week_start = ?, mode = ?, payload = ?, created_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(weekStart, mode, packJson(payload, 'payload'), row.id);
+    db.prepare('UPDATE domain_history SET week_start = ?, mode = ?, payload = ?, origin = ?, created_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(weekStart, mode, packJson(payload, 'payload'), origin, row.id);
     id = row.id;
   } else {
     id = histInsert(domain, { weekStart, snapDate, mode, payload });
@@ -196,13 +196,17 @@ function histUpsert(domain, rec = {}) {
 }
 
 // 合并更新某天快照的 payload 字段（座位补存的「今天覆盖」用）
-function histUpdateByDate(domain, snapDate, mode, patch = {}) {
+function histUpdateByDate(domain, snapDate, mode, patch = {}, origin = null) {
   const row = mode != null
     ? db.prepare('SELECT id, payload FROM domain_history WHERE domain = ? AND snap_date = ? AND mode = ?').get(domain, snapDate, mode)
     : db.prepare('SELECT id, payload FROM domain_history WHERE domain = ? AND snap_date = ?').get(domain, snapDate);
   if (!row) return false;
   const next = { ...parsePayload(row.payload), ...patch };
-  db.prepare('UPDATE domain_history SET payload = ? WHERE id = ?').run(packJson(next, 'payload'), row.id);
+  if (origin) {
+    db.prepare('UPDATE domain_history SET payload = ?, origin = ? WHERE id = ?').run(packJson(next, 'payload'), origin, row.id);
+  } else {
+    db.prepare('UPDATE domain_history SET payload = ? WHERE id = ?').run(packJson(next, 'payload'), row.id);
+  }
   return true;
 }
 

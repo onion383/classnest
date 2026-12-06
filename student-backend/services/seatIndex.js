@@ -154,10 +154,14 @@ function aggregate({
 }
 
 // 取并集区间快照 + 结算。前端不传历史快照，避免几 MB 数据回传。
-function calculate({ types = [], weights = [], rows = 0, cols = 0, ledgerTo = '', indexTo = '' } = {}) {
+// excludeBackfill=true 只剔除自动补存的 backfill 快照（与值日指数同口径）；
+// 手动补录 manual 与没有 origin 的老快照按 real 处理，不动快照本身。
+function calculate({ types = [], weights = [], rows = 0, cols = 0, ledgerTo = '', indexTo = '', excludeBackfill = false } = {}) {
   const to = unionCutoff(indexTo, ledgerTo)
   const from = slotStore.semesterRange().start || ''
-  const days = slotStore.histDaily('seat', { from: from || undefined, to: to || undefined }).map((rec) => {
+  const days = slotStore.histDaily('seat', { from: from || undefined, to: to || undefined })
+    .filter((rec) => !excludeBackfill || (rec.origin || 'real') !== 'backfill')
+    .map((rec) => {
     const p = rec.payload || {}
     return {
       snap_date: rec.snap_date,

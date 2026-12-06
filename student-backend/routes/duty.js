@@ -275,6 +275,7 @@ function snapshotRow(rec) {
     week_start: rec.week_start,
     snap_date: rec.snap_date,
     mode: rec.mode,
+    origin: rec.origin || 'real',
     cells: p.cells || {},
     settings: p.settings || {},
     created_at: rec.created_at,
@@ -325,6 +326,7 @@ router.get('/daily', (req, res) => {
 
 // 补存历史快照：仅学期范围内。过去日期缺失才补（沿用最近一天该模式的值日表），
 // includeToday=true 时今天总是用当前值日表覆盖（启动时静默补全用）。
+// 来源标记：自动补存的过去日期 = backfill（指数可屏蔽），今天 / 手动补录整周 = real / manual。
 //
 // 大扫除（big）只在**命中日**补：它的「周期 + 星期几」决定了大扫除多久发生一次，
 // 若跟日常值日一样逐日补，值日指数算出来的「次数」永远是学期天数（对所有人一样），
@@ -375,7 +377,7 @@ router.post('/history/week', (req, res) => {
     // 命中日判定、跳过已有、沿用 prev、整批回滚全部同源。以前这里是一条裸 for 循环，
     // 中途某天写失败会留下半截周（V9-K03-03）。weekStart 固定本周一起，不随逐日 mondayOf 变。
     const { inserted, noHit } = dutyWrite.backfillHistory({
-      mode, start: weekStart, upper, weekStart, includeToday: false,
+      mode, start: weekStart, upper, weekStart, includeToday: false, origin: 'manual',
     });
     if (!inserted && noHit === 7) return res.json({ message: '该周没有大扫除日，未生成记录', inserted });
     res.json({ message: inserted ? `已生成 ${inserted} 天记录` : '该周记录已完整，无需补录', inserted });

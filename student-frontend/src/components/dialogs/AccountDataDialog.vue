@@ -190,6 +190,7 @@ import ConfirmDialog from '../base/ConfirmDialog.vue'
 import AppSelect from '../base/AppSelect.vue'
 import AppHelp from '../base/AppHelp.vue'
 import { useNotification } from '../../composables/useNotification.js'
+import { RETENTION_OPTIONS } from '../../utils/retentionPolicy.js'
 import '../../styles/dialog-transition.css'
 
 defineOptions({ name: 'AccountDataDialog' })
@@ -200,13 +201,9 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'view', 'viewSnapshots', 'viewTrash', 'changed'])
 const notify = useNotification()
 
-// 文案尽量短：选择器 w-20（80px），长文案会被截成「…近一个月」。
-const POLICY_OPTIONS = [
-  { value: '7d', label: '7 天' },
-  { value: '30d', label: '一个月' },
-  { value: '180d', label: '半年' },
-  { value: 'forever', label: '永久' },
-]
+// 档位文案与「更改审查」面板共用一份（utils/retentionPolicy.js）：
+// 两处各写一套时「一个月」和「30 天」会漂成两个说法。
+const POLICY_OPTIONS = RETENTION_OPTIONS
 const ALL_KINDS = ['messages', 'conversations', 'history', 'undo', 'albumTrash', 'receiptTrash']
 const loading = ref(false)
 const error = ref('')

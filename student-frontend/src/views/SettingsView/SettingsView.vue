@@ -291,9 +291,19 @@
       <div class="flex items-center justify-between mb-4 flex-wrap gap-2">
         <h2 id="settings-section-undo" class="text-xl font-semibold text-text flex items-center gap-2">
           <IconGlyph name="undo" :size="20" /> 更改审查
-          <AppHelp aria-label="更改审查说明" text="实心 = 这一步仍生效，空心 = 已撤销；记录跨重启保留。&#10;&#10;格子 / 行类只撤这一条；整块快照（智能排表、模板导入、编辑权重）会连同它之后的所有改动一起退回。&#10;&#10;「已失效」= 之后又被别的路径改过，撤掉那次改动即可恢复；Ctrl+Z 先提示原因，再按一次跳过。" />
+          <AppHelp aria-label="更改审查说明" text="实心 = 这一步仍生效，空心 = 已撤销；记录跨重启保留。&#10;&#10;默认永久保留，系统不会自动删除；右侧可改保留期（改短会立刻清掉超期记录）。&#10;&#10;格子 / 行类只撤这一条；整块快照（智能排表、模板导入、编辑权重）会连同它之后的所有改动一起退回。&#10;&#10;「已失效」= 之后又被别的路径改过，撤掉那次改动即可恢复；Ctrl+Z 先提示原因，再按一次跳过。" />
         </h2>
         <div class="flex items-center gap-3">
+          <!-- 保留期 + 总条数：这块面板就是这份数据本身。用户看不到「会不会被自动删」，
+               只能自己猜——而撤销是唯一的后悔药，猜错代价是拿不回来。
+               档位改小会真的删超期记录，所以走 changeUndoRetention（先按后端口径预览、再确认）。
+               与「账号数据管理」里的「撤销记录」是同一个策略值（/api/retention 的 undo 档）。 -->
+          <div class="text-xs text-text-muted flex items-center gap-1.5">
+            <span>保留</span>
+            <AppSelect :model-value="undoRetention" aria-label="更改记录保留期" :options="RETENTION_OPTIONS"
+              compact class="w-24" @change="changeUndoRetention" />
+          </div>
+          <span v-if="!undoLoading" class="text-xs text-text-muted whitespace-nowrap">已记 {{ undoPage.total }} 条</span>
           <!-- 来源筛选：与其他下拉同一套组件（原生 select 的箭头/圆角/毛玻璃都对不齐，
                而且它是浏览器原生弹层，glass 主题压不到它） -->
           <div class="text-xs text-text-muted flex items-center gap-1.5">
@@ -458,19 +468,6 @@
               class="w-56"
             />
             <AppHelp text="影响侧边栏导航图标显示风格" aria-label="图标样式说明" />
-          </div>
-
-          <!-- 标题栏/侧边栏毛玻璃配色切换 -->
-          <div class="flex items-center gap-4 mb-6">
-            <label class="text-sm font-medium text-text w-16 flex-shrink-0">顶栏配色</label>
-            <AppSelect
-              v-model="topbarColor"
-              aria-label="顶栏配色"
-              @change="onTopbarColorChange"
-              :options="topbarColorOptions"
-              class="w-56"
-            />
-            <AppHelp text="标题栏与侧边栏的毛玻璃底色（深蓝 / 白色调）" aria-label="顶栏配色说明" />
           </div>
 
           <!-- 日夜模式 + 跟随系统（同一组：组内紧凑，上下留白更大，与相邻设置分开；仅支持夜间配色的主题显示） -->
@@ -1123,6 +1120,7 @@ import { pinyinHit } from '../../utils/pinyinSearch.js'
 import '../../styles/dialog-transition.css'
 import { useSettingsSearch } from './SettingsView.search.js'
 import { useSettingsData, undoRowScrollTarget } from './SettingsView.data.js'
+import { RETENTION_OPTIONS } from '../../utils/retentionPolicy.js'
 import { undoVirtualWindow } from '../../utils/undoVirtual.js'
 import { useSettingsAppearance } from './SettingsView.appearance.js'
 import { RECEIVE } from '../../electronChannels.js'
@@ -1148,7 +1146,7 @@ const TrashPreviewDialog = defineAsyncComponent(() => import('../../components/d
 const route = useRoute()
 const router = useRouter()
 const themeStore = useThemeStore()
-const { currentTheme, allThemes, bgMaskOpacity, glassOpacity, iconStyle, topbarColor, animationsEnabled, pendingMode, nightSupported, followSystem } = storeToRefs(themeStore)
+const { currentTheme, allThemes, bgMaskOpacity, glassOpacity, iconStyle, animationsEnabled, pendingMode, nightSupported, followSystem } = storeToRefs(themeStore)
 
 // 模板 ref（搜索输入/弹窗、背景图 file input）
 const settingsSearchInput = ref(null)
@@ -1188,7 +1186,6 @@ const settingsItems = ref([
   { label: '本学期时长',               section: 'semester', py: 'bxqsc' },
   { label: '主题',                     section: 'theme',    py: 'zt' },
   { label: '图标样式',                 section: 'theme',    py: 'tbys' },
-  { label: '顶栏配色',                 section: 'theme',    py: 'dlps' },
   { label: '日夜模式',                 section: 'theme',    py: 'ryms' },
   { label: '跟随系统',                 section: 'theme',    py: 'gsxt' },
   { label: '提示合并',                 section: 'theme',    py: 'tshb' },
@@ -1217,11 +1214,6 @@ const settingsItems = ref([
 const iconStyleOptions = [
   { value: 'color', label: '彩色图标' },
   { value: 'emoji', label: 'Emoji' },
-]
-// 标题栏/侧边栏毛玻璃配色：深蓝（旧款）/ 白色调
-const topbarColorOptions = [
-  { value: 'blue', label: '深蓝' },
-  { value: 'light', label: '白色调' },
 ]
 // 日夜模式切换：日间 / 夜间（图标为标题栏同款太阳 / 月亮）
 const modeSwitchOptions = [
@@ -1458,6 +1450,9 @@ const undoTotalSteps = computed(() =>
 )
 // 撤销记录列表滚动容器（自定义滚动条的目标）
 const undoListRef = ref(null)
+// 撤销记录的保留期（'forever' | '7d' | '30d' | '180d'）。默认永久 —— 与后端
+// retentionStore.DEFAULTS.undo 一致；真值进页面时从 /api/retention 读，不在前端写死。
+const undoRetention = ref('forever')
 const busyUndo = ref(false)
 // 撤销列表首屏：空列表和「还在读」是两件事，不能都显示「暂无记录」（会闪一下假空态）
 const undoLoading = ref(true)
@@ -1802,13 +1797,13 @@ const ctx = {
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
   screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
-  securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, selectedThemeId, mergeNotifications,
+  securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, undoRetention, selectedThemeId, mergeNotifications,
   bgImageUrl, bgImageFileName, perfProcs, perfTopRatio, perfAlive, perfTotal, perfAvg, perfMax,
   perfFront, perfBackend, perfOther, perfStartupTotal, fastStartup, busyGc, busyRestartBackend, busyRestartWidget,
   busyRestartAll, _perfTimer, diskUsage, diskUsageError, busyDisk, busyPurgeThumbs, busySweepThumbs, busyVacuum, vacuumDialog, busyLogs, busyCache,
   selectedDiskKey, diskTip, diskTipSuppressed,
   // storeToRefs（也是 ref）
-  currentTheme, bgMaskOpacity, glassOpacity, iconStyle, topbarColor, animationsEnabled, pendingMode,
+  currentTheme, bgMaskOpacity, glassOpacity, iconStyle, animationsEnabled, pendingMode,
   nightSupported, followSystem,
   // computed（ref）
   user, securityLevelOptions, securityLevelHint, dbEncrypted, hasLoginPassword, securityNeedsCurrent, securityNeedsNew,
@@ -1833,14 +1828,14 @@ diskDisposables.listen(document, 'click', (ev) => ctx.onDiskOutsideClick(ev))
 
 // ===== 模板顶层绑定：由逻辑模块提供、模板用到的方法 =====
 const {
-  barPct, changeDataDir, changePassword, changeUsername,
+  barPct, changeDataDir, changePassword, changeUsername, changeUndoRetention,
   clearBgImage, clearSettingsSearch, clearUndo, closeModal, closeSecurityDialog,
   confirmAddSemester, confirmDeleteSemester, confirmLogout, confirmSearchActive, confirmSecurityLevel,
   exportDb, fmtBytes, fmtMem, fmtTs, goToSettingsSection, groupLabel, hideDiskTip, loadDiskUsage, moveSearchActive,
   onAnimationsChange, onBgImageFileChange, onBgMaskOpacityChange, onDesktopWidgetChange,
   onDialogCancel, onDialogConfirm, onFastStartupChange, onFollowSystemChange, onGlassOpacityChange, onIconStyleChange,
   onMergeNotificationsChange, onPrivacyPhraseSaved, onRollcallExcludeAbsentChange, onRollcallIncludeProvisionalChange, onSecurityLevelChange, onLoginPolicyChange, onSelectMode, onSelectSemester,
-  onSettingsSearchBlur, onSettingsSearchFocus, onThemeSelect, onToolboxChange, onTopbarColorChange,
+  onSettingsSearchBlur, onSettingsSearchFocus, onThemeSelect, onToolboxChange,
   onUsbAutoOpenChange, openAddSemester, openClassDialog, openDeleteAccount, openDeleteClass, openDir, openModal, openRenameSemester,
   purgeThumbs, sweepThumbs, vacuumDb, cancelVacuumWait, clearLogs, clearCache,
   recycleAll, redoEntry, requestDeleteSemester, restartAll, restartBackend, restartFrontend,
@@ -1910,6 +1905,8 @@ onMounted(() => {
   bgImageUrl.value = themeStore.backgroundImage
   mergeNotifications.value = (localStorage.getItem('mergeNotifications') ?? '1') === '1'
   ctx.loadUndo()
+  // 保留期是「会不会被自动删」的唯一依据：进页面读一次，不在前端猜默认值
+  ctx.loadUndoRetention()
   undoMountedOnce = true
   // 虚拟滚动：观察容器可视高度；行高在列表渲染后测（ResizeObserver 会随展开收起自动回调）。
   if (typeof ResizeObserver !== 'undefined') {
@@ -1952,6 +1949,9 @@ onActivated(() => {
     Promise.resolve(ctx.loadUndo({ silent: true, mode: 'full' })).then(() => {
       if (box && box.isConnected) box.scrollTop = keepTop
     })
+    // 保留期可能刚在「账号数据管理」里被改过（同一个策略值），切回来要重读，
+    // 否则下拉显示的还是上次进页面时的档位。
+    ctx.loadUndoRetention()
   } else undoMountedOnce = true
   // 从别的页面切回来时库文件可能已经变大，重扫一次（20s 节流在方法内）
   ctx.loadDiskUsage()

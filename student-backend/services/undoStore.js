@@ -38,12 +38,6 @@ const GEOMETRY_COUNT_TABLES = new Set(SEAT_CURRENT_SLOTS)
 // {项目:{星期:[]}} 的对象，没有行列几何，不在此列。清单从注册表引用，禁止手抄。
 const MATRIX_GEOMETRY_TABLES = new Set(MATRIX_GEOMETRY_TABLE_LIST)
 
-// 每 key 保留条数：撤销面板不分页，完全建立在这个上限上（见 undo-retention 判据）。
-const MAX_KEYS = 50
-// 时间保留期：某个 key 之后不再编辑时，它的 50 条快照会永久留存（K05-04）。
-// 30 天足够覆盖「放假回来还想撤回」的场景，又不会让 undo_history 无限增长。
-const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
-
 // 批量回退的 savepoint 序号：名字每次不同，避免重入时撞名（SQLite 同名 savepoint 会嵌套，
 // RELEASE 只释放最近一层，撞名会让外层提交落空）。
 let rewindSeq = 0
@@ -100,6 +94,8 @@ function latestByKey(key, dir, full = false) {
 // 只清本 key 会在跨 key 批次里留下「另一半还能重做」的残尾。
 // 保留策略（老的每 key 50 条 + 30 天自动删）已移除：撤销记录改由 retentionStore 统一管理，
 // 默认永久、系统绝不自动删——后悔药被悄悄删掉就退不回去了。清理由设置页用户显式触发。
+// 注意：那两个上限的**常量也已删除**，别再照它们算容量或写提示文案（曾因残留的
+// MAX_KEYS/MAX_AGE_MS 让人误判成「30 天后会自动删」，实际早就没生效）。
 function push({ key, type, label, payload, origin, source }) {
   const ts = new Date().toISOString()
   const src = source || sourceOfOrigin(origin)
@@ -615,7 +611,6 @@ function reapplyAlbumPhotoMove(targetId, records) {
 }
 
 module.exports = {
-  MAX_AGE_MS,
   // 记录表
   listAll,
   listPage,
@@ -624,7 +619,6 @@ module.exports = {
   findById,
   latestByKey,
   push,
-  MAX_KEYS,
   claimDir,
   releaseDir,
   beginRewind,

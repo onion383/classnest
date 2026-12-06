@@ -18,6 +18,7 @@ import { useNotification } from '../../composables/useNotification.js'
 import { rewindNotice, replayNotice, undoStepNotice, undoMemberNotice, apiErrorNotice } from './undoNotices.js'
 // 分页状态机与学生管理页共用同一套纯函数（first-page / append / full 口径一致）
 import { nextPageState } from '../../utils/tablePaging.js'
+import { retentionLabel } from '../../utils/retentionPolicy.js'
 
 // 这里不再自己读 Blob：响应错误拦截器（utils/blobError.js）已把失败体还原成对象，
 // 统一从 friendlyError 取文案，避免每个 blob 调用点各写一份解析。
@@ -478,6 +479,60 @@ export function useSettingsData(ctx) {
           ctx.dialog.value.confirmText = `确定(${remain})`
         }
       }, 1000)
+    },
+    // ==================== 更改记录的保留期 ====================
+    // 与「账号数据管理 → 撤销记录」同一个策略值（/api/retention 的 undo 档），
+    // 这里只是把「保留多久 / 共多少条」摆到数据旁边：这块面板就是撤销记录本身，
+    // 看不到会不会被自动删，用户只能猜（撤销是唯一的后悔药，猜错就拿不回来了）。
+    async loadUndoRetention() {
+      try {
+        const { data } = await axios.get('/api/retention')
+        const p = (data && data.policy && data.policy.undo) || ''
+        if (p) ctx.undoRetention.value = p
+      } catch (_) { /* best-effort: 读不到就保持默认「永久」展示，不影响撤销本身 */ }
+    },
+    // 改档位：缩短保留期会真的删掉超期记录，所以先按后端口径算「会删多少」，删得到就先确认。
+    async changeUndoRetention(next) {
+      const val = String(next || '')
+      const prev = ctx.undoRetention.value
+      if (!val || val === prev) return
+      let will = 0
+      if (val !== 'forever') {
+        try {
+          const { data } = await axios.post('/api/retention/preview', { undo: val })
+          will = Number(data && data.willDelete && data.willDelete.undo) || 0
+        } catch (_) { will = 0 } // 预览失败不拦：真删多少由后端回执说
+      }
+      const apply = async () => {
+        try {
+          // applyNow：先按新档位清一次超期数据再存策略（与账号数据管理「确定」同一语义）
+          const { data } = await axios.put('/api/retention', { undo: val, applyNow: true })
+          const p = (data && data.policy && data.policy.undo) || val
+          ctx.undoRetention.value = p
+          const del = Number(data && data.deleted && data.deleted.undo) || 0
+          if (del > 0) {
+            ctx.notifySuccess(`已清理超过${retentionLabel(p)}的更改记录 ${del} 条`)
+            // 删过就要重拉：列表与「已记 N 条」都要跟着变
+            await ctx.loadUndo()
+          }
+        } catch (err) {
+          ctx.undoRetention.value = prev
+          reportError(err, { action: '设置更改记录保留期' })
+        }
+      }
+      // 下拉的值只在写成功后才改：确认框里点「取消」时它自然还停在旧档位，
+      // 不需要额外还原逻辑（先乐观置新值再回滚的写法，取消路径很容易漏）。
+      // 只有真的会立刻删掉超期数据时才拦一下；没有可删记录就静默切档。
+      // 文案与其他保留期设置里的删除确认同款，不在这里报条数。
+      if (will > 0) {
+        ctx.showConfirm(
+          '您有部分数据在设置的保留时间之外，确认后会直接删除，是否继续？',
+          apply,
+          '仍要设置'
+        )
+        return
+      }
+      await apply()
     },
     // 来源标签与筛选：三类来源在面板上一眼可辨。只做前端展示过滤，
     // 不改变 rewind 的全局作用域——筛选只是「看哪些」，回退仍是「退这条及之后」。

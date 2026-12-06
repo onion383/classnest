@@ -33,7 +33,11 @@ test('切回刷新保住滚动位置：保存 scrollTop → 重拉后恢复', ()
 })
 
 test('onMounted 首拉后置标记，避免 onActivated 重复请求', () => {
-  assert.match(VUE, /ctx\.loadUndo\(\)\s*\n\s*undoMountedOnce = true/, '首拉后立刻置标记')
+  // 首拉之后可以夹别的首屏请求（如读保留期下拉的真值），但标记必须紧跟这次首拉，
+  // 不能跑到 onActivated 里——否则切回来时会先用空列表渲染一次再补拉。
+  const m = /ctx\.loadUndo\(\)([\s\S]{0,240}?)undoMountedOnce = true/.exec(VUE)
+  assert.ok(m && !/onActivated/.test(m[1]), '首拉后立刻置标记')
+  assert.match(VUE, /ctx\.loadUndoRetention\(\)/, '保留期随首屏一起读（下拉不能先显示假值）')
   assert.match(VUE, /let undoMountedOnce = false/, '标记初始为 false')
 })
 

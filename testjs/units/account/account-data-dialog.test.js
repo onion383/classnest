@@ -57,9 +57,13 @@ test('④ 首次打开聊天记录弹窗能加载（v-if 懒挂载需 immediate 
 
 test('⑤ 档位文案短且选择器紧凑（避免省略号）', () => {
   const src = read('components/dialogs/AccountDataDialog.vue')
+  const policy = read('utils/retentionPolicy.js')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
-  assert.match(src, /label:\s*'一个月'/, '不能用会被截断的长文案')
-  assert.doesNotMatch(src, /最近一个月/, '长文案会截成省略号')
+  assert.match(src, /import \{ RETENTION_OPTIONS \} from/, '档位文案走单一来源')
+  assert.match(src, /POLICY_OPTIONS = RETENTION_OPTIONS/, '弹窗直接复用共享档位')
+  // @pin student-frontend/src/utils/retentionPolicy.js#RETENTION_OPTIONS
+  assert.match(policy, /label:\s*'一个月'/, '不能用会被截断的长文案')
+  assert.doesNotMatch(policy, /最近一个月/, '长文案会截成省略号')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(src, /\bcompact\b/, '应用紧凑模式')
 })

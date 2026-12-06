@@ -51,6 +51,7 @@ test('retentionStore：undo 默认永久，且按 ts 列判超期（不是 creat
   const storeSrc = fs.readFileSync(abs('student-backend/services/retentionStore.js'), 'utf8')
   // @pin student-backend/services/retentionStore.js#*
   assert.match(storeSrc, /undo: 'undo_history'/, 'undo kind 映射 undo_history 表')
+  // @pin student-backend/services/retentionStore.js#*
   assert.match(storeSrc, /const SQL_TIME_COL = \{ undo: 'ts' \}/, 'undo 用 ts 列（该表无 created_at）')
   // @pin student-backend/services/retentionStore.js#*
   assert.match(storeSrc, /undo: 'forever'/, 'undo 默认永久')
@@ -81,3 +82,57 @@ test('前提：撤销记录的 key 仍是固定字面量（分组口径稳定）
   }
   assert.deepEqual(offenders, [], `撤销调用的 key 变成了动态值：${offenders.join(', ')}`)
 })
+
+// =========================================================================
+// 保留期可见性（2026-12-06）：撤销记录早就默认永久，但界面上只有「账号数据管理」
+// 能看到这一点；「更改审查」面板是这份数据本身，却看不到保留期与总条数——
+// 用户只能猜。这里钉两件事：
+//   1. 老上限常量不许回来（它们早已不生效，却让人误以为「30 天后自动删」）；
+//   2. 更改审查的保留期下拉真的接到 /api/retention（预览 → 确认 → applyNow）。
+// =========================================================================
+const SETTINGS_VUE = 'student-frontend/src/views/SettingsView/SettingsView.vue'
+const SETTINGS_DATA = 'student-frontend/src/views/SettingsView/SettingsView.data.js'
+const UNDO_STORE = 'student-backend/services/undoStore.js'
+
+const GUARDS = [
+  {
+    name: '撤销保留上限常量已删除（它们不再生效，留着会误导）',
+    file: UNDO_STORE,
+    ok: (s) => !/^const MAX_KEYS\s*=/m.test(s) && !/^const MAX_AGE_MS\s*=/m.test(s),
+    mutate: (s) => s.replace("let rewindSeq = 0", "const MAX_KEYS = 50\nlet rewindSeq = 0"),
+  },
+  {
+    name: '更改审查面板摆出保留期与总条数',
+    file: SETTINGS_VUE,
+    ok: (s) => /:options="RETENTION_OPTIONS"/.test(s) && /@change="changeUndoRetention"/.test(s)
+      && /已记 \{\{ undoPage\.total \}\} 条/.test(s),
+    mutate: (s) => s.replace('@change="changeUndoRetention"', ''),
+  },
+  {
+    name: '改档位先按后端口径预览、再确认、最后 applyNow',
+    file: SETTINGS_DATA,
+    ok: (s) => /\/api\/retention\/preview/.test(s) && /willDelete && data\.willDelete\.undo/.test(s)
+      && /axios\.put\('\/api\/retention', \{ undo: val, applyNow: true \}\)/.test(s)
+      && /ctx\.showConfirm\(/.test(s),
+    mutate: (s) => s.replace(", applyNow: true }", ' }'),
+  },
+  {
+    name: '只有会立刻删数据时才弹同款删除确认，没数据静默切档',
+    file: SETTINGS_DATA,
+    // @pin student-frontend/src/views/SettingsView/SettingsView.data.js#*
+    ok: (s) => /if \(will > 0\) \{[\s\S]*?ctx\.showConfirm\(\s*'您有部分数据在设置的保留时间之外，确认后会直接删除，是否继续？'/.test(s),
+    mutate: (s) => s.replace('您有部分数据在设置的保留时间之外，确认后会直接删除，是否继续？', '改为新档位？'),
+  },
+]
+
+for (const g of GUARDS) {
+  test(`[接线] ${g.name}`, () => {
+    const src = fs.readFileSync(abs(g.file), 'utf8')
+    // @pin student-frontend/src/views/SettingsView/SettingsView.vue#*
+    assert.ok(g.ok(src), `${g.file} 缺少${g.name}的接线`)
+    // 变异反证：把守护改坏后同一判据必须判红（否则判据等于没写）
+    const broken = g.mutate(src)
+    assert.notEqual(broken, src, '变异体未生效（replace 没命中）')
+    assert.ok(!g.ok(broken), `变异体仍被判绿：${g.name} 的判据没有实际约束力`)
+  })
+}

@@ -7,7 +7,11 @@ export function useSmartGroupPreview(ctx) {
     // ==================== 生成预览 ====================
     generatePreview() {
       if (ctx.groups.value.length === 0) { ctx.showReject('当前维度还没有小组，请先添加小组'); return }
-      if (ctx.roster.value.length === 0) { ctx.showReject('班级学生列表为空，无法分组'); return }
+      // 宿舍全员未填性别时 roster 会被过滤空，但确认后仍要排（空的组也照常预览），
+      // 不能报「班级学生列表为空」——那是名册真的没人时才说的话。
+      const dormAllUnknown = ctx.isDormitory && ctx.isDormitory.value
+        && ((ctx.genderUnknownNames && ctx.genderUnknownNames.value) || []).length > 0
+      if (ctx.roster.value.length === 0 && !dormAllUnknown) { ctx.showReject('班级学生列表为空，无法分组'); return }
       const result = ctx.buildAssignment()
       // 保证"换一换"每次结果与上次预览不同
       let final = result
@@ -39,6 +43,8 @@ export function useSmartGroupPreview(ctx) {
         ctx.showNewPrompt.value = true
         return
       }
+      // 宿舍维度：没填性别的人进不了任何一间宿舍，先问是继续（这些人落选）还是去学生表补
+      if (!ctx.arranged.value && genderNoticeBeforeArrange(ctx)) return
       // 首次排表时容量不够，先把「会漏掉几个人」说清楚，老师可以先去改设置
       if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
         ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
@@ -51,9 +57,25 @@ export function useSmartGroupPreview(ctx) {
       ctx.showCapacityNotice.value = false
       ctx.generatePreview()
     },
+    // 未指定性别确认：确定 → 照常排（这些人不在 roster 里，自然不会进组）；
+    // 转到学生表 → 只发事件由父组件跳页，不排表；取消 → 模板里直接收起提示。
+    onGenderNoticeConfirm() {
+      ctx.showGenderNotice.value = false
+      if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
+        ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
+        ctx.showCapacityNotice.value = true
+        return
+      }
+      ctx.generatePreview()
+    },
+    onGoStudents() {
+      ctx.showGenderNotice.value = false
+      ctx.emit('go-students')
+    },
     onParticipate() {
       ctx.showNewPrompt.value = false
       ctx.includeNew.value = true
+      if (genderNoticeBeforeArrange(ctx)) return
       // 新同学参与后名单变大，仍要先过容量提示
       if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
         ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
@@ -65,6 +87,7 @@ export function useSmartGroupPreview(ctx) {
     onNot() {
       ctx.showNewPrompt.value = false
       ctx.includeNew.value = false
+      if (genderNoticeBeforeArrange(ctx)) return
       if (!ctx.arranged.value && capacityShortage(ctx) > 0) {
         ctx.capacityNoticeText.value = capacityNoticeMessage(ctx)
         ctx.showCapacityNotice.value = true
@@ -85,6 +108,15 @@ export function useSmartGroupPreview(ctx) {
 }
 
 // —— 以下为纯逻辑辅助 ——
+// 宿舍专属：名单里有性别未填/其他的人时先弹确认，返回 true 表示拦下了这次排表。
+export function genderNoticeBeforeArrange(ctx) {
+  if (!ctx.isDormitory || !ctx.isDormitory.value) return false
+  const names = (ctx.genderUnknownNames && ctx.genderUnknownNames.value) || []
+  if (!names.length) return false
+  ctx.genderNoticeText.value = `以下学生未指定性别，导致无法进入分组：\n${names.join('、')}\n是否继续？`
+  ctx.showGenderNotice.value = true
+  return true
+}
 // 容量缺口与提示文案。口径与 pipeline 的截断完全一致：组数 × 每组上限，
 // 没设上限就不是「规格」，不提示（那时不会有人被丢掉）。
 export function capacityShortage(ctx) {

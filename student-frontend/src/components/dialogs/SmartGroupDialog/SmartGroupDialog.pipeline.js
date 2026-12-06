@@ -54,6 +54,16 @@ export function buildRoster({ dataSource, students = [], groups = [], includeNew
   return extras.length ? rosterStudents.concat(extras) : rosterStudents
 }
 
+// 可选条件：宿舍维度的男女构成由组决定，不再提供「性别比例」条件；
+// 普通维度照旧三种都给。抽成纯函数便于钉住入口行为（源码里只有这一处定义）。
+export function conditionChipsFor(isDormitory) {
+  const chips = [
+    { type: 'relation', label: '特殊关系' },
+    { type: 'identity', label: '指定身份' },
+  ]
+  return isDormitory ? chips : chips.concat({ type: 'gender', label: '性别比例' })
+}
+
 // 数据源切换时清空条件里绑定的学生选择。
 // table / all 的名单不是同一批人：旧 id 在新名单里可能根本不存在，
 // 留着就会「条件静默失效 + 下拉不回显」（A5-04）。统一在这里清，避免每个切换点各写一遍。
@@ -73,6 +83,15 @@ export function useSmartGroupPipeline(ctx) {
     buildAssignment() {
       const roster = ctx.roster.value
       const G = ctx.groups.value.length
+      // 内置宿舍的组自带 gender（0=男 1=女，空值按男，与 syncGenderGroups 同口径）。
+      // 学生按性别只进对应池；普通维度 pools 为 null，性别条件照常走 applyGender。
+      const dormGender = ctx.isDormitory && ctx.isDormitory.value
+        ? ctx.groups.value.map(g => Number(g.gender) === 1 ? '女' : '男')
+        : null
+      const pools = dormGender ? {
+        男: dormGender.flatMap((g, i) => g === '男' ? [i] : []),
+        女: dormGender.flatMap((g, i) => g === '女' ? [i] : []),
+      } : null
       ctx.satisfaction.value = {}
       const members = Array.from({ length: G }, () => new Set()) // 组 -> 学生下标集合
       const leaders = Array(G).fill(null)                          // 组 -> 组长学生下标
@@ -98,14 +117,26 @@ export function useSmartGroupPipeline(ctx) {
       // 初始：洗牌 + 均匀分配（最小组优先），只放参与分组的人。
       // 旧实现按 i % G 轮转：一旦人数超过可分配位置，多出来的人会从第 0 组
       // 重新轮一遍，全堆到前几组（「不够的组全塞第一组」）。
-      for (const si of idxs) members[leastLoadedGroup(members)].add(si)
+      for (const si of idxs) {
+        if (!pools) { members[leastLoadedGroup(members)].add(si); continue }
+        const pool = pools[roster[si].性别 === '女' ? '女' : '男']
+        if (!pool.length) continue // 该性别没有宿舍：宁可落选，也不塞进异性别组
+        members[leastLoadedIn(members, pool)].add(si)
+      }
+
+      // 某性别没有对应宿舍（或池已满）时人会落选；同步从 eligible 移除，
+      // 否则关系条件会拿到 groupOf = -1 的人，写到 members[-1] 上。
+      if (pools) for (const si of [...eligible]) if (groupOf(members, si) < 0) eligible.delete(si)
 
       // 依次应用流水线条件（条件只作用于参与分组的人）
       for (const st of ctx.stages.value) {
         if (st.type === 'relation') applyRelation(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, target, G, eligible)
         else if (st.type === 'identity') applyIdentity(ctx, st, roster, members, leaders, forcedLeaders, notLeaders, leaderKey, eligible)
-        else if (st.type === 'gender') applyGender(ctx, st, roster, members, target, G, eligible)
+        // 宿舍的男女构成由组决定，性别比例条件不再参与（入口也不再提供这个条件）
+        else if (st.type === 'gender' && !pools) applyGender(ctx, st, roster, members, target, G, eligible)
       }
+      // 关系条件可以把人挪进异性别组，收尾按性别池归位，保证预览里不会男女混住。
+      if (pools) enforceDormGender(members, leaders, roster, pools)
 
       // 收尾：保证指定组长的成立；补充每组一个组长
       // F03-03：同组多个强制组长时，流水线后者优先——把前一个人的满足记账撤销（0%）、
@@ -149,6 +180,32 @@ function leastLoadedGroup(members) {
   let best = 0
   for (let g = 1; g < members.length; g++) if (members[g].size < members[best].size) best = g
   return best
+}
+// 只在候选组里找人数最少的组（宿舍按性别分池后不能跨池取最小）
+function leastLoadedIn(members, candidates) {
+  let best = candidates[0]
+  for (const g of candidates) if (members[g].size < members[best].size) best = g
+  return best
+}
+const genderOfStudent = s => s && s.性别 === '女' ? '女' : '男'
+const genderOfGroup = (pools, g) => pools['男'].includes(g) ? '男' : '女'
+// 把错性别的人归位：先全摘出来，再按各自性别塞回对应池里人最少的组。
+// 组长名额一并校准（applyIdentity 可能已经在异性别组设过组长）。
+function enforceDormGender(members, leaders, roster, pools) {
+  const misplaced = []
+  members.forEach((set, g) => {
+    const want = genderOfGroup(pools, g)
+    for (const si of [...set]) if (genderOfStudent(roster[si]) !== want) misplaced.push(si)
+  })
+  for (const si of misplaced) for (const set of members) set.delete(si)
+  for (const si of misplaced) {
+    const pool = pools[genderOfStudent(roster[si])]
+    if (pool && pool.length) members[leastLoadedIn(members, pool)].add(si)
+  }
+  for (let g = 0; g < leaders.length; g++) {
+    const si = leaders[g]
+    if (si != null && groupOf(members, si) !== g) leaders[g] = null
+  }
 }
 function moveBody(members, leaders, si, from, to) {
   members[from].delete(si)

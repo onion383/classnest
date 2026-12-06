@@ -20,6 +20,20 @@
         @cancel="showCapacityNotice = false"
       />
 
+      <!-- 宿舍专属：未指定性别的人进不了任何一间宿舍，排表前先问 -->
+      <ConfirmDialog
+        :visible="showGenderNotice"
+        title="未指定性别"
+        :message="genderNoticeText"
+        confirm-text="确定"
+        cancel-text="取消"
+        extra-text="转到学生表设置"
+        :show-cancel="true"
+        @confirm="onGenderNoticeConfirm"
+        @cancel="showGenderNotice = false"
+        @extra="onGoStudents"
+      />
+
       <!-- 拒绝/提示 -->
       <Transition name="dialog">
       <div v-if="rejectText" class="mb-3 px-3 py-2 rounded bg-warning/15 border border-warning/40 text-warning text-sm">
@@ -162,7 +176,7 @@ import ConfirmDialog from '../../base/ConfirmDialog.vue'
 import NewComerConfirm from '../NewComerConfirm.vue'
 import AppSelect from '../../base/AppSelect.vue'
 import IconGlyph from '../../base/IconGlyph.vue'
-import { useSmartGroupPipeline, buildRoster } from './SmartGroupDialog.pipeline.js'
+import { useSmartGroupPipeline, buildRoster, conditionChipsFor } from './SmartGroupDialog.pipeline.js'
 import { useSmartGroupConditions } from './SmartGroupDialog.conditions.js'
 import { useDisposables } from '../../../utils/disposables.js'
 import { useSmartGroupPreview } from './SmartGroupDialog.preview.js'
@@ -175,15 +189,18 @@ const props = defineProps({
   groups: { type: Array, default: () => [] },
   leaderTitle: { type: String, default: '组长' },
   // 维度设置的「每组人数」：分组规格，超出可分配位置的学生不参与本次分组
-  perGroupLimit: { type: Number, default: 0 }
+  perGroupLimit: { type: Number, default: 0 },
+  // 内置宿舍维度：男女由组的 gender 决定，不提供性别比例条件
+  isDormitory: { type: Boolean, default: false }
 })
-const emit = defineEmits(['cancel', 'confirm'])
+const emit = defineEmits(['cancel', 'confirm', 'go-students'])
 
 let keySeq = 0
 const nextKey = () => `st-${++keySeq}`
 
-// 流水线：按顺序依次应用，越靠后越重要（可部分覆盖前面）
-const stages = ref([{ type: 'gender', mode: 'balanced', key: nextKey() }])
+// 流水线：按顺序依次应用，越靠后越重要（可部分覆盖前面）。
+// 宿舍维度的男女由组决定，默认不再塞一条「男女尽量均匀」。
+const stages = ref(props.isDormitory ? [] : [{ type: 'gender', mode: 'balanced', key: nextKey() }])
 // 条件行拖拽中/落点行下标（用于让位动画与源行淡出）；与 _dragIdx 分开是因为这几个要参与渲染
 const stageDragIdx = ref(null)
 const stageDragOverIdx = ref(null)
@@ -201,6 +218,9 @@ const unassignedCount = computed(() => lastResult.value?.unassigned || 0)
 // 只提示一次 —— 之后「换一换」不再打断。
 const showCapacityNotice = ref(false)
 const capacityNoticeText = ref('')
+// 宿舍专属：未指定性别的人不进组，排表前先确认是否继续
+const showGenderNotice = ref(false)
+const genderNoticeText = ref('')
 
 // 小组里出现但班级学生信息表里不存在的名字集合
 const strangerNames = computed(() => {
@@ -221,12 +241,21 @@ const dataSourceOptions = [
   { value: 'all', label: '全部同学' },
 ]
 // 参与分组的学生名单：随数据源切换（名单构造集中在 pipeline.js 的 buildRoster，便于单测）
-const roster = computed(() => buildRoster({
+const fullRoster = computed(() => buildRoster({
   dataSource: dataSource.value,
   students: props.students,
   groups: props.groups,
   includeNew: includeNew.value,
 }))
+// 宿舍维度：性别未填/其他的人进不了任何一间宿舍，从参与名单里剔除；
+// 剔除掉的名单另算出来给排表前的确认弹窗用。普通维度名单原样。
+const roster = computed(() => props.isDormitory
+  ? fullRoster.value.filter(s => s.性别 === '男' || s.性别 === '女')
+  : fullRoster.value)
+const genderUnknownNames = computed(() => props.isDormitory
+  ? fullRoster.value.filter(s => s.性别 !== '男' && s.性别 !== '女')
+    .map(s => String(s.姓名 || '').trim()).filter(Boolean)
+  : [])
 // 名单里能对应到名册学生（有 id）的人：条件行的学生下拉只列这些人（选了名单外的人也调不动）
 const poolStudents = computed(() => roster.value.filter(s => s.id != null))
 const poolStudentOptions = computed(() => poolStudents.value.map(s => ({ value: s.id, label: s.姓名 })))
@@ -235,14 +264,12 @@ const dataSourceHint = computed(() => {
   if (!roster.value.length) return '当前分组表里没有人，改选「全部同学」才能分组'
   return `只把当前分组表里已有的 ${roster.value.length} 人重新分组`
 })
-// 「现有分组表格」但表里没人 → 没有可分的人，「开始排表」置灰
-const poolEmpty = computed(() => dataSource.value === 'table' && !roster.value.length)
-// 可选条件（可拖入上方，可复用）
-const conditionChips = computed(() => [
-  { type: 'relation', label: '特殊关系' },
-  { type: 'identity', label: '指定身份' },
-  { type: 'gender', label: '性别比例' }
-])
+// 「现有分组表格」但表里没人 → 没有可分的人，「开始排表」置灰。
+// 宿舍里名单若只是被「未指定性别」过滤空，不置灰：要点排表才会弹那个确认框。
+const poolEmpty = computed(() => dataSource.value === 'table' && !roster.value.length
+  && !(props.isDormitory && genderUnknownNames.value.length > 0))
+// 可选条件（可拖入上方，可复用）：宿舍维度不提供性别比例
+const conditionChips = computed(() => conditionChipsFor(props.isDormitory))
 
 // 跨模块共享的上下文：状态为 ref（模块内 .value 访问），临时字段与方法直接挂上；
 // 三个 useXxx 的返回方法在下方 Object.assign 回填，模块间经 ctx 互相调用（运行时解析）
@@ -250,6 +277,8 @@ const ctx = {
   stages, previewGroups, rejectText, arranged, satisfaction, lastResult,
   stageDragIdx, stageDragOverIdx,
   showNewPrompt, includeNew, strangers, roster, dataSource,
+  isDormitory: toRef(props, 'isDormitory'), genderUnknownNames,
+  showGenderNotice, genderNoticeText,
   showCapacityNotice, capacityNoticeText,
   perGroupLimit: toRef(props, 'perGroupLimit'),
   students: toRef(props, 'students'),
@@ -282,7 +311,7 @@ ctx.sortStage = sortStage
 
 // 供模板调用的顶层绑定
 const { satisfactionOf, removeStage, onChipDragStart, boxDrop } = conditions
-const { startArrange, onParticipate, onNot, cancel, confirm, onCapacityNoticeConfirm, buildGroupsPreview } = preview
+const { startArrange, onParticipate, onNot, cancel, confirm, onCapacityNoticeConfirm, onGenderNoticeConfirm, onGoStudents, buildGroupsPreview } = preview
 
 function groupLabel(gi) {
   const g = props.groups[gi]
@@ -299,6 +328,8 @@ function onDataSourceChange() {
   includeNew.value = false
   showNewPrompt.value = false
   showCapacityNotice.value = false
+  showGenderNotice.value = false
+  genderNoticeText.value = ''
   ctx.resetStudentSelections()
   previewGroups.value = buildGroupsPreview()
 }
@@ -318,6 +349,8 @@ watch(() => props.visible, (v) => {
     includeNew.value = false
     showCapacityNotice.value = false
     capacityNoticeText.value = ''
+    showGenderNotice.value = false
+    genderNoticeText.value = ''
     // 每次打开都回到默认数据源（全部同学）
     dataSource.value = 'all'
   }
@@ -378,6 +411,13 @@ watch(stages, () => {
   arranged.value = false
   lastResult.value = null
 }, { deep: true })
+
+// 弹窗保活：切到宿舍维度时把残留的性别比例条件拿掉（入口也不再提供它）
+watch(() => props.isDormitory, (v) => {
+  if (!v) return
+  const i = stages.value.findIndex(s => s.type === 'gender')
+  if (i >= 0) conditions.removeStage(i)
+})
 </script>
 
 <style scoped>

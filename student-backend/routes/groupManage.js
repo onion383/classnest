@@ -375,6 +375,10 @@ router.post('/dimensions/:dimId/apply-grouping', (req, res) => {
       }
     }
 
+    // 内置宿舍：写回的性别必须和组的男/女标记一致，挡住前端 bug 或绕过界面的直接调用
+    const dormGenderError = groupDim.dormGenderMismatch(dimId, rawGroups, studentIds);
+    if (dormGenderError) return res.status(400).json({ error: dormGenderError });
+
     const spec = takeUndoSpec(req.body);
     const out = withStructureUndo(spec, dimId, () => {
       groupDim.replaceGroupMembers(dimId, rawGroups, studentIds);

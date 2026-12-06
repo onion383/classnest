@@ -256,6 +256,38 @@ function capacityOf(dimId) {
   const capacity = groups * perGroup;
   return { id: dim.id, name: dim.name, groups, perGroup, students, capacity, shortage: Math.max(0, students - capacity) };
 }
+// 内置宿舍写回校验：学生性别必须和组的男/女标记一致（0=男 1=女，空按男）。
+// 「性别」是学生表的自定义列，不在固定 schema 里：列不存在时无从判断，由前端的
+// 「未指定性别」提示兜住（那时没人会进组）；列存在时以库里的值为准，不信任前端传参。
+function dormGenderMismatch(dimId, groupsInput, studentIds) {
+  const dim = dimensionById(dimId)
+  if (!dim || !dim.is_default) return null
+  const groups = db.prepare('SELECT id, gender FROM groups WHERE dimension_id = ? ORDER BY sort_order, id').all(dimId)
+  const hasGenderCol = db.prepare('PRAGMA table_info(students)').all().some(c => c.name === '性别')
+  if (!hasGenderCol) return null
+  const byId = db.prepare('SELECT 性别 FROM students WHERE id = ?')
+  const byName = db.prepare('SELECT 性别 FROM students WHERE 姓名 = ?')
+  for (let gi = 0; gi < groupsInput.length; gi++) {
+    const expected = Number(groups[gi] && groups[gi].gender) === 1 ? '女' : '男'
+    const names = Array.isArray(groupsInput[gi]) ? groupsInput[gi] : []
+    for (let i = 0; i < names.length; i++) {
+      const name = String(names[i] ?? '').trim()
+      if (!name) continue
+      const sid = studentIds && studentIds[`${gi}:${i}`]
+      let row = sid != null ? byId.get(sid) : null
+      if (!row && sid == null) {
+        const hits = byName.all(name)
+        if (hits.length === 1) row = hits[0]
+      }
+      const actual = row && row.性别
+      if (actual !== expected) {
+        return `第 ${gi + 1} 组是${expected}生宿舍，「${name}」${actual ? `性别为${actual}` : '未指定性别'}，不能写入`
+      }
+    }
+  }
+  return null
+}
+
 // 新增一个组（排到末尾）；返回新组 id
 function addGroup(dimId, name) {
   const maxSort = db.prepare('SELECT MAX(sort_order) AS max FROM groups WHERE dimension_id = ?').get(dimId).max || 0
@@ -545,6 +577,7 @@ module.exports = {
   MAX_GROUP_COUNT,
   perGroupLimitOf,
   capacityOf,
+  dormGenderMismatch,
   addGroup,
   renameGroup,
   renameGroupsBatch,

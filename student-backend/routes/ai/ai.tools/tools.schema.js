@@ -141,10 +141,6 @@ const FRONT_SETTINGS = {
     label: '图标样式', type: 'enum', values: ['color', 'emoji'],
     notes: { color: '彩色图标' },
   },
-  topbarColor: {
-    label: '标题栏配色', type: 'enum', values: ['blue', 'light'],
-    notes: { blue: '深蓝', light: '白色调' },
-  },
   animations: { label: '动画效果', type: 'boolean', notes: { true: '开启动画', false: '关闭' } },
   bgMaskOpacity: { label: '背景遮罩不透明度', type: 'number', range: '0~1' },
   glassOpacity: { label: '毛玻璃不透明度', type: 'number', range: '0~1' },

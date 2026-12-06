@@ -184,7 +184,7 @@
 
 /* A10. 浮层：候选列表 / 右键菜单 / 搜索面板 */
 /* 视图切换（表格/时间轴）：夜间未选中标签与选中标签同色（白色）。
-   !important 用于压过 glass2 深蓝顶栏的未选中配色（同特异性，样式注入顺序不保证）。 */
+   !important 用于压过日间的未选中配色（同特异性，样式注入顺序不保证）。 */
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .view-switch-btn {
   color: #ffffff !important;
 }
@@ -305,19 +305,13 @@
 :root[data-mode="night"][data-theme="glass2"] .window-title-bar {
   border-bottom-color: var(--g2-hair);
   box-shadow: 0 1px 2px var(--alpha-black-30);
+  background-color: rgba(38, 45, 72, 0.62) !important;
+  color: #e7eaf6 !important;
 }
 :root[data-mode="night"][data-theme="glass2"] .window-title-bar::before {
   background: linear-gradient(180deg, var(--alpha-white-10) 0%, var(--alpha-white-02) 55%, var(--alpha-white-00) 100%);
 }
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .window-title-bar {
-  background-color: rgba(38, 45, 72, 0.62) !important;
-  color: #e7eaf6 !important;
-}
-:root[data-mode="night"][data-topbar-color="blue"][data-theme="glass2"] .window-title-bar {
-  background-color: rgba(48, 56, 108, 0.58) !important;
-  color: #eef1fb !important;
-}
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .window-controls .win-btn:hover {
+:root[data-mode="night"][data-theme="glass2"] .window-controls .win-btn:hover {
   background: var(--alpha-white-12);
 }
 
@@ -325,47 +319,31 @@
 :root[data-mode="night"][data-theme="glass2"] .bg-sidebar::before {
   background: linear-gradient(180deg, var(--alpha-white-10) 0%, var(--alpha-white-02) 55%, var(--alpha-white-00) 100%);
 }
-/* 兜底：与日间同理，data-topbar-color 尚未写入时也不要沿用白字/深字错配 */
 :root[data-mode="night"][data-theme="glass2"] .bg-sidebar {
-  color: #e7eaf6;
-}
-:root[data-mode="night"][data-theme="glass2"] .bg-sidebar a,
-:root[data-mode="night"][data-theme="glass2"] .bg-sidebar nav a {
-  color: #ebedf2;
-}
-:root[data-mode="night"][data-theme="glass2"] .sidebar-group-title {
-  color: #c9cedb;
-}
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar {
   background-color: rgba(38, 45, 72, 0.60) !important;
   color: #e7eaf6 !important;
   border-right-color: var(--g2-line-soft) !important;
   box-shadow: var(--g2-shadow-2), var(--g2-hl), var(--g2-edge);
 }
-:root[data-mode="night"][data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar {
-  background-color: rgba(48, 56, 108, 0.56) !important;
-  color: #eef1fb !important;
-}
-/* 白色调侧栏：文字/hover/选中改浅色。
-   2026-12-03 提亮：导航 #b7c0d8→#cfd8ea、分组标题 #96a0b9→#b6c0d8，
+/* 侧栏文字：2026-12-03 提亮，导航 #b7c0d8→#cfd8ea、分组标题 #96a0b9→#b6c0d8，
    对侧栏底分别约 10:1 / 8:1（原 8:1 / 5.5:1），保持「应用名 > 导航 > 分组」层级。 */
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a,
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar nav a {
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar a,
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar nav a {
   color: #cfd8ea !important;
 }
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar .app-name {
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar .app-name {
   color: #eef1fb !important;
 }
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .sidebar-group-title {
+:root[data-mode="night"][data-theme="glass2"] .sidebar-group-title {
   color: #b6c0d8 !important;
 }
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-hover,
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar-hover,
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
   background-color: var(--alpha-white-08) !important;
   color: #ffffff !important;
 }
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-active,
-:root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-active.rounded {
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar-active,
+:root[data-mode="night"][data-theme="glass2"] .bg-sidebar-active.rounded {
   background-color: rgba(124, 147, 255, 0.2) !important;
   color: #c7d2fe !important;
   font-weight: 600;
@@ -475,11 +453,8 @@
 :root[data-mode="night"][data-theme="glass2"] .nt-close:hover { background-color: var(--alpha-white-08) !important; color: #e7eaf6 !important; }
 
 /* B7. 视图切换（分段控件）轨道 */
-:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"])[data-topbar-color="light"] .view-switch {
+:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .view-switch {
   background-color: rgba(38, 45, 72, 0.62) !important;
-}
-:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"])[data-topbar-color="blue"] .view-switch {
-  background-color: rgba(48, 56, 108, 0.58) !important;
 }
 
 /* B8. 登录页 */

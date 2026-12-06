@@ -29,10 +29,6 @@ export function useSettingsAppearance(ctx) {
     onIconStyleChange() {
       ctx.themeStore.setIconStyle(ctx.iconStyle.value)
     },
-    // 顶栏/侧边栏毛玻璃配色：深蓝 / 白色调（立即生效）
-    onTopbarColorChange() {
-      ctx.themeStore.setTopbarColor(ctx.topbarColor.value)
-    },
     // 日夜模式（仅支持夜间配色的主题）：手动切换即视为放弃「跟随系统」
     onSelectMode(value) {
       ctx.themeStore.setMode(value)

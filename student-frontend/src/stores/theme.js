@@ -28,7 +28,6 @@ const cssUrlEscape = (u) => String(u).replace(/['\\]/g, '\\$&')
 const BG_MASK_KEY = 'app-bg-mask-opacity'
 const GLASS_KEY = 'app-glass-opacity'
 const ICON_STYLE_KEY = 'app-icon-style'
-const TOPBAR_COLOR_KEY = 'app-topbar-color'
 const ANIMATIONS_KEY = 'app-animations'
 
 // 毛玻璃主题的内置默认背景图：放于 public/ 下，随前端一起打包，属前端静态资源，
@@ -90,8 +89,6 @@ export const useThemeStore = defineStore('theme', () => {
     glassOpacity: readNumSetting(GLASS_KEY, 0.4),
     // 图标样式：'color'（彩色图标）| 'emoji'（Emoji）
     iconStyle: localStorage.getItem(ICON_STYLE_KEY) || 'color',
-    // 标题栏/侧边栏毛玻璃配色：'blue'（深蓝，旧款）| 'light'（白色调，新款默认）
-    topbarColor: localStorage.getItem(TOPBAR_COLOR_KEY) || 'light',
     // 动画效果总开关：关闭后全局禁用过渡与动画（含窗口淡入淡出、弹窗/列表动效等）
     animationsEnabled: localStorage.getItem(ANIMATIONS_KEY) !== '0',
   })
@@ -110,7 +107,6 @@ export const useThemeStore = defineStore('theme', () => {
   const bgMaskOpacity = ref(persisted.bgMaskOpacity)
   const glassOpacity = ref(persisted.glassOpacity)
   const iconStyle = ref(persisted.iconStyle)
-  const topbarColor = ref(persisted.topbarColor)
   const animationsEnabled = ref(persisted.animationsEnabled)
   // 「不画主题背景图」开关（**不持久化**，每次启动由调用方设置）。
   // 桌面小组件用：它的磨砂背景来自主进程的系统亚克力（真实透出桌面被模糊），
@@ -158,8 +154,6 @@ export const useThemeStore = defineStore('theme', () => {
     // 样式编译成本挪到空闲期，避免用户第一次点切换卡一下（详见 styles/themeLoader.js）。
     // 只在当前是日间时预热；已是夜间则夜间规则本来就在生效，无需预热。
     if (mode.value !== 'night') scheduleNightWarm()
-    // 标题栏/侧边栏毛玻璃配色：写 data-topbar-color，CSS 据此切深蓝/白色调
-    document.documentElement.dataset.topbarColor = topbarColor.value
     // 动画总开关：关闭时给根元素打 no-animations，配合全局 CSS 瞬时化所有动效
     syncNoAnimations()
     // 应用背景图（使用单引号避免 base64 data URL 中的双引号冲突）
@@ -345,7 +339,6 @@ export const useThemeStore = defineStore('theme', () => {
     bgMaskOpacity.value = p.bgMaskOpacity
     glassOpacity.value = p.glassOpacity
     iconStyle.value = p.iconStyle
-    topbarColor.value = p.topbarColor
     animationsEnabled.value = p.animationsEnabled
     applyTheme()
   }
@@ -375,12 +368,6 @@ export const useThemeStore = defineStore('theme', () => {
   const setIconStyle = (value) => {
     iconStyle.value = value
     localStorage.setItem(ICON_STYLE_KEY, value)
-  }
-
-  const setTopbarColor = (value) => {
-    topbarColor.value = value
-    localStorage.setItem(TOPBAR_COLOR_KEY, value)
-    document.documentElement.dataset.topbarColor = value
   }
 
   // 动画总开关：写 localStorage 后切换全局 no-animations。
@@ -457,7 +444,6 @@ export const useThemeStore = defineStore('theme', () => {
     bgMaskOpacity,
     glassOpacity,
     iconStyle,
-    topbarColor,
     animationsEnabled,
     suppressBackgroundImage,
     allThemes,
@@ -468,7 +454,6 @@ export const useThemeStore = defineStore('theme', () => {
     setBgMaskOpacity,
     setGlassOpacity,
     setIconStyle,
-    setTopbarColor,
     setAnimationsEnabled,
     setMode,
     toggleMode,

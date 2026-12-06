@@ -42,7 +42,7 @@
 | `glass2` | 新毛玻璃主题 | [`styles/theme-glass2.css`](../../../student-frontend/src/styles/theme-glass2.css) | 薰衣草冷雾、柔光斑、厚高光玻璃、只在大面板做模糊 |
 | 自定义 | 用户主题 | 运行时写入 CSS 变量 | store 有增删改函数，但当前界面没有创建入口；仅当 localStorage 已有数据时才会出现在主题列表 |
 
-`applyTheme()`（应用主题函数）写 `data-theme`（主题标识）、`data-mode`（日/夜模式标识）、`data-topbar-color`（顶栏配色标识）、`no-animations`（关闭动画类）、CSS 变量与背景图，并通过 `theme-chrome`（主题窗口外观）IPC（进程间通信）通知主进程调整窗口外观。三套主题的设计取舍、夜间配色、动效与排版规则见 [界面设计与交互专题](../topics/design-and-interaction.md)。
+`applyTheme()`（应用主题函数）写 `data-theme`（主题标识）、`data-mode`（日/夜模式标识）、`no-animations`（关闭动画类）、CSS 变量与背景图，并通过 `theme-chrome`（主题窗口外观）IPC（进程间通信）通知主进程调整窗口外观。三套主题的设计取舍、夜间配色、动效与排版规则见 [界面设计与交互专题](../topics/design-and-interaction.md)。
 
 ### 6. 前端关键机制
 
@@ -96,7 +96,7 @@ student-frontend/
 
 - **路由与页面**：页面路由懒加载，主视图用 `<KeepAlive :max="16">`（最多保活 16 个页面缓存）；无 `token`（登录令牌）统一跳 `/login`，`401`（未授权）去重后跳登录；首次导航请求 `/api/me`（当前账号信息接口），空闲时预取路由 `chunk`（代码分包）。
 - **请求**：统一 `axios`（HTTP 请求库）（`baseURL`（接口基址）+ `Bearer`（请求头认证方式）`token`），安全通道由 `setupSecureAxios`（安全通道装配函数）装配；网络错误配合 `waitForBackendReady`（等待后端就绪）重试，写请求不自动重发。
-- **主题**：颜色、圆角与背景走 CSS 变量及 `data-theme`（主题标识）/ `data-mode`（明暗模式）/ `data-topbar-color`（顶栏配色），不在组件写死；细则见 [界面设计与交互](../topics/design-and-interaction.md)。
+- **主题**：颜色、圆角与背景走 CSS 变量及 `data-theme`（主题标识）/ `data-mode`（明暗模式），不在组件写死；细则见 [界面设计与交互](../topics/design-and-interaction.md)。
 - **组件**：图标统一走 `IconGlyph`（统一图标组件）；弹窗异步加载，配合 `@mouseenter` + `prefetch()` 预取；Props / Emits 规范见 [components/README.md](./components/README.md)。
 - **状态与撤销**：跨页状态放 `stores/`（状态目录）；写操作登记 `/api/undo`（撤销记录接口），快捷键 `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`（撤销 / 重做），实现见 [`useUndo.js`](../../../student-frontend/src/composables/useUndo.js)（撤销组合式函数）与 [composables.md](./composables.md)。
 

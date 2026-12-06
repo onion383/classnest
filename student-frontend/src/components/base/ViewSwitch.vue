@@ -127,22 +127,17 @@ onUnmounted(() => {
   overflow: hidden;
 }
 /* glass：轨道改用与自绘标题栏 .window-title-bar 相同的毛玻璃材质
-   （同 blur/saturate 配方 + 同底色 + 同内高光），随 data-topbar-color 切深蓝/淡蓝。
+   （同 blur/saturate 配方 + 同底色 + 同内高光）。
    注意：glass 下 12px 的轨道圆角由 theme-glass.css 统一给出（与隔壁玻璃按钮一致）。
    第一层 inset 整圈描边必须保留：原先只有上下两条内高光，高光绕过圆角时会断在拐角处，
    圆角看起来像被直角截断（用户反馈）；整圈 1px 让四个角的轮廓闭合。 */
 :root:is([data-theme="glass"]) .view-switch {
   backdrop-filter: blur(24px) saturate(1.4);
+  background-color: rgba(219, 234, 254, 0.55);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.35),
     inset 0 -1px 0 rgba(255, 255, 255, 0.4);
-}
-:root[data-topbar-color="light"]:is([data-theme="glass"]) .view-switch {
-  background-color: rgba(219, 234, 254, 0.55);
-}
-:root[data-topbar-color="blue"]:is([data-theme="glass"]) .view-switch {
-  background-color: rgba(30, 64, 175, 0.55);
 }
 /* 内嵌选中块：纵向由 CSS 内缩 --vs-pad 对齐，横向宽度/位置由脚本实测当前按钮得到，
    始终落在当前选项段上（与按钮本体重合）。

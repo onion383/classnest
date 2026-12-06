@@ -364,11 +364,15 @@ const INK_OVERRIDES = [
   },
 ]
 
-// 从一份 CSS 文本里取某条规则的 color 声明（选择器允许写成片段，取第一处命中）
+// 从一份 CSS 文本里取某条规则的 color 声明。
+// 选择器必须整段结束在 `,` 或 `{` 前：裸 indexOf 的前缀匹配会让 `.bg-sidebar`
+// 命中更早出现的 `.bg-sidebar::before`，读到一条没有 color 声明的规则。
 function ruleColor(css, selector) {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, '')
-  const idx = clean.indexOf(selector)
-  assert.ok(idx >= 0, `找不到规则 ${selector}`)
+  const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const hit = new RegExp(`${esc}(?=\\s*[,{])`).exec(clean)
+  assert.ok(hit, `找不到规则 ${selector}`)
+  const idx = hit.index
   const open = clean.indexOf('{', idx)
   assert.ok(open >= 0, `${selector} 没有规则体`)
   const close = clean.indexOf('}', open)
@@ -470,11 +474,11 @@ test('变异反证：glass2 更多菜单改回基色，守卫必须红', () => {
   assertOverrideBites(broken, c, src)
 })
 
-// ---- glass2 夜间侧栏（白色调顶栏）：导航与分组标题提亮后仍保持层级 ----
+// ---- glass2 夜间侧栏：导航与分组标题提亮后仍保持层级 ----
 // 这两档曾经是 #b7c0d8 / #96a0b9，对侧栏底只有 7.97 / 5.54:1 —— 分组标题连 AAA 都不到。
 // 判据按 CSS 现读色值算真实对比度，不写死颜色字符串；改回暗色必须红。
 const SIDEBAR_FILE = 'student-frontend/src/styles/theme-glass2-night.css'
-const SIDEBAR_PREFIX = ':root[data-mode="night"][data-topbar-color="light"][data-theme="glass2"] '
+const SIDEBAR_PREFIX = ':root[data-mode="night"][data-theme="glass2"] '
 const SIDEBAR_SEL = {
   base: SIDEBAR_PREFIX + '.bg-sidebar',
   nav: SIDEBAR_PREFIX + '.bg-sidebar nav a',
@@ -505,7 +509,7 @@ function assertSidebarNightText(src) {
     '导航与分组标题亮度差不足，层级会糊成一层')
 }
 
-test('glass2 夜间侧栏（白色调顶栏）：导航 ≥10:1、分组标题 ≥7.5:1', () => {
+test('glass2 夜间侧栏：导航 ≥10:1、分组标题 ≥7.5:1', () => {
   assertSidebarNightText(fs.readFileSync(abs(SIDEBAR_FILE), 'utf8'))
 })
 

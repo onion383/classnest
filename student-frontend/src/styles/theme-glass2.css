@@ -223,7 +223,7 @@
 
 /* ------------------------------------------------------------
    3. 自绘标题栏
-   配色跟随设置页「顶栏配色」：light=白色调（默认）/ blue=深靛蓝。
+   标题栏固定为浅色玻璃底 + 深色文字。
    ------------------------------------------------------------ */
 :root[data-theme="glass2"] .window-title-bar {
   position: relative;
@@ -232,15 +232,8 @@
   box-shadow: var(--g2-shadow-1);
   contain: paint;
   overflow: hidden;
-}
-:root[data-topbar-color="light"][data-theme="glass2"] .window-title-bar {
   background-color: var(--alpha-white-62) !important;
   color: #191f2e !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .window-title-bar {
-  /* 深靛蓝：降低透光率，浅色底上白字仍保持 4.5:1 以上 */
-  background-color: rgba(40, 52, 138, 0.78) !important;
-  color: #eef1fb !important;
 }
 /* 顶部受光高光，与侧栏/卡片同一套配方 */
 :root[data-theme="glass2"] .window-title-bar::before {
@@ -259,11 +252,8 @@
   z-index: 1;
 }
 /* 窗口控制按钮：hover 用低对比遮罩；win-btn 不参与下面的全局按钮圆角 */
-:root[data-topbar-color="light"][data-theme="glass2"] .window-controls .win-btn:hover {
+:root[data-theme="glass2"] .window-controls .win-btn:hover {
   background: rgba(84, 94, 120, 0.12);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .window-controls .win-btn:hover {
-  background: var(--alpha-white-16);
 }
 :root[data-theme="glass2"] .window-controls .win-btn-close:hover {
   background: #e81123;
@@ -281,24 +271,11 @@
   position: relative;
   z-index: 1;
   overflow: hidden;
-  /* 兜底色：设置项尚未写入 data-topbar-color 时也不会沿用旧主题的白字 */
-  color: #191f2e;
-}
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar {
   background-color: var(--alpha-white-58) !important;
   /* 侧栏本体挂着 text-text-inverse（白字），浅玻璃底上必须改成深字 */
   color: #191f2e !important;
   border-right-color: var(--g2-line-soft) !important;
   box-shadow: var(--g2-shadow-2), var(--g2-hl), var(--g2-edge);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar {
-  background-color: rgba(40, 52, 138, 0.78) !important;
-  color: #eef1fb !important;
-  border-right-color: transparent !important;
-  box-shadow:
-    0 12px 32px -8px rgba(23, 30, 54, 0.26),
-    var(--g2-hl),
-    var(--g2-edge);
 }
 :root[data-theme="glass2"] .bg-sidebar::before {
   content: '';
@@ -315,33 +292,26 @@
 :root[data-theme="glass2"] .nav-item {
   border-radius: var(--radius-control);
 }
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a,
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar nav a {
-  color: #3d4661 !important;
-}
 :root[data-theme="glass2"] .bg-sidebar a,
 :root[data-theme="glass2"] .bg-sidebar nav a {
-  color: #3d4661;
+  color: #3d4661 !important;
 }
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar .app-name {
+:root[data-theme="glass2"] .bg-sidebar .app-name {
   color: #191f2e !important;
 }
-:root[data-topbar-color="light"][data-theme="glass2"] .sidebar-group-title {
+:root[data-theme="glass2"] .sidebar-group-title {
   color: #5f6980 !important;
 }
-:root[data-theme="glass2"] .sidebar-group-title {
-  color: #495062;
-}
 /* hover：浅色底压一层更亮的玻璃 */
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-hover,
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
+:root[data-theme="glass2"] .bg-sidebar-hover,
+:root[data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
   background-color: var(--alpha-white-78) !important;
   color: #191f2e !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 /* 选中：强调色淡底 + 内描边 + 柔光，不用荧光描边 */
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-active,
-:root[data-topbar-color="light"][data-theme="glass2"] .bg-sidebar-active.rounded {
+:root[data-theme="glass2"] .bg-sidebar-active,
+:root[data-theme="glass2"] .bg-sidebar-active.rounded {
   background-color: var(--color-primary-light) !important;
   color: var(--g2-accent-strong) !important;
   font-weight: 600;
@@ -349,37 +319,6 @@
     inset 0 0 0 1px rgba(91, 124, 250, 0.28),
     inset 0 1px 0 var(--alpha-white-60),
     0 2px 10px rgba(91, 124, 250, 0.18);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar a,
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar nav a {
-  color: #f4f6ff !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar .app-name {
-  color: #ffffff !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .sidebar-group-title {
-  color: #e6eafb !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar-hover,
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar a:hover:not(.bg-sidebar-active) {
-  background-color: var(--alpha-white-14) !important;
-  color: #ffffff !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar-active,
-:root[data-topbar-color="blue"][data-theme="glass2"] .bg-sidebar-active.rounded {
-  background-color: var(--alpha-white-20) !important;
-  color: #ffffff !important;
-  font-weight: 600;
-  box-shadow:
-    inset 0 0 0 1px var(--alpha-white-22),
-    inset 0 1px 0 var(--alpha-white-20),
-    0 2px 10px rgba(23, 30, 54, 0.16);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .sidebar-scroll::-webkit-scrollbar-thumb {
-  background: var(--alpha-white-34);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .sidebar-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--alpha-white-50);
 }
 
 /* ------------------------------------------------------------
@@ -861,24 +800,10 @@
   backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-saturate));
   border-radius: var(--radius-control);
   box-shadow: var(--g2-hl);
-}
-:root[data-topbar-color="light"][data-theme="glass2"] .view-switch {
   background-color: var(--alpha-white-62) !important;
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .view-switch {
-  background-color: rgba(40, 52, 138, 0.72) !important;
 }
 :root[data-theme="glass2"] .view-switch-btn.on {
   color: var(--color-text-inverse, #ffffff);
-}
-/* 深靛蓝配色下分段控件的轨道是深色底，而未选中标签的默认色是
-   --color-text-secondary（深灰蓝），压上去基本读不出来 —— 这里改成浅色。
-   （旧 glass 主题同样存在这个对比度问题，新主题顺手修掉。） */
-:root[data-topbar-color="blue"][data-theme="glass2"] .view-switch-btn {
-  color: rgba(238, 241, 251, 0.9);
-}
-:root[data-topbar-color="blue"][data-theme="glass2"] .view-switch-btn.on {
-  color: #ffffff;
 }
 
 /* 弹窗遮罩的透明底 + 背景模糊由 utilities.css 的非 glass 规则统一提供，
@@ -991,18 +916,6 @@
 :root[data-theme="glass2"] .dtf-search-input:focus {
   background-color: var(--g2-glass-strong);
   border-color: var(--g2-accent);
-}
-
-/* ---------- 侧边栏自定义滚动条：与 glass2 冷雾玻璃一致 ----------
-   日间/夜间的滑块颜色统一由 utilities.css 的 --sidebar-* 提供；
-   这里只补「深靛蓝侧栏」的浅色版本，避免深色轨道上出现一条看不见的冷灰滑块。 */
-:root[data-topbar-color="blue"][data-theme="glass2"] {
-  --sidebar-track: rgba(255, 255, 255, 0.1);
-  --sidebar-thumb: rgba(255, 255, 255, 0.42);
-  --sidebar-thumb-hover: rgba(255, 255, 255, 0.62);
-  --sidebar-arrow: rgba(255, 255, 255, 0.72);
-  --sidebar-arrow-hover: #ffffff;
-  --sidebar-arrow-bg-hover: rgba(255, 255, 255, 0.14);
 }
 
 /* ---------- 空态配色：玻璃主题底色下重定图标/文字/按钮 ----------

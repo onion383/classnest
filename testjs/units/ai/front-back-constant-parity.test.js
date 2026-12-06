@@ -121,7 +121,7 @@ test('变异反证：给前端标签塞一个后端不存在的表名，反向�
 test('⑥ 后端 FRONT_SETTINGS 白名单每项，设置提案说明都显示各自的中文名', async () => {
   const { frontProposalHint } = await loadMessages()
   const settingKeys = Object.keys(schema.FRONT_SETTINGS)
-  assert.ok(settingKeys.length >= 8, '后端设置项白名单不应为空')
+  assert.ok(settingKeys.length >= 7, '后端设置项白名单不应为空')
   for (const key of settingKeys) {
     const hint = frontProposalHint({ kind: 'front', key })
     // 后端白名每项自带 label（如 theme→'主题'）。提案说明必须展示这个具体中文名，
@@ -154,7 +154,7 @@ test('⑥ 前端设置枚举值标签与 schema.values 双向集合相等（V9-I
   const extra = [...frontKeys].filter((v) => !schemaValues.has(v))
   assert.deepEqual(missing, [], `前端值标签漏了 schema 枚举值：${missing.join(', ')}`)
   assert.deepEqual(extra, [], `前端值标签有 schema 已不存在的值：${extra.join(', ')}`)
-  assert.ok(schemaValues.size >= 9, 'schema 枚举值不该被清空导致空集合假绿')
+  assert.ok(schemaValues.size >= 7, 'schema 枚举值不该被清空导致空集合假绿')
 
   // 散文 description 是给模型看的说明，同样要逐个点到每个枚举值
   const desc = schema.frontSettingTool.function.description
@@ -201,7 +201,7 @@ function switchCaseKeys(file, methodName) {
 
 test('⑥ 设置项「键」三处对账：schema 声明 ↔ 前端读/写 switch ↔ 工具描述（V9-I-31）', () => {
   const schemaKeys = Object.keys(schema.FRONT_SETTINGS).sort()
-  assert.ok(schemaKeys.length >= 8, 'schema 设置项不该被清空导致空集合假绿')
+  assert.ok(schemaKeys.length >= 7, 'schema 设置项不该被清空导致空集合假绿')
 
   const EXEC = 'student-frontend/src/composables/ai/aiExec.js'
   for (const method of ['_readFrontSetting', '_setFrontSetting']) {

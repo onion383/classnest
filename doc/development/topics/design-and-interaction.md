@@ -137,7 +137,6 @@ App
 | `data-theme`（主题标识） | [`main.js`](../../../student-frontend/src/main.js) 启动前写一次；[`stores/theme.js`](../../../student-frontend/src/stores/theme.js) 的 `applyTheme()`（应用主题函数）后续维护 | 选择 `base` / `glass` / `glass2`（未知 id 会被 `setTheme` 拒绝并回落 `glass`） |
 | `data-mode`（日/夜模式标识） | 同上，取值 `day` / `night` | 日/夜配色层，与主题正交 |
 | `data-page`（页面标识） | [`App.vue`](../../../student-frontend/src/App.vue) 的 `syncPageKey()`（同步页面标识函数） | 旧版「每页一个模块色」的入口；当前被 `theme-base-accent.css` 的 B 方案统一成深蓝 |
-| `data-topbar-color`（顶栏配色标识） | `applyTheme()`（应用主题函数） | 毛玻璃标题栏/侧边栏的「深蓝 / 白色调」两档 |
 | `has-bg-image`（有背景图标记） | `applyTheme()`（应用主题函数） | 是否有背景图，决定遮罩层与玻璃配方是否启用 |
 | `bg-night-default`（夜间默认底图标记） | `applyTheme()`（应用主题函数） | `glass + 夜间 + 未自选图`：使用更轻的夜间遮罩 |
 | `no-animations`（关闭动画类） | `syncNoAnimations()`（同步动画开关函数） | 关闭全部过渡/动画 |
@@ -204,7 +203,7 @@ index.css（入口，始终加载）
 - **配色**：页面底 `#f0f4f8`，主色 `#3b82f6`，卡片 `--alpha-white-92`（92% 白玻璃），侧栏 `--alpha-white-70`（70% 白玻璃），文字 `#1e293b / #475569 / #64748b`（主文字 / 次要文字 / 弱化文字）。
 - **材质配方**（[`theme-glass.css`](../../../student-frontend/src/styles/theme-glass.css)）：
   - 统一玻璃 = 底色 + `blur(24px) saturate(1.4)`（模糊 24px、饱和度 1.4）+ 顶部受光渐变（`linear-gradient(180deg, alpha-white-22 → 06 → 00)`，即「顶部 22% 白到透明的受光渐变」）+ 内高光。
-  - 标题栏、内容卡、弹窗、班费表容器、网格表格全部引用同一组 `--sidebar-glass-bg`（侧栏玻璃底色）/ `--sidebar-glass-blur`（侧栏玻璃模糊）；`data-topbar-color=blue`（顶栏配色为深蓝）时侧栏与标题栏用深蓝 `rgba(30,64,175,.55)`，`light`（顶栏配色为白色调）用淡蓝 `rgba(219,234,254,.55)`。
+  - 标题栏、内容卡、弹窗、班费表容器、网格表格全部引用同一组 `--sidebar-glass-bg`（侧栏玻璃底色）/ `--sidebar-glass-blur`（侧栏玻璃模糊）；侧栏与标题栏固定用淡蓝玻璃 `rgba(219,234,254,.55)` + 深色文字。
   - 组件透明玻璃层的基准由设置页滑块 `--glass-opacity`（玻璃层透明度，默认 0.4）驱动。
 - **按钮**：给**所有** `button`（按钮）加 1px 描边、内高光与 `::before`（前置伪元素）荧光描边环（渐变遮罩只留 1px 边），按压 `translateY(1px)`（向下位移 1px）；彩色按钮改成半透明玻璃底 + 深色字。这带来一个副作用：不想被套皮肤的按钮必须用 `.dlg-close`（弹窗关闭按钮类）/ `.btn-plain`（无边框按钮类）或在组件层用 `!important` 压掉（[`utilities.css`](../../../student-frontend/src/styles/utilities.css) 已收口）。
 - **背景**：

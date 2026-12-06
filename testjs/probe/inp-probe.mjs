@@ -912,7 +912,6 @@ async function main() {
     const area = glass.reduce((a, e) => { const r = e.getBoundingClientRect(); return a + r.width * r.height }, 0);
     return {
       theme: document.documentElement.dataset.theme,
-      topbar: document.documentElement.dataset.topbarColor,
       hasBgImage: document.documentElement.classList.contains('has-bg-image'),
       bodyBg: (cs(document.body, 'backgroundImage') || '').slice(0, 56),
       bodyBgAttach: cs(document.body, 'backgroundAttachment'),

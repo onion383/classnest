@@ -30,7 +30,6 @@ export const SETTINGS_ITEMS = [
   { label: '本学期时长',               section: 'semester', py: 'bxqsc' },
   { label: '主题',                     section: 'theme',    py: 'zt' },
   { label: '图标样式',                 section: 'theme',    py: 'tbys' },
-  { label: '顶栏配色',                 section: 'theme',    py: 'dlps' },
   { label: '提示合并',                 section: 'theme',    py: 'tshb' },
   { label: '动画效果',                 section: 'theme',    py: 'dhxg' },
   { label: '背景遮罩层（有自定义背景图时）', section: 'theme', py: 'bjzzc' },

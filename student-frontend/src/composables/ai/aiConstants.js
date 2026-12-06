@@ -51,7 +51,7 @@ export const DOC_UNDO_KEY = {
 }
 // 前端设置项的展示名（AI 的 propose_frontend_setting 提案用，供预览与提示文案）
 export const FRONT_LABELS = {
-  theme: '主题', mode: '日夜模式', iconStyle: '图标样式', topbarColor: '标题栏配色',
+  theme: '主题', mode: '日夜模式', iconStyle: '图标样式',
   animations: '动画效果', bgMaskOpacity: '背景遮罩不透明度', glassOpacity: '毛玻璃不透明度',
   mergeNotifications: '提示合并',
 }
@@ -63,7 +63,6 @@ export const FRONT_VALUE_LABELS = {
   base: '彩色色块', glass: '毛玻璃', glass2: '新毛玻璃',
   day: '日间', night: '夜间',
   color: '彩色图标', emoji: 'Emoji',
-  blue: '深蓝', light: '白色调',
 }
 
 // AI 表 key → 业务页路由（与后端 routes/search.js 的 route 保持一致），

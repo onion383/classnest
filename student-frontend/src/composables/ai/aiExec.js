@@ -280,7 +280,6 @@ export function useAiExec(ctx) {
         case 'theme': return store.currentTheme || 'glass'
         case 'mode': return store.pendingMode === 'night' ? 'night' : 'day'
         case 'iconStyle': return store.iconStyle || 'color'
-        case 'topbarColor': return store.topbarColor || 'light'
         case 'animations': return !!store.animationsEnabled
         // store 的不透明度本身就是 number（0 是合法值），直接透传即可
         case 'bgMaskOpacity': return store.bgMaskOpacity
@@ -296,7 +295,6 @@ export function useAiExec(ctx) {
         case 'theme': store.setTheme(String(value)); break
         case 'mode': store.setMode(value === 'night' ? 'night' : 'day'); break
         case 'iconStyle': store.setIconStyle(String(value)); break
-        case 'topbarColor': store.setTopbarColor(String(value)); break
         case 'animations': store.setAnimationsEnabled(!!value); break
         // clamp 收口在主题 store 的两个 setter（utils/numSetting.js#clampNumSetting）：
         // 这里不要再写一份 Number.isFinite —— 规则分叉时 AI 传 1.5 会绕过 clamp。

@@ -118,8 +118,9 @@ classnest/
     - 提案：`pendingProposal`（待确认的写入提案，`null` 表示无）。
     - 权限与联网：`permissionMode`（`'approve'`（全部审批）/ `'full'`（完全权限），默认 `'approve'`）、`webSearch`（是否开启联网搜索，默认 `true`）、`searchAvailable`（当前模型是否支持联网，默认 `false`，仅 DeepSeek）。
     - 模型与技能：`modelId`（当前模型 id，默认 `null`）、`modelOptions`（可选模型列表）、`skillOptions`（可用技能名列表）、`selectedSkills`（本轮已选技能名列表）。
+    - 排队消息：`queued`（`[{ id, text, files, conversationId }]`，输入框上方逐条显示，每条带 ↑ 插队与 ✕ 移除）。
   - `emits`（向父级抛出的动作）
-    - 输入与发送：`update:input`（新文本）、`send`（提交本轮输入，无 payload）、`interrupt`（中断流式，无 payload）。
+    - 输入与发送：`update:input`（新文本）、`send`（提交本轮输入，无 payload）、`interrupt`（中断流式，无 payload）、`remove-queued`（按 `id` 从等待队列移除）、`promote-queued`（按 `id` 把排队消息送到当前流：纯文本经 `POST /api/ai/chat/inject` 在下一轮工具调用前并入上下文；后端下发 `injected` 事件表示已被消费，前端在插入点把当前助手气泡封口、后续 delta 写进新气泡（点一次 ↑ 就多一个回合），没赶进工具轮窗口的由流末 `sendFollowUp()` 兜底起一轮；带附件只置顶、等整轮结束按原路径发）。落库顺序为「上一段 AI → 用户补充 → 下一段 AI」，与界面一致。
     - 附件与截屏：`attach`（新增一个附件对象：`name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel`；可连续触发）、`remove-attachment`（按 `id` 移除一个）、`screenshot`（请求截屏，无 payload）。
     - 分步提问：`pick`（`page` + 选项值）、`other`（`page` + 自定义文本）、`next` / `submit` / `skip` / `dismiss`（下一题 / 提交 / 跳过 / 关闭，无 payload）。
     - 提案：`confirm`（确认执行提案）、`dismiss-proposal`（关闭提案，无 payload）。
@@ -135,4 +136,5 @@ classnest/
 - `AiComposer`（输入器组件）的 `/` 技能、`Enter` / `Shift+Enter` 快捷键、附件上传依赖父级传入的 `busy`（忙碌中）/ `askCurrent`（当前询问对象）等状态，不能改成组件内部自持。
 - `AiProposalTable`（AI 提案明细表）在 `tables/`（表格组件目录）维护，本组只链接，避免两处改列或样式。
 
+- `AiContextRing.vue`：AI 上下文占比环（SVG 圆环 + 三档色），数据来自 `/api/ai/models` 的 `context_window` / `compress_at`；与后端压缩阈值共用 `ai.contextWindow.js` 的估算口径。
 ---

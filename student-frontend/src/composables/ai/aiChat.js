@@ -6,6 +6,7 @@ import { useThemeStore } from '../../stores/theme.js'
 import { ASK_OTHER_KEY, AI_PERMISSION_FULL } from './aiConstants.js'
 import { apiFetch } from '../../utils/apiUrl.js'
 import { normalizeAsk } from './aiMessages.js'
+import { needsManualConfirm, proposalScale, bulkConfirmNote } from './aiProposalScale.js'
 import { encodeStreamRequest, decodeStreamEvent, resetSession, safe, SECURE_UNAVAILABLE } from '../secureChannel.js'
 import { classScopeKey } from '../../utils/classScope.js'
 import { nextTick } from 'vue'
@@ -14,8 +15,12 @@ import { nextTick } from 'vue'
 // reason 步骤时就地替换（位置不动、不新增），随后换回后端真实 id。
 const LIVE_REASON_ID = '_live_reason'
 
-// 过程块（思考链）的自动展开：只在「正文还没开始输出」且「用户没手动收起过」时生效。
-//
+// 消息上是否挂着导出规格：导出算「有内容」，不能把只导出了文件的一轮判成空回复。
+function hasExportSpec(m) {
+  return !!((m && m.exportFiles && m.exportFiles.length) || (m && m.exportImages && m.exportImages.length))
+}
+
+// 过程块（思考链）的自动展开：只在「正文还没开始输出」且「用户没手动收起过」时生效。//
 // ★ 为什么不能无条件置 true：后端每轮是先流完正文、再补发这一轮的「思考」步骤
 //   （ai.conversations.js 里 step 在 delta 之后）。无条件展开就等于「回答写完了，
 //   把刚收起的思考链又弹开」，紧接着 done 再收起 —— 回复末尾总会闪一次「展开又关闭」。
@@ -428,6 +433,11 @@ export function useAiChat(ctx) {
       if (!isAuto) {
         ctx.input.value = ''
         ctx.attachedFiles.value = []
+        // 用户主动发消息时贴底一次：页面可能还停在历史上方，新消息与回复落在下面看不见。
+        // 复用打开/切换会话同款 stickBottom（开跟随 + 贴底），不改 _stickOn 的翻历史判定，
+        // 也不碰流中/流末原有的滚动逻辑 —— 只在发送这一刻触发一次。
+        // 自动反馈轮（回答提问 / 执行提案后续跑）不调：那时用户可能在翻历史，强制贴底等于抢滚动。
+        ctx.stickBottom()
       }
       try {
         ctx.conversationId.value = await ctx.ensureConversation()
@@ -505,6 +515,55 @@ export function useAiChat(ctx) {
     removeQueued(id) {
       ctx.queuedMessages.value = ctx.queuedMessages.value.filter((q) => q.id !== id)
     },
+    // 把排队消息提到队首（输入框上方的 ↑）：
+    // · 纯文本 → 立刻送进正在跑的流，下一轮工具调用前并入上下文（AI 想错时当场纠正）；
+    // · 带附件 → 只置顶，等整条链结束后按原路径发送（ inject 只传文本，附件会丢）。
+    promoteQueued(id) {
+      const list = ctx.queuedMessages.value
+      const i = list.findIndex((q) => q.id === id)
+      if (i < 0) return
+      const q = list[i]
+      // 原地挪动：数组引用不变（组件正 v-for 着它），附件等字段随对象一起搬走。
+      // 已在队首也要往下走 —— ↑ 的语义是「现在就送进去」，不只是排序。
+      if (i > 0) { list.splice(i, 1); list.unshift(q) }
+      if ((q.files || []).length || !ctx.conversationId.value) return
+      ctx.injectQueued(q).catch((e) => reportError(e, { action: '插队纠正' }))
+    },
+    // 「插队纠正」也是一次**分段**：当前助手消息在这里封口，用户消息接在它后面，
+    // 后续输出进新气泡 —— 用户点一次 ↑ 就多一个回合（AI 段 → 用户补充 → AI 段）。
+    // 落库顺序与界面一致：先把上一段 AI 写库（拿到 id，后续 update 覆盖最终内容），
+    // 再写用户消息。这样刷新后从库里重建的上下文顺序不会颠倒。
+    async injectQueued(q) {
+      const convId = ctx.conversationId.value
+      if (!convId) return
+      const { data } = await axios.post('/api/ai/chat/inject', { conversationId: convId, text: q.text })
+      // 期间切了会话：这句不能写进新会话里
+      if (ctx.conversationId.value !== convId) return
+      const msgs = ctx.messages.value
+      const at = msgs.findLastIndex((m) => m && m.role === 'assistant' && m._live)
+      if (at < 0) return
+      const prev = msgs[at]
+      if (prev._id == null) {
+        prev._id = await ctx.persistMessage('assistant', prev.content || '', undefined, ctx._buildProc(prev))
+      }
+      const uid = await ctx.persistMessage('user', q.text)
+      msgs.splice(at + 1, 0, { role: 'user', content: q.text, _id: uid, _injected: true })
+      // 已从「等待发送」队列出去，sendNextQueued 不会再发第二遍
+      ctx.queuedMessages.value = ctx.queuedMessages.value.filter((x) => x.id !== q.id)
+      // 后端若在本轮工具间隙消费了它，会发 injected 事件把它划掉；
+      // 没收到确认的，流末兜底起一轮，保证「发了就有回应」。
+      ctx.pendingCorrections.value.push({ id: data && data.id, text: q.text })
+    },
+    // 兜底：纠正没赶上当前流的工具轮窗口时，起一轮回复。
+    // 用户消息已落库并已在 messages 里，这里只补一个助手占位，绝不重复写库。
+    async sendFollowUp() {
+      if (!ctx.conversationId.value || ctx.busy.value) return
+      ctx.stickBottom()
+      ctx.messages.value.push({
+        role: 'assistant', loading: true, content: '', _live: true, steps: [], processOpen: true, isError: false,
+      })
+      await ctx._streamReply()
+    },
     // 向 /api/ai/chat/stream 发起请求，把回复流式写入目标助手消息（发送 / 重试共用；不传则取最后一条助手）
     async _streamReply(target) {
       ctx.busy.value = true
@@ -516,7 +575,7 @@ export function useAiChat(ctx) {
       ctx.streamDepth.value++
       // 「中断」按钮通过它停止本次响应：abort 后 fetch 读取会抛 AbortError
       ctx.abortCtrl.value = new AbortController()
-      const cont = target && target.role === 'assistant' ? target : null
+      let cont = target && target.role === 'assistant' ? target : null
       let last = cont || ctx.messages.value[ctx.messages.value.length - 1]
       ctx.scrollBottom()
       try {
@@ -688,11 +747,31 @@ export function useAiChat(ctx) {
             } else if (evt.type === 'ask') {
               last.ask = normalizeAsk(evt.ask)
             } else if (evt.type === 'export_file') {
-              // AI 导出的文件规格：流结束后再弹保存对话框，避免打断正在输出的正文
-              last.exportFile = evt.exportFile
+              // 一回合可能导出多个文件（「成绩导成 Excel、请假导成 CSV」）：追加而不是覆盖，
+              // 卡片聚合显示，保存时多个打成一个 zip（见 aiFiles.describePendingExport）
+              if (!last.exportFiles) last.exportFiles = []
+              last.exportFiles.push(evt.exportFile)
             } else if (evt.type === 'export_image') {
-              // AI 导出的排布图规格：同样等流结束后渲染 PNG 并弹保存对话框
-              last.exportImage = evt.exportImage
+              // 排布图同理：同一回合多张图一起待确认
+              if (!last.exportImages) last.exportImages = []
+              last.exportImages.push(evt.exportImage)
+            } else if (evt.type === 'injected') {
+              // 后端确认这条纠正已并入下一轮工具调用 —— 流末不必再兜底起一轮
+              ctx.pendingCorrections.value = ctx.pendingCorrections.value.filter((c) => c.id !== evt.id)
+              // 分段：当前助手消息到插入点封口，后续 delta 写进新气泡。
+              // 一次 ↑ = 多一个回合；上一段的落库内容补齐到这一刻。
+              if (last && last._live) {
+                const prev = last
+                prev._live = false
+                prev.processDone = true
+                if (prev._id != null) await ctx.updateMessage(prev._id, prev.content || '', ctx._buildProc(prev))
+                last = {
+                  role: 'assistant', loading: true, content: '', _live: true,
+                  steps: [], processOpen: true, isError: false,
+                }
+                ctx.messages.value.push(last)
+                cont = last
+              }
             } else if (evt.type === 'err') {
               // code='conversation_missing'：后端发现会话已被删除（前后端状态不一致）。
               // 必须清掉失效的 conversationId，否则每次发送都用同一个死 id → 每次都失败，
@@ -718,13 +797,15 @@ export function useAiChat(ctx) {
               last.tokens = evt.tokens || 0
               last.promptTokens = evt.promptTokens || 0
               last.completionTokens = evt.completionTokens || 0
+              // 上下文压缩说明（{count} = 本轮真压了 N 条；{pending} = 已排后台压缩）
+              if (evt.compressed) last.compressed = evt.compressed
               if (cont) {
                 // 续写：把本轮正文追加到基础正文之后（reply 为最终轮正文，含 record 数据块）
                 const round = evt.reply != null ? evt.reply : ''
                 last.content = (last._baseContent ? last._baseContent + '\n\n' : '') + round
               } else if (!last.proposal) {
                 // 以后端的 reply 为准：它是最终轮的正文，且包含 show_record 生成的 record 数据块
-                last.content = evt.reply || last.content || ((last.ask || last.exportFile || last.exportImage) ? '' : '（无内容）')
+                last.content = evt.reply || last.content || ((last.ask || hasExportSpec(last)) ? '' : '（无内容）')
               }
               // 提问轮不再把问题写进气泡正文：问题以「向你提问」步骤呈现在过程块，选项在浮窗里给出
               // 过程结束后自动收起；若没有任何过程内容，整块自行消失
@@ -732,11 +813,10 @@ export function useAiChat(ctx) {
             }
           }
         }
-        // AI 导出：流结束后弹出系统保存对话框生成并保存文件 / 排布图
-        ctx.triggerPendingExport(last)
-        ctx.triggerPendingImage(last)
+        // AI 导出：流结束后**不再自动弹系统保存框**，只把规格留在消息上，
+        // 由 AiComposer 的「AI 想保存一份文件」卡片等用户点保存（pendingExport computed）。
         // 空回复兜底要先判定，再决定落不落库 —— 否则「未收到回复」会被当成一条真的助手消息写进历史
-        if (last.content === '' && !last.proposal && !last.ask && !last.exportFile && !last.exportImage) {
+        if (last.content === '' && !last.proposal && !last.ask && !hasExportSpec(last)) {
           last.content = '未收到回复'
           last.isError = true
         }
@@ -746,7 +826,8 @@ export function useAiChat(ctx) {
         // 「上一轮我这么回答的」，思考模式下还会因为缺 reasoning_content 再报一次同样的 400。
         if (!last.isError && ctx.conversationId.value && (last.content || proc)) {
           // 续写：覆盖原助手消息（避免每轮新插入一行、刷新后又被拆成多段）
-          if (cont && last._id) await ctx.updateMessage(last._id, last.content, proc)
+          // 有 id 就覆盖更新（分段时上一段在 injectQueued 里已先落库，这里补齐最终内容）
+          if (last._id != null) await ctx.updateMessage(last._id, last.content, proc)
           else last._id = await ctx.persistMessage('assistant', last.content, undefined, proc)
         }
         // 后台预计算 markdown HTML（不阻塞 UI）
@@ -757,7 +838,7 @@ export function useAiChat(ctx) {
         if (err && err.name === 'AbortError') {
           // 用户点了「中断」：保留已生成的部分正文并落库，不覆盖成报错
           last.interrupted = true
-          if (!last.content && !last.proposal && !last.ask && !last.exportFile && !last.exportImage) last.content = '⏹ 已中断'
+          if (!last.content && !last.proposal && !last.ask && !hasExportSpec(last)) last.content = '⏹ 已中断'
           const proc = ctx._buildProc(last)
           if (ctx.conversationId.value && (last.content || proc)) {
             if (cont && last._id) await ctx.updateMessage(last._id, last.content, proc)
@@ -802,11 +883,29 @@ export function useAiChat(ctx) {
           && ctx.permissionMode.value === AI_PERMISSION_FULL
           && last && last.proposal && last.proposal.kind !== 'skill'
           && !last.proposal.executed && !last.proposal.dismissed && !last.interrupted) {
-          try {
-            await ctx.executeProposal(last)
-          } catch (e) {
-            // executeProposal 内部已 notifyError，这里只兜住它自己抛出来的异常
-            console.error('[aiChat] 自动执行提案失败', e)
+          // 量级闸门：完全权限免掉的是「逐次确认」，不是「大批量确认」。
+          // 超过阈值的提案（含不可撤销的整库还原）不自动执行，退回成待确认状态，
+          // 由老师在输入框上方那张卡上点一次「确认执行」——与全部审批档完全一样的路径，
+          // 这样闸门只改「要不要自动跑」，不新增第二套确认 UI。
+          if (needsManualConfirm(last.proposal)) {
+            const scale = proposalScale(last.proposal)
+            last.proposal.needConfirm = true
+            // Infinity（整库还原）不能直接落库：JSON 序列化会变成 null，刷新后文案就丢了。
+            // 条数只用于提示文案，还原类靠 kind 判断，这里记 0。
+            last.proposal.needConfirmRows = Number.isFinite(scale.rows) ? scale.rows : 0
+            // 落库：pendingProposal 在完全权限下靠 needConfirm 才认它，
+            // 不落库的话刷新一次这条提案就变成「既没执行、也看不见」的僵尸。
+            if (last._id != null) {
+              try { await ctx.updateMessage(last._id, last.content || '', ctx._buildProc(last)) } catch (_) { /* best-effort: 落库失败不阻塞，本条内存里仍可确认 */ }
+            }
+            useNotification().warning(bulkConfirmNote(last.proposal))
+          } else {
+            try {
+              await ctx.executeProposal(last)
+            } catch (e) {
+              // executeProposal 内部已 notifyError，这里只兜住它自己抛出来的异常
+              console.error('[aiChat] 自动执行提案失败', e)
+            }
           }
         }
         ctx.busy.value = false        // 刷新会话列表（更新标题和消息数）
@@ -815,7 +914,15 @@ export function useAiChat(ctx) {
         // 只有最外层回复结束才发送队列下一条：内层（自动执行提案后的续跑）结束就发，
         // 新流会和外层的收尾重叠，且内层已把 busy 复位，等于并发两条回复。
         if (scopeStillCurrent && ctx.streamDepth.value === 0 && !ctx.busy.value) {
-          ctx.sendNextQueued().catch((e) => console.error('[aiChat] 发送排队消息失败', e))
+          const pending = ctx.pendingCorrections.value.slice()
+          if (pending.length) {
+            // 纠正没赶进工具轮窗口（AI 已在最终文本轮 / 流刚结束）：
+            // 起一轮让 AI 真正回应它。消息已落库，不重复写。
+            ctx.pendingCorrections.value = []
+            ctx.sendFollowUp().catch((e) => console.error('[aiChat] 插队纠正续跑失败', e))
+          } else {
+            ctx.sendNextQueued().catch((e) => console.error('[aiChat] 发送排队消息失败', e))
+          }
         }
       }
     },

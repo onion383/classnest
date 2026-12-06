@@ -129,6 +129,7 @@
             :ask-can-submit="askCanSubmit"
             :ask-can-advance="askCanAdvance"
             :pending-proposal="pendingProposal"
+            :pending-export="pendingExport"
             :permission-mode="permissionMode"
             :web-search="webSearchOn"
             :search-available="searchAvailable"
@@ -137,7 +138,13 @@
             :skill-options="skillOptions"
             :selected-skills="selectedSkills"
             :queued="queuedMessages"
+            :context-used="contextUsed"
+            :context-window="contextWindow"
+            :context-compress-at="contextCompressAt"
+            :context-declared="contextDeclared"
+            :context-model-label="contextModelLabel"
             @remove-queued="removeQueued"
+            @promote-queued="promoteQueued"
             @remove-attachment="removeAttachment"
             @pick-permission="onPickPermission"
             @toggle-search="onToggleSearch"
@@ -156,6 +163,8 @@
             @dismiss="dismissAsk"
             @confirm="confirmProposal"
             @dismiss-proposal="dismissProposal"
+            @save-export="saveExport"
+            @dismiss-export="dismissExport"
           />
 
         </div>
@@ -480,7 +489,7 @@ import {
   parseMessages, lastAssistant, lastAssistantIndex, buildProc, isAutoMessage,
   isRetryable as isRetryableInList, isRollbackable as isRollbackableInList,
 } from '../composables/ai/aiMessages.js'
-import { triggerPendingExport as runPendingExport, triggerPendingImage as runPendingImage, shrinkImage } from '../composables/ai/aiFiles.js'
+import { savePendingExport, dismissPendingExport, shrinkImage } from '../composables/ai/aiFiles.js'
 import { AI_PERMISSION_KEY, AI_PERMISSION_FULL, AI_WEB_SEARCH_KEY, tableJumpTarget } from '../composables/ai/aiConstants.js'
 import { useAiConversations } from '../composables/ai/aiConversations.js'
 import { useAiChat } from '../composables/ai/aiChat.js'
@@ -578,6 +587,7 @@ const rollbackSnapshot = ref(null)    // 后悔药记录：回退前的消息 / 
 const rollbackUndone = ref(false)     // 已「撤销回退」→ 提示条改给「重做回退」
 const rollbackResult = ref(null)      // 批量回退结果：有跳过项时弹窗告知（{action, undone, skipped:[]}）
 const queuedMessages = ref([])        // AI 回复期间排队的下一句话（输入框上方「等待发送」）
+const pendingCorrections = ref([])    // 已点 ↑ 插入、但当前流还没确认消费的纠正（{ id, q }）
 const streamDepth = ref(0)            // _streamReply 嵌套层数（全权限自动执行提案会嵌套续跑）
 const attachedFiles = ref([])     // 待发送附件（可多个）：[{ id, name, isImage, dataUrl, textContent, sizeLabel, sourceFile }]
 const capturing = ref(false)      // 截屏进行中（按钮转圈并禁用，避免重复触发）
@@ -608,6 +618,26 @@ const selectedSkills = ref([])
 const searchAvailable = computed(() => {
   const m = models.value.find((x) => x.is_active)
   return !!(m && m.provider === 'deepseek')
+})
+// 上下文占比环（输入框工具行那枚小圆环）：
+//   「已用」= 最近一条助手消息的 promptTokens，是上游 usage 真值，刷新后由过程块恢复；
+//   「上限 / 压缩点」= 后端按当前模型估算下发（ai.contextWindow.js），换模型自动跟着变。
+// 不用前端再猜一份窗口表，否则和真正触发压缩的阈值会各说各话。
+const activeModelInfo = computed(() => models.value.find((x) => x.is_active) || null)
+const contextWindow = computed(() => (activeModelInfo.value && activeModelInfo.value.context_window) || 0)
+const contextCompressAt = computed(() => (activeModelInfo.value && activeModelInfo.value.compress_at) || 0)
+// 服务商在 /models 里声明的原始窗口（0 = 没采到，环上标「估算」而不是「声明」）
+const contextDeclared = computed(() => (activeModelInfo.value && activeModelInfo.value.context_declared) || 0)
+const contextModelLabel = computed(() => {
+  const m = activeModelInfo.value
+  return m ? (m.model || m.name || '') : ''
+})
+const contextUsed = computed(() => {
+  for (let i = messages.value.length - 1; i >= 0; i--) {
+    const t = messages.value[i] && messages.value[i].promptTokens
+    if (t > 0) return t
+  }
+  return 0
 })
 const regionRectReady = computed(() => {
   const r = regionRect.value
@@ -649,7 +679,7 @@ const ctx = {
   conversationId, conversationList, showSettings, dataManageOpen, dataManageOpened,
   privacyOpen, privacyOpened,
   confirmDeleteShow, confirmDeleteId, rollbackConfirmShow, rollbackTarget, rollbackSnapshot, rollbackUndone, rollbackResult,
-  attachedFiles, capturing, abortCtrl, queuedMessages, streamDepth,
+  attachedFiles, capturing, abortCtrl, queuedMessages, pendingCorrections, streamDepth,
   regionShot, regionRect, regionDragging, regionStart, models, activeModelId, convDrawerOpen,
   linkDrawerOpen, linkDrawerUrl, changeDrawerOpen, changeDrawerProposal, visibleConvCount,
   askPage, permissionMode, webSearchOn, permConfirmShow, skillOptions, selectedSkills,
@@ -671,11 +701,13 @@ function _buildProc(m) { return buildProc(m) }
 function _isAutoMessage(m) { return isAutoMessage(m) }
 function isRetryable(i) { return isRetryableInList(messages.value, i, busy.value) }
 function isRollbackable(i) { return isRollbackableInList(messages.value, i, busy.value) }
-function triggerPendingExport(m) { return runPendingExport(m) }
-function triggerPendingImage(m) { return runPendingImage(m) }
+// AI 导出：卡片上的「保存…」/「取消」。写法与提案的 confirm/dismiss 对齐，
+// 但导出没有后端待办，取消就只是收掉卡片，不需要给模型发反馈续跑。
+async function saveExport() { await savePendingExport(_lastAssistant()) }
+function dismissExport() { dismissPendingExport(_lastAssistant()) }
 // 附件：由 AiComposer 读取/粘贴后回填到父状态。可以多个（连拍截屏、一次粘贴多张图都要留住），
 // 顺序即加入顺序，输入框里按这个顺序铺开。
-const MAX_ATTACHMENTS = 6
+const MAX_ATTACHMENTS = 10
 let _attachSeq = 0
 // 重名去重：连续截屏/粘贴常常都叫「image.png」，两个一样的文件名会让人以为被覆盖了
 function _uniqueAttachName(name, list) {
@@ -1021,7 +1053,7 @@ function stickBottom() {
 // 组件自身方法挂上 ctx（供三个逻辑模块经 ctx.xxx 互调）
 Object.assign(ctx, {
   _buildBlocks, _updateLiveRender, _parseMessages, _lastAssistantIndex, _lastAssistant,
-  _buildProc, _isAutoMessage, isRetryable, isRollbackable, triggerPendingExport, triggerPendingImage,
+  _buildProc, _isAutoMessage, isRetryable, isRollbackable, saveExport, dismissExport,
   addAttachment, removeAttachment, loadSkillOptions, onSelectSkill, onRemoveSkill,
   openDataManage, onPickPermission, onPermConfirm, setPermissionMode, onToggleSearch,
   onConvNew, onConvSelect, captureScreenshot, onRegionDown, onRegionMove, onRegionUp, onRegionKey,
@@ -1037,12 +1069,12 @@ Object.assign(ctx, useAiConversations(ctx), useAiChat(ctx), useAiExec(ctx))
 const {
   // computed（aiConversations）
   visibleConversations, hiddenConvCount, modelOptions, activeReasoningOn,
-  pendingAsk, askCurrent, askCanAdvance, askCanSubmit, pendingProposal,
+  pendingAsk, askCurrent, askCanAdvance, askCanSubmit, pendingProposal, pendingExport,
   // 方法（aiConversations）
   loadMoreConversations, deleteConversation, onDeleteConfirm, onSettingsSaved, newConversation,
   // 方法（aiChat）
   pickAsk, skipAsk, setAskOther, askNext, submitAsk, dismissAsk, copyMessage, retryMessage,
-  askRollback, onRollbackConfirm, undoRollback, redoRollback, dismissRollback, removeQueued, send, interrupt,
+  askRollback, onRollbackConfirm, undoRollback, redoRollback, dismissRollback, removeQueued, promoteQueued, send, interrupt,
   // 方法（aiExec）
   confirmProposal, dismissProposal,
 } = ctx

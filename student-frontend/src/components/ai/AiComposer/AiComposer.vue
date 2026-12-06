@@ -262,26 +262,28 @@
          挡位用 Teleport 挂到 body：输入组件用的是 .bg-surface，毛玻璃主题给它带 contain:paint，
          面板内部的弹出层会被裁掉，所以必须挪到组件外面再按按钮位置定位。 -->
     <Teleport to="body">
-      <div
-        v-if="permMenuOpen"
-        ref="permMenuRef"
-        data-ai-float-keep
-        class="w-52 rounded-lg border border-border shadow-lg p-1.5 bg-white/55 backdrop-blur-md ai-glass-panel text-left z-[10005]"
-        :style="permMenuStyle"
-      >
-        <div class="px-2 py-1 text-[11px] text-text-muted">AI 写入权限</div>
-        <!-- 选项用 div 而非 button：毛玻璃主题会给所有 button 加描边皮肤 -->
+      <Transition name="perm-menu">
         <div
-          v-for="o in PERMISSION_OPTIONS"
-          :key="o.value"
-          class="w-full flex items-center justify-between gap-2 px-2 py-2 rounded-md text-sm transition-theme cursor-pointer hover:bg-surface-hover"
-          :class="o.value === permissionMode ? 'text-primary' : 'text-text'"
-          @click="pickPermission(o.value)"
+          v-if="permMenuOpen"
+          ref="permMenuRef"
+          data-ai-float-keep
+          class="perm-menu-card w-52 rounded-lg border border-border shadow-lg p-1.5 bg-white/55 backdrop-blur-md ai-glass-panel text-left z-[10005]"
+          :style="permMenuStyle"
         >
-          <span>{{ o.label }}</span>
-          <span v-if="o.value === permissionMode">✓</span>
+          <div class="px-2 py-1 text-[11px] text-text-muted">AI 写入权限</div>
+          <!-- 选项用 div 而非 button：毛玻璃主题会给所有 button 加描边皮肤 -->
+          <div
+            v-for="o in PERMISSION_OPTIONS"
+            :key="o.value"
+            class="w-full flex items-center justify-between gap-2 px-2 py-2 rounded-md text-sm transition-theme cursor-pointer hover:bg-surface-hover"
+            :class="o.value === permissionMode ? 'text-primary' : 'text-text'"
+            @click="pickPermission(o.value)"
+          >
+            <span>{{ o.label }}</span>
+            <span v-if="o.value === permissionMode">✓</span>
+          </div>
         </div>
-      </div>
+      </Transition>
     </Teleport>
     <input
       ref="fileInput"
@@ -483,6 +485,7 @@
             :compress-at="contextCompressAt"
             :declared="contextDeclared"
             :model-label="contextModelLabel"
+            :floating="floating"
           />
           <!-- AI 回复中：输入框有内容 → 主按钮变「发送」（排队），空 → 仍是「中断」。
                排队后输入框清空，按钮自动变回「中断」，随时能停下当前回复。 -->
@@ -606,6 +609,14 @@
 }
 .comp-send:hover:not(:disabled) { background: var(--color-primary-hover, var(--color-primary)); }
 .comp-send:disabled { opacity: 0.4; cursor: default; }
+
+/* ===== 权限挡位菜单：淡入 + 从按钮上方轻微放大 =====
+   定位用 inline transform: translateY(-100%)，这里用独立的 scale 属性做动画，
+   两者叠加不冲突（scale/transform 是 CSS 的独立变换属性）。 */
+.perm-menu-card { transform-origin: bottom center; }
+.perm-menu-enter-active { transition: opacity 0.14s ease, scale 0.14s cubic-bezier(0.16, 1, 0.3, 1); }
+.perm-menu-leave-active { transition: opacity 0.1s ease, scale 0.1s ease-in; }
+.perm-menu-enter-from, .perm-menu-leave-to { opacity: 0; scale: 0.96; }
 
 /* ===== 输入框外壳：附件与文字共享这一个边框 =====
    边框/底色/聚焦发光全部走主题变量，与全站输入框同一套观感。
@@ -1038,11 +1049,15 @@ const singleSkipMode = computed(() => {
   const qs = askQuestions.value
   return qs.length === 1 && _isSingleUnpicked(qs[0])
 })
-// 权限菜单定位：fixed 坐标由按钮 rect 推出，底边贴在按钮上方 6px 处
+// 权限菜单定位：fixed 坐标由按钮 rect 推出，底边贴在按钮上方 6px 处。
+// 浮窗模式下菜单 teleport 到 body，必须盖过 z-[20001] 的 AI 浮窗面板，否则被面板挡住看不到。
 const permMenuStyle = computed(() => {
   const r = permBtnRect.value
   if (!r) return { display: 'none' }
-  return { position: 'fixed', left: `${r.left}px`, top: `${r.top - 6}px`, transform: 'translateY(-100%)' }
+  return {
+    position: 'fixed', left: `${r.left}px`, top: `${r.top - 6}px`, transform: 'translateY(-100%)',
+    zIndex: props.floating ? 20100 : 10005,
+  }
 })
 // 技能候选：排除已选，按「/」后的关键词做大小写不敏感的子串匹配
 const skillList = computed(() => {

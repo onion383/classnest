@@ -1,5 +1,7 @@
 <template>
-  <DialogShell :visible="visible" :z-index="10006" @overlay="cancel">
+  <!-- 关闭行为弹窗走全站最高层级：必须盖住 AI 浮窗面板（z-20001）及其内部
+       弹出层（z-20100），否则用户在浮窗上点主窗口关闭按钮时弹窗会被压在下面。 -->
+  <DialogShell :visible="visible" :z-index="2147483647" @overlay="cancel">
       <div class="shutdown-card dialog-card">
         <!-- 顶部条：左侧小标签 + 右侧 X 关闭 -->
         <div class="shutdown-header">

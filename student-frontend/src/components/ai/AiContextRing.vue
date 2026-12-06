@@ -70,6 +70,8 @@ const props = defineProps({
   declared: { type: Number, default: 0 },
   // 当前模型名（气泡里标出处）
   modelLabel: { type: String, default: '' },
+  // 浮窗模式下气泡 teleport 到 body，必须盖过 z-[20001] 的 AI 浮窗面板
+  floating: { type: Boolean, default: false },
 })
 
 // r = 8（viewBox 20×20 的中心圆）：周长用于 dasharray / dashoffset
@@ -77,7 +79,10 @@ const CIRC = 2 * Math.PI * 8
 const open = ref(false)
 const btn = ref(null)
 const pop = ref(null)
-const popStyle = ref({ position: 'fixed', left: '0px', top: '0px', zIndex: 10010 })
+// 浮窗里 AI 面板是 z-20001，普通页面 10010 足够；两处统一走一个函数，避免漏改。
+const POP_Z = () => (props.floating ? 20100 : 10010)
+// 初始值就用浮窗感知的层级：position() 在 nextTick 才跑，首帧不能露在面板底下。
+const popStyle = ref({ position: 'fixed', left: '0px', top: '0px', zIndex: POP_Z() })
 
 const ratio = computed(() => (props.total > 0 ? Math.max(0, Math.min(1, props.used / props.total)) : 0))
 const percent = computed(() => Math.round(ratio.value * 100))
@@ -141,7 +146,7 @@ function position() {
   let left = rect.right - width
   left = Math.min(Math.max(left, margin), window.innerWidth - width - margin)
   const top = Math.max(margin, rect.top - height - 8)
-  popStyle.value = { position: 'fixed', left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, zIndex: 10010 }
+  popStyle.value = { position: 'fixed', left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, zIndex: POP_Z() }
 }
 </script>
 

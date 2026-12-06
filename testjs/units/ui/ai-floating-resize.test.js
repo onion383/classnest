@@ -15,6 +15,8 @@ const ROOT = abs('student-frontend/src')
 const UTIL = path.join(ROOT, 'utils/aiFloatingResize.js')
 const APP = path.join(ROOT, 'App.vue')
 const COMPOSER = path.join(ROOT, 'components/ai/AiComposer/AiComposer.vue')
+const CONTEXT_RING = path.join(ROOT, 'components/ai/AiContextRing.vue')
+const SHUTDOWN = path.join(ROOT, 'components/base/ShutdownMenuDialog.vue')
 const ASSISTANT = path.join(ROOT, 'views/AiAssistant.vue')
 const PROPOSAL_TABLE = path.join(ROOT, 'components/tables/AiProposalTable.vue')
 const DYNAMIC_TABLE = path.join(ROOT, 'components/tables/DynamicTable/DynamicTable.vue')
@@ -170,4 +172,54 @@ test('[变异反证] 提案限高退回 28rem / 摘掉关闭搜索开关后判�
   const noHide = dt.replace('v-if="!hideFilter"', 'v-if="true"')
   assert.notEqual(noHide, dt, '变异未匹配：关闭搜索开关')
   assert.throws(() => assertRules(composer, pt, noHide), undefined, '摘掉关闭搜索后判据仍绿 = 假绿')
+})
+
+// 浮窗里 teleport 到 body 的弹出层必须盖过面板 z-20001；关闭行为弹窗必须全站最高。
+test('[接线] 浮窗权限菜单层级/过渡 + 上下文气泡层级 + 关闭弹窗最高层级', () => {
+  const c = read(COMPOSER)
+  const ring = read(CONTEXT_RING)
+  const shutdown = read(SHUTDOWN)
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(c, /zIndex: props\.floating \? 20100 : 10005/, '权限菜单浮窗层级 20100 > 面板 20001')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.ok(/\.perm-menu-enter-active \{[\s\S]*?\.perm-menu-leave-to \{/.test(c), '权限菜单有进出过渡样式')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(c, /<AiContextRing[\s\S]{0,300}:floating="floating"/, '父组件把 floating 传给上下文环')
+  // @pin student-frontend/src/components/ai/AiContextRing.vue#*
+  assert.match(ring, /floating: \{ type: Boolean, default: false \}/, '上下文环接收 floating')
+  // @pin student-frontend/src/components/ai/AiContextRing.vue#*
+  assert.match(ring, /const POP_Z = \(\) => \(props\.floating \? 20100 : 10010\)/, '气泡层级随浮窗切换')
+  // @pin student-frontend/src/components/ai/AiContextRing.vue#*
+  assert.match(ring, /zIndex: POP_Z\(\)/, '定位时写入浮窗感知的层级')
+  // @pin student-frontend/src/components/base/ShutdownMenuDialog.vue#*
+  assert.match(shutdown, /:z-index="2147483647"/, '关闭行为弹窗为全站最高层级')
+})
+
+test('[变异反证] 抹掉浮窗层级或过渡后判据必须红', () => {
+  const c = read(COMPOSER)
+  const ring = read(CONTEXT_RING)
+  const shutdown = read(SHUTDOWN)
+  const rules = (cc, rr, ss) => {
+    // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+    assert.match(cc, /zIndex: props\.floating \? 20100 : 10005/)
+    // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+    assert.ok(/\.perm-menu-enter-active \{[\s\S]*?\.perm-menu-leave-to \{/.test(cc))
+    // @pin student-frontend/src/components/ai/AiContextRing.vue#*
+    assert.match(rr, /zIndex: POP_Z\(\)/)
+    // @pin student-frontend/src/components/base/ShutdownMenuDialog.vue#*
+    assert.match(ss, /:z-index="2147483647"/)
+  }
+  rules(c, ring, shutdown)
+  const flat = c.replace('zIndex: props.floating ? 20100 : 10005', 'zIndex: 10005')
+  assert.notEqual(flat, c, '变异未匹配：权限菜单层级')
+  assert.throws(() => rules(flat, ring, shutdown), undefined, '权限菜单退回固定层级后判据仍绿 = 假绿')
+  const noAnim = c.replace('.perm-menu-enter-active {', '.perm-menu-enter-active-x {')
+  assert.notEqual(noAnim, c, '变异未匹配：权限菜单过渡')
+  assert.throws(() => rules(noAnim, ring, shutdown), undefined, '摘掉过渡后判据仍绿 = 假绿')
+  const flatRing = ring.split('zIndex: POP_Z()').join('zIndex: 10010')
+  assert.notEqual(flatRing, ring, '变异未匹配：气泡层级')
+  assert.throws(() => rules(c, flatRing, shutdown), undefined, '气泡退回固定层级后判据仍绿 = 假绿')
+  const lowShutdown = shutdown.replace(':z-index="2147483647"', ':z-index="10006"')
+  assert.notEqual(lowShutdown, shutdown, '变异未匹配：关闭弹窗层级')
+  assert.throws(() => rules(c, ring, lowShutdown), undefined, '关闭弹窗退回低层级后判据仍绿 = 假绿')
 })

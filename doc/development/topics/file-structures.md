@@ -20,6 +20,7 @@ classnest/
 │       ├── backupArchive.js  # 备份包写入、解包校验（清单双向核对）、目录替换
 │       ├── bundleRestore.js  # 已校验的 v5 包落盘与失败回滚
 │       ├── exportCleanup.js  # 导出临时目录与孤儿清扫
+│       ├── exportVerify.js   # 导出转正闸：回读刚写出的包（清单 + 库完整性 + 容器 tag）才放行
 │       ├── zipStream.js      # 流式 zip 写入器（条目边读边写）
 │       └── zipWriter.js      # 条目名清洗与密码加密零件
 └── student-frontend/
@@ -165,8 +166,10 @@ flowchart LR
 ```mermaid
 flowchart TD
   A["POST /api/account/export-zip<br/>按账号遍历 listClasses"] --> B["逐班 checkpointForBackup<br/>库 + WAL + SHM 三件套入包"]
-  B --> C["writeBundle<br/>bundle.json → 文件 → manifest.json"]
-  C --> D["ZIP 流式下载<br/>无 Content-Length"]
+  B --> C["writeBundle 写临时 zip<br/>bundle.json → 文件 → manifest.json"]
+  C --> V["导出转正闸：回读刚写出的包<br/>manifest sha256 + 逐班 integrity_check + 容器 tag"]
+  V -->|"不通过"| X["400 EXPORT_VERIFY_FAILED<br/>坏包绝不推给用户"]
+  V -->|"通过"| D["推流下载<br/>无 Content-Length"]
   D --> E["恢复：解包到 .restore-时间戳 目录"]
   E --> F{"manifest 双向核对<br/>条目名 / 大小 / sha256"}
   F -->|"不通过"| G["整包拒绝<br/>现有数据不动"]
@@ -281,7 +284,7 @@ flowchart TD
 ## 验证与注意事项
 
 - 改数据目录布局时只改 [`dbManager.paths.js`](../../../student-backend/dbManager/dbManager.paths.js)，并同步 [security.md](./security.md) 第 5 节的树；运行 `npm run lint`，以及 `storage/` 下与路径相关的单测。
-- 改备份包结构时同步 [`backupArchive.js`](../../../student-backend/services/backupArchive.js) 与 [`bundleRestore.js`](../../../student-backend/services/bundleRestore.js) 两侧，并跑 [`zip-bundle`](../../../testjs/units/storage/zip-bundle.test.js)、[`backup-archive`](../../../testjs/units/backend/backup-archive.test.js)、[`bundle-restore`](../../../testjs/units/storage/bundle-restore.test.js)、[`restore-shared-dirs`](../../../testjs/units/backend/restore-shared-dirs.test.js)、[`zip64`](../../../testjs/units/storage/zip64.test.js) 与 `unzip-*` 相关单测；`version` 升号必须让老包在解包阶段被拒，不允许静默兼容。
+- 改备份包结构时同步 [`backupArchive.js`](../../../student-backend/services/backupArchive.js)、[`exportVerify.js`](../../../student-backend/services/exportVerify.js)（导出自检）与 [`bundleRestore.js`](../../../student-backend/services/bundleRestore.js) 三侧，并跑 [`zip-bundle`](../../../testjs/units/storage/zip-bundle.test.js)、[`backup-archive`](../../../testjs/units/backend/backup-archive.test.js)、[`export-verify`](../../../testjs/units/backend/export-verify.test.js)、[`bundle-restore`](../../../testjs/units/storage/bundle-restore.test.js)、[`restore-shared-dirs`](../../../testjs/units/backend/restore-shared-dirs.test.js)、[`zip64`](../../../testjs/units/storage/zip64.test.js) 与 `unzip-*` 相关单测；`version` 升号必须让老包在解包阶段被拒，不允许静默兼容。
 - 改导出表清单时同步 `TABLES`（键、显示名、拼音首字母、行数口径）与 [`DataExportPanel.vue`](../../../student-frontend/src/components/data-manage/DataExportPanel.vue) 的默认勾选，跑 [`data-export-tables`](../../../testjs/units/storage/data-export-tables.test.js) 与 [`data-export-zip`](../../../testjs/units/storage/data-export-zip.test.js)。
 - 新增篇首目录树或搬动代码文件后，跑 `node testjs/tools/doc-trees.mjs` 刷新各篇「本篇涉及的文件」，再跑 `npm run docs:verify`。
 - **红线**：`slug` 白名单不得放宽；`.restore-*` 与 `.bak-*` 不得进入任何包；`album-thumbs` 不入包但必须写进 `manifest.omitted`；`bundle.json` 必须是第一个条目且不压缩（前端只读开头 64KB 判断要不要口令）；导出条目名不得携带路径分隔符。

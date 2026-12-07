@@ -128,6 +128,23 @@ async function createFilesContainer(dirs, password, extraFiles = []) {
   }
 }
 
+// 导出转正闸专用：只验 GCM tag，不解出明文、不落盘。
+// 与 extractFilesContainer 共用同一套 keyFor + drainDecrypt，绝不另写第二套认证实现。
+async function verifyFilesContainer(containerPath, password) {
+  const info = readContainerHeader(containerPath)
+  if (!info) throw new Error('备份包内的加密文件容器格式不正确')
+  const fd = fs.openSync(containerPath, 'r')
+  try {
+    const key = keyFor(password, info.header)
+    const tail = Buffer.alloc(TAG_BYTES)
+    fs.readSync(fd, tail, 0, TAG_BYTES, info.size - TAG_BYTES)
+    await drainDecrypt(containerPath, info.bytes, info.size - TAG_BYTES - 1, key, Buffer.from(info.header.iv, 'base64'), tail)
+  } finally {
+    fs.closeSync(fd)
+  }
+  return true
+}
+
 /**
  * 解密 files.bin → 内层 zip → 解到 destDir。路径安全由 extractZip 统一把关。
  * 口令错误 / 密文被改都会因 GCM tag 校验失败而抛错，绝不静默恢复出残缺照片。
@@ -246,5 +263,6 @@ async function extractBundleContainer(containerPath, password, destPath) {
 module.exports = {
   createFilesContainer, extractFilesContainer,
   createBundleContainer, extractBundleContainer, readContainerHeader,
+  verifyFilesContainer,
   MAGIC, HEADER_VERSION,
 }

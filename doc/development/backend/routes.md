@@ -147,7 +147,7 @@ flowchart TD
 | 方法 | 路径 | 处理要点 |
 | --- | --- | --- |
 | POST | `/export` | 导出备份包（v2：加密库 + 登记信息，整包 base64 一次返回） |
-| POST | `/export-zip` | 导出备份包 v5（流式 ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。**无 `Content-Length`**，收据原件不读进内存；`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令/新登录密码，含 `account.level`）。明文库勾选加密时改为整包 CNFC 容器（独立口令、头部带账号/档位），不再逐目录塞 `files.bin`。写响应体阶段出错只能 `res.destroy()`，让客户端看到「下载不完整」 |
+| POST | `/export-zip` | 导出备份包 v5（ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令/新登录密码，含 `account.level`）。明文库勾选加密时改为整包 CNFC 容器（独立口令、头部带账号/档位），不再逐目录塞 `files.bin`。**转正闸**：先写临时文件，用恢复端同一份 `extractAndVerify` 回读 + 逐班 `integrity_check` + 加密容器 GCM tag 全验过，才设响应头推流；校验失败回 `400 EXPORT_VERIFY_FAILED` JSON（`res.destroy()` 只用于校验已过但推送中断），坏包绝不先落到用户手上。代价：多一遍全量读盘，临时占用约等于包大小 |
 | POST | `/restore` | 从备份包恢复（v2） |
 | POST | `/restore-zip-offline/precheck` | 恢复第一步的口令预检（无鉴权）：`receiveAndVerify` 解外层包后用 `applyVerifiedAccountBundle({ verifyKeysOnly: true })` **只解库钥匙**验口令（与 `files.bin` 同源），不解大文件容器、不开临时库、不落盘不签登录态，临时目录与上传文件当场清理。大库最重的解密只在真正恢复时跑一遍 |
 | POST | `/restore-zip-offline` | 登录页离线恢复 v5 账号包（无鉴权，slug 直接从包内 `bundle.json` 取）。外层是 CNFC 容器时先用导出密码解出内层 zip；按 `account.level` 分流：`plain` / `nopass` 不设新密码、恢复后仍免密；`password` / `privacy` 与恢复一起设新登录密码，全在临时目录验过后才替换旧数据 |

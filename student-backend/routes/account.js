@@ -27,10 +27,16 @@ const { normalizeUsername, usernameError } = require('../services/usernameRules'
 const sessions = require('../services/sessions');
 // 凭证变更（改密 / 删账号）后「全账号会话失效」的唯一动作层，规则不在路由里各写一遍
 const { revokeAccountSessions, rotateAccountSessions } = require('../services/credentialChange');
+// 安全等级切换的整笔事务：prepare 先加密落盘老状态快照，commit 成功后写完成标记；
+// 强杀后下次启动读快照整笔回滚（用户用老凭证登录）。见 services/securityTransition.js。
+const securityTransition = require('../services/securityTransition');
+const { rollback: rollbackSecurityTransition } = require('../services/securityRollback');
 const { renameUsernameWithCompensation } = require('../services/accountRename');
 // 账号备份包 v5（ZIP）：库 + 用户文件 + 清单，流式写 / 解包校验
 const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
 const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
+// 导出转正闸：写完的临时包按恢复端同一套判据回读，过了才推给浏览器
+const { verifyExportedBundle } = require('../services/exportVerify');
 // 导出 / 恢复互斥：两条链路都在换文件和逐班取快照，并发会让快照时点交错（INCR-06 / INCR-13）
 const backupMutex = require('../services/backupMutex');
 const { finished, pipeline } = require('node:stream/promises');
@@ -157,6 +163,8 @@ router.post('/export-zip', auth(), async (req, res) => {
   const texts = [];
   const classMetas = [];
   const tempContainers = [];
+  // 只留在内存：回读自检要用库钥匙开临时库跑 integrity_check，绝不写进 bundle.json
+  const verifyKeys = [];
   let filesMode = 'plain';
   let allPlain = true; // 明文库没有库钥匙可包裹：勾选加密时改为整包加密，而不是 files.bin
   // 提前返回 / 客户端断开 / 写包失败都要清临时内层包，别在 os.tmpdir() 留几百 MB 垃圾。
@@ -166,6 +174,7 @@ router.post('/export-zip', auth(), async (req, res) => {
     const keying = await resolveExportKeying({ slug, user, password, encrypt, dbPassword });
     if (keying.error) return res.status(keying.status || 400).json({ error: keying.error });
     const bundle = keying.bundle;
+    verifyKeys.push({ slug, key: bundle.key || null });
     if (bundle.encrypted) allPlain = false;
 
     // checkpoint 后仍把 -wal/-shm 一起收进包：窗口内的新提交靠恢复侧重放，不靠猜。
@@ -266,41 +275,64 @@ router.post('/export-zip', auth(), async (req, res) => {
   // 文件名日期取本地日历日：toISOString 是 UTC，东八区清晨导出会被标成前一天。
   const stamp = localDateStr();
   const safeName = String(username).replace(/[\\/:*?"<>|]/g, '_');
-  const asciiName = `classnest-account-${safeName}-${stamp}.zip`;
-  res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(`账号备份-${safeName}-${stamp}.zip`)}`);
-  res.setHeader('Cache-Control', 'no-store');
   const plan = { meta, files, dirs, texts, omitted: ['album-thumbs'] };
+  const os = require('os');
+  const path = require('path');
+  const fsx = require('fs');
+  const crypto = require('node:crypto');
+  const tmpZip = path.join(os.tmpdir(), `classnest-export-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.zip`);
+  let container = null;
+  let deliverPath = tmpZip;
+  let verified = false;
+  const cleanupTmp = () => {
+    try { fsx.rmSync(tmpZip, { force: true }) } catch (_) { /* best-effort */ }
+    if (container) { try { container.cleanup() } catch (_) { /* best-effort */ } }
+  };
+  // 客户端中途断开也要清临时文件；finish / close 都挂，release 幂等。
+  res.on('close', cleanupTmp);
   try {
+    // 先写临时文件，**不直接推响应流**：坏包绝不能先落到用户手上。
+    const ws = fsx.createWriteStream(tmpZip);
+    await writeBundle(plan, ws);
+    ws.end();
+    await finished(ws);
     if (packagePwd) {
-      // 整包加密：先写临时 zip，再用独立口令包成 CNFC 容器。
-      // 后缀仍是 .zip（登录页只收 .zip），但内容是加密容器，普通解压软件打不开。
-      const os = require('os');
-      const path = require('path');
-      const fsx = require('fs');
-      const crypto = require('node:crypto');
-      const tmpZip = path.join(os.tmpdir(), `classnest-export-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.zip`);
-      let container = null;
-      try {
-        const ws = fsx.createWriteStream(tmpZip);
-        await writeBundle(plan, ws);
-        ws.end();
-        await finished(ws);
-        container = await createBundleContainer(tmpZip, packagePwd, { username, level: meta.account.level });
-        await pipeline(fsx.createReadStream(container.file), res);
-      } finally {
-        try { fsx.rmSync(tmpZip, { force: true }) } catch (_) { /* best-effort */ }
-        if (container) { try { container.cleanup() } catch (_) { /* best-effort */ } }
-      }
-    } else {
-      await writeBundle(plan, res);
-      res.end();
+      // 整包加密：再用独立口令包成 CNFC 容器。后缀仍是 .zip（登录页只收 .zip），
+      // 但内容是加密容器，普通解压软件打不开。
+      container = await createBundleContainer(tmpZip, packagePwd, { username, level: meta.account.level });
+      deliverPath = container.file;
     }
+    // 转正闸：回读刚写出的包，按恢复端同一套判据验过才放行。
+    await verifyExportedBundle({
+      bundlePath: tmpZip,
+      containerPath: packagePwd ? container.file : null,
+      exportPwd: dbPassword || null,
+      classes: verifyKeys,
+      tmpRoot: os.tmpdir(),
+    });
+    verified = true;
+    res.setHeader('Content-Type', 'application/zip');
+    // filename 必须是 ASCII：Node 的 setHeader 只收 Latin-1，中文用户名会让这里抛
+    // ERR_INVALID_CHAR → 整个导出变成 500（bbcdf81 把 slug 换成 username 时引入）。
+    // 中文名只放 RFC 5987 的 filename*，与 dataExport.js 的口径一致。
+    res.setHeader('Content-Disposition', `attachment; filename="export.zip"; filename*=UTF-8''${encodeURIComponent(`账号备份-${safeName}-${stamp}.zip`)}`);
+    res.setHeader('Cache-Control', 'no-store');
+    await pipeline(fsx.createReadStream(deliverPath), res);
   } catch (err) {
-    // 已经开始写响应体：只能中断连接，让客户端看到「下载不完整」而不是一个坏包。
     console.error('[backup] 账号备份导出失败:', err && err.message);
+    if (!verified && !res.headersSent) {
+      // 校验没过：此时还没写过响应体，回 JSON 让前端把原因显示出来。
+      // 绝不能推一个自己都不信的包，更不能让用户以为下载成功。
+      return res.status(400).json({
+        // 统一走 userError：原生异常里的路径 / SQL 细节不能漏给用户
+        error: `备份导出校验未通过，已中止：${userError(err, '请重新导出后再试')}`,
+        code: 'EXPORT_VERIFY_FAILED',
+      });
+    }
+    // 校验已过但推送中断：只能断连接，让客户端看到「下载不完整」。
     try { res.destroy(); } catch (_) { /* best-effort */ }
   } finally {
+    cleanupTmp();
     for (const cleanup of tempContainers) { try { cleanup() } catch (_) { /* best-effort */ } }
   }
 });

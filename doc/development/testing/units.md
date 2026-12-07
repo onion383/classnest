@@ -56,6 +56,7 @@ classnest/
         │   ├── ai-privacy-batch4.test.js  # AI 数据保护第 4 批：按表关闭 + web_search 拦截 + 前端设置
         │   ├── ai-privacy-batch5.test.js  # AI 数据保护第 5 批：电话宽松格式校验
         │   ├── ai-privacy-outbound.test.js  # 脱敏异常不发原文 + 附件文件名出站替换（1-9 / #1）
+        │   ├── ai-dev-prompt.test.js  # 开发提示词只在源码模式注入：默认生产版 + 打包运行时双保险 + 变异反证
         │   ├── ai-read-tables-known.test.js  # AI 表名单不许手抄出幻觉表（V9-I-75）：三个名单的键都必须在 tableRegistry；每个可读表空库真 SELECT 一次；可写表必须在可读名单里
         │   ├── ai-privacy-wiring.test.js  # AI 数据保护第 2 批：存储开关 + 最小闭环接线
         │   ├── ai-privacy.test.js  # AI 数据保护第 1 批：纯模块判据，不接线、零行为变化

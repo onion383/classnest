@@ -21,4 +21,11 @@ const { app } = require('electron')
 const isDev = !!process.defaultApp || !app.isPackaged
 const isPackaged = !isDev
 
-module.exports = { isDev, isPackaged }
+// 后端子进程的环境变量：开发版才带 AI 开发提示词标志。
+// 单一来源，dev / packaged 两条 fork 分支都从这里展开，避免漏改其中一处。
+// 打包版显式给 '0' 覆盖可能从父进程继承来的同名变量（默认 = 生产版）。
+function aiDevPromptEnv() {
+  return { CLASSNEST_AI_DEV_PROMPT: isDev ? '1' : '0' }
+}
+
+module.exports = { isDev, isPackaged, aiDevPromptEnv }

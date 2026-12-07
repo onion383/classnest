@@ -15,6 +15,13 @@ function buildSystemPrompt(slug, attachments, summary, skills) {
   // 可能含真名真号。在系统提示出口统一出站替换；隐私关闭时门面零拷贝直接返回原值。
   const out = (v) => privacy.substitute(v, slug);
   let prompt = SYSTEM_PROMPT;
+  // 开发提示词只在源码开发模式出现，默认/打包版一律不含：
+  //   · 必须主进程显式注入 CLASSNEST_AI_DEV_PROMPT='1'（无标志/任何别的值都当生产版）；
+  //   · 双保险：打包版后端一定带 ELECTRON_RUN_AS_NODE=1，即使标志被误设也不注入。
+  // 插在角色句之后，读起来仍是「你是助手。现在软件在测试…」，与原来的一条完整开场白等价。
+  if (process.env.ELECTRON_RUN_AS_NODE !== '1' && process.env.CLASSNEST_AI_DEV_PROMPT === '1') {
+    prompt = prompt.replace(ROLE_INTRO, ROLE_INTRO + DEV_PROMPT_INTRO);
+  }
   // 坑5：隐私模式下补一条措辞，覆盖 SYSTEM_PROMPT 第 4/10/19 条「按姓名填」的说法。
   // 不改写常量本身（关闭时行为必须和以前一致），只在开关打开时追加。
   if (privacy.enabled(slug)) {
@@ -49,7 +56,13 @@ function buildSystemPrompt(slug, attachments, summary, skills) {
 }
 
 
-const SYSTEM_PROMPT = `你是这个班级管理软件的 AI 助手，服务于一位班主任，现在软件正在测试还没有上线，和你对话的都是这个软件的开发者，你除了做班级管理的事务，可以做一些一切有关开发有帮助的事情。
+// 角色句单独成常量：开发提示词插在它之后，打包版则完全不带
+const ROLE_INTRO = '你是这个班级管理软件的 AI 助手，服务于一位班主任。'
+// 开发阶段提示词：只有源码开发模式（主进程 fork 时注入 CLASSNEST_AI_DEV_PROMPT=1）才注入。
+// 打包版默认不含，避免老师看到「对面是开发者、可以聊开发」这类误导。
+const DEV_PROMPT_INTRO = '现在软件正在测试还没有上线，和你对话的都是这个软件的开发者，你除了做班级管理的事务，可以做一些一切有关开发有帮助的事情。'
+
+const SYSTEM_PROMPT = `${ROLE_INTRO}
 
 你可以通过 query 工具查询班级数据。可查询的数据：
 ${Object.entries(READ_TABLES).map(([k, v]) => `- ${k}：${v}`).join('\n')}

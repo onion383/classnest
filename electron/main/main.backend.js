@@ -34,7 +34,7 @@ const { sweepExportTmp } = require('../../student-backend/services/exportCleanup
 const ports = require('../../config/ports.cjs')
 const contract = require('./main.ipc-contract')
 
-const { isDev } = require('./main.env')
+const { isDev, aiDevPromptEnv } = require('./main.env')
 
 // 【启动剖析打点·仅开发模式】只在 dev 生效，打包版是空操作（不写控制台也不写时间线）
 const _profMark = (name) => { if (isDev) startupTimer.mark(name) }
@@ -367,6 +367,7 @@ async function compileBackendProcess() {
           NODE_COMPILE_CACHE: compileCacheDir,
           SECURE_MASTER: getMasterKey(),
           DB_MASTER_KEY: dbKey,
+          ...aiDevPromptEnv(),
         },
       })
       backendProcess = child
@@ -430,6 +431,7 @@ async function compileBackendProcess() {
       NODE_COMPILE_CACHE: compileCacheDir,
       SECURE_MASTER: getMasterKey(),
       DB_MASTER_KEY: dbKey,
+      ...aiDevPromptEnv(),
     },
   })
 

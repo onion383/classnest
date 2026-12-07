@@ -52,6 +52,26 @@ test('ENOSPC 归为「磁盘满」', () => {
   assert.equal(classifyBackendFailMessage('write failed: ENOSPC: no space left on device'), 'disk_full')
 })
 
+test('主密钥解不开/缺失归为 master_key_unavailable，不落到 unknown', () => {
+  // 换 Windows 用户 / 重置系统 / 网盘没同步完 / 手滑删了 key —— 重试后端永远解不开，
+  // 必须给专门 kind，失败页才能告诉用户「数据没删、别再动 core 里的文件」。
+  for (const msg of [
+    '数据库主密钥无法确认：已保留原密钥文件，请用备份恢复后重试',
+    '检测到已有数据库但主密钥缺失：请恢复 db-master.key 后再启动',
+    '数据库主密钥解密失败，已保留原密文',
+    'DbMasterKeyUnavailableError: xxx',
+  ]) {
+    assert.equal(classifyBackendFailMessage(msg), 'master_key_unavailable', msg)
+    assert.equal(normalizeBackendFail({ message: msg }).kind, 'master_key_unavailable', msg)
+  }
+})
+
+test('主密钥规则不抢 ENOENT：程序文件缺失仍是 spawn_missing', () => {
+  // TEXT_RULES 顺序守卫：新规则插在最前，但不能把「主密钥文件 ENOENT」以外的普通 ENOENT 吞掉
+  assert.equal(classifyBackendFailMessage('spawn electron.exe ENOENT'), 'spawn_missing')
+  assert.equal(classifyBackendFailMessage('listen EADDRINUSE 127.0.0.1:38120'), 'port_in_use')
+})
+
 test('调用点已知语义的 code 直接采信，不被文本覆盖', () => {
   assert.equal(normalizeBackendFail({ code: 'startup_timeout', message: '' }).kind, 'startup_timeout')
   assert.equal(normalizeBackendFail({ code: 'crash_loop', message: '连续崩溃 10 次' }).kind, 'crash_loop')
@@ -170,6 +190,11 @@ test('失败广播与失败查询都带上 reason', () => {
   assert.match(backend, /noteBackendFail\('startup_timeout'/, '看门狗超时要登记原因')
   assert.match(backend, /noteBackendFail\('crash_loop'/, '连续崩溃要登记原因')
   assert.match(backend, /Channel closed/, 'Channel closed 是副作用，必须有过滤')
+  // fork 失败 catch 必须登记原因，否则主密钥错误会静默落到 unknown（「重启后端」死路）
+  const atFork = backend.indexOf('await compileBackendProcess()')
+  assert.ok(atFork > 0, '定位 fork 调用失败')
+  const afterFork = backend.slice(atFork, atFork + 400)
+  assert.ok(afterFork.includes("noteBackendFail('',"), 'fork 失败 catch 必须按 message 登记原因，让文本规则识别主密钥错误')
 })
 
 test('占位页与运行期异常页都消费 reason（不是只显示一句通用文案）', () => {

@@ -482,6 +482,8 @@ const startBackend = createSingleFlight(async () => {
     // 调用点都是 fire-and-forget：这里必须兜住，否则变成 unhandled rejection；
     // 统一落到失败态，让用户看到「启动失败 + 可重试」而不是卡在加载页。
     console.error('[main] 后端 fork 失败:', err?.message || err)
+    // 主密钥解不开/缺失：重试后端无用，按 message 让 TEXT_RULES 识别（其他错误仍按原逻辑分类）
+    noteBackendFail('', String(err?.message || ''))
     markBackendFailed()
   }
 })

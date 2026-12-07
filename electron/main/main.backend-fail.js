@@ -24,6 +24,7 @@ const KNOWN_KINDS = new Set([
   'startup_timeout', // 看门狗超时（进程在，但迟迟不 ready）
   'crash_loop', // 启动阶段连续崩溃，自动重启次数用尽
   'backend_exit', // 起来就退出（非信号、非零退出码）
+  'master_key_unavailable', // DB 主密钥解不开/缺失：换用户、重置系统、网盘没同步完、手滑删了 core 里的 key
   'unknown', // 兜底
 ])
 
@@ -31,6 +32,9 @@ const MAX_MESSAGE_CHARS = 200
 
 // 文本 → kind 的判定规则。顺序有意义：ENOENT 最具体，先判。
 const TEXT_RULES = [
+  // 主密钥错误必须排在 spawn_missing 之前：它的 message 里可能带「恢复」等词但不含 ENOENT，
+  // 而「主密钥缺失」若被误判成 spawn_missing，失败页会误导用户去重装软件。
+  { kind: 'master_key_unavailable', re: /主密钥|db-master\.key|DbMasterKeyUnavailable/i },
   { kind: 'spawn_missing', re: /ENOENT|not recognized as an internal|cannot find the file/i },
   { kind: 'port_in_use', re: /EADDRINUSE|address already in use|EACCES[\s\S]*bind/i },
   { kind: 'file_locked', re: /EBUSY|SQLITE_BUSY|database is locked|EPERM[\s\S]*(rename|unlink)/i },

@@ -389,7 +389,8 @@ function autoClean(kind) {
   if (days == null || FILE_KINDS.includes(kind) || kind === 'conversations') return { deleted: 0, days: null }
   const table = SQL_TABLES[kind]
   if (!table) return { deleted: 0, days: null }
-  return { deleted: db.prepare(`DELETE FROM ${table} WHERE created_at < ? ${sqlWhere(kind)}`).run(cutoffFor(days)).changes, days }
+  // 与 preview/applyNow 同一口径：undo_history 的时间列是 ts，不是 created_at
+  return { deleted: db.prepare(`DELETE FROM ${table} WHERE ${timeColOf(kind)} < ? ${sqlWhere(kind)}`).run(cutoffFor(days)).changes, days }
 }
 
 module.exports = {

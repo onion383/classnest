@@ -104,6 +104,68 @@ async function pruneOldVersions(cacheDir, beforeDirs, foundPath) {
   }
 }
 
+// 空闲缓存清扫（V12-11）：缓存二进制可再生，但旧版本目录若只在「下次成功下载后」才清，
+// 反复失败/旧版本残留会一直占盘。这里在下载前按 mtime 与总容量各扫一遍，
+// 正在使用的版本（foundPath 所在子树）保留；纯函数式——传入 now 与阈值，便于单测。
+const CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const CACHE_MAX_BYTES = 500 * 1024 * 1024;
+async function pruneIdleCache(cacheDir, options = {}) {
+  const now = options.now == null ? Date.now() : options.now;
+  const maxAge = options.maxAge == null ? CACHE_MAX_AGE_MS : options.maxAge;
+  const maxBytes = options.maxBytes == null ? CACHE_MAX_BYTES : options.maxBytes;
+  const keepPath = options.keepPath || findFfmpeg([cacheDir]);
+  const root = path.resolve(cacheDir);
+  const keep = new Set();
+  let p = path.resolve(keepPath || '');
+  while (p.startsWith(root + path.sep)) { keep.add(p); p = path.dirname(p); }
+
+  const entries = dirsIn(cacheDir).filter((n) => !n.startsWith('.') && n !== 'tmp.mp4zip');
+  const items = [];
+  let total = 0;
+  for (const name of entries) {
+    const full = path.join(cacheDir, name);
+    if (keep.has(path.resolve(full))) continue;
+    let st;
+    try { st = await fsp.stat(full); } catch (_) { continue; }
+    if (!st.isDirectory()) continue;
+    const size = await dirSize(full);
+    items.push({ full, mtimeMs: st.mtimeMs, size });
+    total += size;
+  }
+  // 先按时间淘汰：超过 maxAge 的目录一律清；仍超容量则按最旧优先淘汰到限额内。
+  const doomed = new Set();
+  for (const it of items) if (now - it.mtimeMs > maxAge) doomed.add(it.full);
+  if (total > maxBytes) {
+    const byAge = [...items].filter((it) => !doomed.has(it.full)).sort((a, b) => a.mtimeMs - b.mtimeMs);
+    let over = total - [...doomed].reduce((n, f) => n + (items.find((i) => i.full === f)?.size || 0), 0) - maxBytes;
+    for (const it of byAge) {
+      if (over <= 0) break;
+      doomed.add(it.full);
+      over -= it.size;
+    }
+  }
+  let removed = 0;
+  for (const full of doomed) {
+    await fsp.rm(full, { recursive: true, force: true }).catch(() => {}); // best-effort
+    removed++;
+  }
+  return removed;
+}
+
+async function dirSize(dir) {
+  let total = 0;
+  let entries;
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (_) { return 0; }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    try {
+      if (e.isDirectory()) total += await dirSize(full);
+      else total += (await fsp.stat(full)).size;
+    } catch (_) { /* 文件在读的过程中消失，忽略 */ }
+  }
+  return total;
+}
+
 // 递归检测目录内是否存在符号链接（用于解压后的安全校验）
 function hasSymlink(dir) {
   let entries;
@@ -169,16 +231,21 @@ async function hasFreshInflight() {
 
 // 异步下载并缓存 LGPL 版 FFmpeg；成功后返回可执行文件路径，失败返回 ''
 async function ensureFfmpeg() {
+  let beforeDirs = [];
   try {
     const local = resolveFfmpegPath();
     if (local) return local;
+
+    // 下载前先做一次空闲清扫：旧版本/过期目录不必等到「下次成功下载后」才回收（V12-11）。
+    // resolveFfmpegPath 已在上面跑过，此处若找到本机版本说明缓存仍有人用，keepPath 会保住它。
+    await pruneIdleCache(CACHE_DIR).catch(() => {}); // best-effort: 清扫失败不阻断下载
 
     if (await hasFreshInflight()) return ''; // 已有并发下载在跑，直接跳过
     // 上次中断残留的锁（进程崩溃/超时）直接清掉再重试
     await fsp.rm(INFLIGHT_PATH, { force: true }).catch(() => {}); // best-effort: 崩溃残留的 inflight 锁清不掉时后续下载会自行处理
     await fsp.mkdir(CACHE_DIR, { recursive: true });
-    // 记录解压前已有的顶层目录，成功后据此清理旧版本
-    const beforeDirs = dirsIn(CACHE_DIR).filter((n) => isDir(path.join(CACHE_DIR, n)));
+    // 记录解压前已有的顶层目录，成功后据此清理旧版本、失败时清掉本次新建的半成品
+    beforeDirs = dirsIn(CACHE_DIR).filter((n) => isDir(path.join(CACHE_DIR, n)));
     await fsp.writeFile(INFLIGHT_PATH, '1', 'utf8');
 
     const zipPath = path.join(CACHE_DIR, 'tmp.mp4zip');
@@ -218,6 +285,12 @@ async function ensureFfmpeg() {
   } catch (err) {
     await fsp.rm(INFLIGHT_PATH, { force: true }).catch(() => {}); // best-effort: 下载失败清理锁失败无妨，下面已记录错误
     await fsp.rm(path.join(CACHE_DIR, 'tmp.mp4zip'), { force: true }).catch(() => {}); // best-effort: 下载失败清理临时包失败无妨，下面已记录错误
+    // 清掉本次新建但未完成的版本目录（V12-11）：残留半截解压包下次也用不上。
+    const afterDirs = dirsIn(CACHE_DIR).filter((n) => isDir(path.join(CACHE_DIR, n)));
+    for (const name of afterDirs) {
+      if (beforeDirs.includes(name)) continue;
+      await fsp.rm(path.join(CACHE_DIR, name), { recursive: true, force: true }).catch(() => {});
+    }
     console.error('[ffmpeg] LGPL 下载失败：', err.message);
     return '';
   }
@@ -257,6 +330,7 @@ module.exports = {
   resolveFfmpegPath, ensureFfmpeg, download, MAX_REDIRECTS,
   // 仅供单元测试注入本地 http 假服务器，生产代码不要用
   __setTransport: (t) => { transport = t || https; },
-  // 仅供单元测试：直接验证旧版本目录清理
+  // 仅供单元测试：直接验证旧版本目录清理 / 空闲缓存清扫
   __pruneOldVersions: pruneOldVersions,
+  __pruneIdleCache: pruneIdleCache,
 };

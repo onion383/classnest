@@ -136,6 +136,34 @@ test('accountRename：registry 本身写失败时不得动业务库', () => {
   assert.equal(usersCalled, false, 'registry 没写成时不得去写业务库')
 })
 
+test('accountRename：补偿回滚本身抛错时，日志与 compensationError 都看得见（V12-10）', () => {
+  const registry = makeRegistry([{ slug: 's1', username: 'oldName' }])
+  const boom = new Error('补偿写盘失败')
+  const findBySlug = registry.findBySlug.bind(registry)
+  let calls = 0
+  // 第一次（函数开头取旧名）正常返回；第二次（补偿阶段）抛错
+  registry.findBySlug = (slug) => (++calls === 1 ? findBySlug(slug) : (() => { throw boom })())
+  const logs = []
+  const origError = console.error
+  console.error = (...args) => logs.push(args)
+  let result
+  try {
+    result = renameUsernameWithCompensation({
+      registry,
+      slug: 's1',
+      newName: 'newName',
+      fallbackOldName: 'oldName',
+      applyUsersUpdate: () => { throw new Error('磁盘满') },
+    })
+  } finally {
+    console.error = origError
+  }
+  assert.equal(result.ok, false)
+  assert.equal(result.compensated, false, '补偿失败不得报已补偿')
+  assert.equal(result.compensationError, boom, '原始补偿错误必须随返回值上报')
+  assert.ok(logs.some((a) => a.includes(boom)), '补偿失败必须进日志，不能空 catch 吞掉')
+})
+
 // ---------------------------------------------------------------------------
 // B02-03：前端必须消费改名跳过信号
 // ---------------------------------------------------------------------------

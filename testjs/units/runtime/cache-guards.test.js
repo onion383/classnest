@@ -148,3 +148,59 @@ test('P2-09：下载成功后清掉不再使用的旧版本目录', async () => 
     fx.close()
   }
 })
+
+test('V12-11 空闲缓存清扫：按 maxAge 淘汰过期目录、保住正在用的版本与锁文件', async () => {
+  const fx = createBackendDb({ label: 'ffmpeg-idle' })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ffmpeg-idle-'))
+  try {
+    const { __pruneIdleCache } = backendRequire(abs('student-backend/services/ffmpeg.js'))
+    const now = Date.now()
+    const old = path.join(dir, 'old-version')
+    const fresh = path.join(dir, 'fresh-version')
+    fs.mkdirSync(path.join(old, 'bin'), { recursive: true })
+    fs.mkdirSync(path.join(fresh, 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(old, 'bin', 'ffmpeg'), 'old')
+    fs.writeFileSync(path.join(fresh, 'bin', 'ffmpeg'), 'fresh')
+    fs.writeFileSync(path.join(dir, '.inflight'), '1')
+    // pruneIdleCache 按顶层目录 mtime 判龄（不是子文件），这里直接设顶层
+    fs.utimesSync(old, (now - 40 * 86400000) / 1000, (now - 40 * 86400000) / 1000)
+    fs.utimesSync(fresh, now / 1000, now / 1000)
+
+    const removed = await __pruneIdleCache(dir, {
+      now, maxAge: 30 * 86400000, maxBytes: 500 * 1024 * 1024,
+      keepPath: path.join(fresh, 'bin', 'ffmpeg'),
+    })
+    assert.ok(removed >= 1, '应至少淘汰一个过期目录')
+    assert.equal(fs.existsSync(old), false, '过期目录必须被清掉')
+    assert.equal(fs.existsSync(path.join(fresh, 'bin', 'ffmpeg')), true, '正在使用的版本必须保留')
+    assert.equal(fs.existsSync(path.join(dir, '.inflight')), true, '锁文件不能被当缓存目录清掉')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fx.close()
+  }
+})
+
+test('V12-11 变异反证：容量上限设极小，必须淘汰最旧目录', async () => {
+  const fx = createBackendDb({ label: 'ffmpeg-cap' })
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ffmpeg-cap-'))
+  try {
+    const { __pruneIdleCache } = backendRequire(abs('student-backend/services/ffmpeg.js'))
+    const now = Date.now()
+    for (const [name, age] of [['a', 5], ['b', 3], ['c', 1]]) {
+      const d = path.join(dir, name)
+      fs.mkdirSync(d, { recursive: true })
+      fs.writeFileSync(path.join(d, 'blob'), 'x'.repeat(1024))
+      const t = (now - age * 86400000) / 1000
+      fs.utimesSync(d, t, t)
+      fs.utimesSync(path.join(d, 'blob'), t, t)
+    }
+    // maxAge 足够大（不按时间淘汰），maxBytes 只容得下一个目录 → 淘汰最旧两个
+    await __pruneIdleCache(dir, { now, maxAge: 999 * 86400000, maxBytes: 1500, keepPath: '' })
+    assert.equal(fs.existsSync(path.join(dir, 'a')), false, '最旧的 a 应被淘汰')
+    assert.equal(fs.existsSync(path.join(dir, 'b')), false, '次旧的 b 应被淘汰')
+    assert.equal(fs.existsSync(path.join(dir, 'c')), true, '最新的 c 应保留')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fx.close()
+  }
+})

@@ -125,7 +125,8 @@ for (const protectedMode of [false, true]) {
 
 test('[变异反证] 真把吊销参数换成单 slug 后，两条分支都只吊当前班', async () => {
   const original = cleanSrc()
-  const mutated = original.replace(/revokeAccountSessions\(([^,]+),\s*accountSlugsForRevoke\([^)]*\)\)/g,
+  // V12-01 起调用多传一个失败收集器（第三参可选）；变异要连它一起换成单 slug
+  const mutated = original.replace(/revokeAccountSessions\(([^,]+),\s*accountSlugsForRevoke\([^)]*\)(?:,\s*mcpFailures)?\)/g,
     'revokeAccountSessions($1, resolved.slug)')
   assert.notEqual(mutated, original, '变异没匹配到吊销参数')
   const result = checkRevokeWiring(recoverHandlerBody(mutated))

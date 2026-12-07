@@ -128,7 +128,7 @@ flowchart TD
 | POST | `/logout` | 清 Cookie 并失效当前会话 |
 | POST | `/db-login` | 选择账号库并校验（隐私模式下走口令包裹）；前端登录页已不调用（本机库改走 `/db-recover`），路由暂留待清理 |
 | POST | `/db-recover` | 凭本机登记库 + 主密钥恢复登录；`password` 档只发 recover 态（仅授权改密），`plain` / `nopass` 直接发常规 token |
-| POST | `/login` | bcrypt 异步比对 → 签发 7 天 JWT → 写 httpOnly Cookie |
+| POST | `/login` | bcrypt 异步比对 → 按账号策略签发 JWT（默认 30 天，1–365 天可配）→ 写 httpOnly Cookie |
 | POST | `/register` | 注册；`defer=1` 时任何等级都只存草稿（首次引导用），否则非隐私等级立即建库 |
 | POST | `/register/confirm` | 用草稿创建账号与加密库（`encrypted` 跟着草稿走，缺省按加密） |
 | POST | `/recover-password` | 恢复密钥哈希比对 → 重置密码 |

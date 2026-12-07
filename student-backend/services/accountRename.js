@@ -64,9 +64,11 @@ function renameUsernameWithCompensation({ registry, slug, newName, fallbackOldNa
         // 失败时不能报「已补偿」，否则调用方以为两边已恢复一致（审查 v5 · V5-024）。
         compensated = Number(registry.rename(slug, oldName)) > 0;
       }
-    } catch (_) { // best-effort: 回滚失败不掩盖原始错误，留人工/下次改名修正
-
-
+    } catch (compensationErr) {
+      // best-effort: 回滚失败不掩盖原始错误（原始 err 仍随返回值上报），
+      // 但必须留日志 + 返回字段，否则「两边没恢复一致」这件事完全看不见。
+      console.error('[accountRename] 补偿回滚失败', slug, compensationErr);
+      return { ok: false, reason: 'users-update-failed', compensated: false, oldName, error: err, compensationError: compensationErr };
     }
     return { ok: false, reason: 'users-update-failed', compensated, oldName, error: err };
   }

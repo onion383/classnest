@@ -609,8 +609,9 @@ router.post('/recover-password', async (req, res) => {
     }
     // 密码已重置：该账号在其它班级/窗口的旧 token 立即失效，要求重新登录。
     const row = userStore.findByUsername(resolved.conn, name);
-    revokeAccountSessions(row && row.id, accountSlugsForRevoke(name, resolved.slug));
-    return res.json({ message: '密码已重置，可用新密码登录', username: name });
+    const mcpFailures = [];
+    revokeAccountSessions(row && row.id, accountSlugsForRevoke(name, resolved.slug), mcpFailures);
+    return res.json({ message: '密码已重置，可用新密码登录', username: name, ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}) });
   }
 
   let resolved;
@@ -640,8 +641,9 @@ router.post('/recover-password', async (req, res) => {
   }
   // 「请重新登录」以前只是一句提示：改完密码旧 token 的 sid 仍在名单里，30 天内照用。
   // 这里真正吊销该账号**全部班级**的会话，提示才与服务端状态一致。
-  revokeAccountSessions(user.id, accountSlugsForRevoke(user.username, resolved.slug));
-  res.json({ message: '密码已重置，请重新登录', username: user.username });
+  const mcpFailures = [];
+  revokeAccountSessions(user.id, accountSlugsForRevoke(user.username, resolved.slug), mcpFailures);
+  res.json({ message: '密码已重置，请重新登录', username: user.username, ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}) });
 });
 
 module.exports = router;

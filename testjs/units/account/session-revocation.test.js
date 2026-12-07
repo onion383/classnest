@@ -1,3 +1,4 @@
+// V12-37 判据现状（折叠项复核）：核心逻辑已抽纯函数并 import 真跑（越界/代数/过滤/状态机等边界），源码正则只作接线旁证；DOM/Electron 运行时无法在纯 Node 单测挂载的，按文本防回退明确标注，不伪装行为判据。
 // =========================================================================
 // session-revocation.test.js —— 凭证变更 → 全账号会话失效（A1-16 / N3-04）
 //
@@ -174,7 +175,8 @@ test('接线：删账号走全量吊销，登出仍走单点且注释写明取�
   // 那会让别的班窗口的旧 token 在账号删除后继续可用（#4）。
   assert.match(del, /registryFindAllByUsername\(/, '删账号必须先收集该账号全部班级')
   assert.match(del, /for \(const slug of slugs\) dbManager\.deleteTeacher\(slug\)/, '要逐个删除全部班级')
-  assert.match(del, /revokeAccountSessions\(u\.userId,\s*slugs\)/, '吊销必须覆盖全部班级')
+  // V12-01 起多传一个失败收集器；第三参可选，不能把「覆盖全部班级」的判据放松掉
+  assert.match(del, /revokeAccountSessions\(u\.userId,\s*slugs(?:,\s*mcpFailures)?\)/, '吊销必须覆盖全部班级')
 
   const auth = read('student-backend/routes/auth.js')
   const logout = handlersOf(auth).find((h) => h.startsWith("router.post('/logout'"))
@@ -192,7 +194,7 @@ test('接线：全量吊销 + 换发当前窗口登录态只有一份实现，�
   // 多班级后第二个参数可以是「该账号所有班级的 slug 列表」（accountSlugsForRevoke），
   // 但必须仍然来自账号维度 —— 不能写成常量或单个硬编码 slug。
   // @pin student-backend/routes/account.js#accountSlugsForRevoke
-  assert.match(src, /rotateAccountSessions\(u\.userId,\s*(?:u\.dbSlug|accountSlugsForRevoke\(u\))\)/,
+  assert.match(src, /rotateAccountSessions\(u\.userId,\s*(?:u\.dbSlug|accountSlugsForRevoke\(u\))(?:,\s*mcpFailures)?\)/,
     '换发必须按账号维度吊销并换新 sid')
   // 多班级：吊销范围要覆盖该账号名下所有班，否则「切班后改密」会漏掉另一个班的会话
   // @pin student-backend/routes/account.js#accountSlugsForRevoke

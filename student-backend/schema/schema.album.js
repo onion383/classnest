@@ -15,7 +15,7 @@ function migrateAlbum(conn) {
 
     -- 班级相册：照片索引表（记录源文件绝对路径与时间，用于按日期分组）
     -- exif_date：EXIF 里的原始拍摄时间（读不到为空）
-    -- date_src：photo_date 的来源标记，'exif' / 'mtime'。
+    -- date_src：photo_date 的来源标记，'exif' / 'none'（none=已核过但无 EXIF）。
     --   增量扫描靠它判断「这行的日期是回退到 mtime 的，还是本来就取的 EXIF」——
     --   date_src 为空表示还没按 EXIF 核过，下次扫描会补读一次。
     -- thumb_v：缩略图生成时的尺寸/质量版本，默认 0 < 当前版本，老缩略图会在下次被请求时自动重建。

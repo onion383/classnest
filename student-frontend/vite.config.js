@@ -420,7 +420,7 @@ export default defineConfig({
     emptyOutDir: false,
     // 运行环境只有 Electron（内嵌新版 Chromium），不存在需要兼容的老浏览器。
     // 指定 esnext 表示不做任何降级转译，避免多余语法转换与解析开销
-    // （当前打包 Electron 43，Chromium 140+，新语法原生支持）。
+    // （当前打包 Electron 45，Chromium 140+，新语法原生支持）。
     target: 'esnext',
     // 显式写出最小化器：Vite 8 默认就是 'oxc'，这里只是把默认值写明，
     // 避免以后误以为没启用压缩（CSS 最小化默认跟随 build.minify，无需单独配置）。

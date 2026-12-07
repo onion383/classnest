@@ -62,6 +62,44 @@ test('retentionStore：undo 默认永久，且按 ts 列判超期（不是 creat
   assert.match(storeSrc, /timeColOf\(k\)/, 'preview/applyNow 按各表的时间列，不写死 created_at')
 })
 
+test('V12-12 autoClean(undo) 真跑不抛错，且只删过期行（按 ts 列）', () => {
+  const retention = require('../../../student-backend/services/retentionStore')
+  const oldPolicy = retention.readPolicy().undo
+  try {
+    retention.writePolicy({ undo: '7d' })
+    const oldTs = new Date(Date.now() - 10 * 86400000).toISOString()
+    const newTs = new Date().toISOString()
+    conn.prepare("INSERT INTO undo_history (key, type, label, payload, dir, origin, source, ts) VALUES ('自动清理-旧', 'row_update', 'old', '', 1, '', 'manual', ?)").run(oldTs)
+    conn.prepare("INSERT INTO undo_history (key, type, label, payload, dir, origin, source, ts) VALUES ('自动清理-新', 'row_update', 'new', '', 1, '', 'manual', ?)").run(newTs)
+    assert.doesNotThrow(() => retention.autoClean('undo'), 'undo 表没有 created_at 列，写死它必抛 no such column')
+    assert.equal(count('自动清理-旧'), 0, '过期行应被删掉')
+    assert.equal(count('自动清理-新'), 1, '新鲜行不能删')
+  } finally {
+    retention.writePolicy({ undo: oldPolicy })
+    conn.prepare("DELETE FROM undo_history WHERE key IN ('自动清理-旧', '自动清理-新')").run()
+  }
+})
+
+test('V12-12 变异反证：autoClean 改回 created_at，真跑必抛', () => {
+  const src = fs.readFileSync(abs('student-backend/services/retentionStore.js'), 'utf8')
+  const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+  const decl = extractFunctionDecl(src, 'autoClean')
+  const mutated = decl.replace('${timeColOf(kind)}', 'created_at')
+  assert.notEqual(mutated, decl, '变异锚点没命中')
+  const run = new Function('db', 'daysFromPolicy', 'readPolicy', 'FILE_KINDS', 'SQL_TABLES', 'sqlWhere', 'cutoffFor', 'timeColOf',
+    `${mutated}\nreturn autoClean;`)(
+    conn,
+    (p) => (p === '1d' ? 1 : null),
+    () => ({ undo: '1d' }),
+    [],
+    { undo: 'undo_history' },
+    () => '',
+    () => '2000-01-01 00:00:00',
+    (k) => (k === 'undo' ? 'ts' : 'created_at')
+  )
+  assert.throws(() => run('undo'), /no such column/, '改回 created_at 后应抛列不存在')
+})
+
 test('前提：撤销记录的 key 仍是固定字面量（分组口径稳定）', () => {
   const front = abs('student-frontend/src')
   const walk = (d) => {

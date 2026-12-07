@@ -4,7 +4,7 @@
 // ============================ 为什么需要它 ============================
 // 外键声明只在**建表那一刻**写进表结构。而 schema 用的是 `CREATE TABLE IF NOT EXISTS`，
 // 对已经存在的表是空操作 —— 所以：
-//   · 新建的库：9 条声明全部生效，删学生会级联、写孤儿 id 会抛 FOREIGN KEY
+//   · 新建的库：FK_DECLARATIONS 里的声明全部生效，删学生会级联、写孤儿 id 会抛 FOREIGN KEY
 //   · 老库（本次改动前建的）：一条外键都没有，两件事都不会发生
 //
 // 而 better-sqlite3 打开连接时 `PRAGMA foreign_keys` 默认就是 ON（裸库实测 = 1，
@@ -50,7 +50,7 @@ function matchesSpec(actual, spec) {
 //   count    实际生效的条数
 //   complete 是否全部生效（= 这个库受外键保护）
 //   present  生效的条目
-//   missing  缺失或语义不符的条目（老库上通常就是全部 9 条）
+//   missing  缺失或语义不符的条目（老库上通常就是 FK_DECLARATIONS 的全部条目）
 function probeForeignKeys(conn) {
   const hit = cache.get(conn);
   if (hit) return hit;

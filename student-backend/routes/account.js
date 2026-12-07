@@ -499,7 +499,10 @@ router.post('/db-encryption', auth(), async (req, res) => {
     });
     write({ type: 'done', ok: true, changed: result.changed, encrypted: result.encrypted });
   } catch (err) {
-    write({ type: 'done', ok: false, message: err.message || String(err) });
+    // 与 :853/:1133 同一口径：原始错误（SQL / 路径 / 堆栈）只进日志，
+    // NDJSON done 帧回业务文案或通用兜底，不把内部细节回给前端。
+    console.error('[db-encryption] 切换加密方式失败', slug, err);
+    write({ type: 'done', ok: false, message: userError(err, '加密方式切换失败，详情见应用日志') });
   } finally {
     res.end();
   }
@@ -645,7 +648,10 @@ function accountSlugsForRevoke(user) {
 // 返回新 payload / token，供需要显式回传 token 的分支（本机恢复）使用。
 function rotateLoginAfterCredentialChange(req, res) {
   const u = req.user;
-  const { sid } = rotateAccountSessions(u.userId, accountSlugsForRevoke(u));
+  // 旧 token 的 core 索引写失败时会话已吊销、MCP 凭据却还有效；收集受影响的班，
+  // 由各调用方在响应里带一条 partial 警告（V12-01）。原始错误只在服务端日志里。
+  const mcpFailures = [];
+  const { sid } = rotateAccountSessions(u.userId, accountSlugsForRevoke(u), mcpFailures);
   const payload = {
     userId: u.userId, username: u.username, role: u.role, dbSlug: u.dbSlug, sid,
   };
@@ -659,7 +665,7 @@ function rotateLoginAfterCredentialChange(req, res) {
   // 改密 / 切安全等级的所有调用点一行都不用改，也不会出现「改完密码图片全裂」。
   res.set('X-Renewed-Token', token);
   res.set('X-Renewed-Media', signMediaToken(payload));
-  return { payload, token };
+  return { payload, token, mcpFailures };
 }
 
 // 当前账号名下的班级列表（设置弹窗打开时拉一次）
@@ -838,13 +844,13 @@ router.put('/password', auth(), async (req, res) => {
     // 兄弟窗口的 token 还能用满 30 天；而只吊销兄弟会话、放过当前 token 也不行 ——
     // 当前 token 若已泄露，改密码就失去意义。统一走动作层：全量吊销后换发新 sid，
     // 让当前窗口继续在线（沿用旧 sid 会把自己也一起吊销）。
-    const { payload, token } = rotateLoginAfterCredentialChange(req, res);
+    const { payload, token, mcpFailures } = rotateLoginAfterCredentialChange(req, res);
     // 「本机信息恢复」的 recover token 只授权这一次改密：换发的新 token 不带 recover，
     // 旧 recover token 已被全量吊销，无法再免旧密码反复改密。
     if (byLocalRecover) {
-      return res.json({ message: '密码修改成功', token, mediaToken: signMediaToken(payload) });
+      return res.json({ message: '密码修改成功', token, mediaToken: signMediaToken(payload), ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}) });
     }
-    res.json({ message: '密码修改成功' });
+    res.json({ message: '密码修改成功', ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}) });
   } catch (err) {
     if (err && err.code === 'PRIVACY_UNLOCK') {
       return res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
@@ -935,9 +941,10 @@ router.delete('/', auth(), (req, res) => {
   authPolicy.deleteKey(u.username);
   // 账号都没了，其它窗口残留的 token 不能继续按旧 sid 通过鉴权 ——
   // 按全部班级吊销（只吊销当前班会让别的班窗口的 token 继续可用）。
-  revokeAccountSessions(u.userId, slugs);
+  const mcpFailures = [];
+  revokeAccountSessions(u.userId, slugs, mcpFailures);
   res.clearCookie('token');
-  res.json({ message: '账号已删除', deletedClasses: slugs.length });
+  res.json({ message: '账号已删除', deletedClasses: slugs.length, ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}) });
 });
 
 // 当前账号的安全等级：plain 明文 / nopass 免密加密 / password 普通密码 / privacy 超级隐私
@@ -1116,12 +1123,13 @@ router.post('/security-level', auth(), async (req, res) => {
 
     // 上面写入或清空了登录密码 = 凭证变更：其它窗口的旧 token 立即失效，
     // 当前窗口换发新 sid 继续在线（前端切换完还留在设置页，不能被踢回登录页）。
-    rotateLoginAfterCredentialChange(req, res);
+    const { mcpFailures } = rotateLoginAfterCredentialChange(req, res);
     res.json({
       level: target,
       changed: true,
       phrase: phrase ? formatPhrase(phrase) : '',
       recoveryKey: phrase,
+      ...(mcpFailures.length ? { warning: '部分班级的 MCP 令牌吊销失败，旧令牌可能仍可用，请手动清理', mcpRevokeFailures: mcpFailures } : {}),
     });
   } catch (err) {
     if (err && err.code === 'PRIVACY_UNLOCK') {

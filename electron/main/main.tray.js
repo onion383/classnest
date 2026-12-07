@@ -22,6 +22,9 @@ const fs = require('fs')
 //   allowMainClose  —— 用户已从菜单选择关闭主窗口，放行本次 close（绕过弹出菜单）。
 let shutdownMenuOpen = false
 let allowMainClose = false
+// 高危操作（如切换加密等级）期间的关窗锁：只吞掉 close，不弹关闭菜单，
+// 避免 Alt+F4 / 自绘关闭按钮把操作打断到半截。渲染层在请求前后置位/释放。
+let closeGuardActive = false
 // 渲染层是否已就绪可弹关闭菜单：由渲染层 ready 时经 shutdown-action 回报
 let mainRendererShutdownReady = false
 
@@ -40,7 +43,14 @@ let createMainWindow = () => {}
 function resetShutdownState() {
   allowMainClose = false
   shutdownMenuOpen = false
+  closeGuardActive = false
   mainRendererShutdownReady = false
+}
+
+// 高危操作置位：窗口重建/渲染层崩溃时 resetShutdownState 会兜底清掉，
+// 正常路径由渲染层在 finally 里释放。
+function setCloseGuard(active) {
+  closeGuardActive = active === true || active === 1 || active === '1'
 }
 
 // 关闭除进度窗口外的全部窗口前调用：放行主窗口关闭并复位菜单打开标记，
@@ -56,6 +66,14 @@ function beginCloseWithoutMenu() {
 // 回退到主进程原生菜单。
 function handleMainClose(e, win) {
   if (app.isQuitting || allowMainClose) return
+  if (closeGuardActive) {
+    e.preventDefault() // 高危操作期间连「怎样关闭」都不弹，静默吞掉本次 close
+    // 不吭声用户会以为快捷键坏了：告诉一次为什么关不掉。提示条由渲染层统一弹。
+    try {
+      win.webContents.send(CH.FROM_MAIN, { type: 'close-guard-blocked' })
+    } catch (_) { /* best-effort: 提示发不出去也不能影响关窗拦截 */ }
+    return
+  }
   e.preventDefault()
   if (shutdownMenuOpen) return
   shutdownMenuOpen = true
@@ -181,6 +199,13 @@ function registerTrayIpc(opts = {}) {
     closeMainWith(action === 'desktop' || action === 'toolbox' || action === 'all' || action === 'main' ? action : 'main')
   })
 
+  // 高危操作关窗锁：只认主窗口的渲染层，其它窗口不能顺手把主窗口锁死。
+  IPC.on(CH.SET_CLOSE_GUARD, (event, active) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win !== getMainWindow()) return
+    setCloseGuard(active)
+  })
+
   // 最小化
   IPC.on(CH.WIN_MINIMIZE, (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -207,5 +232,6 @@ module.exports = {
   isTrayAlive,
   resetShutdownState,
   beginCloseWithoutMenu,
+  setCloseGuard,
   handleMainClose,
 }

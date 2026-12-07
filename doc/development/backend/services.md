@@ -57,6 +57,7 @@ classnest/
 │   │   ├── pdfDomShim.js  # PDF DOM 兼容层
 │   │   ├── pendingRegs.js  # 注册草稿暂存
 │   │   ├── filesContainer.js  # 加密容器：照片/收据内层 zip、明文库整包（scrypt + AES-256-GCM）
+│   │   ├── exportVerify.js    # 导出转正闸：回读刚写出的包，按恢复端同一套判据验过才推给用户
 │   │   ├── perfMem.js  # 导出内存峰值探针（v6 · 0-5）：PERF_EXPORT=1 时 memSnapshot…
 │   │   ├── provisionalStudents.js  # 临时学生建档
 │   │   ├── receiptTrash.js  # 收据文件移进 dataDir/receipt-trash/。收据扩到视频后，删除只改数据库数…
@@ -65,6 +66,9 @@ classnest/
 │   │   ├── rollcallCandidates.js  # 点名器候选名单的服务端单源：一次读设置 + 请假表返回过滤后的候选，设置读不到抛错
 │   │   ├── restoreWriteGuard.js  # 恢复期间的写闸：写请求 503，读放行，恢复自身两个入口放行
 │   │   ├── sanitize.js  # 数据清洗
+│   │   ├── securityRecovery.js  # 启动时的切换自愈：有意图无完成标记则整笔回滚
+│   │   ├── securityRollback.js  # 切换整笔回滚执行器：库/登记/密码还原、幂等
+│   │   ├── securityTransition.js  # 安全等级切换的意图标记：加密落盘老状态快照 + 完成标记
 │   │   ├── scoreStore.js  # score_records：全量/分页列表、学生定位、导入、首页摘要
 │   │   ├── searchLimits.js  # 全局搜索分页
 │   │   ├── searchQuery.js  # 全局搜索的查询实现：各数据源 SQL 与内存 JSON 源、分页、展示文案
@@ -332,6 +336,22 @@ classnest/
 - **失败语义（v11）**：commit 前先用 `services/diskSpace.js` 预检磁盘余量（不够则 `ENOSPC_PREFLIGHT`，不碰任何现有数据）；中途失败按「账号行 → 目录 → 记忆 → 库」逆序回滚 —— 记忆文档与账号行都在目录/库之外，漏掉任一个就是「库回到旧版、记忆/凭证却是新包的」；错误上挂 `err.partial = { failedSlug, failedClassName, rolledBack, rollbackProblems }`，路由随响应体返回，让界面能说清卡在哪个班、哪几个班已撤回。
 - **导出**：`pickRestoreUserId(accAfter, accBefore)`（签发登录态用的 userId：落库后优先、恢复前快照兜底、都没有返回 0，绝不用字面量 1 —— 本机已有别的账号时会话会被绑到别人身上）。
 
+#### [`services/securityTransition.js`](../../../student-backend/services/securityTransition.js) · 安全等级切换的意图标记
+- **定位**：`POST /api/account/security-level` 的 prepare 阶段唯一落盘点。**在动第一样东西之前**把老状态快照加密写到 `core/.security-transition.json`，全部成功后才写完成标记 `core/.security-transition.done`。
+- **导出**：`begin(snapshot)`、`load()`、`hasIntent()`、`isDone()`、`markDone()`、`clear()`、`backupDb(slug)`、`backupPathFor(slug)`。
+- **快照字段**：`classes[]` 含每班 `registryBefore` 整行（protect / 两份口令包裹 / scrypt 参数）与 `backupPath`；`accountBefore` 含 `users.password` 与 `accounts.password_hash` 老值。**不含恢复词**：回滚等于没切过，新词作废，老凭证照旧可用。
+- **注意事项**：快照用主密钥 `wrapKey`（AES-GCM）包住，与 `db-master.key` 同生命周期；写盘一律 tmp + rename 原子替换；`begin` 会先删旧完成标记，否则新一轮中断会被误判为完成；`backupDb` 只读拷贝不驱逐连接（路由还要用当前连接写密码），WAL/SHM 侧车按同 basename 留底供回滚重放。
+
+#### [`services/securityRollback.js`](../../../student-backend/services/securityRollback.js) · 切换整笔回滚执行器
+- **定位**：路由 catch 与启动自愈共用的回滚单源。输入是 `securityTransition` 的快照，逐班还原库文件 + `registry` 整行、还原两处密码哈希、吊销该账号所有会话与 MCP 令牌。
+- **导出**：`rollback(intentOrNull)`（不抛，返回 `{rolledBack, errors}`）、`restoreDb`、`restoreAccount`（内部用）。
+- **注意事项**：必须幂等——回滚本身也可能被强杀，下次启动再跑一遍。每班先 `evictConn(force)` 再拷回备份、放回 WAL/SHM 侧车；`users.password` 在库文件里，启动期没有 ALS 绑定，必须显式 `getConn` + `setPasswordByName`，不能走 `userStore.updatePassword`；**有错误时保留意图标记**，删了就没有回滚锚点。库文件不会逐字节还原（写回密码会改 SQLite 页），判据验的是语义。
+
+#### [`services/securityRecovery.js`](../../../student-backend/services/securityRecovery.js) · 启动时的切换自愈
+- **定位**：`app.js` 在 `startServer` 之前**同步**调用的启动钩子。判定只看两个标记的组合，不猜库状态：无意图→不动作；有意图+完成→只清备份；有意图无完成→整笔回滚。
+- **导出**：`sweep()`。
+- **注意事项**：必须在监听前完成——否则首屏登录撞上半截状态，老师用新凭证登不进去也看不出原因。全程静默，失败只记日志、不阻断启动（下次启动再试）。
+
 #### [`services/pdfDomShim.js`](../../../student-backend/services/pdfDomShim.js) · PDF DOM 兼容层
 - **定位**：纯 JS 最小 `DOMMatrix` 实现，供 pdfjs 文本提取（替代 35MB 的 canvas 依赖）。
 - **导出**：`install()`、`DOMMatrix2D`（加载即自动 install）。
@@ -396,7 +416,8 @@ classnest/
 | [`services/semesterStore.js`](../../../student-backend/services/semesterStore.js) | `semesters`：列表、增删改、切换当前；**「当前学期」的唯一判定**（无标记时回退最新一条） | `list`、`findCurrent`、`findById`、`create`、`setCurrent`、`update`、`updateRange`、`remove` |
 | [`services/searchQuery.js`](../../../student-backend/services/searchQuery.js) | 全局搜索的查询实现：各数据源 SQL 与内存 JSON 源、分页、展示文案 | `runSearch` |
 | [`services/userStore.js`](../../../student-backend/services/userStore.js) | `users`：登录取凭据、改用户名、改密码、恢复哈希 | `findById`、`findCredentials`、`updateUsername`、`updatePassword`、`updateRecoveryHash` |
-| [`services/filesContainer.js`](../../../student-backend/services/filesContainer.js) | 导出加密容器：用户文件内层 zip + 明文库整包（CNFC 头带账号/档位供前端 peek）；导出密码 scrypt 派生 AES-256-GCM，只用于备份包 | `createFilesContainer`、`extractFilesContainer`、`createBundleContainer`、`extractBundleContainer`、`readContainerHeader` |
+| [`services/filesContainer.js`](../../../student-backend/services/filesContainer.js) | 导出加密容器：用户文件内层 zip + 明文库整包（CNFC 头带账号/档位供前端 peek）；导出密码 scrypt 派生 AES-256-GCM，只用于备份包；`verifyFilesContainer` 只空跑验 tag、不落明文，供导出自检用 | `createFilesContainer`、`extractFilesContainer`、`createBundleContainer`、`extractBundleContainer`、`verifyFilesContainer`、`readContainerHeader` |
+| [`services/exportVerify.js`](../../../student-backend/services/exportVerify.js) | 导出转正闸：写完的临时包按恢复端同一套判据回读 —— `extractAndVerify`（结构 + manifest sha256）、整包容器解密验 tag、`files.bin` 只验 tag、逐班 `integrity_check`（含 WAL 尾页）；全过才允许推流。库钥匙只在内存里，绝不进 `bundle.json` | `verifyExportedBundle`、`dbProblem` |
 | [`services/widgetSettingsStore.js`](../../../student-backend/services/widgetSettingsStore.js) | `widget_settings`：挂件设置、桌面应用列表、班级信息 | `readSettings`、`updateSettings`、`readDesktopApps`、`writeDesktopApps` |
 | [`services/aiStore.js`](../../../student-backend/services/aiStore.js) | AI 域（`routes/ai/**`）：表结构缓存、引用统计、工具所需的各业务表查询、按表单行 CRUD | `tableColumns`、`countReferences`、`rowsByIds`、`insertRow`、`updateColumns`、`deleteRow`、`queryAll` |
 | [`services/aiConfigStore.js`](../../../student-backend/services/aiConfigStore.js) | `ai_settings` / `ai_models`：开关、启用模型、密钥复用判断、模型 CRUD | `readFlags`、`readActiveModel`、`listModels`、`activateModel`、`updateModel`、`setReasoning` |

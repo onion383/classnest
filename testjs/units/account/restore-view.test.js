@@ -57,7 +57,7 @@ test('② 选包后立刻 peek 包元信息 → 口令框按需显示（用户�
     target: { files: [{ name: 'backup.zip' }], value: 'backup.zip' },
   }
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     fileInputRef: { value: null },
@@ -92,7 +92,7 @@ test('[变异反证] 抹掉 peek 调用：口令框永远不显示 → 判据必
   assert.notEqual(mutant, original, '变异没匹配到 peekBundleMeta 调用，需同步改测试')
   const body = extractFunctionInner(mutant, 'onPickFile')
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     fileInputRef: { value: null },
@@ -139,7 +139,7 @@ test('[变异反证] 抹掉 /login 的清 token 分支：旧 token 存活 → �
   const body = guardBlock.slice(at + marker.length, guardBlock.lastIndexOf('}'))
   const calls = []
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     mark: () => {}, getToken: () => 'old-token',
@@ -206,7 +206,7 @@ test('[变异反证] 无 token 分支改成无条件 return /login：自我重�
   const at = mutant.indexOf(marker)
   const body = mutant.slice(at + marker.length, mutant.lastIndexOf('}'))
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     mark: () => {}, getToken: () => null, clearAuth: () => {}, clearMediaToken: () => {},
@@ -237,7 +237,7 @@ test('⑨ 确认覆盖重试成功：不抛 TypeError，确认提示收起，直
   }
   const pushed = []
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     ...refs,
@@ -265,7 +265,7 @@ test('⑨b 新登录密码两遍不一致时拦截，不发恢复请求', async 
   const notes = []
   let sent = false
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
@@ -306,7 +306,7 @@ test('⑪b nextRestoreStep：先让后端预检包/口令，错了停在第一�
   const posts = []
   let fail = false
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
@@ -345,7 +345,7 @@ test('⑪b nextRestoreStep：先让后端预检包/口令，错了停在第一�
 test('⑪b2 预检口令错误：停在第一步、就地显示错误、busy 复位', async () => {
   const body = extractFunctionInner(loginSrc(), 'nextRestoreStep')
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
@@ -375,7 +375,7 @@ test('[变异反证] 摘掉预检直接进第二步：错口令也要走到底 �
   assert.notEqual(mutant, original, '变异没匹配到预检调用，需同步改测试')
   const body = extractFunctionInner(mutant, 'nextRestoreStep')
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'backup.zip' } },
@@ -398,7 +398,7 @@ test('⑪c 第一步按 Enter 只前进一步，不发恢复请求', () => {
   const body = extractFunctionInner(loginSrc(), 'onPageSubmit')
   const calls = []
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     mode: { value: 'restore' }, restoreStep: { value: 'package' },
@@ -431,7 +431,7 @@ test('⑫b nextRestoreStep：免密档直接 doRestore，不进 password 步', a
   const body = extractFunctionInner(loginSrc(), 'nextRestoreStep')
   const calls = []
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
@@ -456,7 +456,7 @@ test('⑫c doRestore：免密档不校验新密码也不发 newPassword', async 
   const notes = []
   let posted = null
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
@@ -510,7 +510,7 @@ test('⑮ 预检/恢复都上报上传进度，回调真的写进 restoreProgres
   let cb = null
   let atStart = null
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'big.zip' } },
@@ -615,7 +615,7 @@ test('[变异反证] 免密档也发 newPassword：会被后端写成有密码�
   const body = extractFunctionInner(mutant, 'doRestore')
   let posted = 'not-posted'
   const deps = {
-    clearRestoreSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {},
     clearRegistrationSecrets: () => {},
     clearPhraseRecoverSecrets: () => {},
     restoreZip: { value: { name: 'plain.zip' } },
@@ -654,7 +654,7 @@ test('INCR-10 真跑：隐私档带 draftId/phrase，抄写确认前不发恢复
     mode: { value: 'restore' }, busy: { value: false }, restoreProgress: { value: 0 },
   }
   const deps = {
-    clearRestoreSecrets: () => {}, clearRegistrationSecrets: () => {}, clearPhraseRecoverSecrets: () => {},
+    clearRestoreSecrets: () => {}, setCloseGuard: () => {}, clearRegistrationSecrets: () => {}, clearPhraseRecoverSecrets: () => {},
     ...refs,
     useNotification: () => ({ warning: () => {}, success: () => {}, info: () => {} }),
     applyAccountPrefs: () => {}, clearAuth: () => {}, clearMediaToken: () => {},

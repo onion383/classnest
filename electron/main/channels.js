@@ -31,6 +31,7 @@ const CH = Object.freeze({
   WIN_MAXIMIZE_TOGGLE: 'win-maximize-toggle',
   WIN_CLOSE: 'win-close',
   SHUTDOWN_ACTION: 'shutdown-action',
+  SET_CLOSE_GUARD: 'set-close-guard',
   QUIT_APP: 'quit-app',
   SHOW_NATIVE_CONTEXT_MENU: 'show-native-context-menu',
   AI_CONTEXT_MENU: 'ai-context-menu',

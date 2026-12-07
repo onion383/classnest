@@ -102,7 +102,7 @@ Electron 主进程层是整个桌面应用的「外壳与调度中心」，负�
 详见 [2.8 IPC 授权模型](#28-ipc-授权模型通道--允许的窗口角色)。
 
 - `preload.js` 定义三张白名单：
-  - `validSendChannels`：单向发送（`ipcRenderer.send`），如 `to-widget`、`widget-*`、`win-minimize/maximize-toggle/close`、`shutdown-action`、`quit-app`、`show-native-context-menu`、`theme-chrome`、`desktop-widget-enabled`、`widgets-ready`、`migration-*`、`setup-*`、`update-install` 等；
+  - `validSendChannels`：单向发送（`ipcRenderer.send`），如 `to-widget`、`widget-*`、`win-minimize/maximize-toggle/close`、`shutdown-action`、`set-close-guard`、`quit-app`、`show-native-context-menu`、`theme-chrome`、`desktop-widget-enabled`、`widgets-ready`、`migration-*`、`setup-*`、`update-install` 等；
   - `validInvokeChannels`：请求-响应（对应 `ipcMain.handle`），如 `select-folder`/`save-file`/`save-file-from-path`/`open-file`/`open-folder`/`screenshot-capture`/`note-save`、`get-master-key`/`secure-handshake`、`apps-select-file`/`apps-resolve-paths`/`apps-launch`、`get-data-directories`/`set-data-dir`/`set-thumbs-dir`/`set-skills-dir`/`set-db-encryption`/`set-initial-data-dir`、`backend-status`/`boot-status`/`restart-backend`/`backend-failure`/`probe-backend`、`perf-*`、`get-app-version`/`update-check`/`update-download` 等；
   - `validReceiveChannels`：仅 `from-main`（主进程 → 渲染进程）。`from-widget` 已删除 —— 配套的 `to-main` 通道整条链路无生产者也无消费者。
 - 其余通道（按用途归类，均来自 `electron/ipc-channels.json`）：
@@ -147,7 +147,7 @@ preload 层区分不了「谁在调」；主进程只能逐 handler 手写 `even
 #### 2.7 托盘与窗口关闭确认流程
 
 - 主窗口 `close` 事件被 `tray.handleMainClose` 拦截（覆盖系统 ✕ 与自绘标题栏关闭按钮）：若 `app.isQuitting` 或 `allowMainClose` 为真则放行，否则 `e.preventDefault()` 并在窗口中央弹出「怎样关闭」菜单。
-- 关闭菜单优先由渲染层弹出：主进程发 `from-main{type:'shutdown-menu', hasToolbox, hasDesktop}`，渲染层回报 `shutdown-action`（`ready`/`cancel`/具体 action）；渲染层未就绪（`mainRendererShutdownReady` 为假）时回退到主进程原生菜单 `showShutdownMenu`（选项：关闭主窗口 / 主窗口和工具箱 / 主窗口和桌面组件 / 关闭所有窗口及其后端）。
+- 关闭菜单优先由渲染层弹出：主进程发 `from-main{type:'shutdown-menu', hasToolbox, hasDesktop}`，渲染层回报 `shutdown-action`（`ready`/`cancel`/具体 action）；渲染层未就绪（`mainRendererShutdownReady` 为假）时回退到主进程原生菜单 `showShutdownMenu`（选项：关闭主窗口 / 主窗口和工具箱 / 主窗口和桌面组件 / 关闭所有窗口及其后端）。高危操作（切换加密等级 / 导出账号备份 / 从备份恢复 / 修改数据目录）期间渲染层经 `set-close-guard` 置位：主窗口 close 一律吞掉，连关闭菜单都不弹，同时广播 `from-main{type:'close-guard-blocked'}`，渲染层弹「正在进行高危操作，已经阻止关闭窗口」；操作结束在 `finally` 释放。
 - 统一关闭逻辑 `closeMainWith(action)`：`all` 走 `app.quit()`；否则按需关闭组件窗口后**先 `createTray()` 再关主窗口**（保证 `window-all-closed` 时托盘仍在、进程与后端保持存活），置 `allowMainClose=true` 后 `mainWindow.close()`。
 - `window-all-closed`：若 `tray.isTrayAlive()` 为真则保持后台运行；否则 `backend.shutdownBackend()` 并在非 macOS 下 `app.quit()`。
 - 托盘（`createTray`）：图标从 `tray-icon.png` 读取后 `nativeImage.createFromBuffer`（规避 asar 路径问题），提示「班集」，右键菜单「恢复主窗口 / 完全退出」，左键点击恢复主窗口（`showMainFromTray`：存在则唤起，不存在则重建，并销毁托盘）。

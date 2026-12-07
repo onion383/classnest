@@ -11,6 +11,7 @@ import { AUTH_API } from '../../utils/apiPaths.js'
 import { collectAccountPrefs } from '../../utils/accountPrefs.js'
 import { friendlyError } from '../../utils/blobError.js'
 import { clearRefs } from '../../utils/clearSensitive.js'
+import { setCloseGuard } from '../../utils/closeGuard.js'
 // 删班 = 换库，与切班走同一条收尾：清模块级缓存 + 作废 KeepAlive 里的视图实例。
 import { resetUserScopedCaches } from '../../utils/userScopedCache.js'
 import { bumpClassScope } from '../../utils/classScope.js'
@@ -916,6 +917,7 @@ export function useSettingsData(ctx) {
         }
       }
       ctx.busyExport.value = true
+      setCloseGuard(true)
       ctx.exportProgress.value = 0
       try {
         const body = {
@@ -953,6 +955,7 @@ export function useSettingsData(ctx) {
         ctx.showAlert(friendlyError(err, '导出失败'))
       } finally {
         ctx.busyExport.value = false
+        setCloseGuard(false)
         ctx.exportProgress.value = 0
       }
     },

@@ -59,6 +59,7 @@ classnest/
 │   │       ├── keyPairSlot.js  # 握手临时密钥对槽位：预生成一把，取用时补下一把
 │   │       ├── receiptAttach.js  # 收据关联的提交/回滚（依赖全注入，可真跑）
 │   │       ├── classScope.js  # 切班的渲染代次：classScopeKey 与 bumpClassScope()，作废 Ke…
+│   │       ├── closeGuard.js  # 高危操作关窗锁：setCloseGuard(on) 经 set-close-guard 通道让主窗口吞掉 close，不弹关闭菜单
 │   │       ├── collator.js  # zhCollator、naturalCollator（复用 Intl.Collator）
 │   │       ├── contextMenuRegistry.js  # 右键菜单互斥：claimContextMenu(token, close)（新菜单登记时让上…
 │   │       ├── cryptoStat.js  # 安全通道加解密分段计时（v6 · 0-3）：startCryptoStat(log, nam…
@@ -89,6 +90,7 @@ classnest/
 │   │       ├── latestOnly.js  # createLatest()：全库唯一的序号守卫（begin() / isCurrent()…
 │   │       ├── leaveState.js  # isOnLeaveOn(leave, date) / leavesOn(leaves, da…
 │   │       ├── licenseDocs.js  # 第三方许可证英文原文按需加载：LICENSE_TEXTS（7 份，?raw 构建期内联）。只…
+│   │       ├── localRecoverGroups.js  # 本机恢复列表按账号合并：registry 一班一行 → 一条账号，班名摘要用「班级1 等 2 个班」
 │   │       ├── localRecover.js  # 本机信息恢复的请求层：fetchLocalAccounts（列出非隐私库账号）、recove…
 │   │       ├── numSetting.js  # 数值型 localStorage 设置的唯一解析规则：parseNumSetting(raw…
 │   │       ├── pdfFont.js  # 中文 PDF 字体：全量缓存 + 按字符动态子集，失败回退全量
@@ -180,7 +182,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，99 个）
+### 4. 工具（`src/utils/`，101 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -194,11 +196,13 @@ classnest/
 | [`jwt.js`](../../../student-frontend/src/utils/jwt.js) | JWT 解码（base64url，不用 `atob`）与过期判断 | `router/index.js`、`authStorage` |
 | [`authStorage.js`](../../../student-frontend/src/utils/authStorage.js) | token / 当前用户的唯一读写点（空值语义、坏 JSON 防御） | 全局 |
 | [`authSync.js`](../../../student-frontend/src/utils/authSync.js) | 跨窗口登录态同步的唯一实现：按「账号 + 库 + 会话」判身份（滑动续期不算换人），换号/登出时清用户级缓存并广播 `AUTH_CHANGED_EVENT`；三个窗口入口共用一份判定 | `main.js`、`subwindows/{widget,desktop-widget}/main.js` |
+| [`localRecoverGroups.js`](../../../student-frontend/src/utils/localRecoverGroups.js) | `groupLocalAccounts(rows)`：把 registry 的「一班一行」按 `account_id`（老数据退回用户名）并成一条账号记录；保留最早的班 slug 供恢复定位，第二行显示班名摘要（单班 `班级1`，多班 `班级1 等 2 个班`）。隐私行先过滤掉。纯函数、不 import axios/localStorage，单测可直接跑 | `localRecover`、`Login.vue` |
 | [`localRecover.js`](../../../student-frontend/src/utils/localRecover.js) | 本机信息恢复的请求层：`fetchLocalAccounts`（列出非隐私库账号）、`recoverFromLocalDb`（拼 `<slug>.db` 并落 token）、`submitRecoveredPassword`（换发常规 token）。登录页与「设置 → 修改密码 → 忘记密码」**共用一份**，避免两边对 `mustChangePassword` 的处理分叉成「一边卡在设密码、一边拿 recover 态调业务接口被 401」 | `Login`、`LocalRecoverDialog` |
 | [`dateTime.js`](../../../student-frontend/src/utils/dateTime.js) | `pad2 / formatDate / formatDateTime / formatDateTimeLocal` | 各弹窗、`AnimatedClock`、工具箱 `Timer` |
 | [`photoInfoCache.js`](../../../student-frontend/src/utils/photoInfoCache.js) | 相册「信息」面板缓存（v6 · 1-4）：`getPhotoInfo` / `setPhotoInfo` / `clearPhotoInfo`，200 条上限的 LRU（命中刷新顺序、超限淘汰最久未用），模块加载时登记用户级清理 | `AlbumView` |
 | [`getShare.js`](../../../student-frontend/src/utils/getShare.js) | 通用 GET 在途共享 + 短 TTL（v6 · 1-7）：`createGetShare({ ttl, maxEntries })` → `keyOf`（只认普通 GET：写请求 / `responseType` 非 json / 带 `signal` / `__noShare` 一律返回 `null`）、`run`（同 key 并发共用一个 Promise，成功后 `ttl` 内复用）、`reset`（换号：清值 + 作废在途，旧响应 reject 成 `ERR_CANCELED`）、`markDirty`（写成功：只清缓存、不取消在途） | `httpClient`（适配器层） |
 | [`seatDailyAggregate.js`](../../../student-frontend/src/utils/seatDailyAggregate.js) | 座位账本 / 座位指数**单遍结算**（v6 · 1-9）：`aggregateSeatDaily({ days, weights, ledgerTo, indexTo, studentName })` 一次 `D×R×C` 同时产出「学号 → 账本」与「姓名 → 指数」；两个消费方的 `to` 上限分别传入（账本到昨日、指数到所选周），`unionCutoff` 取区间并集（`''` = 不设上限） | `SeatView` |
+| [`closeGuard.js`](../../../student-frontend/src/utils/closeGuard.js) | `setCloseGuard(on)` / `releaseCloseGuard()`：高危操作期间经 `SEND.SET_CLOSE_GUARD` 让主窗口吞掉 close（不弹关闭菜单并弹提示条）。模块内用计数而非布尔：两个操作重叠时先结束的那个不会误放锁；调用方必须在 `finally` 里释放 | `SettingsView.appearance`（加密等级切换 / 数据目录搬迁）、`SettingsView.data`（导出备份）、`Login`（从备份恢复） |
 | [`collator.js`](../../../student-frontend/src/utils/collator.js) | `zhCollator`、`naturalCollator`（复用 `Intl.Collator`） | 表格排序、文件名自然排序 |
 | [`numSetting.js`](../../../student-frontend/src/utils/numSetting.js) | 数值型 `localStorage` 设置的**唯一解析规则**：`parseNumSetting(raw, fallback)`（`Number.isFinite` 判定，`0` 是合法值）、`readNumSetting(key, fallback)`。**不能用 `parseFloat(x) || 默认值`**：透明度滑块 `min=0`，`0` 是 falsy 会被当成「没读到」→ 重载后变回默认值。入口 `main.js`、主题 store 与回归探针共用同一份，避免各写副本后漂移 | `main.js`、`stores/theme.js`、`testjs/smoke/theme-setting-probe.mjs` |
 | [`saveFile.js`](../../../student-frontend/src/utils/saveFile.js) | 保存对话框与写文件（经主进程 `save-file`） | 导出组件 |

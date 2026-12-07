@@ -1031,49 +1031,68 @@ router.post('/security-level', auth(), async (req, res) => {
       if (!await bcryptCompare(password, user.password)) return res.status(400).json({ error: '密码错误' });
     }
 
-    // 目标需要登录密码但当前没有：先写入新密码（必须在库连接还可用时改）
+    // 目标需要登录密码但当前没有：先算出新哈希（异步）。
+    // 注意：算好先不写库——必须等 prepare 快照落盘后才允许动第一样东西。
     let effectivePwd = password;
-    // 凭证与账号表哈希的切换前快照：后续库加密/隐私步骤失败时要能回滚（K01-13）
-    const prevPassword = user.password;
-    let prevAcc = null;
-    try { prevAcc = dbManager.accountFindByUsername(username); } catch (_) { /* best-effort: 账号表暂不可读 */ }
-    let pwdChanged = false;
+    let newHash = '';
     if (!needsCurrent && (target === 'password' || target === 'privacy')) {
       if (String(newPassword).length < 6) return res.status(400).json({ error: '新密码长度至少 6 位' });
       effectivePwd = String(newPassword);
-      // 先算出哈希再写库：哈希是异步的，必须 await 拿到结果才能入库
-      const newHash = await bcryptHash(effectivePwd, 10);
-      userStore.updatePassword(user.id, newHash);
-      pwdChanged = true;
-      // 多班级：登录校验以 accounts.password_hash 为权威（auth.js hashSource），
-      // 切到需密码的等级时必须同步权威哈希，否则新密码登录仍被旧哈希判 401。
-      // 口径同 PUT /password（下方 610-615）：库内 users.password 保持自洽，账号表另写一份。
-      try {
-        const acc = dbManager.accountFindByUsername(username);
-        if (acc) dbManager.accountSetPassword(acc.id, newHash);
-      } catch (err) {
-        console.warn('[account] 切换安全等级同步账号密码失败:', err.message);
-      }
-    } else if (target === 'plain' || target === 'nopass') {
-      // 明文库与免密登录都不能保留密码
-      userStore.updatePassword(user.id, '');
-      pwdChanged = true;
-      // 清空库内密码的同时必须清空权威哈希：否则登录 hashSource 仍拿到旧哈希，
-      // 切到免密/明文后反而还要输旧密码，安全等级与登录策略分裂。
-      try {
-        const acc = dbManager.accountFindByUsername(username);
-        if (acc) dbManager.accountSetPassword(acc.id, '');
-      } catch (err) {
-        console.warn('[account] 切换安全等级清空账号密码失败:', err.message);
-      }
+      newHash = await bcryptHash(effectivePwd, 10);
     }
 
-    // 以下三步是跨「库加密态 / 隐私开关 / 凭证」的状态机，任一步失败都要尽量回到切换前：
-    //   · 库加密态：按 from/target 反向转换（rekey 自身有回滚）；
-    //   · 密码与权威哈希：恢复切换前快照；
-    //   · 已关闭的隐私无法自动重开（需要恢复词），在错误里说明。
+    // ===== prepare：落盘老状态快照 + 逐班备份原库。此刻还没改任何一处状态 =====
+    // 快照含：每班原库路径与 registry 整行（含 protect / 两份包裹 / 参数）、
+    // users.password 与 accounts.password_hash 的切换前值。全部用主密钥包密文，
+    // 且不含恢复词（回滚等于没切过，新词作废，老凭证照旧可用）。
+    // 强杀在 prepare 之后、commit 之前：下次启动读快照整笔回滚。
+    let prevAcc = null;
+    try { prevAcc = dbManager.accountFindByUsername(username); } catch (_) { /* best-effort: 账号表暂不可读 */ }
+    const classRows = dbManager.registryFindAllByUsername(username);
+    if (!classRows.length) return res.status(400).json({ error: '账号下没有可切换的班级' });
+    try {
+      securityTransition.begin({
+        username, from, target,
+        classes: classRows.map((r) => ({
+          slug: r.slug,
+          registryBefore: r,
+          backupPath: securityTransition.backupDb(r.slug),
+        })),
+        accountBefore: {
+          userId: user.id,
+          username,
+          password: user.password,
+          accountId: prevAcc ? prevAcc.id : null,
+          passwordHash: prevAcc ? (prevAcc.password_hash || '') : '',
+        },
+      });
+    } catch (err) {
+      return sendError(res, Object.assign(err, {
+        expose: true, message: '切换前准备失败，未改动任何数据，请重试。',
+      }), req);
+    }
+
+    // 以下三步是跨「库加密态 / 隐私开关 / 凭证」的状态机，任一步失败整笔回滚到快照。
     let phrase = '';
     try {
+      // 凭证：目标需要密码则写入新哈希，否则清空（必须在库连接还可用时改）
+      if (target === 'password' || target === 'privacy') {
+        userStore.updatePassword(user.id, newHash || user.password);
+        try {
+          const acc = dbManager.accountFindByUsername(username);
+          if (acc) dbManager.accountSetPassword(acc.id, newHash || user.password);
+        } catch (err) {
+          console.warn('[account] 切换安全等级同步账号密码失败:', err.message);
+        }
+      } else {
+        userStore.updatePassword(user.id, '');
+        try {
+          const acc = dbManager.accountFindByUsername(username);
+          if (acc) dbManager.accountSetPassword(acc.id, '');
+        } catch (err) {
+          console.warn('[account] 切换安全等级清空账号密码失败:', err.message);
+        }
+      }
       // 退出隐私：先把库钥匙改回主密钥包裹，再处理免密/明文
       if (from === 'privacy' && target !== 'privacy') {
         dbManager.disablePrivacy(username, { password });
@@ -1094,30 +1113,29 @@ router.post('/security-level', auth(), async (req, res) => {
         dbManager.enablePrivacy(username, { password: effectivePwd, mnemonic: phrase });
       }
     } catch (err) {
-      // 反向转换库加密态：只在 from/target 的加密态确实不同时做
-      try {
-        if (target === 'plain' && from !== 'plain') {
-          for (const s of classSlugs) await dbManager.convertDbEncryption(s, true);
-        } else if (from === 'plain' && target !== 'plain') {
-          for (const s of classSlugs) await dbManager.convertDbEncryption(s, false);
-        }
-      } catch (rbErr) {
-        console.error('[account] 切换安全等级失败后回滚库加密态失败:', rbErr.message);
+      // 整笔回滚：库文件从备份拷回、registry 整行还原、两处密码哈希还原、
+      // 会话与 MCP 令牌吊销。幂等——回滚失败时保留意图，下次启动再试。
+      const rb = rollbackSecurityTransition();
+      if (!rb.rolledBack) {
+        console.error('[account] 切换安全等级回滚未完成：', rb.errors.join('; '));
       }
-      if (pwdChanged) {
-        try { userStore.updatePassword(user.id, prevPassword); } catch (rbErr) {
-          console.error('[account] 回滚登录密码失败:', rbErr.message);
-        }
-        if (prevAcc) {
-          try { dbManager.accountSetPassword(prevAcc.id, prevAcc.password_hash || ''); } catch (rbErr) {
-            console.error('[account] 回滚账号表哈希失败:', rbErr.message);
-          }
-        }
-      }
-      // 原始错误只进日志，对外固定文案（V10-K01-01）；回滚提示本身是业务事实，可保留。
+      // 原始错误只进日志，对外固定文案（V10-K01-01）。
       return sendError(res, Object.assign(err, {
         expose: true,
-        message: '切换安全等级失败，已回滚可回滚的步骤。若此前处于超级隐私模式，请重新设置。',
+        message: rb.rolledBack
+          ? '切换安全等级失败，已完整回滚到切换前的状态，请用原来的密码登录。'
+          : '切换安全等级失败，部分步骤未能自动回滚，请查看应用日志或联系开发者。',
+      }), req);
+    }
+
+    // 全部步骤成功：写完成标记。此后即便强杀，下次启动也不会回滚。
+    // 标记写失败说明落盘出了问题——此时状态其实已切换成功，但不能保证重启后能识别，
+    // 保守起见按失败处理并整笔回滚（宁可没切成功，不可留半截状态）。
+    try { securityTransition.markDone(); }
+    catch (err) {
+      rollbackSecurityTransition();
+      return sendError(res, Object.assign(err, {
+        expose: true, message: '切换安全等级失败（完成标记写入失败），已回滚，请重试。',
       }), req);
     }
 

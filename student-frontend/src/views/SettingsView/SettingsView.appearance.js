@@ -7,6 +7,7 @@ import { readFastStartup, writeFastStartup } from '../../utils/fastStartup.js'
 import { getToken, setToken } from '../../utils/authStorage.js'
 import { storeMediaToken } from '../../utils/apiUrl'
 import { createLatest } from '../../utils/latestOnly.js'
+import { setCloseGuard } from '../../utils/closeGuard.js'
 
 export function useSettingsAppearance(ctx) {
   // 工具箱设置的读写都需要顺序：
@@ -199,6 +200,7 @@ export function useSettingsAppearance(ctx) {
       if (!picked) return
       ctx.showConfirm(`确定把数据库目录搬迁到「${picked}」吗？搬迁期间所有窗口会暂时关闭并显示迁移进度，请勿强行停止程序，完成后会自动重开主界面。`, async () => {
         ctx.busyDataDir.value = true
+        setCloseGuard(true)
         try {
           const res = await window.electron.invoke(INVOKE.SET_DATA_DIR, picked)
           if (res?.ok) {
@@ -209,6 +211,7 @@ export function useSettingsAppearance(ctx) {
           ctx.showAlert(err?.message || '数据库目录搬迁失败')
         } finally {
           ctx.busyDataDir.value = false
+          setCloseGuard(false)
         }
       })
     },
@@ -261,6 +264,8 @@ export function useSettingsAppearance(ctx) {
         }
       }
       ctx.busySecurityLevel.value = true
+      // 切换加密等级是两阶段落盘，中途关窗会把用户留在半截状态；关到 finally 才放。
+      setCloseGuard(true)
       d.error = ''
       try {
         const { data } = await axios.post('/api/account/security-level', {
@@ -282,6 +287,7 @@ export function useSettingsAppearance(ctx) {
         d.error = err.response?.data?.error || '切换失败'
       } finally {
         ctx.busySecurityLevel.value = false
+        setCloseGuard(false)
       }
     },
     // 登录保持天数：读当前账号的设置。

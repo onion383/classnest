@@ -34,6 +34,13 @@ function loadRouter(calls) {
   }
   const cred = { revokeAccountSessions: () => {}, rotateAccountSessions: () => ({ sid: 'new-sid' }) }
   const authPolicy = { signOptsFor: () => ({}), daysFor: () => 30 }
+  // 2026-12-07 整笔事务：prepare/commit 在 mock 库上是空操作，失败回滚也不做。
+  // 这样本判据继续只盯「逐班转换」这一个对象，不被事务脚手架干扰。
+  const transition = {
+    begin: () => {}, markDone: () => {}, hasIntent: () => false,
+    backupDb: (slug) => `backup-${slug}`,
+  }
+  const rollbackSvc = { rollback: () => ({ rolledBack: true, errors: [] }) }
 
   const orig = Module._load
   Module._load = function (req, parent, isMain) {
@@ -45,6 +52,8 @@ function loadRouter(calls) {
       if (req === '../services/bcryptAsync') return bcrypt
       if (req === '../services/credentialChange') return cred
       if (req === '../services/authPolicy') return authPolicy
+      if (req === '../services/securityTransition') return transition
+      if (req === '../services/securityRollback') return rollbackSvc
     }
     return orig.call(this, req, parent, isMain)
   }

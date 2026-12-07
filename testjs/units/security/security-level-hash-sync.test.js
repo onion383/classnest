@@ -76,27 +76,34 @@ function branchOf(h, marker) {
   return end >= 0 ? rest.slice(0, end) : rest
 }
 
+// 2026-12-07 重构：两个写密码分支合并成 if (target === 'password' || 'privacy') / else，
+// 失败回滚搬到 services/securityRollback.js（整笔事务，有独立判据）。
+// 不变量不变：每个写库内密码的点后面必须同步权威哈希。
 test('设新密码分支：写库内哈希后同步 accounts.password_hash(newHash)', () => {
   const h = securityLevelHandler()
-  const b = branchOf(h, "target === 'password' || target === 'privacy'")
-  assert.match(b, /userStore\.updatePassword\(user\.id, newHash\)/, '库内仍要写新哈希')
+  const i = h.indexOf("if (target === 'password' || target === 'privacy') {")
+  assert.ok(i >= 0, '未找到设密码分支')
+  const b = h.slice(i, h.indexOf('} else {', i))
+  assert.match(b, /userStore\.updatePassword\(user\.id, newHash \|\| user\.password\)/, '库内仍要写新哈希')
   assert.match(b, /dbManager\.accountFindByUsername\(username\)/, '按账号维度名定位 accounts')
-  assert.match(b, /dbManager\.accountSetPassword\(acc\.id, newHash\)/, '权威哈希必须同步为新哈希，否则新密码登录 401')
+  assert.match(b, /dbManager\.accountSetPassword\(acc\.id, newHash \|\| user\.password\)/, '权威哈希必须同步为新哈希，否则新密码登录 401')
 })
 
 test('清空密码分支：写空串后同步 accounts.password_hash 为空', () => {
   const h = securityLevelHandler()
-  const b = branchOf(h, "target === 'plain' || target === 'nopass'")
+  const i = h.indexOf('} else {', h.indexOf("if (target === 'password' || target === 'privacy')"))
+  assert.ok(i >= 0, '未找到清空密码分支')
+  const b = h.slice(i, h.indexOf('// 退出隐私', i))
   assert.match(b, /userStore\.updatePassword\(user\.id, ''\)/, '库内密码要清空')
   assert.match(b, /dbManager\.accountSetPassword\(acc\.id, ''\)/, '权威哈希也要清空，否则免密/明文仍要旧密码')
 })
 
-test('两个写密码分支各同步一次，另有一次失败回滚（不漏不重）', () => {
+test('两个写密码分支各同步一次（回滚由 securityRollback 独立负责）', () => {
   const h = securityLevelHandler()
   const updates = (h.match(/userStore\.updatePassword\(/g) || []).length
   const syncs = (h.match(/dbManager\.accountSetPassword\(/g) || []).length
-  assert.equal(updates, 3, '两个写密码点 + 一次失败回滚点，数量变了判据需复核')
-  assert.equal(syncs, updates, '每个 updatePassword 都要有对应的 accountSetPassword（含回滚）')
+  assert.equal(updates, 2, '两个写密码分支各一次，回滚已搬到 securityRollback')
+  assert.equal(syncs, updates, '每个 updatePassword 都要有对应的 accountSetPassword')
 })
 
 test('变异反证：去掉全部权威哈希同步后，接线判据必须失败', () => {

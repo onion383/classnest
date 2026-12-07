@@ -17,6 +17,7 @@
     "win-maximize-toggle",
     "win-close",
     "shutdown-action",
+    "set-close-guard",
     "quit-app",
     "show-native-context-menu",
     "ai-context-menu",

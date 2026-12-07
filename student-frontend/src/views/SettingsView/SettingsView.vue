@@ -1619,7 +1619,7 @@ const securityNeedsNew = computed(() => {
 const securityDialogMessage = computed(() => {
   switch (securityDialog.value.target) {
     case 'plain':
-      return '关闭加密后，数据库将以明文保存，任何能访问该文件的程序都能直接读取其中数据；此操作不可逆。'
+      return '关闭加密后数据库将以明文保存，任何能访问该文件的程序都能直接读取其中数据；重新加密无法回退这段时间的暴露风险。'
     case 'nopass':
       return '改为无密码模式：数据库仍然加密，但登录不再需要密码，换机或换 Windows 账户后仍无法打开。'
     case 'password':

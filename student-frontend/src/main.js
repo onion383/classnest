@@ -42,6 +42,10 @@ window.electron?.on?.(RECEIVE.FROM_MAIN, (msg) => {
   if (!msg) return
   if (msg.type === 'backend-reconnecting') backendReconnecting = !!msg.active
   else if (msg.type === 'backend-failed') backendReconnecting = !!msg.failed
+  else if (msg.type === 'close-guard-blocked') {
+    // 高危操作期间主进程吞掉了 Alt+F4 / 关闭按钮，这里给一次可见反馈。
+    useNotification().warning('正在进行高危操作，已经阻止关闭窗口')
+  }
 })
 
 // 统一装配 axios：baseURL、token 注入、401 处理、后端不可达探针与退避重试、安全通道加密。

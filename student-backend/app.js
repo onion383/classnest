@@ -825,4 +825,22 @@ process.on('message', (msg) => {
 });
 
 installExitHooks();
+
+// 安全等级切换的启动自愈（用户拍板 2026-12-07）：上次切到一半被强杀时，
+// 磁盘上会留「意图快照 + 无完成标记」。必须在监听之前同步整笔回滚——
+// 否则首屏登录撞上半截状态，老师用新凭证登不进去，也看不出为什么。
+// 回滚本身幂等；失败只记日志、不阻断启动（下次启动再试）。
+try {
+  const sweep = require('./services/securityRecovery').sweep();
+  if (sweep.action === 'rollback') {
+    console.log(sweep.rolledBack
+      ? '[security-transition] 已回滚未完成的安全等级切换，请用原来的密码登录'
+      : '[security-transition] 未完成切换的回滚部分失败，下次启动会重试');
+  } else if (sweep.action === 'cleanup' && sweep.cleaned) {
+    console.log(`[security-transition] 已清理 ${sweep.cleaned} 份切换备份`);
+  }
+} catch (err) {
+  console.error('[security-transition] 启动自愈异常：', err.message);
+}
+
 startServer(PORT);

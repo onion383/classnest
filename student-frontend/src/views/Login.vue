@@ -640,6 +640,7 @@ async function doRestore(confirmed) {
     return;
   }
   busy.value = true;
+  setCloseGuard(true);
   restoreProgress.value = 10;
   restoreError.value = '';
   // 重试（含「确认覆盖」）时先收起上一次的确认提示，否则失败后界面同时挂着
@@ -686,6 +687,7 @@ async function doRestore(confirmed) {
     }
   } finally {
     busy.value = false;
+    setCloseGuard(false);
   }
 }
 

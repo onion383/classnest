@@ -81,7 +81,9 @@ if (process.env.PERF_STARTUP === '1') {
 // 应用已从 file:// 迁到 app://local（见 main.protocol.js）：file:// 页面在浏览器里发
 // Origin: null，与沙盒 iframe 无法区分 —— 放行 null 等于放行任意沙盒页面跨域读公开 API、
 // 对登录/恢复流程做可读的在线口令探测。故 null 与 file:// 一律不再信任。
-const CORS_ORIGIN_RE = /^(?:app:\/\/|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$)/;
+// app:// 只信任应用自己的 host（local）；裸 `app:\/\/` 会放行任意 app://evil，
+// 与白名单初衷相悖。与 main.protocol.js / main.js 里 loadURL 的来源对齐。
+const CORS_ORIGIN_RE = /^(?:app:\/\/local(?::\d+)?(?:\/|$)[\s\S]*|https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$)/;
 function corsOriginAllowed(origin) {
   // 无 Origin：Electron 主进程 / Node 客户端 / 同源请求（不是跨域，没有需要信任的来源）
   if (!origin) return true;

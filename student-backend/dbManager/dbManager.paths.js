@@ -45,11 +45,9 @@ const authPolicyPath = path.join(coreDir, '.auth-policy.json');
 const lastDbPath = path.join(coreDir, '.last-db');
 function dbFilePath(slug) {
   // 第二道闸（K01-16）：路径安全不能只依赖 registry 查得到 —— slug 会从包 meta / token
-  // 等外部输入一路传进来。与 snapshotsDir / skillsDir 同一白名单，非法直接拒绝，
-  // 绝不落到 path.join 里（否则 `../` 可拼出 core 之外的路径）。
-  const s = String(slug == null ? '' : slug);
-  if (!/^[A-Za-z0-9_@-]+$/.test(s)) throw new Error('非法的库标识');
-  return path.join(coreDir, `${s}.db`);
+  // 等外部输入一路传进来。五条入口共用 safeSlug 同一白名单，非法直接抛错，
+  // 绝不落到 path.join 里（否则 `../` 可拼出目录之外）。
+  return path.join(coreDir, `${safeSlug(slug)}.db`);
 }
 
 // ---- content：用户内容（随备份包走） ----
@@ -72,12 +70,12 @@ const snapshotsDirRoot = ensureDir(path.join(contentDir, 'snapshots'));
 const memoryDir = ensureDir(path.join(contentDir, 'ai-memory'));
 const skillsDirRoot = ensureDir(path.join(contentDir, 'ai-skills'));
 function snapshotsDir(slug) {
-  const safe = /^[A-Za-z0-9_@-]+$/.test(String(slug || '')) ? String(slug) : 'default';
-  return ensureDir(path.join(snapshotsDirRoot, safe));
+  // 与 dbFilePath / uploadsDirFor 同一口径（V12-05）：非法 slug 抛错，不静默落 default 桶
+  return ensureDir(path.join(snapshotsDirRoot, safeSlug(slug)));
 }
 function skillsDir(slug) {
-  const safe = /^[A-Za-z0-9_@-]+$/.test(String(slug || '')) ? String(slug) : 'default';
-  return ensureDir(path.join(skillsDirRoot, safe));
+  // 同上：静默 default 会让 A 班的数据写进 B 班或公共桶，且没人察觉
+  return ensureDir(path.join(skillsDirRoot, safeSlug(slug)));
 }
 
 // ---- cache：可再生的缓存（不进备份包） ----

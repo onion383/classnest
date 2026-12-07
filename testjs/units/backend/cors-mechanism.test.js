@@ -42,12 +42,23 @@ test('真跑 cors：白名单来源拿到 X-Photo-Id 暴露头，黑名单来源
 })
 
 test('真跑判定函数：null / file:// 拒绝，无 Origin 与 app:// / 回环放行', () => {
-  for (const bad of ['null', 'file:///C:/secret.html', 'https://localhost.evil.com']) {
+  // app:// 只认应用自己的 local host（V12-04）：裸 app:// 前缀曾放行任意 app://evil
+  for (const bad of ['null', 'file:///C:/secret.html', 'https://localhost.evil.com',
+    'app://evil', 'app://evil.example.com/index.html', 'app://local.evil.com']) {
     assert.equal(corsOriginAllowed(bad), false, `${bad} 必须拒绝`)
   }
   for (const good of [undefined, '', 'app://local/index.html', 'http://localhost:5173', 'http://[::1]:9000']) {
     assert.equal(corsOriginAllowed(good), true, `${String(good)} 应当放行`)
   }
+})
+
+test('变异反证：app:// 分支去掉 host 约束，app://evil 必须重新放行', () => {
+  const { extractAppCors } = require('#testjs/units/_mechanism.cjs')
+  const oldBranch = String.raw`app:\/\/local(?::\d+)?(?:\/|$)[\s\S]*`
+  const broken = appSrc.replace(oldBranch, String.raw`app:\/\/`)
+  assert.notEqual(broken, appSrc, '变异锚点没命中')
+  const { corsOriginAllowed: brokenAllowed } = extractAppCors(broken)
+  assert.equal(brokenAllowed('app://evil'), true, '去掉 host 约束后应放行 evil —— 否则判据是假绿')
 })
 
 test('机制提取对格式不敏感：注释/空白/引号变化不改变行为', () => {

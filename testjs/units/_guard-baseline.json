@@ -82,7 +82,7 @@
     "data-export-tables.test.js": 2,
     "data-export-zip.test.js": 2,
     "date-column-validation.test.js": 2,
-    "db-master-key.test.js": 7,
+    "db-master-key.test.js": 2,
     "deferred-ipc-startup.test.js": 12,
     "deferred-route-gate.test.js": 1,
     "dev-subwindow-identity.test.js": 4,

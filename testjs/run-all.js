@@ -23,11 +23,14 @@ const boards = [
   // 探针必须进快测：它们是外键/守卫这类「只有故意改坏才看得见」的判据，
   // 不进 npm test 就等于没有闸门（v8 · T01-01）。
   { name: '探针 probe', script: 'run-probes.cjs' },
-  // 文档核验与覆盖矩阵进总闸（C-004）：CI 里虽有独立步骤，但本地只跑 npm test 时
-  // 文档漂移 / 覆盖 GAP 要等 push 才红。两者合计约 11s（相对总闸 ~110s 只多 10%），
+  // 文档核验、覆盖矩阵、错误处理边界进总闸（C-004）：CI 里虽有独立步骤，但本地只跑
+  // npm test 时这些漂移要等 push 才红。三者合计约 11s（相对总闸 ~110s 只多 10%），
   // 慢不构成排除理由；CI 独立步骤保留，便于分开看诊断。
+  // boundaries 是静默 catch 的闸门（error-boundary-check.cjs --strict）：
+  // 曾因没挂进总闸，10 处漏标 best-effort 一路混到 CI 才炸。
   { name: '文档一致 docs:verify', script: 'tools/docs-verify.mjs' },
   { name: '覆盖矩阵 coverage', script: 'tools/audit-coverage.mjs' },
+  { name: '错误边界 boundaries', script: 'tools/error-boundary-check.cjs' },
   // tools 审计（V9-I-04 三类缺口里真正没进总闸的一类）：这些是纯静态、
   // 命中即报的守卫，已清到 0 违规才挂进来。radius-audit 仍有硬编码圆角存量，
   // 不进拦截闸（另行清理）。

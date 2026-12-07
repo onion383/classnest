@@ -410,12 +410,12 @@ function goToTodo(key) {
   } else if (key === 'duty_shortage') {
     // 补值日槽位要改项目人数 / 天数，直接弹值日设置；已在值日页重复点也靠序号兜住
     requestDutySettings()
-    router.push({ path: '/duty' }).catch(() => {})
+    router.push({ path: '/duty' }).catch(() => {}) // best-effort: 已在值日页重复点也靠序号兜住，跳转失败不影响当前页
   } else if (key === 'group_shortage') {
     // 补分组容量要改组数 / 每组人数，直接弹当前维度设置；已在分组页重复点靠序号兜住
     requestGroupSettings()
-    router.push({ path: '/group-manage' }).catch(() => {})
-  } else router.push({ path: '/leaves', query: { overdue: '1' } }).catch(() => {})
+    router.push({ path: '/group-manage' }).catch(() => {}) // best-effort: 已在分组页重复点也靠序号兜住，跳转失败不影响当前页
+  } else router.push({ path: '/leaves', query: { overdue: '1' } }).catch(() => {}) // best-effort: 跳转失败不影响当前页，意图已发出
 }
 
 // 非响应式实例状态

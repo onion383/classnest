@@ -111,7 +111,7 @@ function messageCharLimit(content) {
   try {
     const parts = JSON.parse(content);
     if (Array.isArray(parts) && parts.some((p) => p && p.type === 'image_url')) return MAX_MSG_CHARS_MULTIMODAL;
-  } catch (_) { /* 不是合法 JSON：按纯文本算，别因为一句长得像的正文放宽 */ }
+  } catch (_) { /* best-effort: 不是合法 JSON：按纯文本算，别因为一句长得像的正文放宽 */ }
   return MAX_MSG_CHARS;
 }
 const MAX_ATTACHMENTS = 20;

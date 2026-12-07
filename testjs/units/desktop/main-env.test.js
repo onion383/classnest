@@ -10,7 +10,8 @@
 // 覆盖：
 //   ① 三种真实组合的判定结果（打包 / Electron45 源码 / 常规源码）；
 //   ② main.env.js 之外不许再出现 `app.isPackaged`（防止以后又各自判一次）；
-//   ③ 关键模块确实从 main.env 取值，且更新入口用 isPackaged 把开发环境挡在外面。
+//   ③ 关键模块确实从 main.env 取值，且更新入口用 isPackaged 把开发环境挡在外面；
+//   ④ AI 开发提示词标志只在开发模式注入，且两条 fork 分支都展开同一份 env。
 // =========================================================================
 const test = require('node:test')
 const { abs } = require('#testjs/paths')
@@ -93,5 +94,34 @@ test('关键模块接线：统一从 main.env 取值，更新入口用 isPackage
   assert.ok(!/getUpdater\(\)\.runUpdateFlow\(\)/.test(mainSrc), '不许在启动链路自动下载')
   // 后端入口选择必须走 main.env 的 isDev（这是本次 spawn ENOENT 的根因）
   const backendSrc = stripComments(read('main.backend.js'))
-  assert.match(backendSrc, /const \{ isDev \} = require\('\.\/main\.env'\)/)
+  assert.match(backendSrc, /const \{ isDev, aiDevPromptEnv \} = require\('\.\/main\.env'\)/)
+})
+
+// ——————————————— ④ AI 开发提示词标志 ———————————————
+
+test('aiDevPromptEnv：只有开发模式给 1，打包版显式给 0（覆盖继承值）', () => {
+  const dev = loadEnv({ isPackaged: true, defaultApp: true }) // Electron45 源码模式
+  assert.deepEqual(dev.aiDevPromptEnv(), { CLASSNEST_AI_DEV_PROMPT: '1' })
+  const prod = loadEnv({ isPackaged: true, defaultApp: undefined })
+  assert.deepEqual(prod.aiDevPromptEnv(), { CLASSNEST_AI_DEV_PROMPT: '0' })
+})
+
+test('两条 fork 分支都展开 aiDevPromptEnv，dev/prod 都覆盖', () => {
+  const src = stripComments(fs.readFileSync(path.join(MAIN_DIR, 'main.backend.js'), 'utf8'))
+  const hits = src.match(/\.\.\.aiDevPromptEnv\(\)/g) || []
+  assert.equal(hits.length, 2, 'dev 与打包两条 fork 分支都必须展开同一份标志，漏一条就会让某种模式判错')
+})
+
+test('变异反证：删掉打包分支的标志注入 → 判据必须红', () => {
+  const orig = fs.readFileSync(path.join(MAIN_DIR, 'main.backend.js'), 'utf8')
+  const marker = '...aiDevPromptEnv(),'
+  const at = orig.lastIndexOf(marker)
+  assert.ok(at >= 0, '变异未命中')
+  const broken = orig.slice(0, at) + orig.slice(at + marker.length)
+  assert.notEqual(broken, orig, '变异未命中')
+  const hits = (stripComments(broken).match(/\.\.\.aiDevPromptEnv\(\)/g) || []).length
+  assert.throws(
+    () => assert.equal(hits, 2, 'dev 与打包两条 fork 分支都必须展开同一份标志，漏一条就会让某种模式判错'),
+    /漏一条/,
+    '少注入一处还判绿 = 判据假绿')
 })

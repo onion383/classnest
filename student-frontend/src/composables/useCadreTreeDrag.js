@@ -581,8 +581,7 @@ export function useCadreTreeDrag({ onDrop, getScroller = null }) {
     try {
       // 交给父组件 → 后端 + 撤销链路；dragged 与 target 的形态和原生 drop 时完全一致
       await onDrop({ dragged: { type, id }, target: payload })
-    } catch (e) {
-      // onDrop 内部通常已 toast；这里只保证现场收回
+    } catch (e) { // best-effort: onDrop → handleMove 内部已 toast；这里只保证拖拽现场收回，不重复报错
     }
     try {
       await nextTick()

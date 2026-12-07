@@ -161,7 +161,7 @@ async function dirSize(dir) {
     try {
       if (e.isDirectory()) total += await dirSize(full);
       else total += (await fsp.stat(full)).size;
-    } catch (_) { /* 文件在读的过程中消失，忽略 */ }
+    } catch (_) { /* best-effort: 文件在读的过程中消失，统计少算一个文件不影响缓存判定 */ }
   }
   return total;
 }
@@ -289,7 +289,7 @@ async function ensureFfmpeg() {
     const afterDirs = dirsIn(CACHE_DIR).filter((n) => isDir(path.join(CACHE_DIR, n)));
     for (const name of afterDirs) {
       if (beforeDirs.includes(name)) continue;
-      await fsp.rm(path.join(CACHE_DIR, name), { recursive: true, force: true }).catch(() => {});
+      await fsp.rm(path.join(CACHE_DIR, name), { recursive: true, force: true }).catch(() => {}); // best-effort: 失败路径清理半截目录，失败也无妨，下面已记录下载错误
     }
     console.error('[ffmpeg] LGPL 下载失败：', err.message);
     return '';

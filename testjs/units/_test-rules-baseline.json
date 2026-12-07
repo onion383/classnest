@@ -6,7 +6,6 @@
     "album/albumScan.test.js",
     "backend/api-proxy.test.js",
     "backend/atomic-write.test.js",
-    "backend/db-master-key.test.js",
     "backend/history-load-guard.test.js",
     "backend/restore-bundle.test.js",
     "desktop/ipc-handler-contract.test.js",

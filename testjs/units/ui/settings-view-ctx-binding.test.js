@@ -164,7 +164,7 @@ test('[行为] 两次导出密码不一致时拦截导出：真跑 exportDb 前�
   }
   const deps = {
     clearRefs: () => 0,
-    ctx, collectAccountPrefs: () => ({}), useNotification: () => ({ success: () => {} }),
+    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {}, useNotification: () => ({ success: () => {} }),
     axios: { post: async () => { throw new Error('不该发出导出请求') } },
   }
   const run = new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))
@@ -192,7 +192,7 @@ test('[变异反证] 抹掉二次确认校验：错密码也会导出 —— 判
   }
   const deps = {
     clearRefs: () => 0,
-    ctx, collectAccountPrefs: () => ({}), useNotification: () => ({ success: () => {} }),
+    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {}, useNotification: () => ({ success: () => {} }),
     friendlyError: (err) => String(err && err.message || err),
     axios: { post: async () => { sent = true; return { data: new Blob() } } },
   }

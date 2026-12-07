@@ -77,5 +77,5 @@ export async function afterDialogAnimations(el) {
     ? card.getAnimations().filter((a) => a.playState === 'running')
     : []
   if (!running.length) return
-  await Promise.all(running.map((a) => (a.finished || Promise.resolve()).catch(() => {})))
+  await Promise.all(running.map((a) => (a.finished || Promise.resolve()).catch(() => {}))) // best-effort: 动画被取消时 finished reject，不影响定位继续
 }

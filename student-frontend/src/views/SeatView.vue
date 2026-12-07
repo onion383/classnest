@@ -1361,7 +1361,7 @@ async function openImport(target) {
         students: Number(c.students) || 0,
         shortage: Math.max(0, Number(c.shortage) || 0),
       }
-    } catch (_) { /* 取不到就退回原确认，后端仍按容量守卫拦并回具体原因 */ }
+    } catch (_) { /* best-effort: 容量预取失败就退回原确认，后端仍按容量守卫拦并回具体原因 */ }
   }
   importConfirmVisible.value = true
 }

@@ -272,9 +272,11 @@ function onAction(item) {
   transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1),
               transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* 退出与进入/补位统一时长和缓动：ease-in 前半段几乎不动、收尾突然消失，
+   单条提示时没有 nt-move 补位衬托就显得像「唰一下没了」。改用同一条平滑曲线。 */
 .nt-leave-active {
-  transition: opacity 0.25s ease-in,
-              transform 0.25s ease-in;
+  transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nt-enter-from {
@@ -298,6 +300,6 @@ function onAction(item) {
 
 /* TransitionGroup 的 FLIP 位移：上一条退出后，下一条从原位置平滑补上来 */
 .nt-move {
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 </style>

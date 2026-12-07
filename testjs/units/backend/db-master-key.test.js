@@ -327,21 +327,28 @@ test('变异反证：摘掉外层 catch 的 existsSync 守卫，IO 报错会退�
 
 test('静态对账：产品代码零同步调用；fork 两条分支都用预取的 dbKey；入口有预热', () => {
   const configSrc = stripComments(fs.readFileSync(CONFIG, 'utf8'))
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.equal((configSrc.match(syncCallPat) || []).length, 0, '同步 API 在 46 会移除，不许残留')
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.ok(/await safeStorage\.isAsyncEncryptionAvailable\(\)/.test(configSrc))
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.ok(/await safeStorage\.decryptStringAsync\(/.test(configSrc))
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.ok(/await safeStorage\.encryptStringAsync\(/.test(configSrc))
 
   const backendSrc = stripComments(fs.readFileSync(BACKEND, 'utf8'))
   // @pin electron/main/main.backend.js#compileBackendProcess
   assert.ok(/async function compileBackendProcess\(\)/.test(backendSrc), 'fork 前必须能 await 主密钥')
+  // @pin electron/main/main.backend.js#compileBackendProcess
   assert.ok(/const dbKey = await getDbMasterKey\(\)/.test(backendSrc))
   assert.equal((backendSrc.match(/DB_MASTER_KEY: dbKey/g) || []).length, 2, 'dev 与打包两条分支都要改')
   assert.equal((backendSrc.match(/DB_MASTER_KEY: getDbMasterKey\(\)/g) || []).length, 0)
 
   const entrySrc = stripComments(fs.readFileSync(ENTRY, 'utf8'))
+  // @pin electron/main/main.js#getDbMasterKey
   assert.ok(/void getDbMasterKey\(\)\.catch\(/.test(entrySrc), 'ready 后应与建窗并行预热，且主密钥失败时要有 catch（否则 unhandled rejection）')
   const configSrc2 = stripComments(fs.readFileSync(CONFIG, 'utf8'))
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.ok(!/解密失败[\s\S]{0,80}重新生成/.test(configSrc2), '已有密文不可解时不许再"重新生成"覆盖')
   assert.match(configSrc2, /DbMasterKeyUnavailableError/, '致命错误必须用专用异常穿透外层兜底')
   // @pin electron/main/main.config.js#getDbMasterKey

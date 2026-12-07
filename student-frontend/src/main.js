@@ -529,7 +529,7 @@ if (splashEl) {
         navigator.clipboard.writeText(text).then(() => flash(true), fallback)
         return
       }
-    } catch (_) { /* 走兜底 */ }
+    } catch (_) { /* best-effort: navigator.clipboard 不可用或抛错，下面直接走 execCommand 兜底 */ }
     fallback()
   }
 

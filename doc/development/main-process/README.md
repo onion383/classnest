@@ -172,13 +172,17 @@ preload 层区分不了「谁在调」；主进程只能逐 handler 手写 `even
 
 ### 1. 主进程目录树
 
-`electron/main/` 下共 **35 个 `main.*.js`** 模块 + `main.js` 入口：
+`electron/main/` 下共 **39 个 `main.*.js`** 模块 + `main.js` 入口：
 
 ```
 electron/
 ├── main/main.js                 主进程入口：生命周期编排、主窗口/引导窗口、迁移/加密流程
 ├── main/channels.js             IPC 通道名常量：由 ipc-channels.json 生成（npm run channels:gen），不要手改
 ├── main/main.config.js          路径/配置/密钥（app-config.json、编译缓存目录、主密钥）
+├── main/main.recovery-state.js  启动三分支判定（setup/normal/recover）纯函数
+├── main/main.history-dirs.js    历史数据目录列表：记录/去重/排序/上限
+├── main/main.history-verify.js  历史目录两级校验（文件快检 + 目标 key 解密）
+├── main/main.history-ipc.js     从其他历史目录恢复的 IPC（校验 + 只改指向）
 ├── main/main.backend.js         后端子进程全生命周期（fork/心跳/重连/看门狗）
 ├── main/main.perf.js            性能面板 IPC 与内存采样
 ├── main/main.privateWorkingSet.js  Windows PDH「专用工作集」口径（koffi 调 pdh.dll）
@@ -216,7 +220,7 @@ electron/
 | 覆盖范围 | 文档 | 主要内容 |
 | --- | --- | --- |
 | `electron/main/main.js` | [entry.md](./entry.md) | 入口编排：加载期顺序、主窗口、`whenReady`、引导/低版本提示、迁移与加密、入口 IPC、退出收尾 |
-| 35 个 `main.*.js` | [modules.md](./modules.md) | 逐模块职责、关键导出 / IPC 通道、依赖与被依赖 |
+| 39 个 `main.*.js` | [modules.md](./modules.md) | 逐模块职责、关键导出 / IPC 通道、依赖与被依赖 |
 | `electron/` 根文件与安装器资源 | [root-files.md](./root-files.md) | `preload.js`、`ipc-channels.json`、`ipc-policy.json`、`startup.html`、图标、`afterPack.js`、`inno/`、`installer-assets/` |
 
 ---

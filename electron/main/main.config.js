@@ -52,7 +52,14 @@ function resolveAppConfig() {
   return appConfigCache
 }
 function saveAppConfig(patch) {
-  const next = { ...resolveAppConfig(), ...patch }
+  const prev = resolveAppConfig()
+  const next = { ...prev, ...patch }
+  // 数据目录变化时，把旧目录记入历史列表（去重/排序/上限交给纯函数）。
+  // 只在配置真正切走时记，失败路径不经过这里（swap 后抛错前不会调 saveAppConfig）。
+  if ('dataDir' in patch && prev.dataDir) {
+    const { applyDirChange } = require('./main.history-dirs')
+    next.historyDirs = applyDirChange(prev.historyDirs, prev.dataDir, next.dataDir)
+  }
   if (!next.dataDir) delete next.dataDir
   // 写失败必须抛错：否则「切配置」这一步会静默失败，而调用方（如数据目录搬迁）
   // 会继续删掉旧目录，导致数据在新目录、配置却指向已删除的旧目录。
@@ -224,6 +231,14 @@ async function resolveDbMasterKey() {
   }
 }
 
+// 切换数据目录后必须清缓存：dbMasterKey / dbMasterKeyPromise 是「当前目录」解出的钥匙，
+// 指向另一个目录后若不清，重启的后端会拿旧 key 去开新库 → 判损坏 / 打不开。
+// 仅供「指向历史目录」这类只改配置、不搬文件的切换使用。
+function resetDbMasterKey() {
+  dbMasterKey = null
+  dbMasterKeyPromise = null
+}
+
 async function getDbMasterKey() {
   if (dbMasterKey) return dbMasterKey
   if (!dbMasterKeyPromise) {
@@ -258,4 +273,5 @@ module.exports = {
   resolveThumbsDir,
   resolveSkillsDir,
   getDbMasterKey,
+  resetDbMasterKey,
 }

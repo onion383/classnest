@@ -120,11 +120,16 @@ classnest/
         │   ├── backend.test.js  # 后端数据层与纯逻辑：建表最终形态（四张合并表、旧逻辑名退化为只读视图、播种行数）、domai…
         │   ├── batch-delete.test.js  # 批量删除端点（v6 · 1-8）：一次 POST 删 N 条、position 重排、脏 id 整批回滚、minCount 不绕过、单条 DELETE 保留
         │   ├── backup-archive.test.js  # v5 账号包的写包器「带全了哪些东西」（清单格式仍为 v3；N2-02）：库三件套（含 -wal / -shm）+ 长期…
+        │   ├── export-verify.test.js  # 导出转正闸：真写包再真回读，清单篡改 / 库截断 / 容器口令错都挡下；摘掉 integrity_check 的变异反证
         │   ├── backup-mutex.test.js  # 导出 / 恢复互斥（v11 · INCR-06 / INCR-13）：第二个人拿不到且知道谁在跑、跨类型也互斥、释放幂等不误删后来者的锁
         │   ├── backup-restore.test.js  # 还原侧的「允许动现有文件的时机」：解包与逐项校验先做完（缺项 / 内容被改 / 名字不安全都…
         │   ├── backup-wal-roundtrip.test.js  # 备份一致性真库往返（v8 · 5-1 / N2-01）：连接常开+WAL尾页复现「刚编辑就备份」——checkpoint 并回主库、恢复侧回放 srcWal
         │   ├── db-size-probe.test.js  # 库体积探针（v6 · 0-4）：明文库读出 page_count/freelist、非法库标 encrypted、目录只认 .db、自证脚本能跑通
         │   ├── db-master-key.test.js  # 数据库主密钥 safeStorage 异步化（Electron 46 适配）的行为回归：①只…
+        │   ├── export-filename-header.test.js  # 导出文件名 ASCII 安全：中文塞 filename 会让 setHeader 抛 ERR_INVALID_CHAR
+        │   ├── security-transition.test.js  # 安全等级切换的意图标记：主密钥加密落盘、完成标记、原子写 + 变异反证
+        │   ├── security-rollback.test.js  # 切换整笔回滚：库/登记/两处密码哈希真还原、幂等、失败保留锚点
+        │   ├── security-recovery.test.js  # 启动自愈三分支（无意图/已完成/未完成）+ app.js 监听前调用接线
         │   ├── get-share.test.js  # 通用 GET 在途共享（v6 · 1-7）：同 key 并发只发一次、TTL 复用/过期重发、换号旧响应作废、写操作只清缓存不取消在途、key 判定与上限淘汰
         │   ├── orphan-check.test.js  # 只读孤儿检查器的可信度（v6 §0-4）：一个「永远返回 0」的检查器最容易是假的，所以把 …
         │   ├── overview-endpoints.test.js  # 座位/值日首屏概览（P3-15）：overview 与各单端点逐字段一致、名册只含 id/姓名/学号、前端首屏 1 请求且失败回退
@@ -191,6 +196,10 @@ classnest/
         │   ├── app-wiring-static.test.js  # 后端 app.js 相关静态接线守卫聚合（相册定位/保活超时/收据归一/删学生放行）
         │   ├── dev-subwindow-identity.test.js  # dev 子窗口加载前必须校验页面身份
         │   ├── install-warmup-no-db.test.js  # 安装器预热不许建 index.db（否则跳过首启引导）
+        │   ├── recovery-state.test.js  # 启动三分支判定 + 三界面接线守卫（含变异反证）
+        │   ├── history-dirs.test.js  # 历史目录列表记录/去重/排序/上限（含变异反证）
+        │   ├── history-verify.test.js  # 历史目录两级校验：文件快检 + 目标 key 解密
+        │   ├── history-ipc.test.js  # 恢复 IPC handler：校验失败不改、成功才切指向+重启
         │   ├── installer-path-guard.test.js  # 安装路径手输守卫：盘根/系统目录/Program Files 根目录 + 下一步拦截面顺序
         │   ├── secure-channel-smoke-gate.test.js  # 安全通道 smoke 不许凭部分 PASS 假绿
         │   ├── mock-update-server.test.js  # 本地 mock Release：真发 HTTP 请求、核对 digest 与预览包挑选
@@ -483,6 +492,7 @@ classnest/
 | [`no-node-modules-path.test.js`](../../../testjs/units/meta/no-node-modules-path.test.js) | **测试脚本不许拼 `node_modules` 死路径 require**（D-007）：三类写法全拦 —— 行内 `require(path.join(…,'node_modules',…))`、变量形式（`const BM = path.join(BACKEND,'node_modules')` 后 `require(BM…)`）、模板串 `require(\`${X}/pkg\`)`。正解是 `createRequire(<pkg>/package.json)`。不靠 grep 的原因：变量拼接时 `require(.*node_modules/` 是 0 命中，「已清零」曾被写成事实 | 扫描 `testjs/smoke|probe|tools` + 合成源码自检（三类写法必须报出、正解必须放过）；2 条用例；变异反证（往 smoke 里塞回直拼即红，并点名文件） |
 | [`startup-path-guard.test.js`](../../../testjs/units/meta/startup-path-guard.test.js) | **启动期两类断链**（2026-11-30 启动报错）：主进程 `electron/main/**` 的相对 `require` 用 Node 真解析（`../` 少写一级直接弹 JS error）；Vite `warmup.clientFiles` 里删掉的 `theme-night.css` 必须被抓出，且要覆盖 `themeLoader` 拆好的三份夜间 CSS | `createRequire().resolve()` 真解析 + 清单对账；2 条用例；两处变异反证（路径回退、清单回退） |
 | [`source-scan-sfc.test.js`](../../../testjs/units/meta/source-scan-sfc.test.js) | **SFC script 块切分必须用真扫描**（V9-I-49 残留）：脚本里出现字符串字面量 `'</script>'` 时，正则版会提前截断、后半段代码整段丢失（判据在那段上永远「找不到」而假绿）；`@vue/compiler-sfc` 的 parse 同样是正则切块，故改为引号/注释感知扫描器 | 合成 SFC + 旧正则实现当对照 oracle（旧实现必须失手，否则判据没有区分力）；3 条用例 |
+| [`local-recover-groups.test.js`](../../../testjs/units/account/local-recover-groups.test.js) | 本机恢复列表按账号合并：同账号两个班只列一条、slug 取最早班、摘要「班级1 等 2 个班」；单班显班名不再露 `@slug.db`；隐私行过滤且不同账号不合并。另有一条真库判据锁 `registryListValid` 带回 `account_id` / `class_name`（否则前端拿不到分组依据） | 前端 ESM 纯函数 + 真 index.db；3 条用例 |
 | [`multi-class-registry-real.test.js`](../../../testjs/units/account/multi-class-registry-real.test.js) | 多班级登记表的**真行为**（v11 · V10-U02-02）：建班把班名写进 registry 并归属到账号（登录列表看得到）、不传班名落默认值、`registrySetClassName` 后登录列表立刻改名、改名覆盖全部班且旧名无残留。原来这些只有源码文本断言，接线被旁路照样绿 | 真 index.db + 真库文件（`DATA_DIR` 隔离并 assert 生效）；两处变异反证（不写班名 / 不做 linkAccount） |
 | [`u02-02-runtime-oracle.test.js`](../../../testjs/units/meta/u02-02-runtime-oracle.test.js) | **不得退回纯静态**（v11 · V10-U02-02）：审查点名的 14 个测试文件要么自己用 `new Function` / `AsyncFunction` / 动态 `import` / 真 express 执行产品代码，要么用 `@oracle <路径>` 指名一个**自己确实在真跑**的文件代管；`@oracle` 指向不存在或另一个纯静态文件都红。判定抽成纯函数，喂「抹掉回放」「假代管」两种变异文本反证 | 读测试文件 + 纯函数判定；5 条用例 |
 | [`architecture-guard.test.js`](../../../testjs/units/meta/architecture-guard.test.js) | **架构守卫**（v6 · 6-2 / 6-3）：①`schema/*.js` 的 `CREATE TABLE` 与 `schema/tableRegistry.js` 双向一致（多一张、少一张、分组写错都红）；②`slotStore` 的逻辑表名与 `registry.LOGICAL` 完全一致且都指向真实物理表；③业务层没有表名字面量数组；④`electron` 里的通道名全部在 `ipc-channels.json` 里、`preload` 直接引用该文件。检查函数都接收源码文本，测试同时喂真实文件与注入的违规片段 —— 只跑真实文件的话，正则写错（永远匹配不到）也会一直绿 | 源码文本扫描；8 条用例 |
@@ -700,10 +710,15 @@ classnest/
 | [`registry-parity.test.js`](../../../testjs/units/backend/registry-parity.test.js) | 注册表 / 名单对账（B-3）：凡是表名清单都必须落在 `tableRegistry` 的已知名字里；历史只读视图可查询 | 内存库 + 枚举 |
 | [`front-back-constant-parity.test.js`](../../../testjs/units/ai/front-back-constant-parity.test.js) | 前后端 AI 常量一致性（v8 · 5-3 / Q4-01 缺口 ④⑥）的**行为测试**：把后端提案下发的每个可写表 / 设置项 key 喂给前端真实函数 `tableLabel` / `frontProposalHint`，断言显示的是后端给定中文名而非静默退回的英文 key。不比对清单键集——前端漏映射时行为失败，正是 Q3-01 的用户可见后果 | 前端 ESM 动态 `import()` 真跑函数 + 后端 `require` 取下发值；4 条用例 |
 | [`ai-tool-single-source.test.js`](../../../testjs/units/ai/ai-tool-single-source.test.js) | AI 侧手抄镜像的单一来源（v11 · V9-I-31 / V9-I-75）：设置项的 enum 与两处散文（工具描述、系统提示）都从 `FRONT_SETTINGS` 生成，判据是「文案里必须原样含有生成结果」而不是比对两份手写清单；可读表的模型说明与人读标签合并成 `READ_TABLE_SPECS`，两个导出是它的派生视图；另钉死座位几何口径（走廊是真列、seats/types 同下标、0/1/2 与 mode 枚举、几何与权重必须同写）已进系统提示，避免 AI 再拿这些已定死的事反问老师 | 真加载 schema / constants / SYSTEM_PROMPT；8 条用例（含加项、塞幽灵表、摘 types 取值三处变异反证） |
+| [`ai-dev-prompt.test.js`](../../../testjs/units/ai/ai-dev-prompt.test.js) | AI 开发提示词只在源码开发模式注入：无标志 / `'0'` / 任意非 `'1'` 值一律当生产版，打包运行时（`ELECTRON_RUN_AS_NODE=1`）即使标志被误设也不注入；`SYSTEM_PROMPT` 常量本身不含开发句。三处变异反证（删注入分支 / 把开发句塞回常量 / 摘掉打包双保险）都必须红 | 真跑 `buildSystemPrompt`（stub 记忆与脱敏）+ `loadMutated` 真编译变异源码；9 条用例 |
 | [`text-file-decode.test.js`](../../../testjs/units/ai/text-file-decode.test.js) | AI 附件文本解码（5-7 残留）：真 import 前端纯函数 `decodeTextBuffer`，喂真实 UTF-8 / GBK 字节断言解码正确；变异反证真编译「删 GBK 回退 / 关 fatal」的源码，确认判据会红 | 前端 ESM 动态 `import()` 真跑 + data URL 编译变异源码；5 条用例 |
 | [`subagent-tool-dispatch.test.js`](../../../testjs/units/ai/subagent-tool-dispatch.test.js) | 子助手工具白名单无幽灵工具（v8 · 5-4 / G9）的**行为测试**：真跑 `getSubagentTools()` 拿实际下发清单，断言白名单每个工具都被真的下发、且下发工具都过执行侧校验 | 真跑后端函数（fixture 注入主密钥）；2 条用例 |
 | [`resource-bounds.test.js`](../../../testjs/units/backend/resource-bounds.test.js) | 资源上限 / 往返（B-4）：首屏聚合下推、访问时间线下推、解压闸、AI 上下文裁剪、排座 id 索引、点名并行 | 源码 + 行为 |
+| [`export-filename-header.test.js`](../../../testjs/units/backend/export-filename-header.test.js) | 账号备份导出的 Content-Disposition ASCII 安全：中文用户名塞进 `filename="..."` 会让 Node 的 `setHeader` 抛 `ERR_INVALID_CHAR`，整个导出变 500（打包版复现）；中文名只放 RFC 5987 的 `filename*`，与 dataExport.js 口径一致 | 真起 Node HTTP 服务实测 setHeader 行为 + 真加载 account 路由 + 接线断言；4 条用例 |
 | [`export-cleanup.test.js`](../../../testjs/units/backend/export-cleanup.test.js) | 导出 ZIP 临时目录孤儿清扫（V9-E01-01）：真造临时目录/时间戳，只删过期且符合命名规则的导出包，近似名与新文件不动；目录不存在/重复清扫幂等 | 真跑纯模块 + 变异反证 |
+| [`security-transition.test.js`](../../../testjs/units/backend/security-transition.test.js) | 安全等级切换的意图标记：`begin` 用主密钥 AES-GCM 包住整份老状态快照（口令哈希/用户名不落明文）、新一轮先清旧完成标记、备份路径落在 core；密文损坏返回 null 不误回滚 | 固定临时 DATA_DIR 真跑模块 + 2 条变异反证（去加密、不清完成标记）；9 条用例 |
+| [`security-rollback.test.js`](../../../testjs/units/backend/security-rollback.test.js) | 切换整笔回滚执行器：真建库 → 真改登记/两处密码哈希 → 真跑 rollback，断言库仍是合法 SQLite、登记与密码语义还原、标记清除；幂等（二次调用安全返回）；失败时保留意图供下次启动再试 | 真建临时库 + 显式 conn 写密码 + 2 条变异反证；5 条用例 |
+| [`security-recovery.test.js`](../../../testjs/units/backend/security-recovery.test.js) | 启动自愈三分支：无意图不动作、有意图+完成标记只清备份、有意图无完成标记整笔回滚；接线断言 app.js 在 `startServer` 之前同步调用且异常不阻断启动 | 固定临时 DATA_DIR 真跑 sweep + 源码接线断言；4 条用例 |
 | [`score-full-inflight.test.js`](../../../testjs/units/student/score-full-inflight.test.js) | 加分统计整表拉取的在途单飞：同一 mode 并发只发一次，`finally` 清槽可重试，`resetPaging` 不复用旧 Promise | 源码判据 |
 | [`search-shortcut.test.js`](../../../testjs/units/backend/search-shortcut.test.js) | 全局搜索快捷键 Ctrl/Cmd+K 的纯判定与 `App.vue` 接线（不抢 Shift/Alt） | 纯函数 + 接线 |
 | [`secure-no-token-plaintext.test.js`](../../../testjs/units/security/secure-no-token-plaintext.test.js) | 无登录态请求必须走明文：加密拦截器不得把无 token 的公开写请求封包，否则登录/注册/恢复等接口全部 401 | 纯函数 + 接线 |

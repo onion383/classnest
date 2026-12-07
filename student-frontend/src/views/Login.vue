@@ -73,11 +73,42 @@
           <!-- 步骤 1：选择验证方式 -->
           <template v-if="recoverStep === 'menu'">
             <p class="text-xs text-text-muted mb-3">验明身份后即可设置新密码。</p>
-            <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full mb-2 disabled:opacity-50" @click="recoverStep = 'phrase'">
-              使用恢复词恢复
+            <div class="flex flex-col gap-2">
+              <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="recoverStep = 'phrase'">
+                使用恢复词恢复
+              </button>
+              <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="openLocalRecover">
+                使用本机信息恢复
+              </button>
+              <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="openHistoryDirRecover">
+                从其他历史目录恢复
+              </button>
+            </div>
+          </template>
+
+          <!-- 步骤 2c：从其他历史目录恢复（切到旧数据目录后用本机信息恢复） -->
+          <template v-else-if="recoverStep === 'history-dir'">
+            <p class="text-xs text-text-muted mb-2">选择一个曾用过的数据目录，切换后用原账号的本机信息恢复密码。</p>
+            <div v-if="historyDirs.length" class="mb-2 max-h-44 overflow-auto rounded-xl border border-border">
+              <button
+                v-for="h in historyDirs"
+                :key="h.path"
+                type="button"
+                class="w-full text-left px-3 py-2 text-sm border-b border-border"
+                :class="selectedHistoryDir === h.path ? 'bg-surface-hover' : ''"
+                @click="selectedHistoryDir = h.path"
+              >
+                <span class="font-medium">{{ h.name }}</span>
+                <span class="block text-[11px] text-text-muted break-all">{{ h.path }}</span>
+              </button>
+            </div>
+            <p v-else class="text-xs text-text-muted mb-2">没有历史目录记录，可以手动添加。</p>
+            <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full mb-2 disabled:opacity-50" @click="addHistoryDir">
+              + 添加目录
             </button>
-            <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="openLocalRecover">
-              使用本机信息恢复
+            <p v-if="historyDirError" class="text-xs text-danger mb-2">{{ historyDirError }}</p>
+            <button type="submit" :disabled="busy || !selectedHistoryDir" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50">
+              {{ busy ? '正在校验历史目录…' : '切换到该目录' }}
             </button>
           </template>
 
@@ -223,6 +254,19 @@
     />
 
     <!-- 安全等级风险说明：普通密码只有「确定」，超级隐私「确认 / 取消」（取消回退默认档） -->
+    <!-- 历史目录校验失败：确认是否从列表移除这条无效记录 -->
+    <ConfirmDialog
+      v-if="historyRemoveVisible"
+      :visible="historyRemoveVisible"
+      title="历史目录"
+      message="没有找到有效的班级数据库目录，是否移除记录？"
+      :show-cancel="true"
+      confirm-text="确定"
+      cancel-text="取消"
+      @confirm="onHistoryRemoveConfirm"
+      @cancel="historyRemoveVisible = false"
+    />
+
     <ConfirmDialog
       v-if="levelTipVisible"
       :visible="levelTipVisible"
@@ -255,6 +299,8 @@ import { createLatest } from '../utils/latestOnly.js';
 import { peekBundleMeta, bundleSecretFields, bundleNeedsNewPassword } from '../utils/zipPeek.js';
 import { applyAccountPrefs } from '../utils/accountPrefs.js';
 import { clearRefs } from '../utils/clearSensitive.js';
+import { setCloseGuard } from '../utils/closeGuard.js';
+import { INVOKE } from '../electronChannels.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 // 悬停预取：ConfirmDialog 的 chunk 提前加载（供 @mouseenter → prefetch 使用）
@@ -292,8 +338,13 @@ const username = ref('');
 const password = ref('');
 const confirm = ref('');
 const loginError = ref('');            // 登录失败时内联显示在表单上方
-// 忘记密码：menu=选择方式 | phrase=恢复词恢复 | local=本机信息恢复 | setpass=强制设新密码
+// 忘记密码：menu=选择方式 | phrase=恢复词恢复 | local=本机信息恢复 | history-dir=从其他历史目录恢复 | setpass=强制设新密码
 const recoverStep = ref('menu');
+const historyDirs = ref([]);
+const selectedHistoryDir = ref('');
+const historyDirError = ref('');
+const historyRemoveVisible = ref(false);
+const historyRemoveDir = ref('');
 const recoverPhrase = ref('');
 const recoverAccounts = ref([]);       // 本机已登记且可恢复（非隐私）的账号列表
 const recoverLoading = ref(false);
@@ -764,7 +815,76 @@ function openLocalRecover() {
 function onRecoverSubmit() {
   if (recoverStep.value === 'phrase') return resetByPhrase();
   if (recoverStep.value === 'local') return recoverByLocalAccount();
+  if (recoverStep.value === 'history-dir') return recoverByHistoryDir();
   if (recoverStep.value === 'setpass') return saveRecoveredPassword();
+}
+// 从其他历史目录恢复：读 app-config.json 里的历史列表，选中目录后走「校验→指向」通道。
+// 成功后主进程会重建主窗口并弹提示条，用户回到登录页用原账号的本机信息恢复密码。
+async function openHistoryDirRecover() {
+  historyDirError.value = '';
+  selectedHistoryDir.value = '';
+  try {
+    const info = await window.electron?.invoke?.(INVOKE.GET_DATA_DIRECTORIES);
+    historyDirs.value = Array.isArray(info?.historyDirs) ? info.historyDirs : [];
+  } catch (err) {
+    historyDirs.value = [];
+    reportError(err, { action: '读取历史目录' });
+  }
+  recoverStep.value = 'history-dir';
+}
+async function addHistoryDir() {
+  try {
+    const res = await window.electron?.invoke?.(INVOKE.SELECT_FOLDER);
+    const picked = res?.filePaths?.[0];
+    if (!picked) return;
+    // 只有校验成功才加入列表（防乱指目录）；校验通过即切过去，和选中已有目录同一条路。
+    selectedHistoryDir.value = picked;
+    await recoverByHistoryDir();
+  } catch (err) {
+    historyDirError.value = err?.message || '选择目录失败';
+  }
+}
+async function recoverByHistoryDir() {
+  const target = selectedHistoryDir.value;
+  if (!target || busy.value) return;
+  historyDirError.value = '';
+  busy.value = true;
+  try {
+    const v = await window.electron.invoke(INVOKE.VERIFY_HISTORY_DIR, target);
+    if (!v?.ok) {
+      // 校验不过：问用户是否把这条无效记录从列表移除（不碰目录文件本身）
+      historyRemoveDir.value = target;
+      historyRemoveVisible.value = true;
+      return;
+    }
+    const r = await window.electron.invoke(INVOKE.POINT_TO_HISTORY_DIR, target);
+    if (!r?.ok) { historyDirError.value = '切换失败，请重新选择'; return; }
+    if (r.changed === false) { historyDirError.value = '这已经是当前正在使用的目录'; return; }
+    // 主进程已重建主窗口并弹成功提示条，本登录页会被新窗口取代
+  } catch (err) {
+    historyDirError.value = err?.message || '校验失败，请重新选择';
+  } finally {
+    busy.value = false;
+  }
+}
+// 确认移除无效的目录记录：只删列表里的那条，不碰磁盘上的目录/文件
+async function onHistoryRemoveConfirm() {
+  const target = historyRemoveDir.value;
+  historyRemoveVisible.value = false;
+  if (!target) return;
+  try {
+    const r = await window.electron.invoke(INVOKE.REMOVE_HISTORY_DIR, target);
+    if (r?.ok) {
+      // 后端返回的只是配置里的记录，不含动态并入的当前目录；
+      // 直接用它覆盖会把当前目录那条也抹掉，看起来像「全移除了」。重新拉一次完整列表。
+      const info = await window.electron?.invoke?.(INVOKE.GET_DATA_DIRECTORIES);
+      historyDirs.value = Array.isArray(info?.historyDirs) ? info.historyDirs : historyDirs.value.filter((h) => h.path !== target);
+      if (selectedHistoryDir.value === target) selectedHistoryDir.value = '';
+      historyDirError.value = '';
+    }
+  } catch (err) {
+    reportError(err, { action: '移除历史目录记录' });
+  }
 }
 // 恢复词恢复：只凭恢复词定位账号 + 新密码重置（隐私库与非隐私库都由后端按恢复词校验）
 function resetByPhrase() {

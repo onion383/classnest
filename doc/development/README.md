@@ -33,7 +33,7 @@
 | --- | --- |
 | [main-process/README.md](./main-process/README.md) | `electron/` 全部模块：整体机制（协议、窗口、后端 fork/心跳、托盘、启动计时、打包精简）、目录树与主进程标准 |
 | [main-process/entry.md](./main-process/entry.md) | 入口 `main.js`：加载期顺序、主窗口、`whenReady` 编排、引导/低版本提示、迁移与加密流程、入口 IPC、退出收尾 |
-| [main-process/modules.md](./main-process/modules.md) | 35 个 `main.*.js` 模块清单：职责、关键导出 / IPC 通道、依赖与被依赖 |
+| [main-process/modules.md](./main-process/modules.md) | 39 个 `main.*.js` 模块清单：职责、关键导出 / IPC 通道、依赖与被依赖 |
 | [main-process/root-files.md](./main-process/root-files.md) | `electron/` 根文件（`preload.js`、`startup.html`、图标、`afterPack.js`、IPC 清单）与 `inno/`、`installer-assets/` 安装器素材 |
 
 ### 2.3 后端
@@ -53,7 +53,7 @@
 | [frontend/entry.md](./frontend/entry.md) | 5 个 HTML 入口、入口脚本关键动作、构建配置 |
 | [frontend/views.md](./frontend/views.md) | 15 个页面：路由、职责与 Tab、关键状态与数据流、调用的后端接口、依赖组件 |
 | [frontend/composables.md](./frontend/composables.md) | 42 个组合式函数（根目录 32 + `ai/` 10）：签名、返回字段、时序与副作用、调用方、注意事项 |
-| [frontend/misc.md](./frontend/misc.md) | stores / router / styles / utils（99 个）/ 指令 / 独立窗口 / 静态资源 |
+| [frontend/misc.md](./frontend/misc.md) | stores / router / styles / utils（101 个）/ 指令 / 独立窗口 / 静态资源 |
 | [frontend/components/README.md](./frontend/components/README.md) | 组件标准、全局注册、105 个组件索引 |
 
 组件子文档：
@@ -99,7 +99,7 @@
 | 文档 | 主要内容 |
 | --- | --- |
 | [`testing/README.md`](./testing/README.md) | testjs 目录分工与入库规则、入口命令矩阵、runner 与旗标、结论台账、新增脚本流程 |
-| [`testing/units.md`](./testing/units.md) | 512 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
+| [`testing/units.md`](./testing/units.md) | 524 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
 | [`testing/behavior.md`](./testing/behavior.md) | 10 个行为层测试：暴露面、失败语义、架构标准、登录态、串行保存等 |
 | [`testing/smoke.md`](./testing/smoke.md) | 28 个链路冒烟脚本：前置环境、产物顺序、退出码判据 |
 | [`testing/probe.md`](./testing/probe.md) | 51 个探针：启动/性能、渲染绘制、相册查看器、表格拖拽、Vapor、其他 |

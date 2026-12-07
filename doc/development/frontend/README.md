@@ -74,7 +74,7 @@ student-frontend/
    ├─ stores/        theme.js
    ├─ router/        index.js
    ├─ styles/        16 个样式文件（14 个 CSS + 2 个 JS，含主题、工具类、弹窗过渡、滚动条等）
-   ├─ utils/         99 个工具
+   ├─ utils/         101 个工具
    └─ wasm/          字体子集等 wasm 资源
 ```
 

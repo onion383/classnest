@@ -24,6 +24,28 @@
       </div>
     </div>
 
+    <!-- 数据疑似被移动：曾注册过账号但当前数据目录找不到库，给用户指回旧目录 / 重新引导两条路 -->
+    <div v-else-if="screen === 'recover'" class="setup-card bg-surface welcome">
+      <div class="welcome-inner">
+        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+             stroke-linecap="round" stroke-linejoin="round" class="recover-warn-icon">
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+        <div class="welcome-title">
+          <span class="welcome-name">班集</span>
+        </div>
+        <p class="recover-msg">您的数据疑似被移动到别处了</p>
+        <p class="recover-hint">您可以直接选择数据被移到的目录，或者重新引导，旧的数据不会失效</p>
+        <div class="ow-btns">
+          <div class="recover-actions">
+            <button type="button" class="ow-btn ow-primary" :disabled="recoverBusy" @click="recoverPickDir">{{ recoverBusy ? '校验中…' : '选择历史数据目录' }}</button>
+            <button type="button" class="ow-btn ow-ghost" :disabled="recoverBusy" @click="recoverRestart">重新引导</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 欢迎页：引导前的独立一屏，点击「开始」再进入下面的引导流程 -->
     <div v-else-if="screen === 'welcome'" class="setup-card bg-surface welcome">
       <button
@@ -413,6 +435,18 @@
     </div>
     </Transition>
   </div>
+  <!-- 历史目录校验失败：告知该目录没有有效数据，取消 / 重新选择 -->
+  <ConfirmDialog
+    v-if="recoverFailVisible"
+    :visible="recoverFailVisible"
+    title="历史目录"
+    message="该目录下面没有有效的历史目录"
+    :show-cancel="true"
+    confirm-text="重新选择"
+    cancel-text="取消"
+    @confirm="onRecoverFailRetry"
+    @cancel="recoverFailVisible = false"
+  />
   <!-- 关闭引导确认：× 的位置很小、误触代价却不小（会丢掉「已完成引导」标记，
        下次启动还得重走），所以关窗之前统一拦一道 -->
   <ConfirmDialog
@@ -519,9 +553,11 @@ const themeStore = useThemeStore()
 // 引导窗口里的延迟回收定时器走统一登记表：卸载即释放，不留孤儿定时器
 const d = useDisposables()
 
-// 当前画面：'warning'（低版本提示）| 'welcome'（欢迎）| 'wizard'（引导步骤）
+// 当前画面：'warning'（低版本提示）| 'recover'（数据疑似被移动）| 'welcome'（欢迎）| 'wizard'（引导步骤）
 const screen = ref(props.initialScreen) // 首屏由主进程计划决定
 const warnRemember = ref(false) // 低版本提示页「不再提示」勾选
+const recoverBusy = ref(false)
+const recoverFailVisible = ref(false)
 const step = ref(0)
 const sub = ref(0)
 const dir = ref(1) // 1=下一步（新卡片从右进）| -1=上一步（新卡片从左进）
@@ -996,6 +1032,34 @@ function ignoreWarn() {
 function openDownload() {
   window.electron?.send(SEND.LAUNCH_OPEN_DOWNLOAD)
 }
+// ---------- 数据疑似被移动 ----------
+// 选历史目录：先只读校验，通过后再切指向；主进程的 point 通道会重复校验一次（防竞态）。
+async function recoverPickDir() {
+  if (recoverBusy.value) return
+  const picked = await pickDir()
+  if (!picked) return
+  recoverBusy.value = true
+  try {
+    const v = await window.electron?.invoke(INVOKE.VERIFY_HISTORY_DIR, picked)
+    if (!v?.ok) { recoverFailVisible.value = true; return }
+    const r = await window.electron?.invoke(INVOKE.POINT_TO_HISTORY_DIR, picked)
+    if (!r?.ok) { recoverFailVisible.value = true; return }
+    // 指向成功：主进程 onSwitched 已重建主窗口并关掉本引导窗，这里不用再发退出。
+  } catch (_) {
+    recoverFailVisible.value = true
+  } finally {
+    recoverBusy.value = false
+  }
+}
+// 「重新选择」：关弹窗后再次打开目录选择框，重走同一条校验/指向流程
+function onRecoverFailRetry() {
+  recoverFailVisible.value = false
+  recoverPickDir()
+}
+// 重新引导：放弃恢复，直接进入引导步骤（旧数据不会被删，仍可在找回密码页指回来）
+function recoverRestart() {
+  screen.value = 'welcome'
+}
 // ---------- 完成 ----------
 // 学期写入：有当前学期就改它，没有才新建（新建时后端会把新行标为当前学期）。
 // 为什么不直接 POST 一条：开发模式下引导每次启动都走一遍，POST 会让学期行越堆越多。
@@ -1392,6 +1456,12 @@ onBeforeUnmount(() => {
   border: 1px solid var(--color-border);
 }
 
+/* 数据疑似被移动画面：复用欢迎页卡片，三角警示图标 + 说明 + 两个按钮 */
+.recover-warn-icon { color: #b91c1c; margin-bottom: 12px; }
+.recover-msg { margin: 14px 0 0; max-width: 420px; font-size: 15px; font-weight: 500; line-height: 1.6; color: var(--text-primary); }
+.recover-hint { margin: 8px 0 0; max-width: 420px; font-size: 13px; line-height: 1.6; color: var(--muted-foreground); }
+:root[data-mode="night"] .recover-warn-icon { color: #fca5a5; }
+
 /* 低版本系统提示画面：复用欢迎页的卡片/居中布局，仅内容区样式不同（红字文案 + 两个按钮 + 下载链接 + 勾选框） */
 .ow-msg {
   margin: 16px 0 0;
@@ -1412,6 +1482,18 @@ onBeforeUnmount(() => {
 }
 /* 上排两按钮等分整行，保证与下方下载按钮左右对齐 */
 .ow-actions .ow-btn { flex: 1; }
+/* 恢复画面两按钮：按内容定宽、不换行（「选择历史数据目录」7 个字在等分宽度下会被挤成两行） */
+.recover-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.recover-actions .ow-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-width: 132px;
+}
 /* 三个按钮统一尺寸：定高 + 定最小宽度，保证「退出程序 / 忽略」完全等大，下载按钮同高 */
 .ow-btn {
   box-sizing: border-box;

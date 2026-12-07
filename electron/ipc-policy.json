@@ -202,6 +202,17 @@
   "set-data-dir": [
     "main"
   ],
+  "verify-history-dir": [
+    "main",
+    "setup"
+  ],
+  "point-to-history-dir": [
+    "main",
+    "setup"
+  ],
+  "remove-history-dir": [
+    "main"
+  ],
   "set-db-encryption": [
     "main"
   ],

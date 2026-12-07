@@ -39,11 +39,12 @@ async function resolveLaunch() {
     const p = await window.electron?.invoke?.(INVOKE.LAUNCH_PLAN)
     if (p) plan = p
   } catch (_) {} // best-effort: 启动计划读不到时用默认方案
-  if (forced === 'warning' || forced === 'welcome' || forced === 'wizard') {
+  if (forced === 'warning' || forced === 'recover' || forced === 'welcome' || forced === 'wizard') {
     lastLaunch = { screen: forced, plan }
     return lastLaunch
   }
-  lastLaunch = { screen: plan.warn ? 'warning' : 'welcome', plan }
+  // 数据疑似被移动优先于欢迎页：有标记但找不到库时，先让用户决定指回旧目录还是重新引导
+  lastLaunch = { screen: plan.warn ? 'warning' : plan.recover ? 'recover' : 'welcome', plan }
   return lastLaunch
 }
 

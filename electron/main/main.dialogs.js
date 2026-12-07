@@ -145,6 +145,12 @@ function registerDialogsIpc(opts = {}) {
       skillsDir: resolveSkillsDir(),
       defaultDataDir: path.join(app.getPath('userData'), 'data'),
       screenshotDir: path.join(app.getPath('pictures'), 'screenshots'),
+      // 历史数据目录列表：供「找回密码 → 从其他历史目录恢复」选旧目录。
+      // 当前正在用的目录也算一种目录——一起并入并排最前（去重由 recordHistoryDir 处理）。
+      historyDirs: require('./main.history-dirs').recordHistoryDir(
+        require('./main.history-dirs').sanitizeHistoryList(require('./main.config').resolveAppConfig().historyDirs),
+        resolveDataDir(),
+      ),
     }
   })
 

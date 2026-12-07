@@ -57,8 +57,8 @@ test('静态接线：主进程设标志、后端读标志、安装器跑 warmup�
   const main = fs.readFileSync(MAIN, 'utf8')
   assert.match(main, /process\.argv\.includes\('--warmup'\)/, '主进程要有 warmup 分支')
   assert.match(main, /process\.env\.CLASSNEST_INSTALL_WARMUP\s*=\s*'1'/, 'warmup 分支必须设标志')
-  assert.match(main, /looksLikeFirstRun/, '首启判定仍在')
-  assert.match(main, /resolveIndexPath\(\)/, '首启判定仍看 index.db')
+  assert.match(main, /classifyStartupState/, '首启判定已迁到三分支纯函数')
+  assert.match(main, /resolveDataDir\(\)/, '三分支判定按配置后的数据目录算')
 
   const iss = fs.readFileSync(ISS, 'utf8')
   assert.match(iss, /--warmup/, '安装器必须跑预热')

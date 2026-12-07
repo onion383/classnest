@@ -118,9 +118,13 @@ app.commandLine.appendSwitch('js-flags', '--expose-gc')
 // 这里不再调用：enableCompileCache 只对「启用之后」的编译生效，已经 require 过的模块
 // 不会补写缓存 —— 放在这里等于没开（实测缓存目录一直是空的，启动成本一分没省）。
 
-// 首启判定涉及同步读盘（app-config.json + existsSync core/index.db），提前到模块加载
-// 阶段完成，不占用 whenReady → 建窗的关键路径。looksLikeFirstRun 是函数声明，调用已提升。
-const firstRunAtStartup = looksLikeFirstRun()
+// 启动状态三分支判定：setup（全新安装）/ normal（数据完好）/ recover（曾注册过账号但数据缺失）。
+// 涉及同步读盘（app-config.json + existsSync core 关键文件），提前到模块加载阶段完成，
+// 不占用 whenReady → 建窗的关键路径。纯函数实现见 main.recovery-state.js（可注入 IO 真跑）。
+const startupState = require('./main.recovery-state').classifyStartupState({
+  userDataDir: app.getPath('userData'),
+  dataDir: resolveDataDir(),
+})
 
 // ============ 窗口原生背景材质（BackgroundMaterial / 亚克力） ============
 // 见 window-material.js：applyBackgroundMaterial / disableBackgroundMaterial
@@ -226,6 +230,19 @@ backend.registerBackendIpc({
   getDesktopWidgetWindow: () => widget.getDesktopWidgetWindow(),
   getMigrationWindow: () => migrationWindow,
   getSetupWindow: () => setupWindow,
+})
+
+// 历史目录恢复 IPC（verify-history-dir / point-to-history-dir）：只校验 + 改配置指向，
+// 不搬任何文件。后端生命周期方法以依赖注入传入，避免 handler 模块顶层 require electron。
+require('./main.history-ipc').registerHistoryIpc({
+  backend,
+  // 指向成功后：主窗口重建 + 关掉引导窗 + 成功提示条（提示条由主窗口挂载后读取）
+  onSwitched: () => {
+    pendingMainNotification = { type: 'success', message: '历史目录恢复成功，请使用之前的账号和密码登录' }
+    setupRunning = false // 必须先放行 close 拦截（win.on('close') 见 setupRunning），否则引导窗关不掉
+    createMainWindow()
+    if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
+  },
 })
 
 // 工具箱浮窗 / 桌面小组件 IPC（widgets-ready / widget-* / to-widget 等）
@@ -647,8 +664,8 @@ app.whenReady().then(() => {
     // 引导页出现时机（优先级从高到低）：
     //   FORCE_SETUP=1 → 一定进（打包版也能强制预览）；FORCE_SETUP=0 → 一定不进。
     //   devEntersSetup → 开发模式下的「常进」开关，**默认关**（见下方常量）。
-    //   其余情况开发模式与打包版同一口径：只在「本机全新安装」（firstRunAtStartup，即数据目录
-    //   无 index.db，或上次引导没走完留下了 setup-incomplete 标记）时进。
+    //   其余情况开发模式与打包版同一口径：按 startupState 三分支——无账号标记进引导，
+    //   有标记但数据缺失进恢复画面，两者都满足才直接进主窗口。
     //   为什么默认关：开发机上每启动一次就多一个账号库、还要重走 6 步；连着调引导时把
     //   devEntersSetup 改成 true 最省事，只想临时进一次就用 FORCE_SETUP=1。
     const forceSetup = process.env.FORCE_SETUP === '1'
@@ -659,9 +676,10 @@ app.whenReady().then(() => {
     // 「启动窗口」= 引导窗口；它同时承担低版本系统提示（plan.warn 为首屏提示画面）。
     const proceedStartup = () => {
       const needWarn = shouldWarnOsVersion()
-      const needSetup = !skipSetup && (forceSetup || devEntersSetup || firstRunAtStartup)
+      const needSetup = !skipSetup && (forceSetup || devEntersSetup || startupState !== 'normal')
+      const needRecover = !skipSetup && !forceSetup && !devEntersSetup && startupState === 'recover'
       if (needWarn || needSetup) {
-        launchPlan = { warn: needWarn, setup: needSetup }
+        launchPlan = { warn: needWarn, setup: needSetup, recover: needRecover }
         if (needWarn) startupTimer.mark('命中低版本系统，先显示提示画面')
         createSetupWindow(launchPlan)
         startupTimer.mark('createSetupWindow 完成')
@@ -1014,7 +1032,7 @@ let setupWindow = null
 let setupRunning = false
 // 本次启动窗口要展示的画面计划：warn=先显示低版本提示，setup=提示后继续走首次引导。
 // 窗口创建前由 proceedStartup 写入，渲染层通过 launch-plan invoke 取用决定首屏画面。
-let launchPlan = { warn: false, setup: false }
+let launchPlan = { warn: false, setup: false, recover: false }
 // 预热进度：引导界面完全加载完成后才后台推进，渲染层可在任意时刻通过 get-setup-warmup 补齐状态
 let setupWarmup = { phase: '', detail: '', percent: 0, done: false }
 let setupWarmupStarted = false
@@ -1038,34 +1056,12 @@ async function waitBackendReady(timeout = 15000) {
   }
 }
 
-// 引导未完成标记：引导窗口创建后即写下，正常走完引导（setup-complete）时删除。
-// 后端子进程一启动就会暖机生成 index.db，单靠 index.db 无法判断“用户是否走完引导”，
-// 因此用它保证「引导中途关闭/退出 → 下次启动仍重新进入引导」，而不是直接进入主窗口。
-function setupPendingMarkerPath() {
-  return path.join(app.getPath('userData'), 'setup-incomplete')
-}
-
-// 快速首启判定：存在「引导未完成」标记，或数据目录里还没有 index.db（从未初始化过任何账号库）
-function looksLikeFirstRun() {
-  try {
-    if (fs.existsSync(setupPendingMarkerPath())) return true
-    return !fs.existsSync(resolveIndexPath())
-  } catch (_) { return false }
-}
-
-// 首启判定：FORCE_SETUP=1 强制为真；否则先看文件系统，再等后端就绪看有效账号是否为空
-//
-// 注意：**当前启动流程没有调用它**。实际判定用的是上面同步版 looksLikeFirstRun()，
-// 经由 firstRunAtStartup 参与 needSetup 计算（见 proceedStartup）。
-// 两者差别只有一种场景：index.db 存在、但里面一个有效账号都没有 —— 同步版会判成「非首启」。
-// 这个函数是当时为覆盖该场景写的，保留在此以免丢失意图；接线前需确认登录页是否有兜底入口。
-/* eslint-disable-next-line no-unused-vars */
-async function detectFirstRun() {
-  if (process.env.FORCE_SETUP === '1') return true
-  if (looksLikeFirstRun()) return true
-  const accounts = await waitBackendReady()
-  return Array.isArray(accounts) && accounts.length === 0
-}
+// 首启判定已迁到 main.recovery-state.js 的 classifyStartupState（三分支 setup/normal/recover），
+// 由模块顶部的 startupState 在加载时同步算好。旧的 setup-incomplete 标记与
+// looksLikeFirstRun/detectFirstRun 已移除：标记与数据同位置、移走文件后残留导致假性重置的
+// 根因就是它。新口径用「曾经注册过账号」持久标记 + 数据完好快检，两者分离。
+// 安装器 setup.iss 里对 setup-incomplete 的引用仅用于「卸载时判断 userData 是否属于班集」，
+// 与首启判定无关，保留无副作用（老机器 userData 里可能仍有该文件）。
 
 // 向引导窗口推送预热进度（窗口不存在/已销毁时静默忽略）
 function sendSetupWarmup(payload) {
@@ -1126,7 +1122,7 @@ function createSetupWindow(plan = launchPlan) {
     setupWindow.focus()
     return setupWindow
   }
-  launchPlan = { warn: !!plan.warn, setup: !!plan.setup }
+  launchPlan = { warn: !!plan.warn, setup: !!plan.setup, recover: !!plan.recover }
   const win = new BrowserWindow({
     width: 800,
     height: 540,
@@ -1152,12 +1148,6 @@ function createSetupWindow(plan = launchPlan) {
   // 登记窗口角色：引导窗只允许 setup 类通道（见 ipc-policy.json）
   ipcAuth.registerWindowRole(win, ipcAuth.ROLE.SETUP)
   setupRunning = true
-  // 记「引导未完成」：仅当本次确有引导流程（plan.setup）时写下，走完引导（setup-complete）才清除；
-  // 中途关闭/退出后下次启动仍进入引导。纯低版本提示（warn-only）不写标记，避免把自己变成「需引导」。
-  if (launchPlan.setup) {
-    try { fs.writeFileSync(setupPendingMarkerPath(), '1') } catch (_) { /* best-effort: 标记失败不阻塞引导 */ }
-  }
-
   // 兜底（仅 dev：窗口初始隐藏）：渲染层异常/过慢时也先把窗口显示出来，
   // 此时 setup.html 的占位保证不是空白。正常情况下 setup-ready 会先到并取消此定时器。
   if (isDev) win.__revealTimer = setTimeout(() => revealWindow(win), 1500)
@@ -1224,7 +1214,6 @@ IPC.on(CH.LAUNCH_SKIP_WARN, (event, payload) => {
   }
   if (!launchPlan.setup) {
     setupRunning = false
-    try { fs.rmSync(setupPendingMarkerPath(), { force: true }) } catch (_) {} // best-effort: 引导未完成标记清理失败不影响后续启动
     if (!mainWindow || mainWindow.isDestroyed()) createMainWindow()
     if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
   }
@@ -1244,8 +1233,9 @@ IPC.on(CH.SETUP_COMPLETE, (event) => {
   if (!setupWindow || setupWindow.isDestroyed()) return
   if (event.sender !== setupWindow.webContents) return
   setupRunning = false
-  // 引导正常完成：清除「未完成」标记，之后启动直接进主窗口
-  try { fs.rmSync(setupPendingMarkerPath(), { force: true }) } catch (_) {} // best-effort: 引导完成标记清理失败不影响后续启动
+  // 账号建成：写「曾经注册过」持久标记。这是三分支判定的唯一权威来源，
+  // 之后即使数据目录被移走，也能凭它判成 recover 而不是全新安装。
+  require('./main.recovery-state').markAccountCreated(app.getPath('userData'))
   pendingMainNotification = { type: 'success', message: '初始化完成，欢迎使用' }
   if (!mainWindow || mainWindow.isDestroyed()) createMainWindow()
   if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()

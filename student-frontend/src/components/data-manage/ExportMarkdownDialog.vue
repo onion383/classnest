@@ -96,6 +96,6 @@ async function doExport() {
   border-color: #3b82f6 !important;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.28) !important;
   outline: none;
-  background-color: rgba(255, 255, 255, 0.98) !important;
+  /* 背景保持主题的 bg-surface，不写死近白 */
 }
 </style>

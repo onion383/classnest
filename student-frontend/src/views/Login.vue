@@ -193,7 +193,7 @@
       confirm-text="确认并完成注册"
       cancel-text="返回"
       @confirm="onRecoveryConfirm"
-      @cancel="switchMode('register')"
+      @cancel="onPhraseCopyCancel"
     />
 
     <!-- 从备份恢复（超级隐私）：新恢复词只在这里出现一次，抄写确认后才落盘 -->
@@ -370,6 +370,11 @@ watch(securityLevel, (v) => {
   tipSecurityLevel(v);
 });
 
+// 抄写恢复词时取消：必须先清内存里的恢复词与草稿 id，再回注册页（V12-20）
+function onPhraseCopyCancel() {
+  clearRegistrationSecrets()
+  switchMode('register')
+}
 function switchMode(m) {
   mode.value = m; loginError.value = ''; busy.value = false;
   // 注册页不再默认预选安全等级（进来没有选择 → 不弹任何说明），
@@ -819,6 +824,7 @@ function saveRecoveredPassword() {
     clearPlainPassword();
     router.push('/');
   }).catch(err => {
+    clearPlainPassword(); // setpass 失败也不能把明文密码留在内存（V12-20）
     reportError(err, { action: '设置新密码' });
   }).finally(() => { busy.value = false; });
 }

@@ -354,7 +354,7 @@ defineExpose({ open, close })
 </script>
 
 <style scoped>
-/* 文件名输入框：聚焦时显示与登录框一致的蓝色边缘，白色高亮带过渡 */
+/* 文件名输入框：聚焦时显示与登录框一致的蓝色边缘，背景沿用主题 bg-surface */
 .filename-input {
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
@@ -371,6 +371,6 @@ defineExpose({ open, close })
   border-color: #3b82f6 !important;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.28) !important;
   outline: none;
-  background-color: rgba(255, 255, 255, 0.98) !important;
+  /* 背景保持主题的 bg-surface，不写死近白 */
 }
 </style>

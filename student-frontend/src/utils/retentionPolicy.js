@@ -10,5 +10,6 @@ export const RETENTION_OPTIONS = [
 
 export function retentionLabel(value) {
   const hit = RETENTION_OPTIONS.find((o) => o.value === value)
-  return hit ? hit.label : '永久'
+  // 未知档位不能回落成「永久」——那可能与真实策略相反（V12-18）。原样回显，不假装知道含义。
+  return hit ? hit.label : (value === '' || value == null ? '已设置' : String(value))
 }

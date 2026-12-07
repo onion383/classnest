@@ -461,8 +461,9 @@ export function relocateDuplicateSeats(nextSeats, changed) {
 // excludeIds 里的 id 逐个找出它当前坐的格，返回 { id: '第N行 第M座' }。
 // 只扫数字 id；座位列序号按 types 里的座位格计数（走廊不算座号）。
 export function occupiedSeatLabels(seats, cols, types, rows, excludeIds) {
-  const seatIdx = []
-  for (let c = 0; c < cols; c += 1) if (types?.[0]?.[c] !== CELL.AISLE && types?.[0]?.[c] !== CELL.BLANK) seatIdx.push(c)
+  // 与 columnKinds / seatColumnIndices 同一口径：走廊按「整列都是走廊」判定，
+  // 不能只看 types[0]（首行恰好是走廊行时会把真实座位列误判成走廊、座号丢失）。
+  const seatIdx = seatColumnIndices(cols, types)
   const seatNoOf = (col) => {
     const i = seatIdx.indexOf(col)
     return i < 0 ? null : i + 1

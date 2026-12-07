@@ -89,6 +89,9 @@
   --alpha-black-35: rgba(0, 0, 0, 0.35);
   --alpha-black-40: rgba(0, 0, 0, 0.4);
   --alpha-black-22: rgba(0, 0, 0, 0.22);
+  /* glass2 夜间 --g2-shadow-3 的两档阴影引用，补齐后整条 box-shadow 才生效 */
+  --alpha-black-32: rgba(0, 0, 0, 0.32);
+  --alpha-black-55: rgba(0, 0, 0, 0.55);
   --alpha-black-20: rgba(0, 0, 0, 0.20);
   --alpha-black-26: rgba(0, 0, 0, 0.26);
   --alpha-black-18: rgba(0, 0, 0, 0.18);

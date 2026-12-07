@@ -50,6 +50,39 @@ test('位置标签：只标数字 id，按座位列序号编号（走廊不算�
   assert.equal(out[9], '第1行 第2座', '走廊列不占座号')
 })
 
+test('位置标签：首行为走廊行时仍按整列判座位，座号不丢（V12-32）', async () => {
+  // types[0] 整行都是走廊，但第 1 行两端是真实座位列 —— 只看 types[0] 会把座号全丢
+  const seats = [[null, null, null], [9, null, 11]]
+  const cols = 3
+  const types = [[1, 1, 1], [0, 1, 0]] // 首行全走廊；第 1 行两端是座位
+  const rows = [{ name: '第1行' }, { name: '第2行' }]
+  const out = (await geo()).occupiedSeatLabels(seats, cols, types, rows, [9, 11])
+  assert.equal(out[9], '第2行 第1座', '首行走廊不影响座号推导')
+  assert.equal(out[11], '第2行 第2座')
+})
+
+test('变异反证：改回 types[0] 推导，首行走廊时座号必丢（V12-32）', async () => {
+  const src = fs.readFileSync(GEO, 'utf8')
+  const decl = src.slice(src.indexOf('export function occupiedSeatLabels'), src.indexOf('\n}', src.indexOf('export function occupiedSeatLabels')) + 2).replace(/^export /, '')
+  const mutated = decl.replace('const seatIdx = seatColumnIndices(cols, types)',
+    'const seatIdx = []; for (let c = 0; c < cols; c += 1) if (types?.[0]?.[c] !== CELL.AISLE && types?.[0]?.[c] !== CELL.BLANK) seatIdx.push(c)')
+  assert.notEqual(mutated, decl, '变异锚点必须命中')
+  const run = (body) => new Function('CELL', 'seatColumnIndices', `${body}\nreturn occupiedSeatLabels;`)
+  const CELL = { SEAT: 0, AISLE: 1, BLANK: 2 }
+  const seatColumnIndices = (c, t) => {
+    const out = []
+    for (let i = 0; i < c; i++) if (t.some(r => r[i] !== CELL.AISLE)) out.push(i)
+    return out
+  }
+  const seats = [[null, null, null], [9, null, 11]]
+  const types = [[1, 1, 1], [0, 1, 0]]
+  const rows = [{ name: '第1行' }, { name: '第2行' }]
+  const fixed = run(decl)(CELL, seatColumnIndices)(seats, 3, types, rows, [9, 11])
+  const broken = run(mutated)(CELL, seatColumnIndices)(seats, 3, types, rows, [9, 11])
+  assert.equal(fixed[9], '第2行 第1座', '修复版必须有座号')
+  assert.equal(broken[9], '第2行', '变异版首行走廊时座号丢失，反证判据有效')
+})
+
 test('无匹配项时给「新增临时学生」入口，且只对学生候选', () => {
   const src = fs.readFileSync(GRID, 'utf8')
   assert.match(src, /新增临时学生/, '无匹配时要有新增入口')

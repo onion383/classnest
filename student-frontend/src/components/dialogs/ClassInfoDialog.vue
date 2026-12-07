@@ -256,6 +256,8 @@ watch(() => props.visible, (v) => {
 
 // 回车确定：textarea 内回车用于换行、输入法合成态回车不上屏，均不触发保存
 function onKeydown(e) {
+  // switchOnly 下改名输入框回车由 commitRename 处理，冒泡到这里会误发 confirm（V12-15）
+  if (props.switchOnly) return
   if (e.key !== 'Enter' || e.isComposing) return
   const tag = e.target && e.target.tagName
   if (tag === 'TEXTAREA') return
@@ -267,6 +269,7 @@ function onKeydown(e) {
   submit()
 }
 function submit() {
+  if (props.switchOnly) return // switchOnly 只切班，不走确认落库（V12-15）
   // 重名时不提交：按钮已禁用，这里再拦一道（回车提交走的是同一条路径）
   if (nameDuplicate.value) return
   emit('confirm', { ...form.value })

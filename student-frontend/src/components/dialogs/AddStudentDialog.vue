@@ -114,7 +114,7 @@ function selectOptions(f) {
 function reset() {
   const nextForm = {}
   props.fields.forEach(f => {
-    nextForm[f.name] = (f.type === '整数' || f.type === '小数') ? '' : ''
+    nextForm[f.name] = ''
   })
   // 编辑模式：用传入行的值覆盖（只覆盖表单里真实存在的字段，多出来的键忽略）。
   // 数字型统一转字符串，交给 v-model.number 在输入时转回来 —— 这里若给 number，

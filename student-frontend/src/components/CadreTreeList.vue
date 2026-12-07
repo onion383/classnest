@@ -101,7 +101,7 @@
         </span>
       </div>
       <!-- 下级职务（再缩进一级，与「本级学生」区分层级） -->
-      <div v-if="node.children.length > 0" class="ml-6">
+      <div v-if="(node.children || []).length > 0" class="ml-6">
         <CadreTreeList
           v-for="child in node.children"
           :key="child.id"
@@ -385,11 +385,6 @@ function cancelEdit() {
   closeSuggest()
 }
 
-// 拖拽数据：JSON 携带类型与 id
-function onDragStart(e, type, id) {
-  e.dataTransfer.setData('text/plain', JSON.stringify({ type, id }))
-  e.dataTransfer.effectAllowed = 'move'
-}
 // 拖到职务行上：职务→同级重排（按指针上下分为前/后）；成员→追加到该职务
 function onDropRow(e) {
   const dragged = readDrag(e)

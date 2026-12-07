@@ -23,7 +23,7 @@ const DATE_RE = /\b(\d{4}-\d{2}-\d{2})\b/
 function cleanNote(text) {
   return text
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/(\*\*|__|`)/g, '')
+    .replace(/(\*\*|__|`|\*)/g, '')
     .replace(/\s+/g, ' ')
     .trim()
 }

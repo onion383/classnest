@@ -328,12 +328,17 @@ export function useGridViewDrag(ctx) {
         el.classList.add('swap-flip');
         el.style.transition = '';
         el.style.transform = '';
+        let timer = null;
         const done = (e) => {
           if (e && e.propertyName !== 'transform') return;
+          if (timer != null) { clearTimeout(timer); timer = null; }
           el.classList.remove('swap-flip');
           el.removeEventListener('transitionend', done);
         };
         el.addEventListener('transitionend', done);
+        // 位移为 0 / 动画被取消时 transitionend 不触发，监听会残留在复用 td 上（V12-16）。
+        // 兜底超时对齐 CSS 0.32s 过渡：到点强制收尾，两条路径都只清一次。
+        timer = setTimeout(() => done(), 340);
       });
     },
     rowSig(idx) {

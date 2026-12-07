@@ -86,7 +86,17 @@ function loadConfig(opts = {}) {
   delete require.cache[configId]
   let mod
   try {
-    mod = require(configId)
+    if (opts.source) {
+      // 变异反证：用同一份假 electron + 同一路径真跑变异源码，不改 require 链
+      const Module = require('node:module')
+      const m = new Module(configId, null)
+      m.filename = configId
+      m.paths = Module._nodeModulePaths(path.dirname(configId))
+      m._compile(opts.source, configId)
+      mod = m.exports
+    } else {
+      mod = require(configId)
+    }
   } finally {
     if (prev) require.cache[electronId] = prev
     else delete require.cache[electronId]
@@ -238,6 +248,53 @@ test('意外 IO 错误且密钥文件不存在：全新库仍可回退随机值�
   assert.match(key, HEX64, '没有旧库可 fork 时允许运行期随机值')
   assert.equal(fs.existsSync(keyFile), false, '探测失败不应落明文文件')
   assert.equal(state.encCalls, 0)
+})
+
+// ——————————————— 库在钥匙不在：拒绝建新钥匙（P1 · 不可恢复） ———————————————
+
+// 共用判据：库在、钥匙不在时必须拒绝启动，且现场（index.db / keyFile）一字不动。
+// 正向与变异反证共用同一份断言，否则「变异后必须红」只是空跑。
+async function expectRefuseWhenDbWithoutKey(mod, state, keyFile) {
+  const coreDir = path.dirname(keyFile)
+  fs.mkdirSync(coreDir, { recursive: true })
+  const indexPath = path.join(coreDir, 'index.db')
+  fs.writeFileSync(indexPath, Buffer.from('fake-existing-db'))
+  // 故意不放 db-master.key —— 模拟迁移中断 / 未挂载盘 / dataDir 指错
+
+  await assert.rejects(mod.getDbMasterKey(),
+    /已有数据库但主密钥缺失|恢复 db-master\.key/,
+    '库在钥匙不在必须拒绝启动，不能当全新库')
+  assert.equal(state.encCalls, 0, '失败路径绝不能加密写入新钥匙')
+  assert.equal(fs.existsSync(keyFile), false, 'db-master.key 绝不能被创建覆盖')
+  assert.equal(fs.readFileSync(indexPath, 'utf8'), 'fake-existing-db', 'index.db 不能被改动')
+}
+
+test('库在钥匙不在：拒绝启动、不写新钥匙、原库不动（P1）', async () => {
+  const { mod, state, keyFile } = loadConfig()
+  await expectRefuseWhenDbWithoutKey(mod, state, keyFile)
+})
+
+test('变异反证：摘掉矛盾检测守卫 → 库在钥匙不在会写新钥匙，判据必须红', async () => {
+  const src = fs.readFileSync(CONFIG, 'utf8')
+  // 源码是 CRLF，用可跨 \r\n 的正则锚定整段守卫（从 if 到闭合花括号）
+  const guardRe = /[ \t]*if \(!fs\.existsSync\(keyFile\) && fs\.existsSync\(resolveIndexPath\(\)\)\) \{\r?\n[\s\S]*?\r?\n[ \t]*\}\r?\n/
+  assert.match(src, guardRe, '变异锚点未命中（守卫文本改了要同步这里）')
+  const broken = loadConfig({ source: src.replace(guardRe, '') })
+  // 守卫摘掉后应走到生成 + 写盘：这正是 P1 事故面，判据必须红
+  await assert.rejects(
+    expectRefuseWhenDbWithoutKey(broken.mod, broken.state, broken.keyFile),
+    /拒绝启动|绝不能加密写入|绝不能被创建/,
+    '守卫摘掉还判绿 = 判据假绿')
+  assert.equal(broken.state.encCalls, 1, '变异后应确实写出新钥匙（反证守卫有效）')
+})
+
+test('变异反证：只把 resolveIndexPath 换成假路径 → 守卫失效，判据必须红', async () => {
+  const src = fs.readFileSync(CONFIG, 'utf8')
+  const broken = loadConfig({ source: src.replace('fs.existsSync(resolveIndexPath())', 'fs.existsSync(path.join(__dirname, "__no-such-db__"))') })
+  await assert.rejects(
+    expectRefuseWhenDbWithoutKey(broken.mod, broken.state, broken.keyFile),
+    /拒绝启动|绝不能加密写入|绝不能被创建/,
+    '库路径探测被改坏还判绿 = 判据假绿')
 })
 
 test('变异反证：摘掉外层 catch 的 existsSync 守卫，IO 报错会退回随机钥匙（V12-35）', () => {

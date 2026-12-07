@@ -193,6 +193,13 @@ async function resolveDbMasterKey() {
     if (fs.existsSync(keyFile) && !available) {
       throw new DbMasterKeyUnavailableError('数据库主密钥密文存在，但当前环境无法解密：请在支持安全存储的环境中启动')
     }
+    // 库在、钥匙不在 = 数据目录不完整（未挂载盘 / 迁移中断 / 同步盘未拉取完 / dataDir 指错）。
+    // 这不是全新库：index.db 与 db-master.key 同在 core/，钥匙缺失是可检测的矛盾状态。
+    // 这里生成并写入新钥匙会覆盖唯一密钥、让原有加密班级永久打不开，且这条路径不经过备份。
+    // 必须拒绝启动，提示恢复钥匙后再来。
+    if (!fs.existsSync(keyFile) && fs.existsSync(resolveIndexPath())) {
+      throw new DbMasterKeyUnavailableError('检测到已有数据库但主密钥缺失：请恢复 db-master.key 后再启动，不要继续（继续会覆盖可恢复状态）')
+    }
     const key = randomKey()
     if (available) {
       try {

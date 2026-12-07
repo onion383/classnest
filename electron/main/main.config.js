@@ -206,6 +206,12 @@ async function resolveDbMasterKey() {
   } catch (err) {
     // 已有密钥不可确认必须穿透，否则外层兜底又给一把新钥匙 → 旧库永久打不开
     if (err instanceof DbMasterKeyUnavailableError) throw err
+    // 与解密失败分支的「绝不覆盖」口径对齐：密钥文件已存在时，任何意外错误（IO 报错、
+    // safeStorage 探测抛错等）都不能兜底成新钥匙 —— 那会让外层拿错误 key 去 fork 后端，
+    // 已有加密库被判损坏/永久打不开。只有密钥文件本来就不存在（全新库）才回退随机值。
+    if (fs.existsSync(keyFile)) {
+      throw new DbMasterKeyUnavailableError('数据库主密钥文件存在但无法读取：已保留原密钥文件，请用备份恢复后重试', { cause: err })
+    }
     console.error('[main] DB 主密钥初始化失败，使用运行期随机值:', err?.message || err)
     return randomKey()
   }

@@ -58,11 +58,16 @@ function loadConfig(opts = {}) {
     shouldReEncrypt: !!opts.shouldReEncrypt,
     decryptThrows: !!opts.decryptThrows,
     decryptResult: opts.decryptResult,
+    availThrows: !!opts.availThrows, // 非解密类意外错误（探测阶段 IO 抛错）
   }
   const fakeElectron = {
     app: { getPath: () => userData, getAppPath: () => ROOT },
     safeStorage: {
-      isAsyncEncryptionAvailable: async () => { state.availCalls++; return state.available },
+      isAsyncEncryptionAvailable: async () => {
+        state.availCalls++
+        if (state.availThrows) throw new Error('模拟 safeStorage 探测 IO 报错')
+        return state.available
+      },
       encryptStringAsync: async (s) => { state.encCalls++; return Buffer.from(PREFIX + s, 'utf8') },
       decryptStringAsync: async (blob) => {
         state.decCalls++
@@ -212,6 +217,55 @@ test('safeStorage 不可用：返回运行期随机值、不落明文文件', as
   assert.match(key, HEX64)
   assert.equal(state.encCalls, 0)
   assert.equal(fs.existsSync(keyFile), false)
+})
+
+test('意外 IO 错误但密钥文件已存在：拒绝启动、不写新钥匙、原密文不动（V12-35）', async () => {
+  const first = loadConfig()
+  await first.mod.getDbMasterKey()
+  const original = fs.readFileSync(first.keyFile, 'utf8')
+
+  const broken = loadConfig({ userData: first.userData, availThrows: true })
+  await assert.rejects(broken.mod.getDbMasterKey(), /主密钥文件存在但无法读取|无法确认|无法解密/,
+    '非解密类意外错误也不能兜底成新钥匙')
+  assert.equal(broken.state.availCalls, 1)
+  assert.equal(broken.state.encCalls, 0, '失败路径绝不写新密文')
+  assert.equal(fs.readFileSync(first.keyFile, 'utf8'), original, '原密文必须一个字节不动')
+})
+
+test('意外 IO 错误且密钥文件不存在：全新库仍可回退随机值（V12-35 边界）', async () => {
+  const { mod, state, keyFile } = loadConfig({ availThrows: true })
+  const key = await mod.getDbMasterKey()
+  assert.match(key, HEX64, '没有旧库可 fork 时允许运行期随机值')
+  assert.equal(fs.existsSync(keyFile), false, '探测失败不应落明文文件')
+  assert.equal(state.encCalls, 0)
+})
+
+test('变异反证：摘掉外层 catch 的 existsSync 守卫，IO 报错会退回随机钥匙（V12-35）', () => {
+  const src = stripComments(fs.readFileSync(CONFIG, 'utf8')).replace(/\r\n/g, '\n')
+  // 真跑外层 catch 体：从守卫起到 return randomKey() 结束，注入假 fs / 错误类 / randomKey
+  const anchor = src.indexOf('async function resolveDbMasterKey')
+  const start = src.indexOf('if (fs.existsSync(keyFile)) {', anchor)
+  const end = src.indexOf('return randomKey()', start) + 'return randomKey()'.length
+  const catchBody = src.slice(start, end)
+  // @pin electron/main/main.config.js#resolveDbMasterKey
+  assert.ok(catchBody.includes('DbMasterKeyUnavailableError'), '变异锚点必须命中守卫分支')
+  // @pin electron/main/main.config.js#resolveDbMasterKey
+  assert.ok(catchBody.includes('return randomKey()'), '变异锚点必须含随机兜底出口')
+
+  const fakeKey = 'a'.repeat(64)
+  const run = (body) => {
+    class DbMasterKeyUnavailableError extends Error {}
+    const fsFake = { existsSync: () => true }
+    return new Function('fs', 'DbMasterKeyUnavailableError', 'randomKey', 'console', 'keyFile', 'err',
+      body)(fsFake, DbMasterKeyUnavailableError, () => fakeKey,
+      { error: () => {} }, '/fake/key', new Error('io'))
+  }
+  // 原样守卫：抛专用错误，绝不返回随机钥匙
+  assert.throws(() => run(catchBody), (e) => /保留原密钥文件/.test(e.message), '守卫存在时应抛 DbMasterKeyUnavailableError')
+  // 变异：删掉 existsSync 分支 → 返回随机钥匙，证明这条守卫真在防 fork
+  const broken = catchBody.replace(/if \(fs\.existsSync\(keyFile\)\) \{[\s\S]*?\n    \}/, '')
+  assert.notEqual(broken, catchBody, '变异必须改动源码')
+  assert.equal(run(broken), fakeKey, '变异后应走随机兜底（暴露 fork 风险），反证守卫有效')
 })
 
 test('静态对账：产品代码零同步调用；fork 两条分支都用预取的 dbKey；入口有预热', () => {

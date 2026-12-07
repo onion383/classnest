@@ -18,7 +18,7 @@ Electron 主进程层是整个桌面应用的「外壳与调度中心」，负�
 
 运行方式与进程/窗口模型：
 
-- 入口为 `electron/main.js`（`package.json` 的 main 指向），运行于 Electron 主进程（Node 环境）。
+- 入口为 `electron/main/main.js`（`package.json` 的 main 指向），运行于 Electron 主进程（Node 环境）。
 - 后端 `student-backend/app.js` 由主进程 `fork`（创建子进程）为独立子进程：
   - 开发模式用系统 `node`（探测/缓存其可执行路径）；
   - 打包模式用 `process.execPath`（当前可执行文件路径，即 electron.exe）+ `ELECTRON_RUN_AS_NODE=1`（以纯 Node 模式运行），以 Electron 内置 Node 的「纯 Node 模式」运行，目标机无需安装 Node。

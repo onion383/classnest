@@ -10,7 +10,7 @@
 
 1. **主进程**：Electron 侧的窗口、托盘、自定义协议、后端 fork 与心跳、IPC 白名单、打包精简。
 2. **后端**：Express 服务的启动时序、逐文件清单、每个 HTTP 接口的处理方式、抽出来的公共能力、加密数据库与表结构。
-3. **前端**：Vue 3 应用的入口与构建、15 个页面、37 个组合式函数（根目录 30 + `ai/` 7）、101 个组件（逐个说明用途、Props/Emits/Slots/Expose 与内部函数）、主题与工具。
+3. **前端**：Vue 3 应用的入口与构建、15 个页面、42 个组合式函数（根目录 32 + `ai/` 10）、105 个组件（逐个说明用途、Props/Emits/Slots/Expose 与内部函数）、主题与工具。
 4. **专题**：AI（前端组件与后端工具链如何配合）、性能（启动流程、内存口径、前后端优化及结论）、打包与分支（打包流程、剔除规则、Vue 3.6 / 3.5 双分支如何兼容）、界面设计与交互（三套主题、日夜模式、图标、排版、弹窗与动效）。
 5. **依赖**：依赖清单、各依赖的用途、使用位置与许可证原文。
 6. **测试**：`testjs/` 下单元 / 行为 / 冒烟 / 探针 / 工具五类脚本的测试范围、运行方式与判据。
@@ -52,9 +52,9 @@
 | [frontend/README.md](./frontend/README.md) | 定位与职责、技术栈、5 个窗口入口与构建、目录树、路由表、主题系统、关键机制 |
 | [frontend/entry.md](./frontend/entry.md) | 5 个 HTML 入口、入口脚本关键动作、构建配置 |
 | [frontend/views.md](./frontend/views.md) | 15 个页面：路由、职责与 Tab、关键状态与数据流、调用的后端接口、依赖组件 |
-| [frontend/composables.md](./frontend/composables.md) | 37 个组合式函数（根目录 30 + `ai/` 7）：签名、返回字段、时序与副作用、调用方、注意事项 |
+| [frontend/composables.md](./frontend/composables.md) | 42 个组合式函数（根目录 32 + `ai/` 10）：签名、返回字段、时序与副作用、调用方、注意事项 |
 | [frontend/misc.md](./frontend/misc.md) | stores / router / styles / utils（99 个）/ 指令 / 独立窗口 / 静态资源 |
-| [frontend/components/README.md](./frontend/components/README.md) | 组件标准、全局注册、101 个组件索引 |
+| [frontend/components/README.md](./frontend/components/README.md) | 组件标准、全局注册、105 个组件索引 |
 
 组件子文档：
 
@@ -99,7 +99,7 @@
 | 文档 | 主要内容 |
 | --- | --- |
 | [`testing/README.md`](./testing/README.md) | testjs 目录分工与入库规则、入口命令矩阵、runner 与旗标、结论台账、新增脚本流程 |
-| [`testing/units.md`](./testing/units.md) | 499 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
+| [`testing/units.md`](./testing/units.md) | 512 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
 | [`testing/behavior.md`](./testing/behavior.md) | 10 个行为层测试：暴露面、失败语义、架构标准、登录态、串行保存等 |
 | [`testing/smoke.md`](./testing/smoke.md) | 28 个链路冒烟脚本：前置环境、产物顺序、退出码判据 |
 | [`testing/probe.md`](./testing/probe.md) | 51 个探针：启动/性能、渲染绘制、相册查看器、表格拖拽、Vapor、其他 |

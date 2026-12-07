@@ -1,4 +1,6 @@
 // =========================================================================
+// V12-38 判据定性（文本防回退守卫，非真跑）：本文件是从「行为+静态」混合单测里抽出的
+// 纯源码断言聚合，行为用例仍留在各原文件；这里只钉接线形态防回退，不伪装成行为判据。
 // app-wiring-static.test.js —— 后端 app.js 相关接线静态守卫（聚合父测试）
 //
 // WATCH: student-backend/app.js student-backend/routes/album.js student-backend/routes/dynamicTable.js student-frontend/src/views/DashboardView.vue student-frontend/src/views/AlbumView.vue student-frontend/src/components/dialogs/ReceiptDialog.vue

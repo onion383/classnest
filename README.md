@@ -28,7 +28,7 @@ MIT开源授权，你几乎可以使用这个仓库里面的代码做任何事�
 | 桌面小组件     | 桌面常驻面板：时钟、倒计时、下一节课、课程、今日值日、人数、常用软件（8 格，可拖入文件），支持置底与落点记忆                                                                             |
 | 通用表格 / 交互 | 全局撤销重做（跨重启保留，`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`）、标题栏全局搜索（页面、设置项与业务数据）、导入导出 Excel / CSV / HTML / PDF / Markdown / 纯文本 / JSON / PNG |
 | 账号        | 多账号、四种安全等级（明文 / 无密码 / 密码 / 超级隐私）、12 字恢复密钥、找回密码、离线恢复、数据库加密转换与导出备份                                                                    |
-| 设置        | 账号、学期、撤销记录、主题（基础 / 毛玻璃 / 新毛玻璃 + 自定义、日夜模式、背景图、透明度、图标样式）、工具箱、桌面组件、性能面板、保存路径、数据目录、数据管理（技能文件 / 对话导出）、危险操作                         |
+| 设置        | 账号、学期、撤销记录、主题（基础 / 毛玻璃 / 新毛玻璃 + 自定义、日夜模式、背景图、透明度、图标样式）、工具箱、桌面组件、性能面板、保存路径、数据目录、数据管理（技能文件 / 对话导出）、危险操作                               |
 | 关于 / 更新   | 版本信息、检查更新、手动下载、定位安装包、更新历史                                                                                                           |
 
 ## 技术栈
@@ -90,8 +90,8 @@ classnest/
 │   ├── vue36/                   # Vue 3.6 预览依赖（与主线隔离）
 │   └── src/
 │       ├── views/               # 15 个页面（SettingsView、ScheduleView 为目录）
-│       ├── components/          # 101 个组件（base/tables/dialogs/ai/album/data-manage/...）
-│       ├── composables/         # 36 个组合式函数（表格 CRUD、网格、撤销、相册时间轴等）
+│       ├── components/          # 105 个组件（base/tables/dialogs/ai/album/data-manage/...）
+│       ├── composables/         # 42 个组合式函数（表格 CRUD、网格、撤销、相册时间轴等）
 │       ├── subwindows/          # setup / migration / widget / desktop-widget 入口
 │       ├── stores/ router/ styles/ utils/ api/ config/ wasm/
 ├── student-backend/             # Express 后端（fork 为子进程）

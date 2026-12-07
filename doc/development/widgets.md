@@ -25,7 +25,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-本文覆盖「班集」的两个独立窗口入口子系统——**工具箱浮窗**（`widget`，悬浮小工具窗口）与**桌面小组件**（`desktop-widget`，桌面常驻面板），跨渲染层（`student-frontend/src/subwindows/widget`、`src/desktop-widget`）与主进程（`electron/main.widget.js`，进程管理与 `IPC`（进程间通信））。
+本文覆盖「班集」的两个独立窗口入口子系统——**工具箱浮窗**（`widget`，悬浮小工具窗口）与**桌面小组件**（`desktop-widget`，桌面常驻面板），跨渲染层（`student-frontend/src/subwindows/widget`、`src/desktop-widget`）与主进程（`electron/main/main.widget.js`，进程管理与 `IPC`（进程间通信））。
 
 此前这部分内容附在前端文档的「浮窗与独立窗口」小节，现独立成文；前端其余内容见 [frontend/README.md](./frontend/README.md) 与 [frontend/misc.md](./frontend/misc.md)，主进程侧完整说明见 [main-process/README.md](./main-process/README.md)。
 
@@ -50,7 +50,7 @@ classnest/
 | 工具箱浮窗 | `widget.html` | `src/subwindows/widget/main.js` | `src/subwindows/widget/WidgetApp.vue` | 悬浮工具箱：正/倒计时、点名、屏幕注释、一键截屏 |
 | 桌面小组件 | `desktop-widget.html` | `src/subwindows/desktop-widget/main.js` | `src/subwindows/desktop-widget/DesktopWidget.vue` | 桌面常驻信息面板：时钟、倒计时、下节课、课程、值日与人数 |
 
-两者均在 `vite.config.js`（Vite 构建配置）的 `rollupOptions.input`（Rollup 打包入口配置）中登记；主进程 `electron/main.widget.js` 负责窗口创建与生命周期。
+两者均在 `vite.config.js`（Vite 构建配置）的 `rollupOptions.input`（Rollup 打包入口配置）中登记；主进程 `electron/main/main.widget.js` 负责窗口创建与生命周期。
 
 ### 二、工具箱浮窗（`src/subwindows/widget/`）
 
@@ -70,9 +70,9 @@ classnest/
 | [`desktop-widget/main.js`](../../student-frontend/src/subwindows/desktop-widget/main.js)                     | 桌面小组件入口                                                 | 经 `setupApiClient({ getToken })` 装配（见 `utils/httpClient.js`）；token 直接读 `localStorage`（与主窗口同 origin 同一份，`storage` 事件负责失效）；**接入主题**（pinia + `useThemeStore().applyTheme()` + storage 事件跟随，照抄工具箱浮窗做法）——组件要自己画磨砂背景，必须知道当前主题/日夜间与背景图；**主题 CSS 不阻塞挂载**：先挂载骨架，`applyTheme()` 内部按需加载的样式到达后自动重绘                                                                                                                                           |
 | [`desktop-widget/DesktopWidget.vue`](../../student-frontend/src/subwindows/desktop-widget/DesktopWidget.vue) | 桌面小组件界面：时钟（`AnimatedClock`）、最近倒计时、下一节课、左栏课程、右栏今日值日与人数情况 | `GET/PUT /api/widget-settings/apps`；`GET /api/schedule`、`/api/duty`、`/api/countdowns`、`/api/leaves`、`/api/students`（失败时降级为空数据）；**常用软件固定 8 槽（4 列 × 2 行）**，空槽点击添加，满 8 个后不再出现添加入口；支持把桌面上的快捷方式 / 文件夹 / 文件直接拖进面板；**磨砂背景自绘**：`.dw-wallpaper`（柔光渐变）+ `.dw-veil`（奶白遮罩）两层，日/夜两套配色（见下「磨砂背景」）；**面板跳转**：课程 / 今日值日 / 人数情况 / 倒计时整块可点，经 `desktop-widget-open-page` 与父子进程 IPC 唤醒主窗口并跳到 `/schedule`、`/duty`、`/leaves`、`/activities?tab=countdown` |
 
-### 四、主进程侧（`electron/main.widget.js`）
+### 四、主进程侧（`electron/main/main.widget.js`）
 
-窗口生命周期与 IPC 全部集中在 `electron/main.widget.js`（导出 `registerWidgetIpc`、`createWidgetWindow`、`hideWidgetWindow`、`showWidgetWindow`、`createDesktopWidgetWindow`、`getWidgetWindow`、`getDesktopWidgetWindow`、`setDesktopWidgetWindow`、`isDesktopEnabled`）。
+窗口生命周期与 IPC 全部集中在 `electron/main/main.widget.js`（导出 `registerWidgetIpc`、`createWidgetWindow`、`hideWidgetWindow`、`showWidgetWindow`、`createDesktopWidgetWindow`、`getWidgetWindow`、`getDesktopWidgetWindow`、`setDesktopWidgetWindow`、`isDesktopEnabled`）。
 
 桌面组件窗口就在主进程里，点击面板的 `desktop-widget-open-page` 直接进 `main.widget.js` 的 `openMainPage()`：唤醒/重建主窗口，等真实页面加载完成（跳过开发模式的 `data:` 占位页）后发送 `from-main: { type:'navigate', path }`，由 `App.vue` 执行 `$router.push`。
 

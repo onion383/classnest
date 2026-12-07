@@ -339,6 +339,7 @@
       :visible="historySettingsVisible"
       :mode="dutyMode"
       @close="historySettingsVisible = false"
+      @changed="fetchHistoryWeeks"
     />
 
     <!-- 补录记录弹窗：周切换 + 增加周记录（周数与日期双向联动） -->
@@ -885,7 +886,8 @@ const onMasterCellsUpdate = makeCellsUpdate(masterCells, persistMaster, 'duty_te
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做值日（当前页，含当前+模板两张表）
 useUndoShortcut('值日表', {
   domains: ['duty'],
-  onDataChanged: () => Promise.all([loadActive(), loadMaster()]),
+  // 删周记录会广播 duty：当前表 + 历史周列表都要重拉，否则周下拉留着已删的周
+  onDataChanged: () => Promise.all([loadActive(), loadMaster(), fetchHistoryWeeks()]),
   onAfterUndo: async (label) => { await loadActive(); await loadMaster(); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await loadActive(); await loadMaster(); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })

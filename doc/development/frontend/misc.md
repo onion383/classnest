@@ -161,7 +161,7 @@ classnest/
 - `beforeEach`（路由前置守卫）：本地校验 `JWT`（登录令牌）`exp`（过期时间）、无 `token` 跳 `/login`、首次请求 `/api/me`、进首页 `ensureDashboardData()`（确保首页数据）。
 - 导出 `prefetchRoutes()`（预取路由）：空闲时逐条预热懒加载 `chunk`（代码分包）。
 
-### 3. 样式（`src/styles/`，15 个文件：13 个 CSS + 2 个 JS）
+### 3. 样式（`src/styles/`，16 个文件：14 个 CSS + 2 个 JS）
 
 | 文件 | 作用 |
 | --- | --- |

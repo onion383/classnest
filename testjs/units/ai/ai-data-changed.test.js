@@ -1,3 +1,4 @@
+// V12-37 判据现状（折叠项复核）：核心逻辑已抽纯函数并 import 真跑（越界/代数/过滤/状态机等边界），源码正则只作接线旁证；DOM/Electron 运行时无法在纯 Node 单测挂载的，按文本防回退明确标注，不伪装行为判据。
 // =========================================================================
 // ai-data-changed.test.js —— AI 写入后页面必须自动重拉
 //
@@ -147,7 +148,8 @@ test('[变异反证] 摘掉页面订阅，守卫必须红', () => {
 test('[变异反证] 摘掉课表页 onDataChanged，守卫必须红', () => {
   const [file, marker, domains] = PAGES[0]
   const src = read(file)
-  const broken = src.replace('  onDataChanged: () => Promise.all([ctx.loadMaster(), ctx.loadActive()]),\n', '')
+  // 只删 onDataChanged 这一行，不钉具体调用列表（删周刷新会往里加 fetchHistoryWeeks）
+  const broken = src.replace(/^\s*onDataChanged:[^\n]*\n/m, '')
   assert.notEqual(broken, src, '变异未命中')
   assert.throws(() => checkPageWired(broken, marker, domains), /缺自动刷新回调/)
 })

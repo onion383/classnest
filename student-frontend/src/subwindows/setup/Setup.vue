@@ -1124,13 +1124,17 @@ async function waitBackend(timeout = 15000) {
 }
 
 onMounted(() => {
+  // 浏览器 dev 预览路径没有 preload，window.electron 缺失；跳过 IPC 订阅即可，
+  // 下面的 warmup/目录/主题加载都不依赖主进程，照常执行。与 main.js 的可选链口径一致。
   const api = window.electron
-  // 存下 on() 返回的 wrapper 作为订阅句柄，卸载时按句柄退订
-  _onMain = api.on(RECEIVE.FROM_MAIN, (payload) => {
-    if (payload && payload.type === 'setup-warmup') { warmupGeneration += 1; applyWarmup(payload) }
-  })
-  // 通知主进程渲染层已就绪
-  api.send(SEND.SETUP_READY)
+  if (api) {
+    // 存下 on() 返回的 wrapper 作为订阅句柄，卸载时按句柄退订
+    _onMain = api.on(RECEIVE.FROM_MAIN, (payload) => {
+      if (payload && payload.type === 'setup-warmup') { warmupGeneration += 1; applyWarmup(payload) }
+    })
+    // 通知主进程渲染层已就绪
+    api.send(SEND.SETUP_READY)
+  }
   loadWarmup()
   loadDirs()
   // 同步当前主题（**仅当用户还没选过主题时**才落默认毛玻璃）。
@@ -1149,7 +1153,7 @@ onMounted(() => {
   if (!hasSavedTheme) themeStore.setTheme('glass')
 })
 onBeforeUnmount(() => {
-  if (_onMain) window.electron.off(RECEIVE.FROM_MAIN, _onMain)
+  if (_onMain) window.electron?.off(RECEIVE.FROM_MAIN, _onMain)
 })
 </script>
 

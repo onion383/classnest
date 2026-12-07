@@ -19,7 +19,8 @@ classnest/
         │   │   ├── aiExec.js  # 提案执行：确认后调用既有 CRUD、登记撤销、回填消息
         │   │   ├── aiFiles.js  # 附件读取 + AI 导出（确认后保存）
         │   │   ├── aiMarkdown.js  # Markdown 渲染：懒加载 marked + dompurify，模块级单例
-        │   │   └── aiMessages.js  # 消息解析与展示辅助：parseMessages、lastAssistant、buildPro…
+        │   │   ├── aiMessages.js  # 消息解析与展示辅助：parseMessages、lastAssistant、buildPro…
+        │   │   └── aiProposalScale.js  # AI 提案量级闸门唯一口径（>20 行/整库还原退回手动）
         │   ├── albumPhotoPages.js  # 相册日期分页纯逻辑
         │   ├── exportFormats.js  # 导出格式实现
         │   ├── secureAxios.js  # axios 加解密装配
@@ -57,7 +58,7 @@ classnest/
 ```
 <!-- doc-tree:end -->
 
-42 个文件：根目录 32 个 + `ai/` 子目录 9 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
+42 个文件：根目录 32 个 + `ai/` 子目录 10 个。条目统一：签名 / 返回字段 / 内部时序与副作用 / 调用方 / 注意事项。这里说的「组合式函数」就是 `composable`（以 `useXxx` 命名、可复用的状态与逻辑）。
 
 ---
 
@@ -262,6 +263,7 @@ classnest/
 | [`aiExec.js`](../../../student-frontend/src/composables/ai/aiExec.js) | 提案执行：确认后调用既有 CRUD、登记撤销、回填消息 |
 | [`aiFiles.js`](../../../student-frontend/src/composables/ai/aiFiles.js) | 附件读取与解析；AI 导出（`export_file` / `export_image` 规格 → 输入框上方的待保存文件卡，用户点「保存」才真正生成并写盘，流结束不再自动弹系统对话框；一回合多个导出聚合成一张卡、打成一个 zip 一次保存） |
 | [`aiMarkdown.js`](../../../student-frontend/src/composables/ai/aiMarkdown.js) | Markdown 渲染：懒加载 `marked` + `dompurify`，模块级单例 |
+| [`aiProposalScale.js`](../../../student-frontend/src/composables/ai/aiProposalScale.js) | AI 提案量级闸门唯一口径：超过 20 行或整库还原退回手动确认，供 `aiChat.js` 收尾与确认卡文案共用 |
 
 ---
 

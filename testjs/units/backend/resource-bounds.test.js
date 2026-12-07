@@ -99,6 +99,99 @@ test('V11-H-02 真跑：解压闸挡路径穿越/盘符/反斜杠与符号链接
   assert.equal(loadUnzipGuards(mutant).names('a\\b'), false, '摘掉反斜杠检查后危险路径被放行 → 原判据确实在防这件事')
 })
 
+// V12-38 定修法：资源上限类必须真跑边界值，不能只数源码里有没有 MAX_* 字面量
+// （把阈值调大 100 倍，纯文本断言照样绿）。做法是照 V11-H-02 的口径，把产品源码里
+// 两段闸判断原文抽出、注入假 entry/chunk 真跑，并钉住三个阈值本身。
+function loadUnzipSizeGuards(src) {
+  const norm = src.replace(/\r\n/g, '\n')
+  const num = (name) => {
+    const m = new RegExp(`const ${name} = ([^\\n]+)`).exec(norm)
+    assert.ok(m, `找不到常量 ${name}`)
+    return Function(`"use strict"; return (${m[1]})`)()
+  }
+  const MAX = {
+    entries: num('MAX_ENTRIES'),
+    entryBytes: num('MAX_ENTRY_BYTES'),
+    totalBytes: num('MAX_TOTAL_BYTES'),
+  }
+  const closeRe = /\n\s*\}/
+  // 声明闸：++entryCount / declared / totalBytes 三道判断
+  const dStart = norm.indexOf('if (++entryCount > MAX_ENTRIES) {')
+  const dMark = '\u0060压缩包解压总量超过 ${MAX_TOTAL_BYTES} 字节，已中止\u0060))'
+  const dAt = norm.indexOf(dMark, dStart)
+  assert.ok(dStart > 0 && dAt > dStart, '声明闸锚点没命中')
+  const dEnd = closeRe.exec(norm.slice(dAt))
+  assert.ok(dEnd, '声明闸闭合锚点没命中')
+  const declaredBody = norm.slice(dStart, dAt + dMark.length + dEnd[0].length)
+  // 实际字节闸：actual / actualTotalBytes 两道判断
+  const aStart = norm.indexOf('actual += chunk.length')
+  const aMark = '\u0060压缩包实际解压总量超过 ${MAX_TOTAL_BYTES} 字节，已中止\u0060))'
+  const aAt = norm.indexOf(aMark, aStart)
+  assert.ok(aStart > 0 && aAt > aStart, '实际闸锚点没命中')
+  const aEnd = closeRe.exec(norm.slice(aAt))
+  assert.ok(aEnd, '实际闸闭合锚点没命中')
+  const actualBody = norm.slice(aStart, aAt + aMark.length + aEnd[0].length)
+  const constants = `const MAX_ENTRIES=${MAX.entries};const MAX_ENTRY_BYTES=${MAX.entryBytes};const MAX_TOTAL_BYTES=${MAX.totalBytes};`
+  const declared = new Function('entry', 'state', 'fail', `${constants}
+let entryCount=state.entryCount,totalBytes=state.totalBytes
+${declaredBody}
+state.entryCount=entryCount;state.totalBytes=totalBytes`)
+  const actual = new Function('chunk', 'state', 'fail', 'entry', 'stream', 'ws', `${constants}
+let actual=state.actual,actualTotalBytes=state.actualTotalBytes
+${actualBody}
+state.actual=actual;state.actualTotalBytes=actualTotalBytes`)
+  return { MAX, declared, actual }
+}
+
+test('V12-38 真跑：解压声明闸三道边界（条目数/单条体积/总量）', () => {
+  const src = read('student-backend/services/unzipSafe.js')
+  const { MAX, declared } = loadUnzipSizeGuards(src)
+  // 钉住阈值本身：被悄悄改大时这里先红，防止边界测试跟着新阈值一起"假绿"
+  assert.equal(MAX.entries, 5000)
+  assert.equal(MAX.entryBytes, 512 * 1024 * 1024)
+  assert.equal(MAX.totalBytes, 2 * 1024 * 1024 * 1024)
+  const entry = (size) => ({ fileName: 'x.bin', uncompressedSize: size })
+  const run = (n, size, total) => {
+    const errs = []
+    const state = { entryCount: n, totalBytes: total }
+    declared(entry(size), state, (e) => errs.push(e.message))
+    return errs
+  }
+  assert.deepEqual(run(4999, 0, 0), [], '第 5000 条应放行')
+  assert.match(run(5000, 0, 0)[0] || '', /条目数超过上限/, '第 5001 条必须拦')
+  assert.deepEqual(run(0, MAX.entryBytes, 0), [], '声明恰好 512MB 放行')
+  assert.match(run(0, MAX.entryBytes + 1, 0)[0] || '', /单条目解压后超过/, '声明超 512MB 拦')
+  assert.match(run(0, 1, MAX.totalBytes)[0] || '', /解压总量超过/, '声明总量超 2GB 拦')
+})
+
+test('V12-38 真跑：实际字节闸两道边界（单条/跨条累计）', () => {
+  const src = read('student-backend/services/unzipSafe.js')
+  const { MAX, actual } = loadUnzipSizeGuards(src)
+  const noop = () => {}
+  const fakeStream = { destroy: noop }
+  const run = (a, total, chunkLen) => {
+    const errs = []
+    actual({ length: chunkLen }, { actual: a, actualTotalBytes: total },
+      (e) => errs.push(e.message), {}, fakeStream, fakeStream)
+    return errs
+  }
+  assert.deepEqual(run(MAX.entryBytes - 1, 0, 1), [], '实际恰好 512MB 放行')
+  assert.match(run(MAX.entryBytes, 0, 1)[0] || '', /单条目实际解压超过/, '实际超 512MB 拦')
+  assert.match(run(0, MAX.totalBytes, 1)[0] || '', /实际解压总量超过/, '跨条目累计超 2GB 拦')
+})
+
+test('V12-38 变异反证：把条目数上限调大，边界真跑必红', () => {
+  const src = read('student-backend/services/unzipSafe.js')
+  const mutant = src.replace('const MAX_ENTRIES = 5000', 'const MAX_ENTRIES = 999999')
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  assert.notEqual(loadUnzipSizeGuards(mutant).MAX.entries, 5000, '阈值被改大必须被钉住')
+  // 用变异后的闸真跑：第 5001 条不再被拦 → 证明边界真跑确实在守上限
+  const entry = () => ({ fileName: 'x.bin', uncompressedSize: 0 })
+  const errs = []
+  loadUnzipSizeGuards(mutant).declared(entry(), { entryCount: 5000, totalBytes: 0 }, (e) => errs.push(e.message))
+  assert.equal(errs.length, 0, '变异后第 5001 条被放行')
+})
+
 test('[行为·F03-13] 条数闸：只留最近 60 条，不是把整段历史塞进请求', () => {
   const all = Array.from({ length: 100 }, (_, i) => msg(i))
   const kept = loadContextClip(read(CHAT), all)()

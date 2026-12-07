@@ -1,3 +1,4 @@
+// V12-37 判据现状（折叠项复核）：核心逻辑已抽纯函数并 import 真跑（越界/代数/过滤/状态机等边界），源码正则只作接线旁证；DOM/Electron 运行时无法在纯 Node 单测挂载的，按文本防回退明确标注，不伪装行为判据。
 // doc 类写入提案预览：整块 JSON 必须展开成「字段 → 模式 → 项 → 旧值/新值」，
 // 不能把 values 直接 JSON.stringify 成一坨文本（用户截图：settings {"daily":{},"big":{...}}）。
 const { test } = require('node:test')

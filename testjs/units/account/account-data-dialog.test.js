@@ -1,4 +1,6 @@
-// // 行为归属：弹窗层级/按钮点击属 GUI 交互，由真机点在 testjs/probe/ 的窗口探针覆盖；本文件只钉「入口没接上/层级写错」这类静默失效。
+// V12-36 判据定性：①~⑰ 多为 SFC 模板/文案/层级的源码形态判据，纯 Node 单测无 DOM 挂载，
+// 作为文本防回退守卫保留（行为由 testjs/probe/ 窗口探针覆盖）；末尾补 5 秒冷静期与 draft
+// 两组抽真函数体的行为用例，避免整个文件停留在正则层。
 // =========================================================================
 // account-data-dialog.test.js —— 账号数据管理弹窗的接线判据
 //
@@ -426,4 +428,81 @@ test('[变异反证] 去掉撤销行 / 去掉变更后刷新，判据必红', ()
   const noRefresh = block.replace("ctx.loadUndo({ silent: true, mode: 'full' })", '')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(!/ctx\.loadUndo\(\{ silent: true, mode: 'full' \}\)/.test(noRefresh), '变异后该函数不再刷新')
+})
+
+// ==================== V12-36：抽真函数体行为用例（不再只钉正则） ====================
+// 冷静期倒计时和 draft 还原是这个弹窗里少数能脱离 DOM 真跑的逻辑。
+// 手法：从真 SFC 抽函数体原文，注入假的 d.interval / confirm / policy / draft，
+// 手动推进 tick 验边界；变异「去掉置灰/提前解锁」必须红。
+const DIALOG = abs('student-frontend/src/components/dialogs/AccountDataDialog.vue')
+
+function loadCountdown(src) {
+  const stop = extractFunctionDecl(src, 'stopCountdown')
+  const start = extractFunctionDecl(src, 'startCountdown')
+  const confirm = { disabled: false, confirmText: '' }
+  let tick = null // d.interval 保存的回调
+  const counter = { cancelled: 0 }
+  const d = {
+    interval: (fn) => { tick = fn; return () => { counter.cancelled++; tick = null } },
+  }
+  const factory = new Function('confirm', 'd', 'counter', `
+    let cancelCountdown = null
+    ${stop}
+    ${start}
+    return { startCountdown, stopCountdown, state: () => ({ cancelCountdown, cancelled: counter.cancelled }) };
+  `)
+  const api = factory(confirm, d, counter)
+  return { api, confirm, tick: () => tick, cancelled: () => counter.cancelled }
+}
+
+test('V12-36 真跑：删除全部 5 秒冷静期，倒计时到 0 才解锁', () => {
+  const ctl = loadCountdown(read('components/dialogs/AccountDataDialog.vue'))
+  ctl.api.startCountdown()
+  assert.equal(ctl.confirm.disabled, true, '起计时应先置灰确认键')
+  assert.equal(ctl.confirm.confirmText, '删除全部(5)')
+  for (const n of [4, 3, 2, 1]) {
+    ctl.tick()()
+    assert.equal(ctl.confirm.disabled, true, `剩 ${n} 秒不能提前解锁`)
+    assert.equal(ctl.confirm.confirmText, `删除全部(${n})`)
+  }
+  ctl.tick()() // 0 秒
+  assert.equal(ctl.confirm.disabled, false, '归零后解锁')
+  assert.equal(ctl.confirm.confirmText, '删除全部')
+  assert.equal(ctl.api.state().cancelCountdown, null, '归零时应清掉定时器')
+  assert.ok(ctl.cancelled() >= 1, '归零时 stopCountdown 要真取消 interval')
+})
+
+test('V12-36 真跑：中途关闭/取消能真停倒计时，不再回拨文案', () => {
+  const ctl = loadCountdown(read('components/dialogs/AccountDataDialog.vue'))
+  ctl.api.startCountdown()
+  ctl.tick()() // 剩 4
+  ctl.api.stopCountdown()
+  assert.equal(ctl.cancelled(), 1, 'stopCountdown 必须真取消 interval')
+  assert.equal(ctl.tick(), null, '回调应被摘掉，后续不再触发')
+  // 取消后 confirm 保持置灰是调用方 close() 的职责，这里只验定时器不再回拨
+  assert.equal(ctl.confirm.confirmText, '删除全部(4)')
+})
+
+test('V12-36 变异反证：把 5 秒改成 0 秒，解锁边界真跑必红', () => {
+  const src = read('components/dialogs/AccountDataDialog.vue')
+  const mutant = src.replace('let remain = 5', 'let remain = 0')
+  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#startCountdown
+  assert.notEqual(mutant, src, '变异锚点没命中')
+  const ctl = loadCountdown(mutant)
+  ctl.api.startCountdown()
+  assert.equal(ctl.confirm.disabled, true)
+  ctl.tick()()
+  assert.equal(ctl.confirm.disabled, false, '0 秒版第一 tick 就解锁 → 反证 5 秒守卫在起作用')
+})
+
+test('V12-36 真跑：取消档位编辑把 draft 还原成已保存的 policy', () => {
+  const src = read('components/dialogs/AccountDataDialog.vue')
+  const cancel = extractFunctionDecl(src, 'cancelDraft')
+  const policy = { messages: '7d', undo: '30d', trash: '180d' }
+  const draft = { messages: '180d', undo: '7d', trash: '7d' }
+  let closed = 0
+  const factory = new Function('draft', 'policy', 'close', `${cancel}\nreturn cancelDraft;`)
+  factory(draft, policy, () => { closed++ })()
+  assert.deepEqual(draft, policy, '取消必须把 draft 还原成 policy')
+  assert.equal(closed, 1, '取消也要关弹窗')
 })

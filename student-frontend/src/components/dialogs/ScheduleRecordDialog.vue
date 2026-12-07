@@ -53,6 +53,7 @@ import { ref, watch } from 'vue'
 import DialogShell from '../base/DialogShell.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useNotification } from '../../composables/useNotification.js'
+import { dispatchDataChanged } from '../../utils/dataChanged.js'
 import '../../styles/dialog-transition.css'
 
 defineOptions({ name: 'ScheduleRecordDialog' })
@@ -60,7 +61,7 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   zIndex: { type: Number, default: 10014 },
 })
-defineEmits(['close', 'changed'])
+const emit = defineEmits(['close', 'changed'])
 const notify = useNotification()
 
 const weeks = ref([])
@@ -96,6 +97,10 @@ async function doDelete() {
     await axios.delete(`/api/schedule/history/${encodeURIComponent(week)}`)
     notify.success('已删除')
     await load()
+    // 删周后宿主周下拉与 KeepAlive 后台课表页都要重拉：emit 给直接宿主，
+    // 广播给后台页（设置页打开时宿主没有周下拉，只有广播能覆盖）。
+    emit('changed', week)
+    dispatchDataChanged('schedule')
   } catch (e) {
     notify.error('删除失败：' + (e.response?.data?.error || e.message))
   } finally {

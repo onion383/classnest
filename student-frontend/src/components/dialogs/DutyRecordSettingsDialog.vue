@@ -89,6 +89,7 @@ import AppSelect from '../base/AppSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useNotification } from '../../composables/useNotification.js'
 import { mondayOf, shiftDateStr, diffDays } from '../../utils/dateTime.js'
+import { dispatchDataChanged } from '../../utils/dataChanged.js'
 
 defineOptions({ name: 'DutyRecordSettingsDialog' })
 
@@ -98,7 +99,7 @@ const props = defineProps({
   mode: { type: String, default: 'daily' },
   zIndex: { type: Number, default: 10004 },
 })
-defineEmits(['close'])
+const emit = defineEmits(['close', 'changed'])
 
 const semesters = ref([])
 const semesterId = ref('')
@@ -227,6 +228,10 @@ async function confirmDelete() {
     await axios.delete(`/api/duty/history/${week}?mode=${props.mode}`)
     useNotification().success('已删除该周记录')
     await loadWeeks()
+    // 删周后宿主周下拉与 KeepAlive 后台值日页都要重拉：emit 给直接宿主，
+    // 广播给后台页（设置页打开时宿主没有周下拉，只有广播能覆盖）。
+    emit('changed', week)
+    dispatchDataChanged('duty')
   } catch (err) {
     useNotification().error(err && err.response && err.response.data && err.response.data.error || '删除失败')
   } finally {

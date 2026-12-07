@@ -146,7 +146,8 @@ test('V11.2-11 真跑：导出前 await loadFullOf，拿到的是全量行数', 
 
 test('V11.2-11 变异反证：去掉 await loadFullOf 后首屏行数被当全量', async () => {
   const src = fs.readFileSync(abs(SRC), 'utf8').replace(/\r\n/g, '\n')
-  const broken = bodyOf(src, 'async function openRecordsExport()').replace(/await loadFullOf\(scoreMode\.value\)\s*/, '')
+  // 整句删掉（V12-25 给 loadFullOf 加了 false 守卫，只删 await 会留下悬空 if）
+  const broken = bodyOf(src, 'async function openRecordsExport()').replace(/if \(await loadFullOf\(scoreMode\.value\) === false\) return\s*/, '')
   const r = runOpenRecordsExport({ declOverride: broken })
   await r.fn()
   assert.deepEqual(r.calls, [], '变异后没有触发全量加载')

@@ -506,9 +506,9 @@ function snapshotLeaveRow(id) {
   const row = leaves.value.find((l) => l.id === id)
   return row ? { ...row } : null
 }
-function recordLeaveInsert(id) {
+function recordLeaveInsert(id, registeredUndoId) {
   const row = snapshotLeaveRow(id)
-  if (row) recordRowInsert('leave_records', row)
+  if (row) recordRowInsert('leave_records', row, registeredUndoId)
 }
 // 状态流转（销假 / 撤销销假）改的字段由后端决定（销假时间等），
 // 所以「之后」的行必须重新读库后的真值，而不是前端拼一个近似对象。
@@ -644,11 +644,13 @@ async function runOverdueReturnAll(list) {
 }
 async function submitAdd(payload) {
   try {
-    const res = await axios.post(`${API}/leaves`, payload)
+    // 与编辑/删除同口径（V12-19）：新增与撤销登记同事务，响应带 undoId 不再二次 POST
+    const spec = { key: 'leave_records', type: 'row_insert', label: payload['姓名'] || '', payload: { table: 'leave_records', row: payload } }
+    const res = await axios.post(`${API}/leaves`, { ...payload, _undoSpec: spec })
     addDialogVisible.value = false
     notifySuccess('已添加请假')
     await loadAll()
-    recordLeaveInsert(res.data?.id)
+    recordLeaveInsert(res.data?.id, res.data?.undoId)
   } catch (err) {
     reportError(err, { action: '添加' })
   }
@@ -850,11 +852,12 @@ async function saveNewRow() {
     data[f.name] = newRow.value[f.name] || ''
   }
   try {
-    const res = await axios.post(`${API}/leaves`, data)
+    const spec = { key: 'leave_records', type: 'row_insert', label: data['姓名'] || '', payload: { table: 'leave_records', row: data } }
+    const res = await axios.post(`${API}/leaves`, { ...data, _undoSpec: spec })
     newRow.value = null
     notifySuccess('已添加请假记录')
     await loadAll()
-    recordLeaveInsert(res.data?.id)
+    recordLeaveInsert(res.data?.id, res.data?.undoId)
   } catch (err) {
     reportError(err, { action: '添加' })
   }

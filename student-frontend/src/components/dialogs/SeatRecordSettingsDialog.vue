@@ -89,6 +89,7 @@ import AppSelect from '../base/AppSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useNotification } from '../../composables/useNotification.js'
 import { mondayOf, shiftDateStr, diffDays } from '../../utils/dateTime.js'
+import { dispatchDataChanged } from '../../utils/dataChanged.js'
 
 defineOptions({ name: 'SeatRecordSettingsDialog' })
 
@@ -228,6 +229,8 @@ async function confirmDelete() {
     // 删周改变了每日快照序列：父页面（座位页）的账本/指数缓存必须作废，
     // 否则它按 seatDailyKey 命中旧区间，下次打开仍是删之前的数字。
     emit('changed')
+    // 设置页打开时宿主没有周下拉，靠广播让 KeepAlive 后台座位页也重拉
+    dispatchDataChanged('seats')
   } catch (err) {
     useNotification().error(err && err.response && err.response.data && err.response.data.error || '删除失败')
   } finally {

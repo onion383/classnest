@@ -327,7 +327,11 @@
           <button class="btn-plain text-primary disabled:opacity-40" :disabled="busyUndo" @click="retryPendingFile">重试</button>
           <AppHelp aria-label="文件补偿说明" text="撤销/重做照片时，文件已搬动但索引没写回。程序会自动重试；仍失败说明文件被移动或删除，放回原处后点「重试」。" />
         </div>
-        <div v-if="!hasUndoRecords" class="text-sm text-text-muted text-center py-8">
+        <div v-if="undoError" class="text-sm text-text-muted text-center py-8">
+          更改记录加载失败
+          <button class="btn-plain text-primary ml-2" @click="loadUndo()">重试</button>
+        </div>
+        <div v-else-if="!hasUndoRecords" class="text-sm text-text-muted text-center py-8">
           <template v-if="undoLoading">正在读取记录…</template>
           <template v-else>暂无编辑记录。在表格中修改数据后，这里会记录该次操作，之后可一键退回、跨重启保留。</template>
         </div>
@@ -1456,6 +1460,7 @@ const undoRetention = ref('forever')
 const busyUndo = ref(false)
 // 撤销列表首屏：空列表和「还在读」是两件事，不能都显示「暂无记录」（会闪一下假空态）
 const undoLoading = ref(true)
+const undoError = ref(false)
 // KeepAlive 首次激活紧跟 onMounted，已经拉过一次；标记让 onActivated 跳过首次、只在其后切回时重拉。
 let undoMountedOnce = false
 // 展开「一次改动（N 项）」里的逐条明细：只有同一批次（同一次保存）改了多格时才有意义。
@@ -1797,7 +1802,7 @@ const ctx = {
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
   screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
-  securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, undoRetention, selectedThemeId, mergeNotifications,
+  securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, undoError, undoRetention, selectedThemeId, mergeNotifications,
   bgImageUrl, bgImageFileName, perfProcs, perfTopRatio, perfAlive, perfTotal, perfAvg, perfMax,
   perfFront, perfBackend, perfOther, perfStartupTotal, fastStartup, busyGc, busyRestartBackend, busyRestartWidget,
   busyRestartAll, _perfTimer, diskUsage, diskUsageError, busyDisk, busyPurgeThumbs, busySweepThumbs, busyVacuum, vacuumDialog, busyLogs, busyCache,
@@ -1841,14 +1846,17 @@ const {
   recycleAll, redoEntry, requestDeleteSemester, restartAll, restartBackend, restartFrontend,
   restartWidget, renameClassFromSettings, saveClassInfoFromSettings, saveSemesterName, saveSemesterSettings, selectDiskSegment, selectFolder, showDiskTip,
   sourceBadgeClass, sourceLabel, switchClassFromSettings, createClassFromSettings, undoableCount, undoMember, undoRow, undoActionLabel, retryPendingFile,
+  loadUndo,
 } = ctx
 
 // 「修改密码 → 忘记密码？」：已登录且账号已知，所以不列账号列表，直接拿当前账号的库文件验证。
 // 验证通过后设新密码（后端换发常规 token），具体流程在 LocalRecoverDialog 里。
 const localRecoverVisible = ref(false)
 function openLocalRecover() {
-  // 超级隐私库没有主密钥包裹，本机恢复走不通 —— 别开一个注定失败的弹窗，直接说清唯一退路
-  if (securityLevel.value === 'privacy') {
+  // 账号级是 privacy 也可能是混合态：仍有非超级隐私班（本机主密钥包裹）可恢复。
+  // 不能按账号级一刀切拦死（V12-29）；弹窗/后端会按班校验，选到隐私班自然走不通。
+  const hasRecoverable = classSecurity.value.some((c) => c.protect === false)
+  if (securityLevel.value === 'privacy' && !hasRecoverable) {
     useNotification().warning('超级隐私模式没有本机恢复通道：忘记密码只能用 12 词恢复词在登录页重置。')
     return
   }

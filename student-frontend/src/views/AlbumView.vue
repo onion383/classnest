@@ -1207,9 +1207,11 @@ async function applyDateFocus() {
       try {
         const res = await axios.get(`/api/album/${id}/dates`, { headers: authHeaders() })
         return [id, (res.data && res.data.data) || []]
-      } catch (_) { return [id, []] }
+      } catch (_) { return [id, null] } // null=加载失败，与「确实没照片」的 [] 区分（V12-21）
     }))
     if (epoch !== dateFocusEpoch) return
+    // 任一 /dates 请求失败就不能说「暂无匹配相册」——那是加载失败，不是没照片（V12-21）
+    if (pairs.some(([, dates]) => dates === null)) throw new Error('album dates load failed')
     const datesById = Object.fromEntries(pairs)
     const targetId = pickAlbumForDate(ids, datesById, date)
     if (!targetId) throw new Error('no album has photos on this date')
@@ -1226,9 +1228,10 @@ async function applyDateFocus() {
     cancelDateFlash = focusRowWhenReady(() => containerRef.value, date, { tries: 12, interval: 50 })
     const el = containerRef.value
     if (el) scrollTop.value = el.scrollTop
-  } catch (_) {
+  } catch (e) {
     if (epoch !== dateFocusEpoch) return
-    useNotification().info('暂无匹配相册')
+    if (e && e.message === 'album dates load failed') useNotification().error('加载相册日期失败，请重试')
+    else useNotification().info('暂无匹配相册')
   } finally {
     if (epoch === dateFocusEpoch) clearDateQuery()
   }

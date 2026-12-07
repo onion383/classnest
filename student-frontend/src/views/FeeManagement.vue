@@ -440,10 +440,12 @@ async function onSubmitRecord(data) {
     } else {
       // 弹窗不填收据，新增时置空，保持列存在
       const payload = { ...data, '收据': '' }
-      const res = await axios.post(`${API_BASE}/fee-records`, payload)
+      // 与编辑口径一致（V12-19）：撤销随 POST 同事务登记，响应带 undoId 不再二次 POST。
+      const undoSpec = { key: 'fee_records', type: 'row_insert', label: payload['姓名'] || payload['名称'] || '', payload: { table: 'fee_records', row: payload } }
+      const res = await axios.post(`${API_BASE}/fee-records`, { ...payload, _undoSpec: undoSpec })
       addDialogVisible.value = false
       await fetchRecords()
-      recordRowInsert('fee_records', table.rowSnapshotById(res.data.id, payload))
+      recordRowInsert('fee_records', table.rowSnapshotById(res.data.id, payload), res.data && res.data.undoId)
       notifySuccess('已添加记录')
     }
   } catch (err) {
@@ -492,14 +494,16 @@ function deleteRecord(id) {
     try {
       // 先开行动画窗：必须在数据变化之前，否则那一行已经从列表里消失、离场动画播不出来
       dynamicTable.value?.beginRowsAnimWindow()
-      await axios.delete(`${API_BASE}/fee-records/${id}`)
+      // 与编辑/新增同口径（V12-19）：删除与撤销登记同事务，响应带 undoId 不再二次 POST。
+      // row_delete 的 inverse 需要完整列，写前才有，故 spec 随请求体下发。
+      const spec = row ? { key: 'fee_records', type: 'row_delete', label: row['姓名'] || row['名称'] || '', payload: { table: 'fee_records', row } } : null
+      const res = await axios.delete(`${API_BASE}/fee-records/${id}`, { data: spec ? { _undoSpec: spec } : {} })
       await fetchRecords()
       selectedCount.value = 0
       selectedRowKeys.value = []
-      // 删完再登记撤销（顺序反了的话，删除失败会留下一条撤不动的记录）。
       // 拿到撤销记录 id 后走 undoById：不依赖 performUndo 的「当前激活表」，
       // 用户删完立刻切页面也不会撤到别的表上去。
-      const undoId = row ? await recordRowDelete('fee_records', row) : null
+      const undoId = row ? await recordRowDelete('fee_records', row, res.data && res.data.undoId) : null
       if (undoId) {
         notifyUndo('已删除 1 条记录', async () => {
           dynamicTable.value?.beginRowsAnimWindow() // 恢复也是行数变化，同样给行出入动画

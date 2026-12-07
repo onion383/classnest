@@ -526,7 +526,7 @@ async function fetchAllStudents() {
     allStudents.value = list
     studentMap.value = {}
     allStudents.value.forEach(s => { studentMap.value[s.id] = s })
-  } catch (e) { console.error(e) }
+  } catch (e) { console.error(e); notifyError('学生名册加载失败') }
 }
 
 // ==================== 座位网格 ====================
@@ -580,15 +580,18 @@ const { success: notifySuccess, error: notifyError, warning: notifyWarning } = u
 async function refreshActive() {
   try {
     await loadActive()
+    // load 内部吞错只置 activeError，不抛；不看这个态会把失败也报成「已刷新」
+    if (activeError.value) { notifyError('刷新座位表失败'); return }
     notifySuccess('已刷新座位表')
-  } catch (e) { /* best-effort: 错误已在 load 内部处理 */ }
+  } catch (e) { notifyError('刷新座位表失败') }
 }
 
 async function refreshMaster() {
   try {
     await loadMaster()
+    if (masterError.value) { notifyError('刷新座位表模板失败'); return }
     notifySuccess('已刷新座位表模板')
-  } catch (e) { /* best-effort: 错误已在 load 内部处理 */ }
+  } catch (e) { notifyError('刷新座位表模板失败') }
 }
 // ==================== 座位范围缩小确认 ====================
 // 三张表（当前座位 / 座位模板 / 权重表）共用同一套「设置」（行列/模式/走廊）：
@@ -1473,8 +1476,9 @@ async function loadWeight() {
 async function refreshWeight() {
   try {
     await loadWeight()
+    if (weightError.value) { notifyError('刷新座位位置权重表失败'); return }
     notifySuccess('已刷新座位位置权重表')
-  } catch (e) { /* best-effort: 错误已在 load 内部处理 */ }
+  } catch (e) { notifyError('刷新座位位置权重表失败') }
 }
 
 // 权重表保存：与 DutyView.saveWeight 同口径——串行保存防并发乱序；
@@ -1513,7 +1517,7 @@ async function syncWeightGeometry() {
 
 // 编辑单元格：按网格下标写入，走廊/空位格恒为 null（几何由 types 表达，不放权重）。
 // 空或非数字 → null，其余限定 0–1。
-function onWeightCellsUpdate(newRows) {
+async function onWeightCellsUpdate(newRows) {
   const prev = weightWeights.value.map(r => [...r])
   const next = weightWeights.value.map(r => (Array.isArray(r) ? [...r] : []))
   for (const row of newRows) {
@@ -1530,11 +1534,11 @@ function onWeightCellsUpdate(newRows) {
     }
   }
   weightWeights.value = next
+  if (!await saveWeight()) return // V12-27：保存失败不留孤儿撤销
   recordGridSnapshotUndo('座位表', 'seat_weight', prev, next, '编辑权重')
-  saveWeight()
 }
 
-function onWeightSwapRows(fromIdx, toIdx) {
+async function onWeightSwapRows(fromIdx, toIdx) {
   if (fromIdx === 0 || toIdx === 0) return
   if (fromIdx === toIdx) return
   const from = fromIdx - 1, to = toIdx - 1
@@ -1549,11 +1553,11 @@ function onWeightSwapRows(fromIdx, toIdx) {
   const [moved] = next.splice(from, 1)
   next.splice(to, 0, moved)
   weightWeights.value = next
+  if (!await saveWeight()) return // V12-27
   recordGridSnapshotUndo('座位表', 'seat_weight', prev, next, '移动行')
-  saveWeight()
 }
 
-function onWeightSwapColumns(fromCol, toCol) {
+async function onWeightSwapColumns(fromCol, toCol) {
   if (fromCol === toCol) return
   // 走廊列与「含走廊/空位格的列」都不参与（列下标即网格下标，无需换算；F07-03）
   const colBlocked = (c) => (weightTypes.value || []).some(line => Array.isArray(line) && (line[c] === CELL.AISLE || line[c] === CELL.BLANK))
@@ -1567,8 +1571,8 @@ function onWeightSwapColumns(fromCol, toCol) {
     return nr
   })
   weightWeights.value = next
+  if (!await saveWeight()) return // V12-27
   recordGridSnapshotUndo('座位表', 'seat_weight', prev, next, '移动列')
-  saveWeight()
 }
 
 // ---------- 权重表导出 ----------
@@ -1609,13 +1613,15 @@ function openWeightSettings() { weightAlgoVisible.value = true }
 // 走廊列/空位格一律清成 null：算法只按 rows×cols 算几何均值，它不知道哪列是走廊，
 // 留着这些数会被后续「按权重回看」当成合法权重读走（座位指数里靠 seats 为 null 兜住了，
 // 但存着一堆走廊权重本身没有意义，且改几何后还会被搬到座位列上）。
-function onApplyWeightAlgorithm(matrix) {
+async function onApplyWeightAlgorithm(matrix) {
   const prev = weightWeights.value.map(r => [...r])
   const cleaned = (Array.isArray(matrix) ? matrix : []).map((row, r) =>
     (Array.isArray(row) ? row : []).map((v, c) => (weightTypes.value[r]?.[c] === CELL.SEAT ? v : null)))
   weightWeights.value = cleaned
+  // 先保存再登记撤销/报成功（V12-26/27）：saveWeight 失败会自行回滚，
+  // 失败时不能留孤儿撤销记录，也不能说「已应用」。
+  if (!await saveWeight()) return
   recordGridSnapshotUndo('座位表', 'seat_weight', prev, cleaned, '生成中心权重')
-  saveWeight()
   weightAlgoVisible.value = false
   notifySuccess('已生成并应用中心权重')
 }
@@ -1660,6 +1666,7 @@ const historyDisplayRows = computed(() => {
 async function fetchHistoryWeeks(options) {
   try {
     const res = await axios.get(`${API_BASE}/seats/history`)
+    historyLoadError.value = false
     historyWeeks.value = res.data || []
     if (historyCurrentWeek.value && !historyWeeks.value.some(w => w.week_start === historyCurrentWeek.value)) {
       historyCurrentWeek.value = ''
@@ -1668,8 +1675,12 @@ async function fetchHistoryWeeks(options) {
       historyCurrentWeek.value = historyWeeks.value[0].week_start
     }
     if (historyCurrentWeek.value) await loadHistorySnapshot(options)
-  } catch (e) { console.error(e) }
+  } catch (e) { historyLoadError.value = true; console.error(e) }
 }
+
+// 刷新成败要可见：fetchHistoryWeeks / loadHistorySnapshot 都吞错不抛，
+// 只靠 try/catch 的刷新包装会把失败也报成「已刷新」。用这个态供刷新入口判定。
+const historyLoadError = ref(false)
 
 // 历史快照请求序号：连续切换周时先发的请求可能后到，旧周的快照不能覆盖新周（B06-06）
 let historySeq = 0
@@ -1702,7 +1713,7 @@ async function loadHistorySnapshot(options) {
       historyData.value = { mode: 'single', rows: 0, cols: 0, seats: [], types: [] }
     }
   } catch (e) {
-    if (my === historySeq) console.error(e)
+    if (my === historySeq) { historyLoadError.value = true; console.error(e) }
   } finally {
     // 只由最新请求关闭 loading：旧请求的 finally 不能把新请求的加载态提前抹掉
     if (!silent && my === historySeq) historyLoading.value = false
@@ -1727,6 +1738,8 @@ function onWeekChange(week) {
 // 几何/权重/截止日都属于前端运行时状态，作为请求体交给后端；历史快照不回传，
 // 后端从 domain_history 直接取并在服务端做 D×R×C 结算，渲染进程不再被这段计算堵住。
 const seatIndexResult = ref({ ledger: {}, acc: {}, accName: {} })
+// 刷新「座位指数」成败可见：loadSeatDaily 吞错不抛，靠这个态区分真空操作与失败
+const seatIndexError = ref(false)
 const seatIndexCutoff = ref('')
 const seatLedgerCutoff = ref('')
 // 「屏蔽补存数据」只改结算口径：不动快照本身，指数与位置公平账本同源过滤。
@@ -1788,7 +1801,11 @@ async function loadSeatDaily({ force = false } = {}) {
         accName: d.accName || {},
       }
       seatIndexKey = fingerprint
-    } catch (e) { console.error(e) } finally {
+      seatIndexError.value = false
+    } catch (e) {
+      if (my === seatIndexSeq) seatIndexError.value = true
+      console.error(e)
+    } finally {
       if (seatIndexInflight === run) {
         seatIndexInflight = null
         seatIndexInflightKey = ''
@@ -1849,6 +1866,7 @@ function seatIndexBarWidth(row) {
 // 数字会自动重算——不需要另外保存一份结果。
 async function refreshSeatIndex() {
   await loadSeatDaily({ force: true })
+  if (seatIndexError.value) { notifyError('刷新座位指数失败'); return }
   notifySuccess('已刷新座位指数')
 }
 
@@ -1927,8 +1945,9 @@ function openBackfill() { historyBackfillVisible.value = true }
 async function refreshHistory() {
   try {
     await fetchHistoryWeeks({ silent: true })
+    if (historyLoadError.value) { notifyError('刷新座位记录失败'); return }
     notifySuccess('已刷新座位记录')
-  } catch (e) { /* best-effort: 错误已在 load 内部处理 */ }
+  } catch (e) { notifyError('刷新座位记录失败') }
 }
 // 补录完成后重新拉取周列表（保持当前选中周不变）
 // 两个记录弹窗（补录 / 管理周记录）改完快照后统一走这里：
@@ -1981,7 +2000,8 @@ watch(activeTab, (newTab) => {
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做座位（当前页）
 useUndoShortcut('座位表', {
   domains: ['seats'],
-  onDataChanged: () => Promise.all([loadActive(), loadMaster(), loadWeight()]),
+  // 删周记录也会广播 seats：历史周列表要重拉，否则周下拉留着已删的周
+  onDataChanged: () => Promise.all([loadActive(), loadMaster(), loadWeight(), fetchHistoryWeeks()]),
   onAfterUndo: async (label) => { await Promise.all([loadActive(), loadMaster(), loadWeight()]); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await Promise.all([loadActive(), loadMaster(), loadWeight()]); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })

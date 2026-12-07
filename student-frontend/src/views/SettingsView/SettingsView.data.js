@@ -278,6 +278,7 @@ export function useSettingsData(ctx) {
       const reqPaging = paged ? { limit: ctx.undoPageSize, offset: mode === 'append' ? ctx.undoPage.offset : 0 } : null
       try {
         const { data } = await listUndo(reqPaging)
+        ctx.undoError.value = false
         const incoming = flattenGroups(data.groups)
         let all
         if (mode === 'append' && paged) {
@@ -305,7 +306,10 @@ export function useSettingsData(ctx) {
         // 后端在这次列表请求里已经先扫过一遍文件补偿待办：这个数字是「收不掉的」，
         // 不是「待收敛的」—— 文件在原位的大多当场就补好了，不该打扰用户。
         ctx.undoPendingFile.value = Number(data.pendingFile) || 0
-      } catch { } finally { // best-effort: 读不到时按空列表展示，loading 仍会结束
+      } catch (_) { // 失败不能按空列表展示（V12-30）：区分「加载失败」与「暂无记录」
+        ctx.undoError.value = true
+        ctx.notifyError('更改记录加载失败')
+      } finally {
         ctx.undoLoading.value = false
         ctx.undoPage.loading = false
       }

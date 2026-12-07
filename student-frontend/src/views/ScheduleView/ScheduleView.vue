@@ -560,7 +560,7 @@ async function onImportData({ fields, rows }) {
   // 实行课表用的是 active 模块的 saveActive()；写成 active.saveMaster() 会在保存前抛 TypeError，
   // 结果是本地表已换、库里没存、也没有成功提示（审查 v7 · #25）。
   const ok = await (isMaster ? master.saveMaster() : active.saveActive())
-  if (!ok) return
+  if (!ok) { target.value = prev; return } // 保存失败回滚本地（V12-23）：界面不能与库短暂不一致
   recordGridSnapshotUndo('课程表', isMaster ? 'master_schedule' : 'schedule', prev, next, '从表格导入')
   notifySuccess(`已从表格导入${isMaster ? '一般课表' : '实行课表'}`)
 }
@@ -610,19 +610,15 @@ Object.assign(ctx, {
 // 子组件模板读写 ctx.xxx 等价于本组件 xxx.value，写回落到同一份 ref。
 const tabCtx = reactive(ctx);
 
-watch(activeTab, (newTab) => {
-  if (newTab === 'history') {
-    if (historyWeeks.value.length === 0) {
-      ctx.fetchHistoryWeeks();
-    } else {
-      // 确保当前周存在，若不存在则重载
-      if (!historyCurrentWeek.value || !historyWeeks.value.some(w => w.week_start === historyCurrentWeek.value)) {
-        if (historyWeeks.value.length > 0) {
-          historyCurrentWeek.value = historyWeeks.value[0].week_start;
-        }
-        ctx.loadHistorySnapshot();
-      }
-    }
+watch(activeTab, async (newTab) => {
+  if (newTab !== 'history') return
+  // 首次切入/切周加载失败必须可见（V12-22）：两个加载函数都返回布尔 ok。
+  if (historyWeeks.value.length === 0) {
+    if (await ctx.fetchHistoryWeeks() === false) notifyError('历史课表加载失败')
+  } else if (!historyCurrentWeek.value || !historyWeeks.value.some(w => w.week_start === historyCurrentWeek.value)) {
+    // 确保当前周存在，若不存在则重载
+    if (historyWeeks.value.length > 0) historyCurrentWeek.value = historyWeeks.value[0].week_start
+    if (await ctx.loadHistorySnapshot() === false) notifyError('历史课表加载失败')
   }
 })
 // 跨页定位：/schedule?focus=s:节次:周几（s=实行课表，m=一般课表）→ 切到课程表页签并高亮该格
@@ -647,7 +643,8 @@ watch(applyActiveVisible, (n) => { if (n) applyActiveMounted.value = true })
 // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y 撤销/重做课表（当前页，含实行+一般两张表）
 useUndoShortcut('课程表', {
   domains: ['schedule'],
-  onDataChanged: () => Promise.all([ctx.loadMaster(), ctx.loadActive()]),
+  // 删周记录会广播 schedule：当前表 + 历史周列表都要重拉，否则周下拉留着已删的周
+  onDataChanged: () => Promise.all([ctx.loadMaster(), ctx.loadActive(), ctx.fetchHistoryWeeks()]),
   onAfterUndo: async (label) => { await Promise.all([ctx.loadMaster(), ctx.loadActive()]); notifySuccess(label ? `已撤销：${label}` : '已撤销') },
   onAfterRedo: async (label) => { await Promise.all([ctx.loadMaster(), ctx.loadActive()]); notifySuccess(label ? `已重做：${label}` : '已重做') }
 })

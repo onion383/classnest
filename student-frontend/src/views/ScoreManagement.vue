@@ -388,8 +388,8 @@ async function loadToday() {
   try {
     const res = await axios.get(`${API}/scores`, { params: { date: todayStart.value } })
     todayAll.value = (res.data && res.data.data) || []
-  } catch (_) { // best-effort: 今日卡片属次要信息，失败不清空也不打断主列表
-
+  } catch (_) { // 今日卡片属次要信息，失败不清空也不打断主列表，但必须让用户看见（V12-24）
+    useNotification().error('今日记录加载失败')
   }
 }
 
@@ -560,8 +560,8 @@ async function refreshRecords() {
 async function openRecordsExport() {
   exportKind.value = 'records'
   // 列表分页只加载首屏（PAGE_SIZE=50），导出整表必须先补全量。
-  // loadFullOf 是单飞 Promise，已加载时在途/已完成都会立即返回，不重复请求。
-  await loadFullOf(scoreMode.value)
+  // 补拉失败就别导出截断文件（V12-25）：loadFullOf 失败返回 false 并已提示。
+  if (await loadFullOf(scoreMode.value) === false) return
   if (exportRows.value.length === 0) return useNotification().info('暂无加分记录可导出')
   exportVisible.value = true
 }

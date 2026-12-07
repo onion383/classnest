@@ -453,8 +453,10 @@ async function updateCountdown(payload) {
   const { id, ...fields } = payload
   const oldRow = countdownMap.value[id]
   try {
-    await axios.put(`${API}/countdowns/${id}`, fields)
-    recordRowUpdate('countdowns', oldRow, { ...oldRow, ...fields, id })
+    // 与活动同一口径（V12-19）：oldRow 写前才有，后端同事务登记带回 undoId
+    const spec = { key: 'countdowns', type: 'row_update', label: payload.名称 || '', payload: { table: 'countdowns', rowId: id, oldRow, newRow: { ...oldRow, ...fields, id } } }
+    const res = await axios.put(`${API}/countdowns/${id}`, { ...fields, _undoSpec: spec })
+    recordRowUpdate('countdowns', oldRow, { ...oldRow, ...fields, id }, '', res.data && res.data.undoId)
     cntDialogVisible.value = false
     useNotification().success('已保存')
     await loadAll()
@@ -470,8 +472,9 @@ function askDeleteCountdown(c) {
 async function deleteCountdown(id) {
   const row = countdownMap.value[id]
   try {
-    await axios.delete(`${API}/countdowns/${id}`)
-    recordRowDelete('countdowns', row)
+    const spec = row ? { key: 'countdowns', type: 'row_delete', label: row.名称 || '', payload: { table: 'countdowns', row } } : null
+    const res = await axios.delete(`${API}/countdowns/${id}`, { data: spec ? { _undoSpec: spec } : {} })
+    recordRowDelete('countdowns', row, res.data && res.data.undoId)
     confirm.value.visible = false
     useNotification().success('已删除')
     await loadAll()

@@ -72,6 +72,19 @@ test('改班名：registry 跟着改，登录列表立刻显示新名', () => {
     'registry 没同步：库内 class_info 改了但登录时读的是 registry，会一直显示旧名')
 })
 
+test('registryListValid：同账号两个班带 account_id 与班名（登录页据此合并）', () => {
+  const name = who()
+  const { accountId } = dbManager.createTeacher(name, 'h', 'teacher', false, '班级1')
+  dbManager.createTeacher(name, 'h', 'teacher', false, '班级2')
+
+  const valid = dbManager.registryListValid().filter((r) => r.username === name)
+  assert.equal(valid.length, 2, '两个班在登记表里本来就是两行，合并是前端的事')
+  assert.ok(valid.every((r) => r.account_id === accountId),
+    '缺 account_id 就只能按用户名分组，老数据没有稳定账号标识')
+  assert.deepEqual(valid.map((r) => r.class_name).sort(), ['班级1', '班级2'],
+    '缺 class_name 会让找回密码列表只能显示内部 slug')
+})
+
 test('改用户名：新名下能查到全部班级，旧名一条不剩', () => {
   const oldName = who()
   const newName = `${oldName}-renamed`

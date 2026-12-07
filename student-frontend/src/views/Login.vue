@@ -137,7 +137,7 @@
                 @click="recoverSlug = a.slug"
               >
                 <span class="font-medium">{{ a.username }}</span>
-                <span class="block text-[11px] text-text-muted">{{ a.slug }}.db</span>
+                <span class="block text-[11px] text-text-muted">{{ a.classLabel }}</span>
               </button>
             </div>
             <p v-else class="text-xs text-text-muted mb-2">

@@ -63,7 +63,10 @@ function registryListValid() {
     // 只要库文件还在就列出来，登录时再用密码/恢复词解锁。
     if (rec.protect === 1) {
       if (fs.existsSync(dbFilePath(rec.slug))) {
-        valid.push({ slug: rec.slug, username: rec.username, protect: true });
+        valid.push({
+          slug: rec.slug, username: rec.username, protect: true,
+          account_id: rec.account_id, class_name: rec.class_name,
+        });
       }
       continue;
     }
@@ -76,7 +79,12 @@ function registryListValid() {
       // resolveByUsername 已按 registry 名定位到正确库并打开，库内单班主任账号，
       // 有任意用户行就说明这个班有效（登录路径同样用 findFirstUser 兜底）。
       const row = resolved.conn.prepare('SELECT 1 FROM users LIMIT 1').get();
-      if (row) valid.push({ slug: rec.slug, username: rec.username });
+      // 登录页按账号合并同名班级时要靠 account_id / class_name 分组与展示，
+      // 只回 slug + username 会让一个账号的两个班看起来像两个同名账号。
+      if (row) valid.push({
+        slug: rec.slug, username: rec.username, protect: false,
+        account_id: rec.account_id, class_name: rec.class_name,
+      });
     } catch (err) {
       // 主密钥不匹配 / 库文件损坏 / 打开失败 → 该数据库无效，跳过
       console.warn('[registry] 账号无效，已过滤:', rec.username, '-', err.message);

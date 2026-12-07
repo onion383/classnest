@@ -459,7 +459,8 @@ function registryDelete(slug) {
 // 列出所有已登记的班主任账号（供登录页「从数据库注册」加载账号）
 function registryList() {
   ensureIndex();
-  return indexDb.prepare('SELECT slug, username, protect FROM registry ORDER BY created_at').all();
+  // 登录页按账号合并班级需要 account_id / class_name；只查三列会让这两个字段恒为 undefined。
+  return indexDb.prepare('SELECT slug, username, protect, account_id, class_name FROM registry ORDER BY created_at').all();
 }
 
 // ---------- 多班级：registry 侧查询与归属 ----------

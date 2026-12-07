@@ -11,12 +11,13 @@
 import axios from 'axios'
 import { setToken } from './authStorage.js'
 import { storeMediaToken } from './apiUrl.js'
+import { groupLocalAccounts } from './localRecoverGroups.js'
 
 // 本机可恢复的账号（隐私库不列：没有主密钥包裹，本机恢复不适用）
 export async function fetchLocalAccounts() {
   const res = await axios.get('/api/accounts')
   const list = (res.data && res.data.accounts) || []
-  return list.filter((a) => !a.protect)
+  return groupLocalAccounts(list)
 }
 
 // 用本机数据库文件恢复登录态。

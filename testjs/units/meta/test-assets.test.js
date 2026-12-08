@@ -373,6 +373,10 @@ test('[行为] 新增测试不许再抄一遍内存库 + db.js Proxy 样板', ()
     for (const e of fs.readdirSync(base, { withFileTypes: true })) {
       const full = path.join(base, e.name)
       if (e.isDirectory()) { collect(dir, full, out); continue }
+      // 跳过以 . 开头的临时测试文件：u02-02 的变异反证会在 units/ui/ 下
+      // 写 .oracle-probe-emptied.test.js 再删掉，并发跑到这里时 readFileSync 会 ENOENT。
+      // 这种测试自建的临时产物不算正式测试文件。
+      if (e.name.startsWith('.')) continue
       if (e.name.endsWith('.test.js')) out.push(path.relative(dir, full).split(path.sep).join('/'))
     }
     return out

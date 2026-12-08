@@ -68,8 +68,17 @@ test('变异反证：摘掉组性别分池后判据必须红', async () => {
   }
   const { useSmartGroupPipeline } = await load(mutate)
   const roster = rosterOf(4, 4)
-  const res = useSmartGroupPipeline(makeCtx(roster, DORM_GROUPS)).buildAssignment()
-  assert.ok(mixedGroups(res, roster).length > 0, '去掉分池后仍不混住 —— 判据没有拦住退化')
+  // 算法靠 Math.random 洗牌；不固定种子时，摘掉分池后也可能碰巧男女各归各组，
+  // 让这条反证偶发误报。种子 0 实测：正常实现 mixed=[]，摘掉分池 mixed=[0,1,2,3]。
+  // try/finally 恢复，避免污染并发跑的其他测试。
+  const originalRandom = Math.random
+  Math.random = () => 0
+  try {
+    const res = useSmartGroupPipeline(makeCtx(roster, DORM_GROUPS)).buildAssignment()
+    assert.ok(mixedGroups(res, roster).length > 0, '去掉分池后仍不混住 —— 判据没有拦住退化')
+  } finally {
+    Math.random = originalRandom
+  }
 })
 
 test('宿舍维度：关系条件也不能把学生挪进异性别宿舍', async () => {
@@ -100,7 +109,14 @@ test('非宿舍维度：性别条件照常生效，允许男女混在同一组',
   const { useSmartGroupPipeline } = await load()
   const roster = rosterOf(3, 3)
   const stages = [{ type: 'gender', mode: 'balanced', key: 'gender' }]
-  const res = useSmartGroupPipeline(makeCtx(roster, DORM_GROUPS, stages, 2, false)).buildAssignment()
-  assert.ok(mixedGroups(res, roster).length > 0, '普通维度下男女均匀条件应能混组')
-  assert.equal(res.members.reduce((n, s) => n + s.size, 0), 6)
+  // 同样固定随机源：balanced 只提高混组概率，种子 0 实测稳定产生 mixed=[0]。
+  const originalRandom = Math.random
+  Math.random = () => 0
+  try {
+    const res = useSmartGroupPipeline(makeCtx(roster, DORM_GROUPS, stages, 2, false)).buildAssignment()
+    assert.ok(mixedGroups(res, roster).length > 0, '普通维度下男女均匀条件应能混组')
+    assert.equal(res.members.reduce((n, s) => n + s.size, 0), 6)
+  } finally {
+    Math.random = originalRandom
+  }
 })

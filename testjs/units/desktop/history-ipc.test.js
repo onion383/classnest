@@ -183,3 +183,51 @@ test('变异反证：摘掉「清 key 缓存」→ 切换后不 reset', async ()
   await handlers[CH.POINT_TO_HISTORY_DIR]({}, 'C:\\hist')
   assert.equal(calls.reset, 0, '摘掉清缓存后不应 reset')
 })
+
+// ---------- reset 通道：重新引导时回到默认数据目录（讨论清单 1.2） ----------
+// 契约：只在用户点「重新引导」那一刻清配置（saveAppConfig 传 dataDir: undefined），
+// 由配置层 applyDirChange 把旧目录记进 historyDirs；同步清钥匙缓存、停/启后端。
+// 绝不能在判定出 recover 时自动清——否则「插回盘重启就好」这条最自然的恢复路径被废掉。
+async function runReset(handlers) {
+  return handlers[CH.RESET_DATA_DIR]({}, undefined)
+}
+
+test('reset 通道：清 dataDir 到默认、清钥匙缓存、停/启后端，旧目录交给配置层记历史', async () => {
+  const { handlers, calls } = capturedRegister()
+  assert.ok(handlers[CH.RESET_DATA_DIR], 'reset 通道必须注册')
+  const r = await runReset(handlers)
+  assert.equal(r.ok, true)
+  assert.equal(calls.save.length, 1, '只写一次配置')
+  assert.ok(Object.prototype.hasOwnProperty.call(calls.save[0], 'dataDir'), 'config patch 必须显式带 dataDir')
+  assert.equal(calls.save[0].dataDir, undefined, 'dataDir 清为 undefined → resolveDataDir 回退默认 userData/data，applyDirChange 记旧目录')
+  assert.equal(calls.reset, 1, '必须清主密钥缓存，否则新目录拿旧钥匙开新库')
+  assert.equal(calls.stop, 1)
+  assert.equal(calls.start, 1)
+})
+
+test('变异反证：摘掉「清 dataDir」→ 配置不被清，判据必须红', async () => {
+  const src = require('node:fs').readFileSync(IPC_MOD, 'utf8')
+  const needle = 'saveAppConfig({ dataDir: undefined })'
+  // @pin electron/main/main.history-ipc.js#registerHistoryIpc
+  assert.equal(src.split(needle).length - 1, 1, '清配置锚点必须唯一')
+  const mutant = src.replace(needle, '')
+  assert.notEqual(mutant, src, '变异必须命中清配置那一步')
+  const { handlers, calls } = capturedRegister({ source: mutant })
+  assert.ok(handlers[CH.RESET_DATA_DIR], 'reset 通道仍需注册')
+  await runReset(handlers)
+  assert.equal(calls.save.length, 0, '摘掉清配置后没写配置 = 判据确实在守这一步')
+})
+
+test('变异反证：摘掉 reset 通道里的「清钥匙缓存」→ 判据必须红', async () => {
+  const src = require('node:fs').readFileSync(IPC_MOD, 'utf8')
+  const blockRe = /IPC\.handle\(CH\.RESET_DATA_DIR,[\s\S]*?\}\)\)\r?\n/
+  // @pin electron/main/main.history-ipc.js#registerHistoryIpc
+  assert.match(src, blockRe, 'reset 通道块锚点未命中')
+  const block = src.match(blockRe)[0]
+  const broken = block.replace('resetDbMasterKey()', '')
+  assert.notEqual(broken, block, '清钥匙锚点必须命中')
+  const { handlers, calls } = capturedRegister({ source: src.replace(block, broken) })
+  assert.ok(handlers[CH.RESET_DATA_DIR], 'reset 通道仍需注册')
+  await runReset(handlers)
+  assert.equal(calls.reset, 0, '摘掉清钥匙后 reset 没发生 = 判据确实在守这一步')
+})

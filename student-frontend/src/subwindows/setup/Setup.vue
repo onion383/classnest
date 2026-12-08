@@ -1056,8 +1056,12 @@ function onRecoverFailRetry() {
   recoverFailVisible.value = false
   recoverPickDir()
 }
-// 重新引导：放弃恢复，直接进入引导步骤（旧数据不会被删，仍可在找回密码页指回来）
-function recoverRestart() {
+// 重新引导：放弃恢复，先把指向坏目录的配置清回默认地址，再进引导步骤。
+// 只在用户点按钮这一刻清 —— 判定出 recover 时不自动清，否则把盘插回来重启也还是 recover。
+// 旧目录由配置层记进历史列表，文件一个字节没动，仍可从找回密码页指回来。
+async function recoverRestart() {
+  // best-effort: 清配置失败也要放行引导（用户仍可手动改目录），不阻断重新引导
+  try { await window.electron?.invoke(INVOKE.RESET_DATA_DIR) } catch (_) {}
   screen.value = 'welcome'
 }
 // ---------- 完成 ----------

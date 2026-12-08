@@ -213,6 +213,9 @@
     "main",
     "setup"
   ],
+  "reset-data-dir": [
+    "setup"
+  ],
   "remove-history-dir": [
     "main"
   ],

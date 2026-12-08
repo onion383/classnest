@@ -79,6 +79,7 @@ const CH = Object.freeze({
   SET_DATA_DIR: 'set-data-dir',
   VERIFY_HISTORY_DIR: 'verify-history-dir',
   POINT_TO_HISTORY_DIR: 'point-to-history-dir',
+  RESET_DATA_DIR: 'reset-data-dir',
   REMOVE_HISTORY_DIR: 'remove-history-dir',
   SET_DB_ENCRYPTION: 'set-db-encryption',
   SET_INITIAL_DATA_DIR: 'set-initial-data-dir',

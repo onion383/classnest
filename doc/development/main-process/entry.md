@@ -81,6 +81,7 @@ classnest/
 | `remove-history-dir` | 从历史目录列表移除一条记录（校验失败、用户确认后） | 只改 `app-config.json` 的 `historyDirs`，不碰磁盘上的目录/文件；按路径大小写不敏感删除，幂等 |
 
 | `point-to-history-dir` | 指向已校验的历史数据目录 | 再次校验通过后把新目录记入历史 + 改 `app-config.json` 的 dataDir + 清主密钥缓存 + 停/起后端；**不搬任何文件**（不合并、不移动），失败时配置原样保留 |
+| `reset-data-dir` | 重新引导时把坏目录的配置清回默认 | 仅 recover 屏「重新引导」按钮调用：清 `app-config.json` 的 dataDir（回退默认 `userData/data`）+ 清主密钥缓存 + 停/起后端；旧目录由 `applyDirChange` 记入历史，文件不动。判定出 recover 时不自动清，保留「插回盘重启即恢复」路径 |
 
 | `set-data-dir` | 变更数据目录（唯一根） | 校验：绝对路径、拒绝盘符根/保护目录、目标须为空、不能迁到自身内部、源目录必须有 `index.db` 与 `db-master.key`；先建进度窗口再关其它窗口；成功后切配置、重启后端、重开主窗口；失败保留旧目录并重开后端 |
 | `set-db-encryption` | 开关数据库加密 | 先从主窗口 `localStorage`（本地存储）取 JWT（登录令牌）；进度窗口就绪后关闭其它窗口，由渲染层调后端 NDJSON（逐行 JSON）流执行，`migration-dismiss` 回报结果；失败不改库 |
@@ -93,7 +94,7 @@ classnest/
 
 **`ipcMain.handle`（请求-响应）**：
 
-`open-external`（仅 http/https）、`get-master-key`（安全通道主密钥）、`secure-handshake`（安全通道握手报文桥，只转发公钥）、`set-content-protection`（敏感内容防截屏）、`copy-sensitive-text`（剪贴板 TTL（有效期）清理）、`get-pending-notification`（取迁移/引导提示）、`launch-plan`（启动计划）、`get-setup-warmup`（引导预热状态）、`set-initial-data-dir`、`set-data-dir`、`verify-history-dir`、`point-to-history-dir`、`remove-history-dir`、`set-db-encryption`。
+`open-external`（仅 http/https）、`get-master-key`（安全通道主密钥）、`secure-handshake`（安全通道握手报文桥，只转发公钥）、`set-content-protection`（敏感内容防截屏）、`copy-sensitive-text`（剪贴板 TTL（有效期）清理）、`get-pending-notification`（取迁移/引导提示）、`launch-plan`（启动计划）、`get-setup-warmup`（引导预热状态）、`set-initial-data-dir`、`set-data-dir`、`verify-history-dir`、`point-to-history-dir`、`reset-data-dir`、`remove-history-dir`、`set-db-encryption`。
 
 **`ipcMain.on`（单向通道）**：
 

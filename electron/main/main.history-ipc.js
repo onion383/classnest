@@ -114,6 +114,19 @@ function registerHistoryIpc(opts = {}) {
     switching = true
     try { return await pointToHistoryDir(rawDir) } finally { switching = false }
   }))
+
+  // 重新引导（recover 屏的「重新引导」按钮）：放弃恢复、从头开始时，才清掉指向坏目录的配置。
+  // 关键约束：只能在用户点按钮那一刻清，绝不能在判定出 recover 时自动清 —— 否则用户把盘
+  // 插回来重启也仍指向默认空目录，"插回来就好"这条最自然的恢复路径就被废掉了。
+  // dataDir 清为 undefined → resolveDataDir 回退默认 userData/data；旧目录由配置层
+  // applyDirChange 自动记进 historyDirs（V12.1-39），仍能从此登录页指回去。
+  IPC.handle(CH.RESET_DATA_DIR, contract.safeReject(async () => {
+    saveAppConfig({ dataDir: undefined })
+    resetDbMasterKey()
+    await backend.stopBackendProcess()
+    backend.startBackend()
+    return { ok: true, dataDir: resolveDataDir() }
+  }))
 }
 
 module.exports = { registerHistoryIpc }

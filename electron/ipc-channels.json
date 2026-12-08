@@ -66,6 +66,7 @@
     "set-data-dir",
     "verify-history-dir",
     "point-to-history-dir",
+    "reset-data-dir",
     "remove-history-dir",
     "set-db-encryption",
     "set-initial-data-dir",

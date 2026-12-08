@@ -29,7 +29,7 @@ const perf = require('./main.perf')
 const { getMasterKey, resolveDataDir, resolveLogsDir, getDbMasterKey, resolveCompileCacheDir, resolveRuntimePortPath } = require('./main.config')
 const { sweepStaleWriteProbes } = require('./main.write-probe')
 // 失败原因归一化（纯函数，不 require electron，可单测）
-const { normalizeBackendFail } = require('./main.backend-fail')
+const { normalizeBackendFail, classifyFatalBackendOutput } = require('./main.backend-fail')
 const { sweepExportTmp } = require('../../student-backend/services/exportCleanup')
 const ports = require('../../config/ports.cjs')
 const contract = require('./main.ipc-contract')
@@ -71,7 +71,12 @@ function noteBackendFail(code, message) {
   if (!next) return
   // 已经有具体原因（ENOENT / EADDRINUSE）时，后续的「退出码 1」「超时」不再覆盖：
   // 那些是结果不是原因，覆盖会把真正可解释的信息冲掉。
-  if (lastBackendFailReason && lastBackendFailReason.kind !== 'unknown') return
+  if (lastBackendFailReason && lastBackendFailReason.kind !== 'unknown') {
+    // 唯一例外：backend_exit 只是「起来就退了」的结果，不是原因。stderr 的 data 事件
+    // 与 exit 的先后顺序不保证（进程快速退出时 stderr buffer 可能晚于 exit flush），
+    // 若结果先到，必须让真因（尤其主密钥缺失）覆盖它，否则失败页又退回通用文案（V12.1-43）。
+    if (lastBackendFailReason.kind !== 'backend_exit' || next.kind === 'unknown') return
+  }
   lastBackendFailReason = next
 }
 
@@ -206,6 +211,9 @@ let probing = false
 // 后端就绪检测：仅用于 stdout 分片匹配 + 日志，不再作为建窗信号
 // （主窗口在 whenReady 后立即创建，与后端并行启动）
 let readyBuffer = ''
+// 后端 stderr 致命输出缓冲：分片同样要滚动拼接。后端进程在 require 阶段抛主密钥
+// 缺失时 fork catch 拿不到（错误在子进程），只有 stderr 这行能带出真因（V12.1-43）。
+let fatalErrBuffer = ''
 
 // 项目根目录（含 node_modules 里的 electron 等）：本模块位于 electron/main/，向上两级
 const appRootDir = path.join(__dirname, '..', '..')
@@ -315,6 +323,12 @@ async function compileBackendProcess() {
   const onErrData = (chunk) => {
     backendLog(`[err] ${chunk}`)
     process.stderr.write(`[backend:err] ${chunk}`)
+    // 后端进程自身的致命输出回喂分类：这类错误发生在子进程 require 阶段，
+    // 主进程 fork catch 收不到，只能在 stderr 里认（V12.1-43）。分片用滚动缓冲拼接。
+    fatalErrBuffer += String(chunk)
+    if (fatalErrBuffer.length > 4096) fatalErrBuffer = fatalErrBuffer.slice(-4096)
+    const fatalKind = classifyFatalBackendOutput(fatalErrBuffer)
+    if (fatalKind) noteBackendFail(fatalKind, '后端进程报告主密钥缺失或不可用')
   }
   const onProcessorError = (err) => {
     const msg = `后端启动失败(error): ${err?.message || err}\n`
@@ -482,8 +496,9 @@ const startBackend = createSingleFlight(async () => {
     // 调用点都是 fire-and-forget：这里必须兜住，否则变成 unhandled rejection；
     // 统一落到失败态，让用户看到「启动失败 + 可重试」而不是卡在加载页。
     console.error('[main] 后端 fork 失败:', err?.message || err)
-    // 主密钥解不开/缺失：重试后端无用，按 message 让 TEXT_RULES 识别（其他错误仍按原逻辑分类）
-    noteBackendFail('', String(err?.message || ''))
+    // 主密钥解不开/缺失：重试后端无用。传异常类名作主判据（CODE_KIND_MAP），
+    // message 只作文本兜底；其他错误仍按文本规则分类（V12.1-42）。
+    noteBackendFail(String(err?.name || ''), String(err?.message || ''))
     markBackendFailed()
   }
 })

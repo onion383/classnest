@@ -153,6 +153,21 @@ function pruneKeyBackups(keyFile) {
   } catch (_) { /* best-effort: 目录不可读时不影响主流程 */ }
 }
 
+// core/ 下的既有数据标记：主密钥文件缺失时，只要其中一个还在，就说明这不是全新库。
+// 标记集与 student-backend/dbManager/dbManager.paths.js 的 core 层、main.history-verify.js
+// 的快检保持一致 —— 只认 index.db 会在班库残留时写新钥匙，把旧库永久锁死（V12.1-01）。
+const CORE_DATA_FILES = ['.jwt-secret', '.sessions.json', '.auth-policy.json', '.last-db']
+const CLASS_DB_RE = /^@[A-Za-z0-9_@-]+\.db$/
+function coreHasExistingData(coreDir) {
+  let names
+  try { names = fs.readdirSync(coreDir) } catch (err) {
+    // 目录不存在 = 首启；目录在但读不到 = 有未知既有内容，一律按"有数据"拒绝建新钥匙
+    if (err && err.code === 'ENOENT') return false
+    return true
+  }
+  return names.some((n) => n === 'index.db' || CORE_DATA_FILES.includes(n) || CLASS_DB_RE.test(n))
+}
+
 async function resolveDbMasterKey() {
   // 主密钥文件与数据库同目录存放，随数据目录一起迁移；解析用配置后的 dataDir，保证两者一致
   const keyFile = resolveDbMasterKeyPath()
@@ -201,10 +216,10 @@ async function resolveDbMasterKey() {
       throw new DbMasterKeyUnavailableError('数据库主密钥密文存在，但当前环境无法解密：请在支持安全存储的环境中启动')
     }
     // 库在、钥匙不在 = 数据目录不完整（未挂载盘 / 迁移中断 / 同步盘未拉取完 / dataDir 指错）。
-    // 这不是全新库：index.db 与 db-master.key 同在 core/，钥匙缺失是可检测的矛盾状态。
-    // 这里生成并写入新钥匙会覆盖唯一密钥、让原有加密班级永久打不开，且这条路径不经过备份。
-    // 必须拒绝启动，提示恢复钥匙后再来。
-    if (!fs.existsSync(keyFile) && fs.existsSync(resolveIndexPath())) {
+    // 这不是全新库：index.db / @slug.db / .jwt-secret 等与 db-master.key 同在 core/，
+    // 钥匙缺失是可检测的矛盾状态。生成并写入新钥匙会让原有加密班级永久打不开，
+    // 且这条路径不经过备份。必须拒绝启动，提示恢复钥匙后再来。
+    if (!fs.existsSync(keyFile) && coreHasExistingData(resolveCoreDir())) {
       throw new DbMasterKeyUnavailableError('检测到已有数据库但主密钥缺失：请恢复 db-master.key 后再启动，不要继续（继续会覆盖可恢复状态）')
     }
     const key = randomKey()

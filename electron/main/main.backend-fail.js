@@ -30,11 +30,20 @@ const KNOWN_KINDS = new Set([
 
 const MAX_MESSAGE_CHARS = 200
 
+// 专用异常类 / 错误码 → kind 的主判据（V12.1-42）。调用点知道语义时传 err.name / err.code，
+// 比裸文本可靠：一条「open ...\core\db-master.key: EBUSY」只是文件被占用，
+// 不能被 db-master.key 字样带偏成「密钥失效」而误导用户去动 core 目录。
+const CODE_KIND_MAP = {
+  DbMasterKeyUnavailableError: 'master_key_unavailable',
+  ERR_MASTER_KEY_UNAVAILABLE: 'master_key_unavailable',
+}
+
 // 文本 → kind 的判定规则。顺序有意义：ENOENT 最具体，先判。
 const TEXT_RULES = [
   // 主密钥错误必须排在 spawn_missing 之前：它的 message 里可能带「恢复」等词但不含 ENOENT，
   // 而「主密钥缺失」若被误判成 spawn_missing，失败页会误导用户去重装软件。
-  { kind: 'master_key_unavailable', re: /主密钥|db-master\.key|DbMasterKeyUnavailable/i },
+  // skipWhen：文本同时带占用/权限/端口错误码时，真因是那个 OS 错误，不是密钥失效（V12.1-42）。
+  { kind: 'master_key_unavailable', re: /主密钥|db-master\.key|DbMasterKeyUnavailable/i, skipWhen: /\b(EBUSY|EACCES|EPERM|EADDRINUSE)\b/i },
   { kind: 'spawn_missing', re: /ENOENT|not recognized as an internal|cannot find the file/i },
   { kind: 'port_in_use', re: /EADDRINUSE|address already in use|EACCES[\s\S]*bind/i },
   { kind: 'file_locked', re: /EBUSY|SQLITE_BUSY|database is locked|EPERM[\s\S]*(rename|unlink)/i },
@@ -64,9 +73,26 @@ function classifyBackendFailMessage(message) {
   const text = typeof message === 'string' ? message : ''
   if (!text) return 'unknown'
   for (const rule of TEXT_RULES) {
+    if (rule.skipWhen && rule.skipWhen.test(text)) continue
     if (rule.re.test(text)) return rule.kind
   }
   return 'unknown'
+}
+
+/**
+ * 后端进程自己的致命输出（stderr）→ kind。
+ * 只认明确的致命标记，不复用 TEXT_RULES 全量匹配：stderr 里的普通日志也可能提到
+ * db-master.key，全量匹配会误报。典型场景（V12.1-43）：dbManager.base.js 顶层抛
+ * 「未配置主密钥 DB_MASTER_KEY」，子进程在 require 阶段就退出，主进程 fork catch
+ * 拿不到（错误发生在子进程），只有这行 stderr 能把真因带出来。
+ * @returns {string|null} 命中的 kind，否则 null
+ */
+function classifyFatalBackendOutput(text) {
+  const s = typeof text === 'string' ? text : ''
+  if (/未配置主密钥|主密钥\s*(?:缺失|不可用)|DB_MASTER_KEY\s*(?:缺失|未配置|not configured)/i.test(s)) {
+    return 'master_key_unavailable'
+  }
+  return null
 }
 
 /**
@@ -80,15 +106,20 @@ function normalizeBackendFail(input) {
   if (!input || typeof input !== 'object') return null
   const rawCode = typeof input.code === 'string' ? input.code.trim() : ''
   const message = sanitizeBackendFailMessage(input.message)
-  const kind = KNOWN_KINDS.has(rawCode) ? rawCode : classifyBackendFailMessage(message)
+  // 专用异常类/错误码是主判据（V12.1-42）：先于文本匹配，且不受 skipWhen 影响——
+  // 调用点明确说是 DbMasterKeyUnavailableError 就采信，别被 message 里的路径带偏。
+  const codeKind = KNOWN_KINDS.has(rawCode) ? rawCode : CODE_KIND_MAP[rawCode]
+  const kind = codeKind || classifyBackendFailMessage(message)
   const at = typeof input.at === 'string' && input.at ? input.at : new Date().toISOString()
   return { kind, message, at }
 }
 
 module.exports = {
   KNOWN_KINDS,
+  CODE_KIND_MAP,
   MAX_MESSAGE_CHARS,
   sanitizeBackendFailMessage,
   classifyBackendFailMessage,
+  classifyFatalBackendOutput,
   normalizeBackendFail,
 }

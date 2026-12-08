@@ -27,6 +27,7 @@ const {
   MAX_MESSAGE_CHARS,
   sanitizeBackendFailMessage,
   classifyBackendFailMessage,
+  classifyFatalBackendOutput,
   normalizeBackendFail,
 } = require(abs('electron/main/main.backend-fail'))
 
@@ -118,6 +119,53 @@ test('归一化结果只含白名单字段（不把 err 对象整个带出去）
   assert.ok(!JSON.stringify(r).includes('SECRET'))
 })
 
+// ---------- A3. V12.1-43：后端 stderr 致命输出回喂分类 ----------
+
+test('V12.1-43 后端自身主密钥缺失的 stderr 文本归为密钥失效', () => {
+  for (const msg of [
+    'Error: 未配置主密钥 DB_MASTER_KEY（请设置环境变量或 student-backend/.env）',
+    '主密钥缺失，无法启动',
+    'DB_MASTER_KEY not configured',
+  ]) {
+    assert.equal(classifyFatalBackendOutput(msg), 'master_key_unavailable', msg)
+    assert.equal(normalizeBackendFail({ code: classifyFatalBackendOutput(msg), message: msg }).kind, 'master_key_unavailable')
+  }
+})
+
+test('V12.1-43 普通 stderr 不误报：提到 db-master.key 的常规日志仍不归密钥失效', () => {
+  for (const msg of [
+    '[info] 已加载 db-master.key',
+    'watching core\\db-master.key for changes',
+    'server started on 127.0.0.1',
+  ]) {
+    assert.equal(classifyFatalBackendOutput(msg), null, msg)
+  }
+})
+
+test('V12.1-43 结果态可被真因覆盖：backend_exit 不挡主密钥真因', () => {
+  const src = fs.readFileSync(abs('electron/main/main.backend.js'), 'utf8').replace(/\r\n/g, '\n')
+  // @pin electron/main/main.backend.js#noteBackendFail
+  assert.match(src, /lastBackendFailReason\.kind !== 'backend_exit'/, 'backend_exit 只是结果，必须允许真因覆盖')
+  // 变异反证：恢复成「任何非 unknown 都不覆盖」→ backend_exit 会挡住后到的主密钥真因
+  const broken = src.replace("if (lastBackendFailReason.kind !== 'backend_exit' || next.kind === 'unknown') return", 'return')
+  assert.notEqual(broken, src, '覆盖逻辑变异锚点没命中')
+  assert.throws(() => assert.match(broken, /lastBackendFailReason\.kind !== 'backend_exit'/), /backend_exit/)
+})
+
+test('V12.1-43 变异反证：摘掉 stderr 回喂接线 → 判据必须红', () => {
+  const src = fs.readFileSync(abs('electron/main/main.backend.js'), 'utf8').replace(/\r\n/g, '\n')
+  const check = (s) => {
+    assert.match(s, /classifyFatalBackendOutput\(fatalErrBuffer\)/, 'onErrData 必须把 stderr 致命文本回喂分类')
+    assert.match(s, /if \(fatalKind\) noteBackendFail\(fatalKind,/, '命中致命 kind 必须登记原因')
+    assert.match(s, /fatalErrBuffer = fatalErrBuffer\.slice\(-4096\)/, 'stderr 必须滚动缓冲防分片')
+  }
+  check(src)
+  // 摘掉回喂：把 onErrData 里那几行删掉
+  const broken = src.replace(/    fatalErrBuffer \+= String\(chunk\)\n[\s\S]*?if \(fatalKind\) noteBackendFail\(fatalKind, '[^']*'\)\n/, '')
+  assert.notEqual(broken, src, '变异锚点没命中')
+  assert.throws(() => check(broken), /回喂分类/)
+})
+
 // ---------- B. 渲染层：kind → 文案 ----------
 
 let fe = null
@@ -194,7 +242,47 @@ test('失败广播与失败查询都带上 reason', () => {
   const atFork = backend.indexOf('await compileBackendProcess()')
   assert.ok(atFork > 0, '定位 fork 调用失败')
   const afterFork = backend.slice(atFork, atFork + 400)
-  assert.ok(afterFork.includes("noteBackendFail('',"), 'fork 失败 catch 必须按 message 登记原因，让文本规则识别主密钥错误')
+  assert.ok(/noteBackendFail\(String\(err\?\.name \|\| ''\)/.test(afterFork), 'fork 失败 catch 必须传异常类名作主判据（V12.1-42）')
+})
+
+// ---------- A2. V12.1-42：专用异常类优先 + 文本规则排除 OS 码 ----------
+
+test('V12.1-42 专用异常类是主判据：不靠 message 文本也能归 master_key_unavailable', () => {
+  // message 完全不含密钥字样：只有异常类名能定 kind，文本兜底做不到
+  const r = normalizeBackendFail({ code: 'DbMasterKeyUnavailableError', message: 'startup aborted' })
+  assert.equal(r.kind, 'master_key_unavailable', '异常类名应直接决定 kind')
+  assert.equal(normalizeBackendFail({ code: 'ERR_MASTER_KEY_UNAVAILABLE', message: '' }).kind, 'master_key_unavailable')
+})
+
+test('V12.1-42 占用/权限错误即使带 db-master.key 路径也不误判成密钥失效', () => {
+  for (const msg of [
+    'open C:\\data\\core\\db-master.key: EBUSY',
+    'EACCES: permission denied, open db-master.key',
+    'EPERM: operation not permitted, rename db-master.key',
+    'listen EADDRINUSE while reading db-master.key',
+  ]) {
+    assert.notEqual(classifyBackendFailMessage(msg), 'master_key_unavailable', msg + ' 真因是 OS 错误')
+  }
+  assert.equal(classifyBackendFailMessage('open db-master.key: EBUSY'), 'file_locked')
+  assert.equal(classifyBackendFailMessage('EADDRINUSE db-master.key'), 'port_in_use')
+})
+
+test('V12.1-42 变异反证：摘掉专用 code 映射 / 摘掉 skipWhen → 两处判据必须红', () => {
+  const src = fs.readFileSync(abs('electron/main/main.backend-fail.js'), 'utf8').replace(/\r\n/g, '\n')
+
+  // ① 摘掉 CODE_KIND_MAP：专用异常类退回文本分类（本用例 message 无密钥字样 → unknown）
+  const noMap = src.replace('const codeKind = KNOWN_KINDS.has(rawCode) ? rawCode : CODE_KIND_MAP[rawCode]', 'const codeKind = KNOWN_KINDS.has(rawCode) ? rawCode : undefined')
+  assert.notEqual(noMap, src, 'code 映射变异锚点没命中')
+  const box = { exports: {} }
+  new Function('module', 'exports', 'require', noMap)(box, box.exports, require)
+  assert.equal(box.exports.normalizeBackendFail({ code: 'DbMasterKeyUnavailableError', message: 'startup aborted' }).kind, 'unknown', '摘掉映射后判据必须红')
+
+  // ② 摘掉 skipWhen：带 EBUSY 的 db-master.key 被误判成密钥失效
+  const noSkip = src.replace(/if \(rule\.skipWhen && rule\.skipWhen\.test\(text\)\) continue\n/, '')
+  assert.notEqual(noSkip, src, 'skipWhen 变异锚点没命中')
+  const box2 = { exports: {} }
+  new Function('module', 'exports', 'require', noSkip)(box2, box2.exports, require)
+  assert.equal(box2.exports.classifyBackendFailMessage('open db-master.key: EBUSY'), 'master_key_unavailable', '摘掉 skipWhen 后必须误判 = 守卫确实在守这条')
 })
 
 test('占位页与运行期异常页都消费 reason（不是只显示一句通用文案）', () => {

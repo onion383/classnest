@@ -269,15 +269,52 @@ async function expectRefuseWhenDbWithoutKey(mod, state, keyFile) {
   assert.equal(fs.readFileSync(indexPath, 'utf8'), 'fake-existing-db', 'index.db 不能被改动')
 }
 
+// 只留某一个既有标记（没有 index.db）：覆盖 V12.1-01 的半解缺口
+async function expectRefuseWithCoreMarker(mod, state, keyFile, marker) {
+  const coreDir = path.dirname(keyFile)
+  fs.mkdirSync(coreDir, { recursive: true })
+  const markerPath = path.join(coreDir, marker)
+  fs.writeFileSync(markerPath, 'fake-existing-data')
+  // 故意不放 index.db 与 db-master.key —— 模拟同步盘未拉完 / index.db 被删
+
+  await assert.rejects(mod.getDbMasterKey(),
+    /已有数据库但主密钥缺失|恢复 db-master\.key/,
+    '既有标记在、钥匙不在必须拒绝启动')
+  assert.equal(state.encCalls, 0, '失败路径绝不能加密写入新钥匙')
+  assert.equal(fs.existsSync(keyFile), false, 'db-master.key 绝不能被创建覆盖')
+  assert.equal(fs.readFileSync(markerPath, 'utf8'), 'fake-existing-data', '既有标记不能被改动')
+}
+
 test('库在钥匙不在：拒绝启动、不写新钥匙、原库不动（P1）', async () => {
   const { mod, state, keyFile } = loadConfig()
   await expectRefuseWhenDbWithoutKey(mod, state, keyFile)
 })
 
+test('库在钥匙不在：只有班库 @slug.db 残留也必须拒绝（P1 半解缺口）', async () => {
+  const { mod, state, keyFile } = loadConfig()
+  await expectRefuseWithCoreMarker(mod, state, keyFile, '@class1.db')
+})
+
+test('库在钥匙不在：只有 .jwt-secret 残留也必须拒绝（P1 半解缺口）', async () => {
+  const { mod, state, keyFile } = loadConfig()
+  await expectRefuseWithCoreMarker(mod, state, keyFile, '.jwt-secret')
+})
+
+test('首启：core 里没有既有数据标记时仍可生成主密钥', async () => {
+  const { mod, state, keyFile } = loadConfig()
+  const coreDir = path.dirname(keyFile)
+  fs.mkdirSync(coreDir, { recursive: true })
+  fs.writeFileSync(path.join(coreDir, 'unrelated.txt'), 'not-a-db')
+  const key = await mod.getDbMasterKey()
+  assert.match(key, HEX64)
+  assert.equal(state.encCalls, 1, '空库目录不应被误判为已有数据')
+})
+
 test('变异反证：摘掉矛盾检测守卫 → 库在钥匙不在会写新钥匙，判据必须红', async () => {
   const src = fs.readFileSync(CONFIG, 'utf8')
   // 源码是 CRLF，用可跨 \r\n 的正则锚定整段守卫（从 if 到闭合花括号）
-  const guardRe = /[ \t]*if \(!fs\.existsSync\(keyFile\) && fs\.existsSync\(resolveIndexPath\(\)\)\) \{\r?\n[\s\S]*?\r?\n[ \t]*\}\r?\n/
+  const guardRe = /[ \t]*if \(!fs\.existsSync\(keyFile\) && coreHasExistingData\(resolveCoreDir\(\)\)\) \{\r?\n[\s\S]*?\r?\n[ \t]*\}\r?\n/
+  // @pin electron/main/main.config.js#resolveDbMasterKey
   assert.match(src, guardRe, '变异锚点未命中（守卫文本改了要同步这里）')
   const broken = loadConfig({ source: src.replace(guardRe, '') })
   // 守卫摘掉后应走到生成 + 写盘：这正是 P1 事故面，判据必须红
@@ -288,13 +325,30 @@ test('变异反证：摘掉矛盾检测守卫 → 库在钥匙不在会写新钥
   assert.equal(broken.state.encCalls, 1, '变异后应确实写出新钥匙（反证守卫有效）')
 })
 
-test('变异反证：只把 resolveIndexPath 换成假路径 → 守卫失效，判据必须红', async () => {
+test('变异反证：守卫退回只看 index.db → 班库残留会写新钥匙，判据必须红', async () => {
   const src = fs.readFileSync(CONFIG, 'utf8')
-  const broken = loadConfig({ source: src.replace('fs.existsSync(resolveIndexPath())', 'fs.existsSync(path.join(__dirname, "__no-such-db__"))') })
+  const mutant = src.replace('coreHasExistingData(resolveCoreDir())', 'fs.existsSync(resolveIndexPath())')
+  // @pin electron/main/main.config.js#resolveDbMasterKey
+  assert.notEqual(mutant, src, '变异必须命中新守卫')
+  const broken = loadConfig({ source: mutant })
   await assert.rejects(
-    expectRefuseWhenDbWithoutKey(broken.mod, broken.state, broken.keyFile),
+    expectRefuseWithCoreMarker(broken.mod, broken.state, broken.keyFile, '@class1.db'),
     /拒绝启动|绝不能加密写入|绝不能被创建/,
-    '库路径探测被改坏还判绿 = 判据假绿')
+    '守卫退回单标记还判绿 = 判据假绿')
+  assert.equal(broken.state.encCalls, 1, '变异后应确实写出新钥匙（反证新标记有效）')
+})
+
+test('变异反证：抹掉 .jwt-secret 等标记 → 只留凭证文件时会写新钥匙，判据必须红', async () => {
+  const src = fs.readFileSync(CONFIG, 'utf8')
+  const mutant = src.replace("const CORE_DATA_FILES = ['.jwt-secret', '.sessions.json', '.auth-policy.json', '.last-db']", 'const CORE_DATA_FILES = []')
+  // @pin electron/main/main.config.js#coreHasExistingData
+  assert.notEqual(mutant, src, '变异必须命中标记集')
+  const broken = loadConfig({ source: mutant })
+  await assert.rejects(
+    expectRefuseWithCoreMarker(broken.mod, broken.state, broken.keyFile, '.jwt-secret'),
+    /拒绝启动|绝不能加密写入|绝不能被创建/,
+    '标记集被掏空还判绿 = 判据假绿')
+  assert.equal(broken.state.encCalls, 1, '变异后应确实写出新钥匙（反证标记集有效）')
 })
 
 test('变异反证：摘掉外层 catch 的 existsSync 守卫，IO 报错会退回随机钥匙（V12-35）', () => {

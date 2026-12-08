@@ -224,19 +224,14 @@ for (const s of suite) {
   const licDoc = read(path.join(DOC_DIR, 'development/dependencies/licenses.md'))
   const all = { ...pkgRoot.dependencies, ...pkgRoot.devDependencies, ...pkgFe.dependencies, ...pkgFe.devDependencies, ...pkgBe.dependencies }
   const missingDoc = [], versionMismatch = [], missingLic = []
-  const installedVersion = (name) => {
-    for (const base of ['node_modules', 'student-frontend/node_modules', 'student-backend/node_modules']) {
-      const p = path.join(ROOT, base, name, 'package.json')
-      if (exists(p)) return JSON.parse(read(p)).version
-    }
-    return null
-  }
   for (const [name, range] of Object.entries(all)) {
     if (/^(file:|https?:)/.test(String(range))) continue
     if (!depDocs.includes(name)) { missingDoc.push(name); continue }
+    // 只认 package.json 的声明版本（去掉 ^/~）。不要再拿 node_modules 的 installed 兜底：
+    // 本地 node_modules 常停留在旧版本（升了 package.json 没重装），会让「文档写旧版本」
+    // 在本地假绿、CI 里 npm ci 按 lock 装新版本才报版本不符。文档应写声明版本。
     const declared = String(range).replace(/^[~^]/, '')
-    const installed = installedVersion(name)
-    if (!depDocs.includes(declared) && !(installed && depDocs.includes(installed))) versionMismatch.push(`${name}@${range}`)
+    if (!depDocs.includes(declared)) versionMismatch.push(`${name}@${range}`)
     if (!licDoc.includes(name)) missingLic.push(name)
   }
   const ok = missingDoc.length === 0 && versionMismatch.length === 0 && missingLic.length === 0
@@ -250,18 +245,20 @@ for (const s of suite) {
 // 一律从源码现算，再取文档里写出的数字比对 —— 只检查「有没有写」等于没检查：
 // 源码涨到 81 而文档还写 76 时，原实现依然 PASS（这是 5-1 要修掉的漂移根源）。
 {
-  const docNumber = (file, re) => {
+  // 同一份文档里同一个计数可能出现多次：只取第一个会让「前面写对、后面写旧」假绿。
+  // 取全部匹配，只要有一处与源码现算值不符就报。
+  const docNumbers = (file, re) => {
     const text = exists(file) ? read(file) : ''
-    const m = text.match(re)
-    return m ? Number(m[1]) : null
+    const global = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`)
+    return [...text.matchAll(global)].map((m) => Number(m[1]))
   }
   // 计数口径与 docs-sync 共用 docs-counts.mjs 一张表：verify 只「比」，sync 只「写」，
   // 避免出现「校验和改数各抄一遍，改漏一处还以为是通过」。
   const expectations = countExpectations(routeCount)
   for (const e of expectations) {
-    const documented = docNumber(e.file, e.re)
-    const ok = documented === e.actual
-    const shown = documented == null ? '未标注' : String(documented)
+    const found = docNumbers(e.file, e.re)
+    const ok = found.length > 0 && found.every((n) => n === e.actual)
+    const shown = found.length === 0 ? '未标注' : found.join('/')
     checks.push({ name: `计数：${e.name}`, ok, detail: `源码 ${e.actual}，文档 ${shown}` })
     if (!ok) problems.push(`计数不符：${e.name}（源码 ${e.actual}，文档 ${shown}）`)
   }

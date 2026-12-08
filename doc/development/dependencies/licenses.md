@@ -36,7 +36,7 @@
 | `pinia` | 4.1.0 | MIT | Copyright (c) 2019-present Eduardo San Martin Morote |
 | `pinyin-match` | 1.2.10 | MIT | Copyright (c) 2020 All contributors to pinyin-match |
 | `sortablejs` | 1.15.7 | MIT | Copyright (c) 2019 All contributors to Sortable |
-| `vue` | 3.5.45 | MIT | Copyright (c) 2018-present, Yuxi (Evan) You |
+| `vue` | 3.5.47 | MIT | Copyright (c) 2018-present, Yuxi (Evan) You |
 | `vue-router` | 5.4.0 | MIT | Copyright (c) 2019-present Eduardo San Martin Morote |
 | `xlsx` | 0.20.3 | Apache-2.0 | SheetJS Community Edition；版权归 SheetJS LLC |
 | `vite` | 8.3.4 | MIT | 版权归 Vite contributors |

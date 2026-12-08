@@ -24,7 +24,7 @@
 | `pinia`             | 4.1.0  | MIT                   | 状态管理（`theme.js`）       | renderer bundle       |
 | `pinyin-match`      | 1.2.10 | MIT                   | 中文拼音模糊匹配（搜索/候选）        | renderer bundle       |
 | `sortablejs`        | 1.15.7 | MIT                   | 相册管理等拖拽排序              | renderer bundle       |
-| `vue`               | 3.5.45 | MIT                   | 框架（3.6 预览走 `vue36/`）   | renderer bundle       |
+| `vue`               | 3.5.47 | MIT                   | 框架（3.6 预览走 `vue36/`）   | renderer bundle       |
 | `vue-router`        | 5.4.0  | MIT                   | 路由                     | renderer bundle       |
 | `xlsx`              | 0.20.3 | Apache-2.0            | Excel/CSV 解析与导出        | renderer bundle（按需分包） |
 

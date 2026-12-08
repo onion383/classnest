@@ -63,12 +63,29 @@ test('清洗：丢坏条目、去重、缺失 name 从路径补', () => {
   assert.equal(out[1].name, 'B', '缺 name 从路径补')
 })
 
-test('applyDirChange：目录真变化才记旧目录，没变则不动', () => {
+test('applyDirChange：目录真变化记旧目录 + 新目录，没变则不动', () => {
   const opts = { pathApi: P, now: 100 }
   let list = H.applyDirChange([], 'C:\\Old', 'C:\\New', opts)
-  assert.deepEqual(list, [{ path: 'C:\\Old', name: 'Old', at: 100 }])
+  // 新目录排最前（最近用的在前），旧目录也要在——首次切换后退出不会丢新目录（V12.1-39）
+  assert.deepEqual(list.map((e) => e.path), ['C:\\New', 'C:\\Old'])
+  assert.equal(list[0].at, 100)
+  assert.equal(list[1].at, 100)
   const same = H.applyDirChange(list, 'C:\\New', 'c:\\new\\', { pathApi: P, now: 200 })
   assert.deepEqual(same, list, '同一目录（大小写/尾斜杠）不记')
+  const onlyOld = H.applyDirChange([], 'C:\\Old', '', opts)
+  assert.deepEqual(onlyOld, [{ path: 'C:\\Old', name: 'Old', at: 100 }], '移除配置（newDir 空）只记旧目录')
+})
+
+test('变异反证：applyDirChange 退回只记旧目录 → 新目录丢失，判据必须红', () => {
+  const src = require('node:fs').readFileSync(MOD, 'utf8')
+  const needle = 'return newDir ? recordHistoryDir(withOld, newDir, opts) : withOld'
+  assert.equal(src.split(needle).length - 1, 1, '变异锚点必须唯一（改了记账逻辑要同步这里）')
+  const mutant = src.replace(needle, 'return withOld')
+  const box = { exports: {} }
+  new Function('module', 'exports', 'require', mutant)(box, box.exports, require)
+  const list = box.exports.applyDirChange([], 'C:\\Old', 'C:\\New', { pathApi: P, now: 100 })
+  assert.deepEqual(list.map((e) => e.path), ['C:\\Old'], '退回只记旧目录 = 守卫确实在守新目录这条')
+  assert.deepEqual(H.applyDirChange([], 'C:\\Old', 'C:\\New', { pathApi: P, now: 100 }).map((e) => e.path), ['C:\\New', 'C:\\Old'])
 })
 
 test('removeHistoryDir：按路径删一条、大小写不敏感、幂等、不改入参', () => {

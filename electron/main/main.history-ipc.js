@@ -16,7 +16,7 @@ const { CH, IPC } = require('./channels')
 const contract = require('./main.ipc-contract')
 const { saveAppConfig, resolveDataDir, resolveAppConfig, resetDbMasterKey } = require('./main.config')
 const { verifyHistoryDir, quickOnly } = require('./main.history-verify')
-const { recordHistoryDir, sanitizeHistoryList, removeHistoryDir } = require('./main.history-dirs')
+const { removeHistoryDir } = require('./main.history-dirs')
 
 // safeStorage 的 decryptStringAsync 兼容两种返回：字符串 / {result, shouldReEncrypt}
 function asKey(out) {
@@ -28,6 +28,9 @@ function registerHistoryIpc(opts = {}) {
   const backend = opts.backend || require('./main.backend')
   const io = opts.io || fs
   const storage = opts.safeStorage || safeStorage
+  // 切目录会写配置、清钥匙缓存、停/启后端，三步必须串行；并发第二次直接拒绝。
+  // 对照搬迁链路 SET_DATA_DIR 的 migrationRunning 守卫（V12.1-24）。
+  let switching = false
 
   // 异步解出目标目录自己的主密钥：返回 {ok, key, reason}。
   // 用目标目录的 db-master.key，而不是当前目录的（后端主密钥是单例，无法切）。
@@ -74,24 +77,42 @@ function registerHistoryIpc(opts = {}) {
     return { ok: true, historyDirs: next }
   }))
 
-  IPC.handle(CH.POINT_TO_HISTORY_DIR, contract.safeReject(async (_event, rawDir) => {
+  async function pointToHistoryDir(rawDir) {
     const r = await resolveAndVerify(rawDir)
     if (!r.ok) throw new Error(r.reason || '历史目录校验失败')
     const target = r.target
     const current = resolveDataDir()
     if (target.toLowerCase() === current.toLowerCase()) return { ok: true, changed: false }
 
-    // 通过后才动配置：把刚验证的目录也记进历史 + 切指向。
-    const cfg = resolveAppConfig()
-    const history = recordHistoryDir(sanitizeHistoryList(cfg.historyDirs), target)
-    saveAppConfig({ dataDir: target, historyDirs: history })
+    // 通过后才动配置：只切指向。历史列表由 saveAppConfig → applyDirChange 统一记录
+    // 旧目录与新目录（V12.1-39）；这里再算一遍会被覆盖，属死代码，不再预计算。
+    saveAppConfig({ dataDir: target })
     // 清主密钥缓存：否则重启的后端拿旧 key 去开新目录 → 判损坏。
     resetDbMasterKey()
     await backend.stopBackendProcess()
     backend.startBackend()
+    // startBackend 内部吞掉 fork 错误并落失败态，返回不代表后端已就绪。必须等真正的
+    // backend-ready 才能宣布切换成功；否则配置已指新目录、失败遮罩又盖住重选入口，
+    // 用户被卡在起不来的目录上（V12.1-23）。
+    const ready = await backend.waitForBackendReadySignal()
+    if (!ready) {
+      // 只回写 dataDir：目标目录作为「访问过」留在历史列表里，下次还能重试。
+      // 切回旧目录后必须清钥匙缓存并重启后端，否则新目录的钥匙会被拿去开旧库。
+      saveAppConfig({ dataDir: current })
+      resetDbMasterKey()
+      await backend.stopBackendProcess()
+      backend.startBackend()
+      throw new Error(`历史目录已校验通过，但本地服务在新目录无法启动，已恢复到原数据目录：${current}`)
+    }
     // 交给主进程重建主窗口、关引导窗、弹成功提示条（handler 不直接碰窗口）
     if (typeof opts.onSwitched === 'function') opts.onSwitched(target)
     return { ok: true, changed: true, dataDir: target }
+  }
+
+  IPC.handle(CH.POINT_TO_HISTORY_DIR, contract.safeReject(async (_event, rawDir) => {
+    if (switching) throw new Error('已有数据目录切换正在进行，请稍后重试')
+    switching = true
+    try { return await pointToHistoryDir(rawDir) } finally { switching = false }
   }))
 }
 

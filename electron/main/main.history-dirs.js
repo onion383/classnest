@@ -58,13 +58,18 @@ function sanitizeHistoryList(list, pathApi = path) {
   return [...byKey.values()].sort((a, b) => b.at - a.at).slice(0, HISTORY_LIMIT)
 }
 
-// 切换 dataDir 时的统一入口：先把传入列表洗干净，再在目录真变化时记下旧目录。
-// 返回新数组，不改入参；newDir 为空（移除配置）时也照样记录 oldDir。
+// 切换 dataDir 时的统一入口：先把传入列表洗干净，再在目录真变化时记下旧目录与新目录。
+// 两个都要记：离开的目录要能找回，刚切过去的目录也要持久化——
+// 否则首次切到新目录后直接退出，新目录不在持久列表；一旦它被搬空/损坏，
+// 启动恢复列表里只剩旧目录，用户找不到它（V12.1-39）。GET_DATA_DIRECTORIES 的
+// 动态并入只覆盖「正在用」，覆盖不了「曾经用过但现在不是」。
+// 返回新数组，不改入参；newDir 为空（移除配置）时只记 oldDir。
 function applyDirChange(list, oldDir, newDir, opts = {}) {
   const pathApi = opts.pathApi || path
   const base = sanitizeHistoryList(list, pathApi)
   if (!oldDir || normKey(oldDir, pathApi) === normKey(newDir, pathApi)) return base
-  return recordHistoryDir(base, oldDir, opts)
+  const withOld = recordHistoryDir(base, oldDir, opts)
+  return newDir ? recordHistoryDir(withOld, newDir, opts) : withOld
 }
 
 // 从列表移除一条目录（按路径、大小写不敏感）。返回新数组，不改入参；

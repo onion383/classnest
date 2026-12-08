@@ -1,14 +1,44 @@
-# 班集（ClassNest）
+<h1 align="center">班集（ClassNest）</h1>
 
-面向班级日常管理的桌面应用。数据全部保存在本机（加密 SQLite），不依赖云服务。
+<p align="center">
+  面向班级日常管理的桌面应用。数据全部保存在本机（加密 SQLite），不依赖云服务。<br>
+  本地优先 · 四档安全等级 · 班级日常管理 · MIT 开源授权
+</p>
 
-起源来自与高中做课代表制作和管理值日表痛苦的回忆，励志以后做一个班级管理应用来减轻这种负担，如今上了大学，终于可以实现这个想法啦
+<p align="center">
+  <a href="https://github.com/onion383/classnest/releases/latest"><img src="https://img.shields.io/github/v/release/onion383/classnest?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=047857" alt="最新版本" /></a>
+  <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-MIT-047857" alt="MIT License" /></a>
+  <a href="https://github.com/onion383/classnest/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/onion383/classnest/ci.yml?branch=main&label=CI" alt="CI 状态" /></a>
+</p>
 
-MIT开源授权，你几乎可以使用这个仓库里面的代码做任何事情（包括商业使用），只需要保留版权声明与许可声明。如果觉得好用，欢迎Star~
+<p align="center">
+  <img src="https://img.shields.io/badge/Electron-45.2.3-47848F" alt="Electron 45.2.3" />
+  <img src="https://img.shields.io/badge/Vue-3.5-4FC08D" alt="Vue 3.5" />
+  <img src="https://img.shields.io/badge/Vue-3.6%20RC-4FC08D" alt="Vue 3.6 RC 预览通道" />
+  <img src="https://img.shields.io/badge/Vite-8-646CFF" alt="Vite 8" />
+  <img src="https://img.shields.io/badge/Tailwind-4-06B6D4" alt="Tailwind CSS 4" />
+  <img src="https://img.shields.io/badge/Node.js-%E2%89%A522.12-339933" alt="Node.js 22.12 以上" />
+  <img src="https://img.shields.io/badge/Express-5-000000" alt="Express 5" />
+</p>
 
-大学生课余项目，屎山代码仓库，请多多包容~
+<p align="center">
+  <a href="https://github.com/onion383/classnest/releases/latest">下载桌面版</a> ·
+  <a href="doc/user/README.md">使用文档</a> ·
+  <a href="CHANGELOG.md">更新历史</a>
+</p>
+
+<p align="center">
+  仅支持 Windows 10 1709 或以上 64 位系统版本<br>
+  推荐使用 Windows 11
+</p>
+
+<p align="center">
+  <img src="doc/image/readme/root/01-overview.png" style="border-radius: 10px" alt="班集首页：班级信息、今日课程、值日、请假概览" />
+</p>
+
 
 ## 功能
+
 
 | 模块        | 说明                                                                                                                                  |
 | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -220,6 +250,28 @@ npm run build:win:inno     # 仅生成安装包（需先完成 electron-builder 
 - 许可与第三方声明：见 [依赖与许可证](doc/development/dependencies/licenses.md)。
 
 
+## 开发者的碎碎念
+
+起源来自与高中做课代表制作和管理值日表痛苦的回忆，励志以后做一个班级管理应用来减轻这种负担，如今上了大学，终于可以实现这个想法啦
+
+学院繁重，不定期随缘更新
+水平有限，暂不接受PR申请
+（真的有人愿意提吗（雾））
+大学生课余项目，屎山代码仓库，请多多包容~
+
+
+## 支持
+
+如果觉得好用，欢迎 Star，也可以自愿支持打赏，你的打赏也是开发者继续开发的动力。
+
+<p align="center">
+  <a href="student-frontend/public/wechatpay.webp"><img src="student-frontend/public/wechatpay.webp" width="220" style="border-radius: 10px" alt="微信支付收款码" /></a>
+  <a href="student-frontend/public/alipay.webp"><img src="student-frontend/public/alipay.webp" width="220" style="border-radius: 10px" alt="支付宝收款码" /></a>
+</p>
+
+感谢每一份支持，也请量力而行。
+
+
 ## 许可
 
 本项目采用 [MIT License](LICENSE.md)（MIT 许可证）发布。
@@ -227,6 +279,8 @@ npm run build:win:inno     # 仅生成安装包（需先完成 electron-builder 
 - 你可以自由使用、复制、修改、合并、发布、分发、再许可和/或销售本软件，包括商业用途。
 
 - 分发时只需在所有副本或重要部分中保留版权声明与许可声明。
+
+- 项目名称、logo 和图标属于商标，不在 MIT 授权范围内，见[商标声明](TRADEMARK.md)。
 
 - 源代码仓库：<https://github.com/onion383/classnest>
 

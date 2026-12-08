@@ -52,15 +52,19 @@ function fail(name, detail) { checks.push({ name, ok: false, detail }); problems
 // 1) 死链 ------------------------------------------------------------------
 {
   let bad = 0
+  const checkTarget = (f, raw) => {
+    const t = raw.trim()
+    if (!t || /^(?:https?|mailto|data):/i.test(t)) return
+    const target = t.split('#')[0].trim()
+    if (!target) return
+    const abs = path.resolve(path.dirname(f), target)
+    if (!exists(abs)) { bad++; problems.push(`DEAD LINK ${rel(f)} -> ${target}`) }
+  }
   for (const f of docFiles()) {
     const text = read(f)
-    for (const m of text.matchAll(/\]\((?![#])([^)]+)\)/g)) {
-      const raw = m[1].trim()
-      if (!raw || /^(?:https?|mailto):/i.test(raw)) continue
-      const target = raw.split('#')[0].trim()
-      if (!target) continue
-      const abs = path.resolve(path.dirname(f), target)
-      if (!exists(abs)) { bad++; problems.push(`DEAD LINK ${rel(f)} -> ${target}`) }
+    for (const m of text.matchAll(/\]\((?![#])([^)]+)\)/g)) checkTarget(f, m[1])
+    for (const m of text.matchAll(/<(?:img|a|source)\b[^>]*\b(?:src|srcset|href)\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+      for (const part of m[1].split(',')) checkTarget(f, part.trim().split(/\s+/)[0])
     }
   }
   checks.push({ name: '文档内部链接', ok: bad === 0, detail: `${docFiles().length} 份文档，死链 ${bad}` })

@@ -234,8 +234,10 @@ test('V11.2-23 真执行：抽样被守卫文件跑起来确实有用例在执�
   assert.ok(fs.existsSync(file), '抽样文件不存在')
   const r = runTestFile(file)
   assert.equal(r.status, 0, `抽样文件应 PASS：${r.output.slice(-400)}`)
-  const m = r.output.match(/^# tests (\d+)/m)
-  assert.ok(m && Number(m[1]) > 0, '必须真的执行了用例，不是空跑')
+  // Node 22 默认 TAP（`# tests N`），Node 24 默认 spec（`ℹ tests N`）。
+  // 两种都要认，否则 CI 用 Node 24 时这行匹配不到、把真跑了的文件误判成空跑。
+  const m = r.output.match(/^[#ℹ] tests (\d+)/m)
+  assert.ok(m && Number(m[1]) > 0, `必须真的执行了用例，不是空跑（输出尾部：${r.output.slice(-200)}）`)
 })
 
 test('V11.2-23 变异反证：掏空真跑函数体但保留 new Function 签名 → 子进程必须失败', () => {

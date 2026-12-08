@@ -425,7 +425,10 @@ async function cleanup() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 姓名: '乙同学' }),
     })
-    check('级联中途失败 → 请求报错（400），不是静默半改', r.status === 400, r.json || r.text)
+    // 故意删表造的是数据库结构损坏（服务器故障），不是用户输入错误：后端 sendError
+    // 只对显式带 err.status=400 的业务校验回 400，原生 SqliteError 一律 500 + 通用文案。
+    // 这条真正要守的是「不是静默半改」，由下面两条回滚断言保证。
+    check('级联中途失败 → 请求报错（500），不是静默半改', r.status === 500, r.json || r.text)
     const stuAfter = stuName(stuId)
     const scoreAfter = scoreName()
     check('students.姓名 已回滚为「甲同学」', !!stuAfter && stuAfter.v === '甲同学', stuAfter)

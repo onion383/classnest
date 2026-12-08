@@ -19,21 +19,25 @@ const CI = abs('.github/workflows/ci.yml')
 const RUNNER = abs('testjs/run-smoke.cjs')
 
 test('CI：构建后起 Vite、等端口、跑 smoke 后停 Vite，并点名关键用例', () => {
+  // 闸门清单已抽到 ci-test-job.cjs（CI 与本地 ci:staged 的唯一定义）。判据读共享脚本，
+  // 并确认 CI workflow 真调了它 —— 以前读 ci.yml 的 pwsh 文本，抽走后必然假红。
   const ci = fs.readFileSync(CI, 'utf8')
-  const smokeStep = ci.slice(ci.indexOf('冒烟测试'), ci.indexOf('# ---------------------------------------------------------------- 2. 打包'))
-  assert.match(smokeStep, /Start-Process[\s\S]{0,120}dev-vite\.js/, 'CI 必须在冒烟前起 Vite')
-  assert.match(smokeStep, /Invoke-WebRequest[\s\S]{0,200}\$port/, '必须轮询前端端口等 Vite 就绪')
-  assert.match(smokeStep, /throw\s+'Vite[\s\S]{0,60}未就绪/, '端口等不到必须判失败，不能继续跑');
-  assert.match(smokeStep, /finally[\s\S]{0,120}Stop-Process/, '无论成功失败都要停 Vite')
+  const job = fs.readFileSync(abs('testjs/tools/ci-test-job.cjs'), 'utf8')
+  assert.match(ci, /node testjs\/tools\/ci-test-job\.cjs/, 'CI 没调用唯一闸门脚本')
+  assert.match(job, /spawn\(process\.execPath, \[path\.join\(ROOT, 'student-frontend\/dev-vite\.js'\)\]/,
+    '闸门脚本必须在冒烟前起 Vite')
+  assert.match(job, /未就绪（端口[\s\S]{0,40}冒烟测试无法运行/, '端口等不到必须判失败，不能继续跑')
+  assert.match(job, /vite\.killed\s*=\s*true/, '无论成功失败都要停 Vite（含进程组）')
+  assert.match(job, /taskkill[\s\S]{0,40}\/T[\s\S]{0,20}\/F|process\.kill\(-vite\.pid/, '停 Vite 要连子进程组一起停')
   // V9-T01-03：原来只点名一条，其余关键回归 SKIP 不拦闸。扩到真实存在的 smoke 脚本。
   for (const key of ['secure-channel-retry', 'undo-batch-test', 'cadre-undo-test', 'unzip-safe-test', 'api-routes-test']) {
-    assert.match(smokeStep, new RegExp(`require-pass=${key}`), `必须点名关键用例 ${key}`)
+    assert.match(job, new RegExp(`require-pass=${key}`), `必须点名关键用例 ${key}`)
     assert.ok(fs.existsSync(`testjs/smoke/${key}${key === 'secure-channel-retry' ? '.js' : '.cjs'}`),
       `点名的 ${key} 必须真在 smoke/ 下，否则 require-pass 会永远 missingRequired`)
   }
-  assert.match(smokeStep, /\$LASTEXITCODE\s*-ne\s*0/, 'smoke 非零退出必须让 CI 失败')
+  assert.match(job, /checks\.push\(\{ label: '冒烟 smoke'[\s\S]{0,80}ok,/, 'smoke 非零退出必须让闸门失败')
   // 端口来源必须是唯一口径，不写死
-  assert.match(smokeStep, /config\/ports\.cjs/, '前端端口须取自 ports.cjs，不写死')
+  assert.match(job, /config\/ports\.cjs/, '前端端口须取自 ports.cjs，不写死')
 })
 
 test('runner：--require-pass 解析与 SKIP 判失败的判定逻辑真实有效', () => {

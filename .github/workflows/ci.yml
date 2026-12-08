@@ -79,75 +79,11 @@ jobs:
         working-directory: student-frontend
         run: npm ci
 
-      - name: 版本号一致性（package.json ↔ Inno setup.iss）
-        shell: pwsh
-        run: |
-          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $match = Select-String -Path electron/inno/setup.iss -Pattern '#define MyAppVersion "([^"]+)"' | Select-Object -First 1
-          if (-not $match) { throw 'electron/inno/setup.iss 中未找到 MyAppVersion 定义' }
-          $iss = $match.Matches[0].Groups[1].Value
-          if ($iss -ne $pkg) { throw "版本号不一致：package.json=$pkg，setup.iss=$iss（发版前需同步）" }
-          if (-not (Test-Path 'electron/inno/ChineseSimplified.isl')) { throw '缺少 electron/inno/ChineseSimplified.isl（安装界面简体中文译文）' }
-          Write-Host "版本号一致：$pkg"
-
-      - name: ESLint 检查
-        run: npm run lint
-
-      - name: 错误边界检查（strict：空 catch 必须标注 best-effort 原因）
-        run: npm run check:boundaries:strict
-
-      # 生成物 ↔ 生成器对账：这三条过去只在本地手工跑，漂移进不了流水线（Q4-02/Q4-03/Q4-04）
-      - name: IPC 策略生成物同源（没漂移）
-        run: npm run check:ipc-policy
-
-      - name: IPC 通道生成物同源（没漂移）
-        run: npm run channels:gen -- --check
-
-      - name: 数据库结构清单对账（空库 initSchema ↔ EXPECTED）
-        run: npm run check:schema
-
-      # 文档一致性与覆盖矩阵已清到 0 FAIL（2026-11-25）：死链/路径/计数/覆盖 4 格全绿，才挂进流水线。
-      - name: 文档一致性校验（死链 / 覆盖 / 路由 / 计数）
-        run: npm run docs:verify
-
-      - name: 入口 × 不变量覆盖矩阵（GAP / UNKNOWN 必须为零）
-        run: npm run check:coverage
-
-      # 错误边界 strict 已清零（2026-11-25）：721 处存量逐条甄别——生成物假阳性 184 处由工具跳过、
-      # 工具两个 bug（生成物未排除 / 同行注释识别用错行）修复后批量转绿、其余逐条读上下文标注具体原因，
-      # 未发现需改代码的真吞错。空 catch 现在必须带 best-effort: 原因，新增静默捕获进不了流水线（Q4-02 G29 完成）。
-
-      - name: 快测（单元 + 行为）
-        run: npm test
-
-      - name: 构建前端（冒烟用例依赖 dist 产物）
-        run: npm run build
-
-      - name: 冒烟测试
-        shell: pwsh
-        run: |
-          # 安全通道 smoke 的断言页用裸 ESM import('/src/...')，只有 Vite 实时转译能跑，
-          # dist 静态服务不行。CI 原先只 build 不启 Vite → 该用例永远 exit 3 被记成 SKIP，
-          # 关键 401 重试回归从未在流水线跑过。这里构建后起 Vite，跑完 smoke 再停。
-          # 前端端口取自唯一口径 ports.cjs（可被 FRONTEND_PORT 覆盖），不在这里写死
-          $port = node -e "process.stdout.write(String(require('./config/ports.cjs').frontendPort))"
-          $vite = Start-Process -FilePath node -ArgumentList 'student-frontend/dev-vite.js' -PassThru -WindowStyle Hidden
-          try {
-            $ready = $false
-            for ($i = 0; $i -lt 60; $i++) {
-              try {
-                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/" -UseBasicParsing -TimeoutSec 2
-                if ($r.StatusCode -eq 200) { $ready = $true; break }
-              } catch { Start-Sleep -Milliseconds 500 }
-            }
-            if (-not $ready) { throw 'Vite 开发服务器 30s 内未就绪，冒烟测试无法运行' }
-            # 关键回归 SKIP 也必须算失败（--require-pass）：安全通道 401 重试、
-            # 撤销批次、班干部撤销、解压安全、API 路由。名单里的名字必须能在 smoke/ 下匹配到文件。
-            npm run smoke -- --require-pass=secure-channel-retry --require-pass=undo-batch-test --require-pass=cadre-undo-test --require-pass=unzip-safe-test --require-pass=api-routes-test
-            if ($LASTEXITCODE -ne 0) { throw "冒烟测试失败（exit $LASTEXITCODE）" }
-          } finally {
-            if (-not $vite.HasExited) { Stop-Process -Id $vite.Id -Force }
-          }
+      # 全部闸门（版本号 / lint / 边界 / IPC / schema / docs / coverage / guards /
+      # 快测 / build / 起 Vite + 带 require-pass 冒烟）的唯一定义在
+      # testjs/tools/ci-test-job.cjs —— 本地 ci:staged 调同一份，杜绝两边清单漂移。
+      - name: CI 闸门（全量）
+        run: node testjs/tools/ci-test-job.cjs
 
   # ---------------------------------------------------------------- 2. 打包
   package:

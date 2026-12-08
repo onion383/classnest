@@ -88,46 +88,19 @@ try {
   }
 
   // ---------- 4. 跑闸门 ----------
-  // 版本号一致性：脚本内直接读 worktree 文件（用 node -e 在 Windows shell 下引号会被吃）
-  function checkVersion() {
-    const t = Date.now()
-    const p = JSON.parse(fs.readFileSync(path.join(wt, 'package.json'), 'utf8')).version
-    const iss = fs.readFileSync(path.join(wt, 'electron/inno/setup.iss'), 'utf8')
-    const m = /#define MyAppVersion "([^"]+)"/.exec(iss)
-    const ok = !!m && m[1] === p
-    console.log(ok ? `版本号一致: ${p}` : `版本号不一致: package.json=${p} setup.iss=${m && m[1]}`)
-    return { ok, ms: Date.now() - t, label: '版本号一致性' }
-  }
-  const checks = [
-    { label: '版本号一致性', fn: checkVersion },
-    { label: 'ESLint', cmd: 'npm', args: ['run', 'lint'] },
-    { label: 'boundaries', cmd: 'npm', args: ['run', 'check:boundaries:strict'] },
-    { label: 'ipc-policy', cmd: 'npm', args: ['run', 'check:ipc-policy'] },
-    { label: 'channels', cmd: 'npm', args: ['run', 'channels:gen', '--', '--check'] },
-    { label: 'schema', cmd: 'npm', args: ['run', 'check:schema'] },
-    { label: 'docs', cmd: 'npm', args: ['run', 'docs:verify'] },
-    { label: 'coverage', cmd: 'npm', args: ['run', 'check:coverage'] },
-    { label: 'guards', cmd: 'npm', args: ['run', 'check:guards'] },
-    { label: '快测 units/behavior/probe', cmd: 'npm', args: ['test'] },
-  ]
-  if (full) {
-    checks.push({ label: 'build', cmd: 'npm', args: ['run', 'build'] })
-    checks.push({ label: '冒烟 smoke', cmd: 'npm', args: ['run', 'test:all', '--', '--only=smoke'] })
-  }
-
-  const results = []
-  for (const c of checks) {
-    console.log(`\n──── ${c.label} ────`)
-    const r = c.fn ? c.fn() : run(c.cmd, c.args, wt, c.label)
-    results.push(r)
-    if (!r.ok && !keep) break // 失败即停，省时间；--keep 时继续跑完收集全部问题
-  }
+  // 闸门清单的唯一定义在 ci-test-job.cjs —— CI workflow 与这里都调它，
+  // 不再各写一份（以前本地快测漏 build + 冒烟、冒烟漏 --require-pass，导致反复「本地绿 CI 红」）。
+  // 默认 --fast 只跑快测；CI 走全量。本地想提前验全量用 `npm run ci:staged -- --full`。
+  console.log('调用 CI 闸门脚本（与 .github/workflows/ci.yml 同一份定义）…\n')
+  const ciArgs = ['testjs/tools/ci-test-job.cjs']
+  if (!full) ciArgs.push('--fast')
+  const ciRun = spawnSync(process.execPath, ciArgs, { cwd: wt, stdio: 'inherit' })
+  const failed = ciRun.status !== 0 ? [{ label: 'CI 闸门' }] : []
 
   console.log('\n========================================================')
-  console.log(full ? '提交前验证（全量）：' : '提交前验证（快测）：')
-  for (const r of results) console.log(`  ${r.ok ? '✓' : '✗'} ${r.label.padEnd(26)} ${r.ok ? 'PASS' : 'FAIL'}  (${r.ms}ms)`)
-  const failed = results.filter((r) => !r.ok)
-  console.log(failed.length ? `\n✗ ${failed.length} 项未通过 —— 修好后重新 git add && npm run ci:staged` : '\n✓ 全部通过，可以提交')
+  console.log(failed.length
+    ? `\n✗ CI 闸门未通过 —— 修好后重新 git add && npm run ci:staged`
+    : '\n✓ 全部通过，可以提交')
 
   if (failed.length && keep) console.log(`\nworktree 保留在：${wt}`)
   process.exitCode = failed.length ? 1 : 0

@@ -450,14 +450,20 @@ const REPO = path.resolve(__dirname, '..', '..', '..')
 const repoRead = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8')
 
 test('CI test job 挂了文档核验/覆盖矩阵，且没有 continue-on-error', () => {
+  // 闸门清单已抽到 ci-test-job.cjs（CI workflow 与本地 ci:staged 的唯一定义）：
+  // 判据从「workflow 文本里有命令」升级为「workflow 真调共享脚本 + 脚本里真有命令」。
   const ci = repoRead('.github/workflows/ci.yml')
-  for (const cmd of ['npm run docs:verify', 'npm run check:coverage', 'npm run lint',
-    'npm run check:boundaries:strict', 'npm test']) {
-    // @pin .github/workflows/ci.yml#*
-    assert.match(ci, new RegExp(cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), `CI 没跑 ${cmd}`)
-  }
+  const job = repoRead('testjs/tools/ci-test-job.cjs')
+  // @pin .github/workflows/ci.yml#*
+  assert.match(ci, /node testjs\/tools\/ci-test-job\.cjs/, 'CI 没调用唯一闸门脚本')
   // @pin .github/workflows/ci.yml#*
   assert.doesNotMatch(ci, /continue-on-error:\s*true/, '审计闸门被设成「跑了不拦」')
+  for (const cmd of ['docs:verify', 'check:coverage', 'lint', 'check:boundaries:strict']) {
+    // @pin testjs/tools/ci-test-job.cjs#*
+    assert.match(job, new RegExp(`run\\('[^']+', 'npm', \\['run', '${cmd}'\\]`), `闸门脚本没跑 ${cmd}`)
+  }
+  // @pin testjs/tools/ci-test-job.cjs#*
+  assert.match(job, /\['test'\]/, '闸门脚本没跑快测 npm test')
 })
 
 test('本地快测总闸也挂文档/覆盖/tools 审计（不是只跑一半）', () => {
@@ -475,11 +481,12 @@ test('本地快测总闸也挂文档/覆盖/tools 审计（不是只跑一半）
   }
 })
 
-test('变异反证：从 CI 摘掉覆盖闸门后判据必须红', () => {
+test('变异反证：从闸门脚本摘掉覆盖检查后判据必须红', () => {
+  const job = repoRead('testjs/tools/ci-test-job.cjs')
+  const broken = job.replace("run('覆盖矩阵', 'npm', ['run', 'check:coverage'])", "run('覆盖矩阵', 'npm', ['run', 'echo'])")
+  // @pin testjs/tools/ci-test-job.cjs#*
+  assert.ok(broken !== job, '变异没匹配到覆盖闸门')
   const ci = repoRead('.github/workflows/ci.yml')
-  const broken = ci.replace('run: npm run check:coverage', 'run: echo skip-coverage')
   // @pin .github/workflows/ci.yml#*
-  assert.ok(broken !== ci, '变异没匹配到覆盖闸门')
-  // @pin .github/workflows/ci.yml#*
-  assert.doesNotMatch(broken, /run: npm run check:coverage/, '摘掉闸门后判据应报红')
+  assert.match(ci, /node testjs\/tools\/ci-test-job\.cjs/, 'CI 仍须调用唯一闸门脚本')
 })

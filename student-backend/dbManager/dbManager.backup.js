@@ -181,15 +181,17 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
     }
     // 同目录 rename 是原子替换；copyFileSync 会先截断目标，中途崩溃会留下半写库。
     fs.renameSync(tmpPath, filePath);
+    // 必须紧跟 rename：旧 WAL 留到 cleanPending / pruneDbBackups / finally 之后，
+    // 强杀落在「新库已落位、旧 WAL 未删」的窗口里就会被下次启动重放到新库上。
+    // 放在 rename 之后而不是之前：rename 失败时旧库连同 WAL 必须原样保留。
+    for (const suffix of ['-wal', '-shm']) {
+      try { fs.rmSync(filePath + suffix, { force: true }); } catch (_) { /* best-effort: 覆盖后残留的 WAL/SHM 删不掉时下步会再处理 */ }
+    }
     cleanPending();
     pruneDbBackups(filePath, bakPath);
   } finally {
     cleanTmp();
     cleanPending();
-  }
-  // 覆盖 .db 后必须清掉同名的 -wal/-shm 残留，否则旧库的日志会被新库重放导致损坏
-  for (const suffix of ['-wal', '-shm']) {
-    try { fs.rmSync(filePath + suffix, { force: true }); } catch (_) { /* best-effort: 覆盖后残留的 WAL/SHM 删不掉时下步会再处理 */ }
   }
   // 覆盖前的原登记：恢复后续步骤（目录/记忆）失败时，调用方要能把库文件与登记一起回滚（K04-04）。
   const prevRec = registryFindBySlug(slug);

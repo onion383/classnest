@@ -48,6 +48,7 @@ const CH = Object.freeze({
   SETUP_READY: 'setup-ready',
   SETUP_COMPLETE: 'setup-complete',
   SETUP_QUIT: 'setup-quit',
+  RESTORE_MARK_CREATED: 'restore-mark-created',
   LAUNCH_SKIP_WARN: 'launch-skip-warn',
   LAUNCH_OPEN_DOWNLOAD: 'launch-open-download',
   UPDATE_INSTALL: 'update-install',

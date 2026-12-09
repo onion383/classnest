@@ -41,6 +41,7 @@ const VIEWER = 'student-frontend/src/components/base/MediaViewer.vue'
 const CLIP = 'student-frontend/src/components/ClippedText.vue'
 const DASH = 'student-frontend/src/views/DashboardView.vue'
 const LOGIN = 'student-frontend/src/views/Login.vue'
+const RESTORE = 'student-frontend/src/components/dialogs/RestoreBackup.vue'
 const INDEX = 'student-frontend/index.html'
 
 test('[静态] F01-03 Tabs 有 tablist/tab 角色、roving tabindex 与方向键处理', () => {
@@ -193,6 +194,7 @@ test('[静态] N5-11 DialogShell 有 dialog 语义、打开聚焦、Tab 陷阱�
   assert.match(src, /const list = focusables\(root\)/)
 })
 
+
 // 弹窗里的 ⓘ 按钮聚焦即弹气泡（AppHelp 的 onFocus 走 showNow，无 60ms 延迟）。
 // DialogShell 打开时把焦点给第一个可聚焦控件，若该控件恰好是 ⓘ，用户什么都没做就被
 // 糊一脸说明。临时学生 / MCP 数据权限 / 提案 / 令牌 / 访问记录五个弹窗都是这个结构。
@@ -279,10 +281,15 @@ test('[静态] N5-14 看板 10 个 div 链接可聚焦、Enter/Space 可触发�
 })
 
 test('[静态] N5-14 登录页的 4 个假锚点都能用键盘触发', () => {
-  // 恢复形态已并回登录页；设密页那一步已砍掉，只剩恢复页的「返回登录」。
-  const src = stripComments(read(LOGIN))
-  const anchors = src.match(/<a class="cursor-pointer underline[^>]*>/g) || []
-  assert.equal(anchors.length, 4, `登录页假锚点共应有 4 个，实际 ${anchors.length}`)
+  // 恢复流程抽成 RestoreBackup.vue 后，「返回登录」那个假锚点搬进了组件。
+  // 判据必须同时扫两处，否则锚点跟着组件搬走后这里会静默漏检（假红）。
+  const loginSrc = stripComments(read(LOGIN))
+  const restoreSrc = stripComments(read(RESTORE))
+  const anchors = [
+    ...(loginSrc.match(/<a class="cursor-pointer underline[^>]*>/g) || []),
+    ...(restoreSrc.match(/<a class="cursor-pointer underline[^>]*>/g) || []),
+  ]
+  assert.equal(anchors.length, 4, `登录页与恢复组件假锚点共应有 4 个，实际 ${anchors.length}`)
   for (const a of anchors) {
     assert.match(a, /role="button"/)
     assert.match(a, /tabindex="0"/)

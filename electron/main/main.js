@@ -1241,6 +1241,17 @@ IPC.on(CH.SETUP_COMPLETE, (event) => {
   if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
 })
 
+// 备份恢复成功：主窗口登录页走 /api/account/restore-zip-offline 成功后回报。
+// 全新安装（无 account-ever-created 标记）时用户可能直接从引导页进来做恢复，
+// 恢复成功后必须补写标记，否则下次启动仍判成 setup、反复弹引导。
+// 只写标记：恢复路径里主窗口已存在（登录页不在引导窗内），不碰窗口生命周期。
+// 标记函数是 best-effort 的，写失败不阻塞恢复；sender 取主窗口，避免任意窗口伪造。
+IPC.on(CH.RESTORE_MARK_CREATED, (event) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (event.sender !== mainWindow.webContents) return
+  require('./main.recovery-state').markAccountCreated(app.getPath('userData'))
+})
+
 // 引导期关闭：用户点右上角关闭按钮（欢迎页与各步骤页均可）。完全退出应用——
 // 放行引导窗口 close 拦截后 app.quit()，由 before-quit / window-all-closed 一并停掉后端子进程；
 // 不写「引导完成」标记（标记在 createSetupWindow 时已写下），因此下次启动仍会重新进入引导，

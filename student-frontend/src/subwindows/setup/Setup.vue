@@ -73,9 +73,9 @@
     <!-- 引导方式：标题栏与步骤页完全同款（左上角位置、字号一致），下方两张卡片并排，
          底部同为「上一步 / 下一步」。两种方式写入的设置完全相同，差别只在走几步。 -->
     <div v-else-if="screen === 'mode'" class="setup-card bg-surface">
-      <div class="setup-head">
+      <div class="setup-head setup-head--mode">
         <h1 class="setup-title">引导方式</h1>
-        <p class="setup-desc">所有设置之后都能在软件里修改。</p>
+        <p class="setup-desc">完成以下设置即可开始使用</p>
         <button
           type="button"
           class="setup-x dlg-close absolute! top-3 right-3"
@@ -84,7 +84,8 @@
         >&times;</button>
       </div>
 
-      <div class="mode-body" role="radiogroup" aria-label="引导方式">
+      <div class="mode-body" role="radiogroup" aria-label="启动方式">
+        <div class="mode-row">
         <button
           type="button"
           role="radio"
@@ -141,9 +142,42 @@
               <span class="mode-card-tag">用户须知</span>
               <span class="mode-card-tag">账户设置</span>
               <span class="mode-card-tag">班级与学期</span>
-              <span class="mode-card-tag">主题选择</span>
-              <span class="mode-card-tag">储存设置</span>
-              <span class="mode-card-tag">功能开关</span>
+              <span class="mode-card-tag">更多设置</span>
+            </span>
+          </span>
+        </button>
+        </div>
+
+        <!-- 第二行独占整行：与上面两张卡同款但更宽，内容左右分栏铺开。
+             同为启动方式三选一，点卡片只选中，点「下一步」才进入。 -->
+        <button
+          type="button"
+          role="radio"
+          :aria-checked="mode === 'restore'"
+          class="mode-card mode-card--restore"
+          :class="{ 'is-active': mode === 'restore' }"
+          @click="mode = 'restore'"
+        >
+          <span class="restore-main">
+            <span class="mode-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v12m0 0 4-4m-4 4-4-4" />
+                <path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+              </svg>
+            </span>
+            <span class="mode-card-head">
+              <span class="mode-card-name">从备份恢复</span>
+            </span>
+            <span class="mode-card-steps">1 步骤</span>
+            <span class="mode-card-note">已有备份包？跳过引导，直接恢复账号与数据。</span>
+          </span>
+          <span class="mode-card-list">
+            <span class="mode-card-list-title">包括</span>
+            <span class="mode-card-tags">
+              <span class="mode-card-tag">账号</span>
+              <span class="mode-card-tag">班级与学期</span>
+              <span class="mode-card-tag">主题</span>
+              <span class="mode-card-tag">偏好设置</span>
             </span>
           </span>
         </button>
@@ -153,6 +187,55 @@
         <div class="foot-btns">
           <button type="button" class="btn-ghost" @click="screen = 'welcome'">上一步</button>
           <button type="button" class="btn-primary" @click="startWizard(mode)">下一步</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 从备份恢复：与 mode 屏同款骨架（标题栏 / 两块毛玻璃卡 / 底栏上一步下一步）。
+         左栏步骤条固定两步，包需要导出口令时插入第三步；右栏复用登录页那套恢复表单。
+         底栏按钮通过 ref 驱动组件内部同一套流程，不走第二套逻辑。 -->
+    <div v-else-if="screen === 'restore'" class="setup-card bg-surface">
+      <div class="setup-head">
+        <h1 class="setup-title">从备份恢复</h1>
+        <p class="setup-desc">导入备份包，跳过引导。</p>
+        <button type="button" class="setup-x dlg-close absolute! top-3 right-3" title="关闭" @click="askQuit()">&times;</button>
+      </div>
+
+      <!-- 左右两栏直接复用步骤页的 .setup-body / .setup-side.glass-panel / .setup-main.glass-panel，
+           步骤项用同一套 .setup-item，颜色圆角与夜间/玻璃主题自动一致。 -->
+      <div class="setup-body restore-setup-wrap">
+        <aside class="setup-side glass-panel restore-side">
+          <div class="setup-item" :class="{ 'is-active': !restoreState.hasZip, 'is-done': restoreState.hasZip }">
+            <span class="setup-item-idx">{{ restoreState.hasZip ? '✓' : '1' }}</span>
+            <span>选择备份包</span>
+          </div>
+          <div v-if="restoreState.needsExportSecret" class="setup-item" :class="{ 'is-active': restoreState.hasZip && restoreState.step === 'package', 'is-done': restoreState.step === 'password' }">
+            <span class="setup-item-idx">{{ restoreState.step === 'password' ? '✓' : '2' }}</span>
+            <span>验证口令</span>
+          </div>
+          <div class="setup-item" :class="{ 'is-active': restoreState.step === 'password' }">
+            <span class="setup-item-idx">{{ restoreState.needsExportSecret ? 3 : 2 }}</span>
+            <span>完成恢复</span>
+          </div>
+        </aside>
+
+        <section class="setup-main glass-panel restore-main-pane">
+          <RestoreBackup
+            ref="restoreRef"
+            compact
+            external-nav
+            hide-title-link
+            back-label="返回"
+            @state="onRestoreState"
+            @restored="onRestoreRestored"
+          />
+        </section>
+      </div>
+
+      <div class="setup-foot">
+        <div class="foot-btns">
+          <button type="button" class="btn-ghost" @click="onRestoreBack">{{ restoreBackLabel }}</button>
+          <button type="button" class="btn-primary" :disabled="!restoreState.canAdvance" @click="onRestoreNext">{{ restoreNextLabel }}</button>
         </div>
       </div>
     </div>
@@ -349,7 +432,7 @@
                 </button>
               </div>
               <!-- 日夜模式：与设置页同一控件；不支持夜间配色的主题固定日间并置灰 -->
-              <div class="mode-row">
+              <div class="theme-mode-row">
                 <span class="f-label">日夜模式</span>
                 <div class="mode-switch" :class="{ 'is-disabled': !nightSupported }">
                   <ViewSwitch :modelValue="pendingMode" :options="modeSwitchOptions" @update:modelValue="onSelectMode" />
@@ -436,8 +519,9 @@
     </Transition>
   </div>
   <!-- 历史目录校验失败：告知该目录没有有效数据，取消 / 重新选择 -->
+  <!-- 四个确认弹窗一律只传 :visible、不套外层 v-if：外层 v-if 会在值变 false 时
+       连同 DialogShell 内的 <Transition> 一起卸掉，leave 动画根本没机会播。 -->
   <ConfirmDialog
-    v-if="recoverFailVisible"
     :visible="recoverFailVisible"
     title="历史目录"
     message="该目录下面没有有效的历史目录"
@@ -450,7 +534,6 @@
   <!-- 关闭引导确认：× 的位置很小、误触代价却不小（会丢掉「已完成引导」标记，
        下次启动还得重走），所以关窗之前统一拦一道 -->
   <ConfirmDialog
-    v-if="quitWarnVisible"
     :visible="quitWarnVisible"
     title="关闭引导"
     message="关闭后，下次启动需要重新引导。"
@@ -462,7 +545,6 @@
   />
   <!-- 预热未完成时点「完成」的提示：只有「知道了」，没有取消（不是让用户选择，是告知） -->
   <ConfirmDialog
-    v-if="perfWarnVisible"
     :visible="perfWarnVisible"
     title="性能优化未完成"
     message="首次性能优化还未完成，进入程序可能会卡顿。"
@@ -472,7 +554,6 @@
   />
   <!-- 安全等级风险说明：普通密码只有「确定」，超级隐私「确认 / 取消」（取消回退默认档） -->
   <ConfirmDialog
-    v-if="levelTipVisible"
     :visible="levelTipVisible"
     title="安全等级说明"
     :message="levelTipMessage"
@@ -485,18 +566,19 @@
 </template>
 
 <script setup vapor>
-import { setToken, setCurrentUser, getToken } from '../../utils/authStorage.js'
+import { setToken, setCurrentUser, getToken, clearAuth } from '../../utils/authStorage.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useDisposables } from '../../utils/disposables.js'
 import axios from 'axios'
 import { useThemeStore } from '../../stores/theme'
 import { waitForBackendReady } from '../../utils/backendReady'
 import { SEND, INVOKE, RECEIVE } from '../../electronChannels.js'
-import { storeMediaToken } from '../../utils/apiUrl'
+import { storeMediaToken, clearMediaToken } from '../../utils/apiUrl'
 import AppSelect from '../../components/base/AppSelect.vue'
 import AppSwitch from '../../components/base/AppSwitch.vue'
 import ViewSwitch from '../../components/base/ViewSwitch.vue'
 import ConfirmDialog from '../../components/base/ConfirmDialog.vue'
+import RestoreBackup from '../../components/dialogs/RestoreBackup.vue'
 
 /* global __VUE36__ */
 // 构建期常量（vite.config.js 的 define，Vue 3.6 预览通道为 true）。
@@ -510,8 +592,10 @@ const PREVIEW = {
   glass2: { bg: '#e6ecff', side: '#ffffff', bar: '#5b7cfa' },
 }
 
-// 引导方式：'fast'（3 步）/ 'full'（6 步）。两者共用同一份步骤实现，只差「中间三步走不走」。
-// 「用户须知」两种模式都要走：开源许可、本地优先、密码提醒属于告知，不能因为选了快速就省掉。
+// 启动方式三选一：'fast'（3 步）/ 'full'（6 步）/ 'restore'（从备份恢复）。
+// 前两者共用同一份步骤实现，只差「中间三步走不走」；「用户须知」两种引导都要走，
+// 开源许可、本地优先、密码提醒属于告知，不能因为选了快速就省掉。
+// 恢复卡只选中，点「下一步」才由 startWizard 分派到恢复表单，不会一点卡片就跳走。
 // 每次进入都要选一次：开发模式每次启动都会重走引导，模式不该被上次的选择锁住。
 const mode = ref('fast')
 
@@ -555,6 +639,23 @@ const d = useDisposables()
 
 // 当前画面：'warning'（低版本提示）| 'recover'（数据疑似被移动）| 'welcome'（欢迎）| 'wizard'（引导步骤）
 const screen = ref(props.initialScreen) // 首屏由主进程计划决定
+// 恢复步骤条状态：由 RestoreBackup 报上来。默认两步（选包 / 完成恢复），
+// 包需要导出口令时组件会报 needsExportSecret，左栏插入「验证口令」一步。
+const restoreState = ref({ step: 'package', needsExportSecret: false, hasZip: false, busy: false, progress: 0, canAdvance: false, advanceLabel: '', canBack: false })
+function onRestoreState(s) { restoreState.value = s }
+const restoreRef = ref(null)
+// 下一步文案跟着组件的阶段/进度走；上一步在设密阶段退回选包，在选包阶段回 mode 屏。
+const restoreNextLabel = computed(() => {
+  const s = restoreState.value
+  if (s.busy) return `${s.step === 'package' && s.needsExportSecret ? '校验中' : '恢复中'} ${s.progress}%`
+  return s.advanceLabel || '下一步'
+})
+const restoreBackLabel = computed(() => (restoreState.value.canBack ? '返回上一步' : '上一步'))
+function onRestoreNext() { restoreRef.value?.advance() }
+function onRestoreBack() {
+  if (restoreState.value.canBack) restoreRef.value?.back()
+  else screen.value = 'mode'
+}
 const warnRemember = ref(false) // 低版本提示页「不再提示」勾选
 const recoverBusy = ref(false)
 const recoverFailVisible = ref(false)
@@ -860,6 +961,8 @@ watch(current, (v) => {
 // 进入引导：mode 决定走 3 步还是 6 步，步骤表是 computed，这里只切开关
 function startWizard(m) {
   mode.value = m
+  // 恢复与两种引导共用「下一步」：选中恢复卡时进恢复表单，不走引导步骤。
+  if (m === 'restore') { screen.value = 'restore'; return }
   step.value = 0
   sub.value = 0
   errorMsg.value = ''
@@ -1091,6 +1194,18 @@ function onPerfWarnConfirm() {
   perfWarnAcknowledged.value = true
   finish()
 }
+// 引导页恢复成功落点：组件 emit 已带齐登录凭据，这里只做两件事——写登录态，
+// 复用 SETUP_COMPLETE 让主进程建主窗+关引导窗+写建号标记。恢复包已带回学期/主题/偏好，
+// 不能再走一遍引导覆盖；「初始化完成」的通知文案对「重装后导入备份」同样准确。
+function onRestoreRestored({ token, mediaToken, user }) {
+  clearAuth()
+  clearMediaToken()
+  setToken(token)
+  storeMediaToken(mediaToken)
+  setCurrentUser(user)
+  window.electron?.send(SEND.SETUP_COMPLETE)
+}
+
 // 建号：把草稿变成真正的账号库（全程只该调用一次）。
 // 非隐私档只传 draftId；超级隐私档还要带密码与恢复词，后端要拿它们包裹主密钥。
 async function confirmAccount() {
@@ -1327,12 +1442,25 @@ onBeforeUnmount(() => {
 
 /* 引导方式：标题栏直接复用 .setup-head —— 与后续步骤页同一位置、同一字号，切换画面时标题不跳动。
    卡片区用与 .setup-body 相同的内边距（0 16px），左边缘和后面的步骤内容对齐。 */
+/* mode 屏三卡两行：上排两种引导左右并列、下排恢复卡居中。
+   窗口固定 540px，去掉标题栏与底栏后每排只有约 200px，故尺寸整体收紧；
+   三卡共用同一套 .mode-card 规则，保证视觉等级完全一致。 */
+.mode-row {
+  display: flex;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* 恢复屏复用步骤页的 .setup-body 骨架；只覆盖侧栏宽度（恢复 2~3 步，比引导的 6 步窄）。 */
+.restore-side { width: 168px; }
 .mode-body {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   gap: 12px;
-  padding: 2px 16px 0;
+  /* 四边等距：与标题栏/底栏的 16px 左右边距构成同一套外框。 */
+  padding: 16px;
   -webkit-app-region: no-drag;
 }
 .mode-card {
@@ -1342,11 +1470,12 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  /* 垂直居中：两张卡的内容块高度必须相等，否则短的那张会整体下移、图标标题对不齐。
+  /* 垂直居中：三张卡的内容块高度必须相等，否则短的那张会整体下移、图标标题对不齐。
      高度靠 .mode-card-tags 的 min-height 兜底（见下），不靠这里的对齐方式。 */
   justify-content: center;
-  gap: 4px;
-  padding: 32px 22px 20px;
+  gap: 3px;
+  /* 四边等距：卡片区内边距统一，左右与标题栏/底栏的 16px 外边距对齐后视觉更齐整。 */
+  padding: 14px;
   text-align: left;
   cursor: pointer;
   color: inherit;
@@ -1372,9 +1501,9 @@ onBeforeUnmount(() => {
   background: var(--color-primary-light);
 }
 .mode-card-icon {
-  width: 40px;
-  height: 40px;
-  margin-bottom: 18px;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1385,8 +1514,8 @@ onBeforeUnmount(() => {
   border: 0;
 }
 .mode-card-icon svg {
-  width: 21px;
-  height: 21px;
+  width: 17px;
+  height: 17px;
 }
 .mode-card.is-active .mode-card-icon {
   color: var(--color-primary-ink, var(--color-primary));
@@ -1404,7 +1533,7 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .mode-card-name {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--color-text);
 }
@@ -1417,24 +1546,24 @@ onBeforeUnmount(() => {
   background: var(--color-primary);
 }
 .mode-card-steps {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 2px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--color-primary-ink, var(--color-primary));
 }
 .mode-card-note {
-  margin-top: 16px;
-  font-size: 13px;
-  line-height: 1.9;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.6;
   color: var(--color-text-secondary);
 }
 .mode-card-list {
   width: 100%;
-  margin-top: 20px;
-  padding-top: 14px;
+  margin-top: 10px;
+  padding-top: 8px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 7px;
   border-top: 1px solid var(--color-border);
 }
 .mode-card-list-title {
@@ -1445,20 +1574,46 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
-  gap: 8px;
-  /* 固定两行高度：快速引导 4 个标签、全面引导 6 个（必占两行）。
-     不定高的话两张卡的内容块高度不同，居中后图标就错行了。 */
-  min-height: 64px;
+  gap: 6px;
+  /* 三张卡各 3~4 个标签，收成一行固定高；不定高会让短卡居中后图标错行。 */
+  min-height: 24px;
 }
 .mode-card-tag {
-  padding: 4px 10px;
+  padding: 2px 8px;
   border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 11px;
+  line-height: 1.4;
   color: var(--color-text-secondary);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
 }
+
+/* 恢复卡独占第二行整行：与上面两张同款但更宽，内容左右分栏。
+   必须放在所有 .mode-card 规则之后 —— 同特异性，先写的 flex-direction 会被 column 覆盖。 */
+.mode-card--restore {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.restore-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.mode-card--restore .mode-card-icon { margin-bottom: 0; }
+.mode-card--restore .mode-card-note { margin-top: 2px; }
+.mode-card--restore .mode-card-list {
+  width: auto;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.mode-card--restore .mode-card-tags { min-height: 0; }
 
 /* 数据疑似被移动画面：复用欢迎页卡片，三角警示图标 + 说明 + 两个按钮 */
 .recover-warn-icon { color: #b91c1c; margin-bottom: 12px; }
@@ -1550,9 +1705,12 @@ onBeforeUnmount(() => {
 
 /* 字号阶梯：20 标题 / 16 状态标题 / 15 强调 / 14 正文 / 13 辅助 / 12 微标 */
 .setup-head {
-  padding: 14px 18px 8px;
+  padding: 12px 16px 8px;
   -webkit-app-region: drag;
 }
+/* mode 屏标题下方紧跟 .mode-body 的 16px 顶边距；标题栏再留 8px 会凑成 24px，
+   比左右 16px 外框还松，显得标题离卡片远。只压这一屏，步骤页仍需那 8px 与正文分隔。 */
+.setup-head--mode { padding-bottom: 0; }
 .setup-title {
   margin: 0;
   font-size: 20px;
@@ -1659,12 +1817,18 @@ onBeforeUnmount(() => {
 .wfade-enter-active {
   transition-duration: 0.08s;
 }
+/* 所有屏的内容区都要进淡入淡出：mode 屏用 .mode-body、恢复屏用 .restore-setup-wrap，
+   只写 .setup-body 会让这两屏切换时内容硬跳（标题/底栏有动画、内容没有）。 */
 .wfade-leave-active .welcome-inner,
 .wfade-enter-active .welcome-inner,
 .wfade-leave-active .setup-head > :not(.setup-x),
 .wfade-enter-active .setup-head > :not(.setup-x),
 .wfade-leave-active .setup-body,
 .wfade-enter-active .setup-body,
+.wfade-leave-active .mode-body,
+.wfade-enter-active .mode-body,
+.wfade-leave-active .restore-setup-wrap,
+.wfade-enter-active .restore-setup-wrap,
 .wfade-leave-active .setup-foot,
 .wfade-enter-active .setup-foot {
   transition: opacity 0.08s ease;
@@ -1672,10 +1836,14 @@ onBeforeUnmount(() => {
 .wfade-leave-to .welcome-inner,
 .wfade-leave-to .setup-head > :not(.setup-x),
 .wfade-leave-to .setup-body,
+.wfade-leave-to .mode-body,
+.wfade-leave-to .restore-setup-wrap,
 .wfade-leave-to .setup-foot { opacity: 0; }
 .wfade-enter-from .welcome-inner,
 .wfade-enter-from .setup-head > :not(.setup-x),
 .wfade-enter-from .setup-body,
+.wfade-enter-from .mode-body,
+.wfade-enter-from .restore-setup-wrap,
 .wfade-enter-from .setup-foot { opacity: 0; }
 
 /* 表单 */
@@ -1890,8 +2058,10 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-/* 日夜模式（与设置页同一控件；不支持夜间配色的主题置灰） */
-.mode-row {
+/* 日夜模式（与设置页同一控件；不支持夜间配色的主题置灰）。
+   类名与 mode 屏卡片容器隔离：同名 .mode-row 会继承卡片的 gap/padding，
+   这里的 margin 反过来也会污染 mode 屏的行间距。 */
+.theme-mode-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2012,7 +2182,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 18px 14px;
+  padding: 8px 16px 12px;
   -webkit-app-region: no-drag;
 }
 .foot-btns {

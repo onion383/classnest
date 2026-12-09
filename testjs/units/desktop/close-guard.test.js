@@ -110,11 +110,11 @@ test('前端接线：四个高危入口置位并在 finally 释放，主入口�
   assert.match(util, /window\.electron\?\.send\(SEND\.SET_CLOSE_GUARD/,
     '渲染层必须使用通道常量，不能写死字符串')
 
-  function assertWrapped(file, anchor, request) {
+  function assertWrapped(file, anchor, request, releaseToken = 'setCloseGuard(false)') {
     const src = fs.readFileSync(abs(file), 'utf8')
     const start = src.indexOf(anchor)
     const post = src.indexOf(request, start)
-    const release = src.indexOf('setCloseGuard(false)', post)
+    const release = src.indexOf(releaseToken, post)
     assert.ok(start >= 0 && post > start && release > post,
       `${file}：置位/释放必须夹住请求，异常路径也不遗留`)
   }
@@ -124,8 +124,9 @@ test('前端接线：四个高危入口置位并在 finally 释放，主入口�
     'async changeDataDir()', 'INVOKE.SET_DATA_DIR')
   assertWrapped('student-frontend/src/views/SettingsView/SettingsView.data.js',
     'ctx.busyExport.value = true', "axios.post('/api/account/export-zip'")
-  assertWrapped('student-frontend/src/views/Login.vue',
-    'restoreProgress.value = 10', "axios.post('/api/account/restore-zip-offline'")
+  // 备份恢复已抽到 RestoreBackup 组件，关窗锁随组件作用域用 releaseGuard 释放
+  assertWrapped('student-frontend/src/components/dialogs/RestoreBackup.vue',
+    'progress.value = 10', "axios.post('/api/account/restore-zip-offline'", 'releaseGuard()')
 
   const main = fs.readFileSync(abs('student-frontend/src/main.js'), 'utf8')
   assert.ok(main.includes("msg.type === 'close-guard-blocked'"), '主入口必须监听拦截广播')

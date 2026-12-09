@@ -47,22 +47,27 @@ test('行为：抽函数体真跑，变异版把赋值改成 no-op → 明文残
   assert.equal(secret.value, '十二词恢复词', '变异体留下明文 —— 正是修复前的 bug')
 })
 
-test('接线：登录页四组出口都调统一清理器，不再逐处手写 ref 置空', () => {
+test('接线：登录页与恢复组件各出口都调统一清理器，不再逐处手写 ref 置空', () => {
   const src = read('student-frontend/src/views/Login.vue')
-  for (const name of ['clearRestoreSecrets', 'clearRegistrationSecrets', 'clearPhraseRecoverSecrets']) {
+  const restore = read('student-frontend/src/components/dialogs/RestoreBackup.vue')
+  // 恢复口令随 RestoreBackup 抽成组件，清理器也从 Login.vue 搬进了组件（更名 clearSecrets）。
+  // 判据要扫两处，否则组件搬走后这里静默假红。
+  for (const name of ['clearRegistrationSecrets', 'clearPhraseRecoverSecrets']) {
     // @pin student-frontend/src/views/Login.vue#clearRefs
     assert.match(src, new RegExp(`const ${name} = \\(\\) => clearRefs\\(\\[`), `${name} 必须收口到 clearRefs`)
   }
-  // 恢复口令：换包 / 预检失败 / 恢复失败 / 成功 四个出口都要清
-  // @pin student-frontend/src/views/Login.vue#clearRestoreSecrets
-  assert.ok((src.match(/clearRestoreSecrets\(\)/g) || []).length >= 4, '恢复口令出口漏清')
+  // @pin student-frontend/src/components/dialogs/RestoreBackup.vue#clearSecrets
+  assert.match(restore, /const clearSecrets = \(\) => clearRefs\(\[/, '恢复组件口令清理必须收口到 clearRefs')
+  // 恢复口令：换包 / 预检失败 / 恢复失败 / 成功 / reset 五个出口都要清
+  // @pin student-frontend/src/components/dialogs/RestoreBackup.vue#clearSecrets
+  assert.ok((restore.match(/clearSecrets\(\)/g) || []).length >= 5, '恢复组件口令出口漏清')
   // 恢复词：非隐私注册成功、隐私确认成功/失败都要清
   // @pin student-frontend/src/views/Login.vue#clearRegistrationSecrets
   assert.ok((src.match(/clearRegistrationSecrets\(\)/g) || []).length >= 3, '恢复词出口漏清')
   // 找回密码：返回上一步、重置成功/失败都要清
   // @pin student-frontend/src/views/Login.vue#clearPhraseRecoverSecrets
   assert.ok((src.match(/clearPhraseRecoverSecrets\(\)/g) || []).length >= 3, '找回密码 ref 出口漏清')
-  // @pin student-frontend/src/views/Login.vue#clearRestoreSecrets
+  // @pin student-frontend/src/views/Login.vue#clearRefs
   assert.doesNotMatch(src, /restorePassword\.value = ''; restoreMnemonic\.value = ''/,
     '不能回到逐处手写置空')
 })

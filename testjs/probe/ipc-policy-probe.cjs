@@ -98,16 +98,19 @@ for (const c of calledChannels) {
 // ---------- 3) 敏感通道只能给主窗口 ----------
 // 例外通道单独处理（下面有专属断言），不放进 MAIN_ONLY 列表 ——
 // 否则「既要求仅主窗口、又要求包含其它角色」两条断言会互相打脸。
+// 注意：copy-sensitive-text / save-file / set-close-guard 曾列在这里，但恢复表单抽成
+// RestoreBackup.vue 后被引导页也 import 了 —— 引导页恢复要复制恢复词、下载文本、设关闭守卫。
+// 这三条改由下面「main + setup」专属断言覆盖，不放进 MAIN_ONLY（否则两条断言互相打架）。
 const MAIN_ONLY = [
   'set-data-dir', 'set-db-encryption',
-  'copy-sensitive-text', 'set-content-protection',
+  'set-content-protection',
   'update-install', 'update-check', 'update-download', 'get-app-version',
   'shutdown-action', 'quit-app',
   'win-minimize', 'win-maximize-toggle', 'win-close',
   'restart-backend', 'backend-failure', 'probe-backend',
   'perf-snapshot', 'perf-restart-frontend', 'perf-restart-widget', 'perf-relaunch-app', 'perf-gc', 'perf-startup',
   'get-pending-notification',
-  'open-external', 'save-file', 'open-file', 'save-background-image',
+  'open-external', 'open-file', 'save-background-image',
 ]
 for (const c of MAIN_ONLY) {
   const roles = policy[c]
@@ -126,6 +129,17 @@ assert(
   (policy['set-initial-data-dir'] || []).length === 1 && policy['set-initial-data-dir'][0] === auth.ROLE.SETUP,
   `set-initial-data-dir 应仅授权给引导窗口，实际 [${(policy['set-initial-data-dir'] || []).join(', ')}]`
 )
+// 恢复表单被引导页复用后，这三条敏感通道除主窗口外也必须给引导窗：
+//   copy-sensitive-text —— 隐私档恢复要下载/复制 12 词恢复词
+//   save-file           —— 恢复词文本文件落盘
+//   set-close-guard     —— 恢复中禁止误关窗口
+// 仍禁止给予 widget / migration 等其它角色：必须恰好是 main + setup 两个。
+for (const c of ['copy-sensitive-text', 'save-file', 'set-close-guard']) {
+  const roles = policy[c] || []
+  const expected = [auth.ROLE.MAIN, auth.ROLE.SETUP]
+  assert(roles.length === expected.length && expected.every((r) => roles.includes(r)),
+    `敏感通道「${c}」应仅授权 main + setup（恢复表单双宿主），实际 [${roles.join(', ')}]`)
+}
 // get-master-key 是安全通道的认证锚点：**凡是装了 apiClient 的窗口都要**。
 //   setup/main.js 调了 setupApiClient → 内部 setupSecureAxios → 请求时会握手 → 要 master key。
 //   widget / desktop-widget / migration 同理（都装 apiClient 且走安全通道）。

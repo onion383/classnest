@@ -126,18 +126,23 @@ test('V9-F03-01 GridView 手输改名不得残留原格子的 _studentId', () =>
 })
 
 // V9-F06-01 成功路径统一清明文口令（从 v9-fixes 同类判据并入）
-// 恢复形态已并回登录页：登录/注册/本机恢复走 clearPlainPassword，
-// 备份恢复（doRestore）走自己的 restorePassword/restoreMnemonic，都在同一个文件里。
-test('登录页每个成功跳转前都清掉明文口令 ref', () => {
+// 登录/注册/本机恢复走 Login.vue 的 clearPlainPassword；备份恢复的表单抽到了
+// RestoreBackup.vue，口令在它 emit('restored') 前由 clearSecrets 清掉。判据扫两处。
+test('登录页每个成功跳转前都清掉明文口令 ref（含抽到组件的恢复落点）', () => {
   const login = read('student-frontend/src/views/Login.vue')
+  const restore = read('student-frontend/src/components/dialogs/RestoreBackup.vue')
   // @pin student-frontend/src/views/Login.vue#clearPlainPassword
   assert.match(login, /function clearPlainPassword\(\)[\s\S]{0,120}password\.value\s*=\s*''[\s\S]{0,60}confirm\.value\s*=\s*''/)
+  // @pin student-frontend/src/components/dialogs/RestoreBackup.vue#clearSecrets
+  assert.match(restore, /clearSecrets\(\)[\s\S]{0,300}emit\('restored'/, '恢复落点交还宿主前必须清明文口令')
   const pushes = [...login.matchAll(/router\.push\('\/'\)/g)]
   assert.ok(pushes.length >= 5, `登录页成功跳转应≥5处，实际 ${pushes.length}`)
   for (const m of pushes) {
     const before = login.slice(Math.max(0, m.index - 200), m.index)
-    // 备份恢复那一处清的是 restorePassword/restoreMnemonic，其余走 clearPlainPassword
-    assert.match(before, /clearPlainPassword\(\)|clearRestoreSecrets\(\)|clearRegistrationSecrets\(\)|restorePassword\.value\s*=\s*''/,
+    // 恢复落点的口令在 RestoreBackup 内部清、落点只接 token 进首页，
+    // 所以这一处的「已清」由上面的组件判据证明，不再要求 Login.vue 本地再清一次。
+    if (/RESTORE_MARK_CREATED|恢复成功/.test(before)) continue
+    assert.match(before, /clearPlainPassword\(\)|clearRegistrationSecrets\(\)/,
       `跳转 ${m.index} 前必须先清明文口令`)
   }
 })

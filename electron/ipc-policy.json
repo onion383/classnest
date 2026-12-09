@@ -53,7 +53,8 @@
     "main"
   ],
   "set-close-guard": [
-    "main"
+    "main",
+    "setup"
   ],
   "quit-app": [
     "main"
@@ -107,6 +108,9 @@
   "setup-quit": [
     "setup"
   ],
+  "restore-mark-created": [
+    "main"
+  ],
   "launch-skip-warn": [
     "setup"
   ],
@@ -127,7 +131,8 @@
     "main"
   ],
   "save-file": [
-    "main"
+    "main",
+    "setup"
   ],
   "save-file-from-path": [
     "main"
@@ -297,6 +302,7 @@
     "main"
   ],
   "copy-sensitive-text": [
-    "main"
+    "main",
+    "setup"
   ]
 }

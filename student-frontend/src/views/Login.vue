@@ -17,10 +17,6 @@
         :aria-hidden="mode === 'recovery' ? 'true' : null"
         @submit.prevent="onPageSubmit"
       >
-        <!-- 全卡唯一的文件选择器：只收 .zip 账号备份包，选到就转去恢复专用页。
-             本机库有专门入口（忘记密码 → 使用本机信息恢复，走 /api/db-recover + 账号列表），
-             旧版 .json 包已下线；这里不再接受 .db/.json，避免「从数据库登录」和正常登录打架。 -->
-        <input ref="fileInputRef" type="file" accept=".zip" class="hidden" @change="onPickFile" />
         <!-- 登录表单 -->
         <template v-if="cardMode === 'login'">
           <h2 class="text-xl font-bold mb-4">班集登录</h2>
@@ -35,7 +31,7 @@
               注册
             </button>
           </div>
-          <button type="button" :disabled="busy" class="mt-2 bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="fileInputRef && fileInputRef.click()">
+          <button type="button" :disabled="busy" class="mt-2 bg-surface-hover px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="switchMode('restore')">
             从备份包迁移
           </button>
           <p class="text-center mt-3">
@@ -160,56 +156,8 @@
           </template>
         </template>
 
-        <!-- 从备份包迁移：两个视觉阶段（选包/口令 → 新登录密码），后端仍是一次请求。
-             分两步是为了不让三类密码同时出现 —— 一次只面对一种。 -->
-        <template v-else-if="cardMode === 'restore'">
-          <h2 class="text-xl font-bold mb-1">从备份恢复</h2>
-          <p class="text-xs text-text-muted mb-4">
-            <a class="cursor-pointer underline" role="button" tabindex="0" @click="switchMode('login')" @keydown.enter.prevent="switchMode('login')" @keydown.space.prevent="switchMode('login')">返回登录</a>
-          </p>
-
-          <!-- 第一步：选包 + 解包口令（明文包没有口令框）。
-               明文/免密档包按包内档位直接恢复，不进第二步设密。 -->
-          <template v-if="restoreStep === 'package'">
-            <button type="button" :disabled="busy" class="bg-surface-hover px-4 py-2 rounded-xl w-full mb-2 disabled:opacity-50" @click="fileInputRef && fileInputRef.click()">
-              {{ restoreZipName || (restoreZip ? '换一个备份包' : '选择账号备份包') }}
-            </button>
-            <div class="flex flex-col gap-2 mb-2">
-              <input v-if="restoreAccountName" :value="restoreAccountName" readonly placeholder="账号" aria-label="账号" autocomplete="off" class="border border-border p-2 w-full rounded-xl" />
-              <input v-pwd v-if="restoreFields.password" v-model="restorePassword" type="password" :placeholder="restoreFields.mnemonic ? '密码（与导出时一致）' : '导出密码'" aria-label="备份包密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
-              <input v-if="restoreFields.mnemonic" v-model="restoreMnemonic" :placeholder="restoreFields.password ? '或助记词（12字）' : '助记词（12字）'" aria-label="助记词（12字）" autocomplete="off" class="border border-border p-2 w-full rounded-xl" />
-            </div>
-            <p v-if="restoreError" class="text-danger text-sm mb-2">{{ restoreError }}</p>
-            <button v-if="!restoreConfirmMessage" type="button" :disabled="busy || !restoreZip" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50" @click="nextRestoreStep">
-              {{ busy ? `${restoreNeedsPassword ? '校验中' : '恢复中'} ${restoreProgress}%` : (restoreNeedsPassword ? '下一步：设置登录密码' : '恢复并进入') }}
-            </button>
-          </template>
-
-          <!-- 第二步：新登录密码（输两遍），提交时和第一步的口令一起发 -->
-          <template v-else>
-            <p class="text-xs text-text-muted mb-2">账号 {{ restoreAccountName || '—' }} · 设置新机登录密码</p>
-            <div class="flex flex-col gap-2 mb-2">
-              <input v-pwd v-model="restoreNewPassword" type="password" placeholder="新登录密码（至少 6 位）" aria-label="新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
-              <input v-pwd v-model="restoreNewConfirm" type="password" placeholder="再输一次新登录密码" aria-label="再输一次新登录密码" autocomplete="new-password" class="border border-border p-2 w-full rounded-xl" />
-            </div>
-            <p v-if="restoreError" class="text-danger text-sm mb-2">{{ restoreError }}</p>
-            <template v-if="!restoreConfirmMessage">
-              <button type="submit" :disabled="busy" class="bg-info text-text-inverse px-4 py-2 rounded-xl w-full disabled:opacity-50">
-                {{ busy ? `恢复中 ${restoreProgress}%` : '解包并恢复' }}
-              </button>
-              <button type="button" class="bg-surface-hover px-4 py-2 rounded-xl w-full mt-2" @click="restoreStep = 'package'; restoreError = ''">
-                返回上一步
-              </button>
-            </template>
-          </template>
-
-          <!-- 覆盖确认：两个步骤共用。免密档没有第二步，409 后按钮必须仍在这页出现。 -->
-          <p v-if="restoreConfirmMessage" class="text-sm mb-2">{{ restoreConfirmMessage }}</p>
-          <div v-if="restoreConfirmMessage" class="flex gap-2 mb-2">
-            <button type="button" class="bg-surface-hover px-4 py-2 rounded-xl flex-1" @click="restoreConfirmMessage = ''">取消</button>
-            <button type="button" :disabled="busy" class="bg-warning text-text-inverse px-4 py-2 rounded-xl flex-1 disabled:opacity-50" @click="doRestore(true)">确认覆盖</button>
-          </div>
-        </template>
+        <!-- 从备份包迁移：表单/状态/请求已抽到 RestoreBackup，本页只接落点（setToken + 进首页）。 -->
+        <RestoreBackup v-else-if="cardMode === 'restore'" @back="switchMode('login')" @restored="onRestoreRestored" />
 
       </form>
     </div>
@@ -225,19 +173,6 @@
       cancel-text="返回"
       @confirm="onRecoveryConfirm"
       @cancel="onPhraseCopyCancel"
-    />
-
-    <!-- 从备份恢复（超级隐私）：新恢复词只在这里出现一次，抄写确认后才落盘 -->
-    <RecoveryKeyDialog
-      v-if="mode === 'restore-phrase' && restoreRecovery"
-      :visible="true"
-      :phrase="restoreRecovery.formatted || restoreRecovery.phrase"
-      :username="restoreAccountName"
-      description="恢复后旧恢复词已失效，这是新机唯一的恢复词。请下载文本并抄写前 3 个词，确认后才会覆盖数据。"
-      confirm-text="确认已抄写，继续恢复"
-      cancel-text="返回"
-      @confirm="onRestorePhraseConfirm"
-      @cancel="mode = 'restore'"
     />
 
     <!-- 确认弹窗（覆盖恢复 / 注册完成确认） -->
@@ -290,17 +225,14 @@ import { useRouter } from 'vue-router';
 import { useNotification } from '../composables/useNotification.js';
 import { reportError } from '../utils/reportError.js';
 import AppSelect from '../components/base/AppSelect.vue';
+import RestoreBackup from '../components/dialogs/RestoreBackup.vue';
 import '../styles/dialog-transition.css';
 import { storeMediaToken, clearMediaToken } from '../utils/apiUrl';
 import { clearAuth } from '../utils/authStorage.js';
 import { fetchLocalAccounts, recoverFromLocalDb, submitRecoveredPassword } from '../utils/localRecover.js';
 import { useDisposables } from '../utils/disposables.js';
-import { createLatest } from '../utils/latestOnly.js';
-import { peekBundleMeta, bundleSecretFields, bundleNeedsNewPassword } from '../utils/zipPeek.js';
-import { applyAccountPrefs } from '../utils/accountPrefs.js';
 import { clearRefs } from '../utils/clearSensitive.js';
-import { setCloseGuard } from '../utils/closeGuard.js';
-import { INVOKE } from '../electronChannels.js';
+import { SEND, INVOKE } from '../electronChannels.js';
 
 // 弹窗类组件懒加载：打开时才加载对应 chunk
 // 悬停预取：ConfirmDialog 的 chunk 提前加载（供 @mouseenter → prefetch 使用）
@@ -323,7 +255,7 @@ const router = useRouter();
 const mode = ref('login');           // login | register | recovery | recover
 // 模板渲染用的形态：抄写密钥（recovery）阶段表单不卸载，继续按「注册」渲染留在弹窗背后。
 // 卸载会让背景里的卡片硬切一下；留着它 + 宽度收回 20rem，视觉上就是卡片自己缩了一下。
-const cardMode = computed(() => (mode.value === 'recovery' ? 'register' : mode.value === 'restore-phrase' ? 'restore' : mode.value));
+const cardMode = computed(() => (mode.value === 'recovery' ? 'register' : mode.value));
 // 卡片宽度：只有注册页要放得下最长的安全等级文案（24rem），其余 20rem —— 抄写密钥阶段也算「其余」，
 // 所以那一步是 24rem → 20rem 的连续收缩（宽度过渡见文件末尾样式），form 本身一律 w-full。
 const cardWidth = computed(() => (mode.value === 'register' ? '24rem' : '20rem'));
@@ -356,36 +288,10 @@ const recoveryPhrase = ref('');
 const draftId = ref('');             // 待确认注册草稿 id（抄写通过后真正建库）
 const restoredUsername = ref('');
 const busy = ref(false);
-// 敏感 ref 的三组出口（v11 · I 类）：成功、失败、取消、换包都调同一个函数，
-// 不再逐个 catch 手写 `.value = ''` —— 漏一处就把明文留在内存里。
-const clearRestoreSecrets = () => clearRefs([restorePassword, restoreMnemonic, restoreNewPassword, restoreNewConfirm, restoreRecovery, restorePhraseConfirmed]);
+// 敏感 ref 出口（v11 · I 类）：成功/失败/取消都清，漏一处就把明文留在内存里。
+// 备份恢复那组敏感 ref 已随组件抽走，组件内部自己按同样规则清。
 const clearRegistrationSecrets = () => clearRefs([recoveryPhrase, draftId]);
 const clearPhraseRecoverSecrets = () => clearRefs([recoverPhrase, password, confirm]);
-// 文件选择器唯一入口：选 .zip 后在本页切到 restore 形态。
-const fileInputRef = ref(null);
-// 备份包迁移：File 只留句柄不读内容（几百 MB 的包读进 JS 堆会顶爆渲染进程）。
-// 口令框由包内 bundle.json 探测决定显示哪些；解析失败一律显示，宁可多问一句。
-const restoreZip = ref(null);
-const restoreZipName = ref('');
-const restoreAccountName = ref('');
-const restoreFields = ref({ password: false, mnemonic: false });
-// 明文/免密档包恢复后仍免密，不显示设密步骤；默认 true，读不到档位时保守多问一句。
-const restoreNeedsPassword = ref(true);
-const restorePassword = ref('');
-const restoreMnemonic = ref('');
-// V11-INCR-10：隐私档预检返回的新恢复词草稿；抄写确认后才随恢复请求提交。
-const restoreRecovery = ref(null);
-const restorePhraseConfirmed = ref(false);
-// 新登录密码：与导出密码一起提交，服务端在临时目录验过才替换旧数据。
-const restoreNewPassword = ref('');
-const restoreNewConfirm = ref('');
-const restoreError = ref('');
-const restoreConfirmMessage = ref('');
-// 大包上传进度：0~100 是真实字节进度；到 100 后后端还在解包/验钥匙，按钮改显示「校验中…」。
-const restoreProgress = ref(0);
-const restoreZipGuard = createLatest();
-// 恢复表单两个视觉阶段：选包/解包口令 → 新登录密码。后端仍是一次请求。
-const restoreStep = ref('package');
 const confirmVisible = ref(false);
 const confirmMounted = ref(false);
 const confirmMessage = ref('');
@@ -437,27 +343,14 @@ function switchMode(m) {
     recoveredAccount.value = '';
     recoveredUser.value = null;
   }
-  // 进出备份恢复都把这一路的口令与包句柄清干净，别带到下一次登录/恢复。
-  if (m !== 'restore') {
-    restoreZip.value = null; restoreZipName.value = ''; restoreAccountName.value = '';
-    clearRestoreSecrets();
-    restoreError.value = '';
-    restoreConfirmMessage.value = '';
-    restoreProgress.value = 0;
-    restoreNeedsPassword.value = true;
-    restoreStep.value = 'package';
-    restoreZipGuard.invalidate();
-  }
+  // 备份恢复的表单状态随 RestoreBackup 组件卸载自动清空，不必在这里手动清。
 }
 // 所有形态共用同一个 <form>（模板里按 mode 分支），Enter / 提交都从这里分派。
 function onPageSubmit() {
   if (mode.value === 'login') return login();
   if (mode.value === 'register') return register();
   if (mode.value === 'recover') return onRecoverSubmit();
-  // 恢复形态：第一步 Enter 也只前进到第二步，不误触真正的恢复请求。
-  if (mode.value === 'restore') {
-    return restoreStep.value === 'password' ? doRestore(false) : nextRestoreStep();
-  }
+  // 恢复形态的表单在 RestoreBackup 内部，submit 由组件自己的按钮处理（外层 form 不再接它）。
 }
 // 卡片高度过渡：高度是内容撑出来的 auto，光改宽度接不上旧高度，只能
 // 「换内容前记旧高 → 换完量新高 → 播一段 height 动画 → 结束交还 auto」。
@@ -507,9 +400,8 @@ async function animateCardHeight() {
   anim.onfinish = done;
   d.timeout(done, HEIGHT_ANIM_MS + 80);   // onfinish 没派发（被打断 / 环境异常）时兜底
 }
-// restoreStep 也要进监听：恢复第一步→第二步 mode 没变，漏掉就会瞬跳；
-// restoreFields 是选包后按包内内容显隐口令框，换包时同样要跟着长高/收矮。
-watch([mode, securityLevel, recoverStep, restoreStep, restoreFields], () => { void animateCardHeight(); });
+// 恢复表单内部的步骤变化不再走外层卡片动画（组件已在自己的容器里处理）。
+watch([mode, securityLevel, recoverStep], () => { void animateCardHeight(); });
 // 找回密码「本机账号列表」是异步到货的：列表撑高卡片那一刻也走同一段动画。
 // 空数组要跳过 —— 打开该步骤时会先赋一次 []，那时高度没变，别白播一段。
 watch(recoverAccounts, (list) => {
@@ -532,163 +424,20 @@ function onLevelTipCancel() {
   securityLevel.value = '';
   nextTick(() => { levelTipSuppress.value = false; });
 }
-// 「从备份包迁移」——只收 .zip 账号备份包，在本页切到恢复形态。
-// 本机已有库文件走「忘记密码 → 使用本机信息恢复」（/api/db-recover + 账号列表），
-// 不再从文件选择器进；旧版 v2 .json 整库包早已下线。
-//
-// 为什么用渲染层 <input type="file"> 而不是主进程的原生 dialog：
-// 主进程那条只能给**路径**，而渲染层没有 fs —— .zip 这种几百 MB 的整包拿不到 File
-// 就没法 multipart 上传。File 是惰性句柄，上传时由 Chromium 流式读盘，不进 JS 堆。
-// 代价是丢了「记住上次目录」（那是原生 dialog 才有的），首次打开落在浏览器记的位置。
-async function onPickFile(e) {
-  const file = (e.target && e.target.files && e.target.files[0]) || null;
-  // 不清空的话，同一个文件第二次选不会触发 change
-  if (e.target) e.target.value = '';
-  if (!file) return;
-  const name = file.name || '';
-
-  if (!/\.zip$/i.test(name)) {
-    return useNotification().error('请选择 .zip 账号备份包；本机已有库请用「忘记密码 → 使用本机信息恢复」');
-  }
-  clearRestoreSecrets(); // 换包时上一轮口令不能留到新包
-  restoreZip.value = file;
-  restoreZipName.value = name;
-  restoreError.value = '';
-  restoreConfirmMessage.value = '';
-  restoreProgress.value = 0;
-  restoreStep.value = 'package'; // 换包一定回到第一步
-  mode.value = 'restore';
-  // 读包开头 64KB 判断「要不要输口令」+ 拿账号名；失败一律当 null，
-  // 界面会退回「两个口令框都显示」，不会误藏该填的框（用户实测踩过的坑）。
-  const token = restoreZipGuard.begin();
-  const meta = await peekBundleMeta(file);
-  if (!restoreZipGuard.isCurrent(token)) return; // 已经换了另一个包
-  restoreAccountName.value = String((meta && meta.account && meta.account.username) || (meta && meta.username) || '');
-  restoreFields.value = bundleSecretFields(meta);
-  restoreNeedsPassword.value = bundleNeedsNewPassword(meta);
-}
-
-// 恢复：第一步把包交给后端预检（只验包/口令，不落盘），过了才进设密步；
-// 明文/免密档没有设密步，第一步直接走 doRestore 的一次请求。
-async function nextRestoreStep() {
-  if (!restoreZip.value) return useNotification().warning('请选择账号备份包');
-  const f = restoreFields.value;
-  if ((f.password || f.mnemonic) && !restorePassword.value && !restoreMnemonic.value) {
-    return useNotification().warning(f.mnemonic ? '请输入密码或助记词' : '请输入导出时设置的数据库密码');
-  }
-  restoreError.value = '';
-  restoreConfirmMessage.value = '';
-  // 明文/免密档保持原档位：没有新密码可设，第一步按钮直接触发恢复。
-  if (!restoreNeedsPassword.value) return doRestore(false);
-  // 口令对错只有后端那套解密实现说了算：预检失败就停在第一步，错误就地显示。
-  busy.value = true;
-  restoreProgress.value = 10; // 点下去就有数字，不用等第一次上传事件
-  let ok = false;
-  try {
-    const fd = new FormData();
-    fd.append('file', restoreZip.value);
-    if (restorePassword.value) fd.append('password', restorePassword.value);
-    if (restoreMnemonic.value) fd.append('mnemonic', restoreMnemonic.value);
-    const res = await axios.post('/api/account/restore-zip-offline/precheck', fd, {
-      onUploadProgress: (e) => {
-        // 映射到 10~70：后端还在验钥匙，别让百分比提前顶到 100
-        if (e.total) restoreProgress.value = Math.min(70, 10 + Math.round(e.loaded * 60 / e.total));
-      },
-    });
-    const data = res.data || {};
-    // 真正解包出来的档位比 peek 更准（整包加密时 peek 只读头部，可能降级）。
-    if (data.account && data.account.username) restoreAccountName.value = data.account.username;
-    if (data.account && data.account.level) {
-      restoreNeedsPassword.value = bundleNeedsNewPassword({ account: data.account });
-    }
-    // 隐私档：新恢复词只在这里出现一次，抄写确认后随恢复请求提交；旧词换机后失效。
-    restoreRecovery.value = data.recovery || null;
-    restoreProgress.value = 100;
-    ok = true;
-  } catch (err) {
-    const data = (err.response && err.response.data) || {};
-    restoreError.value = data.error || '备份包校验失败';
-    clearRestoreSecrets();
-    if (!data.error) reportError(err, { action: '校验备份包' });
-  } finally {
-    busy.value = false;
-  }
-  if (ok) restoreStep.value = 'password';
-}
-
-async function doRestore(confirmed) {
-  if (!restoreZip.value) return useNotification().warning('请选择账号备份包');
-  const f = restoreFields.value;
-  if ((f.password || f.mnemonic) && !restorePassword.value && !restoreMnemonic.value) {
-    return useNotification().warning(f.mnemonic ? '请输入密码或助记词' : '请输入导出时设置的数据库密码');
-  }
-  // 新登录密码和导出密码是两件事：后者解包，前者写进新库。
-  // 必须两遍一致才发请求 —— 写错就等于恢复出一个自己登不进去的库。
-  // 明文/免密档没有这道密码，别把账号悄悄升级成密码模式。
-  if (restoreNeedsPassword.value) {
-    if (String(restoreNewPassword.value || '').length < 6) {
-      return useNotification().warning('请设置新登录密码（至少 6 位）');
-    }
-    if (restoreNewPassword.value !== restoreNewConfirm.value) {
-      return useNotification().warning('两次输入的新登录密码不一致');
-    }
-  }
-  // V11-INCR-10：隐私档必须先抄写新恢复词才落盘。标记未置时打开抄写弹窗，
-  // 确认回调置标记后重进本函数；旧数据在抄完前一根指头都不动。
-  if (restoreRecovery.value && !restorePhraseConfirmed.value) {
-    mode.value = 'restore-phrase';
-    return;
-  }
-  busy.value = true;
-  setCloseGuard(true);
-  restoreProgress.value = 10;
-  restoreError.value = '';
-  // 重试（含「确认覆盖」）时先收起上一次的确认提示，否则失败后界面同时挂着
-  // 「恢复失败」和「确认覆盖」两组按钮，看不出到底停在哪一步。
-  restoreConfirmMessage.value = '';
-  try {
-    const fd = new FormData();
-    fd.append('file', restoreZip.value);
-    if (restorePassword.value) fd.append('password', restorePassword.value);
-    if (restoreMnemonic.value) fd.append('mnemonic', restoreMnemonic.value);
-    if (restoreNeedsPassword.value) fd.append('newPassword', restoreNewPassword.value);
-    if (restoreRecovery.value) {
-      fd.append('draftId', restoreRecovery.value.draftId);
-      fd.append('phrase', restoreRecovery.value.phrase);
-    }
-    if (confirmed) fd.append('confirm', 'true');
-    const res = await axios.post('/api/account/restore-zip-offline', fd, {
-      onUploadProgress: (e) => {
-        // 映射到 10~70：后端还要写临时库和落盘，别提前顶到 100
-        if (e.total) restoreProgress.value = Math.min(70, 10 + Math.round(e.loaded * 60 / e.total));
-      },
-    });
-    applyAccountPrefs(res.data.prefs);
-    restoreProgress.value = 100;
-    // 恢复 + 设密一次完成：后端用新密码写好库才签发登录态，前端直接进首页。
-    // 清残留 token 放在成功后：上传前清会动到 multipart 的安全通道握手。
-    clearAuth();
-    clearMediaToken();
-    setToken(res.data.token);
-    storeMediaToken(res.data.mediaToken);
-    setCurrentUser(res.data.user);
-    clearRestoreSecrets();
-    useNotification().success(confirmed ? '已覆盖本机数据，恢复完成' : '恢复成功');
-    router.push('/');
-  } catch (err) {
-    const data = (err.response && err.response.data) || {};
-    if (data.needConfirm) {
-      restoreConfirmMessage.value = data.message || '本机已存在该账号的班级，是否确认覆盖？';
-      useNotification().info('该账号在本机已存在，请确认后覆盖恢复');
-    } else {
-      restoreError.value = data.error || '恢复失败';
-      clearRestoreSecrets();
-      if (!data.error) reportError(err, { action: '恢复备份' });
-    }
-  } finally {
-    busy.value = false;
-    setCloseGuard(false);
-  }
+// RestoreBackup 恢复成功的落点：写登录态 → 进首页 → 补写建号标记。
+// 组件只负责解包/请求，窗口与路由是登录页（主窗口）的职责，所以留在这里。
+// clearAuth/clearMediaToken 放写新 token 前：上传前清会动到 multipart 安全通道握手。
+function onRestoreRestored({ token, mediaToken, user, confirmed }) {
+  clearAuth();
+  clearMediaToken();
+  setToken(token);
+  storeMediaToken(mediaToken);
+  setCurrentUser(user);
+  // 从引导页进来恢复的场景没走过 SETUP_COMPLETE，不补标记下次启动会反复弹引导。
+  // best-effort，失败不阻塞进入。
+  window.electron?.send?.(SEND.RESTORE_MARK_CREATED);
+  useNotification().success(confirmed ? '已覆盖本机数据，恢复完成' : '恢复成功');
+  router.push('/');
 }
 
 // 设初始密码：只带恢复时发的一次性凭据，成功后直接用刚设的密码走常规 login，
@@ -755,14 +504,6 @@ function onRecoveryConfirm() {
   confirmMessage.value = '恢复密钥是忘记密码后唯一的恢复凭证，在这里只会出现一次，请仔细检查恢复密钥是否已经保存到安全的地方，如果密码和恢复密钥同时丢失，将会无法访问该账号';
   confirmVisible.value = true;
 }
-// 隐私档恢复：抄写确认后标记已确认，重进 doRestore 才真正发请求落盘。
-// 弹窗内的下载 / 前 3 词校验由 RecoveryKeyDialog 完成，这里只接「已确认」信号。
-function onRestorePhraseConfirm() {
-  restorePhraseConfirmed.value = true;
-  mode.value = 'restore';
-  void doRestore(false);
-}
-
 async function confirmRecovery() {
   confirmVisible.value = false;
   busy.value = true;

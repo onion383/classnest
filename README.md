@@ -33,6 +33,11 @@
 </p>
 
 <p align="center">
+  安装包<strong>未做代码签名</strong>，首次运行可能出现「Windows 已保护你的电脑」——点「更多信息 → 仍要运行」即可。
+  <br>遇到问题请附上运行日志：应用内「设置 → 路径设置 → 打开日志」。
+</p>
+
+<p align="center">
   <img src="doc/image/readme/root/01-overview.png" style="border-radius: 10px" alt="班集首页：班级信息、今日课程、值日、请假概览" />
 </p>
 

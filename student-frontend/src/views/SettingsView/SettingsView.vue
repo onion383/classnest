@@ -756,6 +756,26 @@
           <p class="text-xs text-text-muted ml-40">全部本机数据的唯一根目录，修改会整体搬迁并重启应用服务。</p>
         </div>
 
+        <!-- 日志路径：位置由数据目录决定（<dataDir>\logs），不单独可配 —— 所以没有「修改」。
+             用户需要它的场景只有两个：反馈问题时贴路径、出问题时直接翻日志。
+             **为什么是「外部打开」而不是应用内预览**：查日志的典型时机正是「应用已经不正常」——
+             组件崩了、界面白屏、登录进不去；应用内预览器与出问题的界面同属一个渲染进程，会一起失效，
+             而记事本/编辑器不依赖本应用。观察者不能依赖被观察的系统。 -->
+        <div class="border-t border-border pt-6">
+          <div class="flex items-center gap-4 mb-2">
+            <div class="w-40 flex-shrink-0 flex items-center gap-1.5">
+              <label class="text-sm font-medium text-text">日志路径</label>
+              <AppHelp text="运行日志固定放在数据目录下的 logs 里，不能单独修改。遇到问题时把 startup.log、backend.log 发给开发者即可" aria-label="日志路径说明" />
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="truncate text-sm text-text-secondary border border-border bg-bg px-3 py-2 rounded-lg" :title="logsDir">{{ logsDir || '加载中…' }}</div>
+            </div>
+            <button @click="copyPath(logsDir)" :disabled="!logsDir" class="bg-info hover:bg-info-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50 whitespace-nowrap">复制路径</button>
+            <button @click="openLogsDir" :disabled="!logsDir" class="bg-success hover:bg-success-hover text-text-inverse px-4 py-2 rounded transition-theme disabled:opacity-50 whitespace-nowrap">打开文件夹</button>
+          </div>
+          <p class="text-xs text-text-muted ml-40">随数据目录走，不能单独修改；反馈问题时把这里的日志附上。</p>
+        </div>
+
         <!-- 截图落点：留空则用默认目录，只影响截图，不动数据目录 -->
         <div class="border-t border-border pt-6 space-y-6">
           <div>
@@ -1355,6 +1375,9 @@ const loaded = ref(false)
 const _fromMainHandler = ref(null)
 // 数据目录（唯一可配置的目录）
 const dataDir = ref('')
+// 运行日志目录（主进程算好的绝对路径，见 get-data-directories 的 logsDir）。
+// 渲染层不自己拼 `${dataDir}\logs`：dataDir 可被改到别的盘，拼错了会静默打开一个不存在的目录。
+const logsDir = ref('')
 const busyDataDir = ref(false)
 // 安全等级（仅当前账号）：plain / nopass / password / privacy
 const securityLevel = ref('')
@@ -1800,7 +1823,7 @@ const ctx = {
   semesters, semesterId, semesterNameDraft, showRenameSemester, newSemesterName, showAddSemester,
   showDeleteSemester, busySemester, busySemesterDate, semesterStart, semesterEnd, semesterDateErrorText,
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
-  screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir,
+  screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir, logsDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
   securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, undoError, undoRetention, selectedThemeId, mergeNotifications,
   bgImageUrl, bgImageFileName, perfProcs, perfTopRatio, perfAlive, perfTotal, perfAvg, perfMax,
@@ -1841,7 +1864,7 @@ const {
   onDialogCancel, onDialogConfirm, onFastStartupChange, onFollowSystemChange, onGlassOpacityChange, onIconStyleChange,
   onMergeNotificationsChange, onPrivacyPhraseSaved, onRollcallExcludeAbsentChange, onRollcallIncludeProvisionalChange, onSecurityLevelChange, onLoginPolicyChange, onSelectMode, onSelectSemester,
   onSettingsSearchBlur, onSettingsSearchFocus, onThemeSelect, onToolboxChange,
-  onUsbAutoOpenChange, openAddSemester, openClassDialog, openDeleteAccount, openDeleteClass, openDir, openModal, openRenameSemester,
+  onUsbAutoOpenChange, openAddSemester, openClassDialog, openDeleteAccount, openDeleteClass, openDir, openLogsDir, copyPath, openModal, openRenameSemester,
   purgeThumbs, sweepThumbs, vacuumDb, cancelVacuumWait, clearLogs, clearCache,
   recycleAll, redoEntry, requestDeleteSemester, restartAll, restartBackend, restartFrontend,
   restartWidget, renameClassFromSettings, saveClassInfoFromSettings, saveSemesterName, saveSemesterSettings, selectDiskSegment, selectFolder, showDiskTip,

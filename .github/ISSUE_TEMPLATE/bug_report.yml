@@ -1,0 +1,98 @@
+name: 问题反馈
+description: 报告一个 bug 或使用中遇到的异常
+title: "[反馈] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量填全下面几项——尤其**版本号**和**日志**，
+        没有这两样时排查基本靠猜。
+
+        **提交前请先搜索已有 issue**：重复或高度类似的问题会被关闭，
+        并请到已有 issue 下继续讨论（那里可能已经有结论或临时解法）。
+
+        日志位置：应用内「设置 → 路径设置 → 打开日志」，
+        或在数据目录的 `logs/` 下（`startup.log`、`backend.log`、`inp.log`）。
+
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索过现有 issue，没有重复或类似的问题（有的话我直接去那条下补充）
+          required: true
+
+  - type: dropdown
+    id: version
+    attributes:
+      label: 应用版本
+      description: 见「设置 → 关于」，或安装包文件名
+      options:
+        - 0.1.0
+        - 更早的版本
+        - 不确定
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      description: "例如：Windows 11 23H2 64 位"
+      placeholder: Windows 11 23H2 64 位
+    validations:
+      required: true
+
+  - type: dropdown
+    id: security
+    attributes:
+      label: 账号安全等级
+      description: 超级隐私模式下很多操作要重新解锁，排查路径不同，所以单独问
+      options:
+        - 明文（无密码）
+        - 有登录密码
+        - 超级隐私模式
+        - 多个账号 / 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 你期望的结果 vs 实际看到的结果
+      placeholder: 点「切换班级」后，提示该班级数据升级失败，无法进入。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 越具体越好；只在特定班级或特定操作后出现，请写明
+      placeholder: |
+        1. 打开应用，登录 xxx
+        2. 点右上角班级 → 切到「高一(2)班」
+        3. 出现提示……
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: |
+        把 `logs/` 下最近修改的 `startup.log`、`backend.log` 内容贴在这里（可直接拖入文件）。
+        日志里含本机路径与账号名，介意可先替换掉再贴。
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他
+      description: 截图、录屏、是否刚升级过版本、是否改过数据目录等
+    validations:
+      required: false

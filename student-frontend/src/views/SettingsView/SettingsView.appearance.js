@@ -191,6 +191,9 @@ export function useSettingsAppearance(ctx) {
         const res = await window.electron?.invoke(INVOKE.GET_DATA_DIRECTORIES)
         if (res) {
           ctx.dataDir.value = res.dataDir
+          // logsDir 由主进程给绝对路径（resolveDataDir()/logs）。不在这里拼字符串：
+          // 数据目录可被搬到别的盘，拼错的路径打开时只会「目录不存在」。
+          ctx.logsDir.value = res.logsDir || ''
           ctx.screenshotDir.value = res.screenshotDir || ''
         }
       } catch (_) {} // best-effort: 截图目录读不到时按默认处理
@@ -355,6 +358,39 @@ export function useSettingsAppearance(ctx) {
         await window.electron?.invoke(INVOKE.OPEN_FOLDER, path)
       } catch (err) {
         console.error('打开文件夹失败:', err)
+      }
+    },
+    // 复制日志路径：用户报 bug 时要贴的就是这一串。
+    // 剪贴板在 file:// 或非安全上下文里可能不可用（Electron 下通常是可用的），
+    // 失败时不要静默 —— 告诉用户「手动选中路径框复制」是唯一可行退路。
+    async copyPath(path) {
+      if (!path) return
+      try {
+        await navigator.clipboard.writeText(path)
+        ctx.notifySuccess('路径已复制')
+      } catch (err) {
+        console.error('复制路径失败:', err)
+        ctx.notifyError('复制失败，可手动选中路径框复制')
+      }
+    },
+    // 打开运行日志目录。**走系统外壳，不做应用内预览**（2026-12-11 定）：
+    //   查日志的典型时机恰恰是「应用已经不正常」——组件崩了、界面白屏、登录进不去。
+    //   应用内预览器跑在同一个渲染进程里，会跟出问题的界面一起失效；记事本/编辑器不依赖本应用，
+    //   所以这条唯一可靠的出口必须是外部的。
+    // 复用 open-folder 通道（shell.openPath），不新增 IPC。与 openDir 的差别只在失败要说出来：
+    // 日志目录理论上一定存在，打不开通常是权限或目录被删，静默失败会让用户以为按钮没生效。
+    async openLogsDir() {
+      const dir = ctx.logsDir.value
+      if (!dir) {
+        ctx.notifyError('日志目录尚未加载，请稍后重试')
+        return
+      }
+      try {
+        const res = await window.electron?.invoke(INVOKE.OPEN_FOLDER, dir)
+        if (res && res.success === false) ctx.notifyError(res.error || '打开日志目录失败')
+      } catch (err) {
+        console.error('打开日志目录失败:', err)
+        ctx.notifyError('打开日志目录失败')
       }
     },
     async selectFolder(type) {

@@ -98,7 +98,7 @@ classnest/
 
 **`ipcMain.on`（单向通道）**：
 
-`quit-app`（退出应用）、`show-native-context-menu`（显示原生右键菜单）、`ai-context-menu`（AI 右键菜单）、`theme-chrome`（主题边框）、`migration-ready`（迁移窗口就绪）、`migration-dismiss`（迁移结果回报）、`setup-ready`（引导界面就绪）、`launch-skip-warn`（忽略低版本提示）、`launch-open-download`（打开系统下载页）、`setup-complete`（引导完成）、`setup-quit`（退出引导）。
+`quit-app`（退出应用）、`show-native-context-menu`（显示原生右键菜单）、`ai-context-menu`（AI 右键菜单）、`theme-chrome`（主题边框）、`migration-ready`（迁移窗口就绪）、`migration-dismiss`（迁移结果回报）、`setup-ready`（引导界面就绪）、`launch-skip-warn`（忽略低版本提示）、`launch-open-download`（打开系统下载页）、`setup-complete`（引导完成）、`restore-mark-created`（备份恢复成功后补写建号标记：全新安装从引导页恢复时若漏写，下次启动仍判成引导，只收主窗口的 sender）、`setup-quit`（退出引导）。
 
 其余通道由各模块的 `registerXxxIpc()` 注册（见 [modules.md](./modules.md) 与 [README.md](./README.md) 第 2.6 节）。
 

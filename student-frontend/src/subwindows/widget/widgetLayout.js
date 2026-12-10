@@ -17,7 +17,7 @@ export const LAYOUT = Object.freeze({
   ICON_OFF_Y: 368,
 })
 
-const { ICON, GAP, PANEL_W, PANEL_H } = LAYOUT
+const { ICON, PANEL_W, PANEL_H } = LAYOUT
 
 // 面板预留区左上角相对「图标左上角」的偏移，与 CSS 四向端部对齐一一对应：
 //   right: left:292 top:368 → (+56, +0)   —— 图标顶边与面板顶边齐平

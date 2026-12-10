@@ -74,7 +74,7 @@ import { setCloseGuard } from '../../utils/closeGuard.js'
 import { createLatest } from '../../utils/latestOnly.js'
 import { useDisposables } from '../../utils/disposables.js'
 
-const props = defineProps({
+defineProps({
   // 引导页里嵌在窄卡片中，收窄上下间距；登录页走标准间距
   compact: { type: Boolean, default: false },
   hideTitleLink: { type: Boolean, default: false },

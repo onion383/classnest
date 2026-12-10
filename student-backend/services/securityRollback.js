@@ -13,7 +13,6 @@
 // =========================================================================
 
 const fs = require('fs');
-const path = require('path');
 const dbManager = require('../dbManager/dbManager');
 const { unwrapKey } = require('../dbManager/dbManager.base');
 const conn = require('../dbManager/dbManager.conn');

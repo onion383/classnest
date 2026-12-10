@@ -238,6 +238,12 @@ classnest/
 - **注意点**：`kind` 必须是归一后的 `office`（后端按魔数分出 `ooxml` / `ole`，见 4-1）；`viewMode` 同时兼容旧值，否则历史 Office 收据点开没反应。
 - **使用方**：`FeeManagement`（懒加载）。
 
+#### [RestoreBackup.vue](../../../../student-frontend/src/components/dialogs/RestoreBackup.vue) · 从备份恢复
+- **定位**：登录页与引导页共用的「从备份包恢复」表单（不是弹窗外壳，可嵌进卡片）。两步：选包 + 导出口令 → 设新登录密码；免密档跳过第二步直接恢复。
+- **对外接口**：`props`：`compact`（引导页窄卡片收窄间距）、`hideTitleLink`（隐藏「返回登录」链接）、`backLabel`（链接文案，默认「返回登录」）、`externalNav`（隐藏组件内按钮，由引导页底栏的「上一步 / 下一步」驱动，避免两套入口）；`emits`：`back`（返回登录）、`restored`（恢复成功，宿主写登录态并进首页）、`state`（阶段 / 是否需要导出口令 / 进度，供外层步骤条）。
+- **内部实现**：`<input type="file">` 只留 `File` 句柄不读内容（几百 MB 的包读进 JS 堆会顶爆渲染进程）；先 `peekBundleMeta` 读包内档位，决定要不要口令框、要不要设新密码；后端回 `needConfirm` 时进覆盖确认（`确认覆盖` 才带 `confirmed:true` 重发）；隐私档的新恢复词经 `RecoveryKeyDialog` 抄写确认后才随请求落盘；`createLatest` 挡重复提交、`setCloseGuard` 挡恢复途中误关窗口。
+- **使用方**：`Login.vue`（登录页「从备份包迁移」）、`Setup.vue`（引导步骤）。
+
 #### [AccountDataDialog.vue](../../../../student-frontend/src/components/dialogs/AccountDataDialog.vue) · 账号数据管理
 - **定位**：从系统设置「空间管理 → 管理」打开，管理 AI 聊天记录、历史快照、相册回收站、收据回收站的占用、保留偏好与清除。
 - **对外接口**：`props`：`visible`；`emits`：`update:visible`、`view`（打开聊天记录）、`viewSnapshots`（打开快照选择层）、`changed`（清除后通知父级重新统计）。

@@ -320,7 +320,49 @@ function ensureIndex() {
     );
   `);
   ensureAccountsSchema(indexDb);
+  migrateIndexDb(indexDb);
   return indexDb;
+}
+
+// 索引库自己也要有版本基线。**这是全项目第一处真正调用 runMigrations 的地方**。
+//
+// 为什么在索引库打开处接：
+//   · 它由主密钥加密，启动时必定能打开，与「有没有密码」无关；
+//   · 班级库在超级隐私模式下要等用户输入密码/恢复词才能解出钥匙（wrapped_key 为空），
+//     启动阶段根本打不开 —— 所以班级库的升级不在**打开路径**里做，
+//     只在启动预热时对「上次用的那个库」补一次（可开才升，见 dbManager.conn.js 的 migrateWarmDb）；
+//   · 另外 registryListValid() 会为了「列账号」把每个普通班的库都打开一次，
+//     迁移若挂在通用打开路径上，打开登录页就会顺手升级所有班，失败还会让该班从列表里消失。
+//
+// expected 传 null：snapshot.js 只描述班级库（32 张业务表 + 15 视图），不适用于 index.db；
+// 传错会让 assertConverged 把「索引库没有 students 表」当成漂移而拒启。
+// 索引库结构由 ensureIndex() 自己的 CREATE TABLE IF NOT EXISTS 保证，不参与对账。
+function migrateIndexDb(db) {
+  let migrations
+  try {
+    migrations = require('../migrations')
+  } catch (e) {
+    // 迁移模块加载失败不等于库有问题：按「拒启」处理，避免带着未知状态继续跑
+    console.error('[migrate] 迁移模块加载失败：', e.message)
+    throw e
+  }
+  try {
+    const r = migrations.runMigrations(db, { expected: null })
+    if (r.skipped) {
+      console.log(`[migrate] index.db 已是最新（v${r.to}），本次未改动`)
+    } else {
+      console.log(`[migrate] index.db 升级完成：v${r.from} → v${r.to}，applied: [${r.applied.join(', ')}]`)
+    }
+  } catch (err) {
+    // 失败必须让启动停下：带着「结构版本对不上」的库继续跑，比拒启更危险。
+    // 现场以 `[migrate]` 前缀进日志；「数据升级未完成」的用户侧提示待接（清单 1.1 ⑥ 的剩余项）。
+    console.error('[migrate] index.db 升级失败：', err.message)
+    // 关掉并清空缓存：否则 ensureIndex() 下次会直接返回这个「迁移失败」的半成品连接，
+    // 之后每个请求都以为库已就绪，失败原因再也不会被重试或上报。
+    try { db.close() } catch (_) { /* best-effort: 关闭失败不影响抛错 */ }
+    indexDb = null
+    throw err
+  }
 }
 
 // ---------- 多班级：账号表 ----------

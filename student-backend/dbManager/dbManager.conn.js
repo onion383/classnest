@@ -246,6 +246,36 @@ function rememberedDb() {
   }
 }
 
+// 启动预热时顺手把「上次用的那个班」校验 + 升级掉。
+//
+// 为什么只在这一处：
+//   · 这里已经拿到了库钥匙（能打开 = 能升级），且只在启动时跑一次，不会跟着每个请求；
+//   · **不能**挂到 getConn 的通用路径上 —— 登录页列账号（registryListValid）会对每个
+//     非隐私班各开一次库，挂上去就等于「打开登录页就把所有班都升级一遍」。
+//   · 隐私库走不到这里：warmupMostRecent 在 protect===1 时已提前 return（钥匙只在登录后内存里）。
+//
+// expected 传 snapshot：班级库有 32 张业务表 + 15 个视图，才有「校验」可谈；
+// 索引库那边传 null（snapshot 不描述它，见 dbManager.base.js 的 migrateIndexDb）。
+//
+// 失败不阻断启动：外层 warmupMostRecent 是 best-effort，首屏请求照旧自己冷开。
+// 但失败必须留一行日志 —— 否则「升级没做成」在用户那边表现为无声的版本落后。
+function migrateWarmDb(conn, slug) {
+  try {
+    // 懒加载，避免 dbManager 与 migrations 在模块顶层互相 require
+    const { runMigrations } = require('../migrations');
+    const { EXPECTED } = require('../migrations/snapshot');
+    const r = runMigrations(conn, { expected: EXPECTED });
+    if (r.skipped) {
+      try { console.log(`[migrate] ${slug} 结构校验通过（v${r.to}）`); } catch (_) { /* best-effort */ }
+    } else {
+      try { console.log(`[migrate] ${slug} 升级完成：v${r.from} → v${r.to}，applied: [${r.applied.join(', ')}]`); } catch (_) { /* best-effort */ }
+    }
+  } catch (err) {
+    try { console.error(`[migrate] ${slug} 升级失败：`, err.message); } catch (_) { /* best-effort */ }
+    throw err;
+  }
+}
+
 // 首屏第一笔同步开销的提前量（2026-11-14 打包版精确归因）：
 // 第一个请求进 auth 的 withDb 时才**第一次**开账号库，「KDF + openFile」实测 41~58ms；
 // better-sqlite3 是同步的，这一笔会把同时到达的另外 4 个首屏请求
@@ -268,7 +298,8 @@ function warmupMostRecent() {
     const encrypted = rec.encrypted !== 0;
     const passphrase = encrypted ? unwrapKey(rec.wrapped_key) : null;
     const t0 = Date.now();
-    getConn(slug, passphrase, encrypted);
+    const conn = getConn(slug, passphrase, encrypted);
+    migrateWarmDb(conn, slug);
     if (process.env.PERF_STARTUP === '1') {
       try { console.log(`[boot] 预热账号库 ${slug} ${Date.now() - t0}ms`); } catch (_) { /* best-effort: 预热账号库失败时首屏请求会自己冷开 */ }
     }

@@ -17,17 +17,23 @@
 const ledger = require('./ledger')
 const { converge, assertConverged } = require('./converge')
 
-// 版本清单。**空数组 = 现在没有任何迁移**：全新库由 schema 层直接建到最新形态，
-// 不需要从 v1 逐个补。等第一版发出去以后，加字段就在下面追加一条。
+// 版本清单。**这里只声明「本版新增了什么」，绝不引用当前全量清单**（全量在 snapshot.js）。
 //
-// 一条步骤长这样（只声明自己那一版新增的东西，绝不引用「当前全量清单」）：
+// v1 是 0.1.0 的基线：没有 structure、没有 data，落库动作只有「账本记一行 + user_version = 1」。
+// 为什么空步骤也要占一个版本号：0.1.0 一旦发出去，用户盘上的库就处在这个形态，
+// 后续版本必须知道「v1 已经发布过」——否则 0.2.0 只能从 0 起步，
+// 等于假装 0.1.0 的结构从没发过，账本与库头也就失去了「已发布」这个锚点。
+//
+// 一条步骤长这样（只声明自己那一版新增的东西）：
 //   {
 //     version: 2,                      // 整数，与 user_version 同口径
 //     name: 'students-show-column',    // 账本里给人看，改完就别再动
 //     structure: { students: { 是否住校: "TEXT NOT NULL DEFAULT ''" } },
 //     data(db) { /* 只有要 SELECT 出数据时才写；写了就自动单独开事务 */ },
 //   }
-const STEPS = []
+const STEPS = [
+  { version: 1, name: '0.1.0 基线' },   // 无 structure、无 data：空跑一趟，只记账
+]
 
 // 代码认知的最新版本：清单里最大那个；没有迁移时是 0。
 function codeVersion(steps) {

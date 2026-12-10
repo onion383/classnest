@@ -1,0 +1,97 @@
+// =========================================================================
+// migration-engine.test.js —— 迁移引擎的「真跑」判据（不是读源码找字符串）
+//
+// 为什么补这份：runMigrations 自 0.1.0 起真的接进了启动路径（索引库），
+// 但此前全仓没有任何单测调用它 —— 清单里写的 lifecycle-migration.test.js
+// 是 disposables 的用例，名字对不上内容。接线后它就是「库打不开 = 程序起不来」的闸门，
+// 必须有真库上的判据。
+//
+// 判据都指向真实行为：真 sqlite 连接、真 user_version、真 schema_migrations 行。
+// 变异反证：把 STEPS 改回 [] → 「一次运行 applied [1]」变红；
+//           把「高于当前程序支持」的提示改掉 → 对应用例红。
+// =========================================================================
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { runMigrations, STEPS } = require('../../../student-backend/migrations')
+
+const fx = createBackendDb({ label: 'migration-engine' })
+test.after(() => fx.close())
+
+// 每个用例前把库退回「从未升级」：版本清零 + 删掉账本表
+function resetToFresh(db) {
+  db.exec('DROP TABLE IF EXISTS schema_migrations')
+  db.pragma('user_version = 0')
+}
+
+function ledgerRows(db) {
+  return db.prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version').all()
+}
+
+test('v1 空基线：一次运行记账 + 推版本，二次运行跳过', () => {
+  const db = fx.conn
+  resetToFresh(db)
+
+  const first = runMigrations(db, { expected: null })
+  assert.equal(first.skipped, false)
+  assert.deepEqual(first.applied, [1])
+  assert.equal(db.pragma('user_version', { simple: true }), 1)
+
+  const rows = ledgerRows(db)
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].version, 1)
+  assert.equal(rows[0].name, '0.1.0 基线')
+  assert.match(rows[0].checksum, /^[0-9a-f]{64}$/)
+
+  const second = runMigrations(db, { expected: null })
+  assert.equal(second.skipped, true)
+  assert.deepEqual(second.applied, [])
+  // 二次运行不改账本：applied_at / checksum 都不能被覆盖
+  assert.deepEqual(ledgerRows(db), rows)
+})
+
+test('库版本高于程序：抛错并提示升级/恢复', () => {
+  const db = fx.conn
+  resetToFresh(db)
+  runMigrations(db, { expected: null })
+  db.pragma('user_version = 99')
+
+  assert.throws(
+    () => runMigrations(db, { expected: null }),
+    (e) => /高于当前程序支持/.test(e.message),
+  )
+})
+
+test('账本与代码不一致：抛错并说明原因', () => {
+  const db = fx.conn
+  resetToFresh(db)
+  runMigrations(db, { expected: null })
+  // 篡改已应用版本的指纹 —— 等价于「发布后回头改了 v1 的脚本」
+  db.prepare('UPDATE schema_migrations SET checksum = ? WHERE version = 1').run('deadbeef')
+  // 让 todo 非空，才会走到 drift 校验
+  db.pragma('user_version = 0')
+
+  assert.throws(
+    () => runMigrations(db, { expected: null }),
+    (e) => /迁移账本与代码不一致/.test(e.message),
+  )
+})
+
+test('结构声明做不了（只有列名、没有定义）：抛错并说明原因', () => {
+  const db = fx.conn
+  resetToFresh(db)
+  const steps = [{ version: 1, name: 'only-name', structure: { students: ['没有定义的列'] } }]
+
+  assert.throws(
+    () => runMigrations(db, { steps, expected: null }),
+    (e) => /结构声明无法自动执行/.test(e.message),
+  )
+})
+
+test('STEPS 里必须有 0.1.0 基线，且版本号是整数（不是 0.1.0 这种字符串）', () => {
+  const v1 = STEPS.find((s) => s.version === 1)
+  assert.ok(v1, '缺 v1 基线：0.1.0 发布后用户库将没有「已发布」锚点')
+  assert.equal(v1.name, '0.1.0 基线')
+  assert.equal(v1.structure, undefined)
+  assert.equal(v1.data, undefined)
+})

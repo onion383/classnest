@@ -280,16 +280,18 @@ test('[静态] N5-14 看板 10 个 div 链接可聚焦、Enter/Space 可触发�
   assert.match(src, /\.card-link:focus-visible,[\s\S]{0,120}?\.stat-link:focus-visible/)
 })
 
-test('[静态] N5-14 登录页的 4 个假锚点都能用键盘触发', () => {
+test('[静态] N5-14 登录页的 6 个假锚点都能用键盘触发', () => {
   // 恢复流程抽成 RestoreBackup.vue 后，「返回登录」那个假锚点搬进了组件。
   // 判据必须同时扫两处，否则锚点跟着组件搬走后这里会静默漏检（假红）。
+  // 6 = 原 4 个 + 数据升级失败时的「打开日志目录」「从备份包恢复」两个出口
+  // （只在后端回 MIGRATION_FAILED 时出现，但键盘可达性必须与其它锚点同口径）。
   const loginSrc = stripComments(read(LOGIN))
   const restoreSrc = stripComments(read(RESTORE))
   const anchors = [
     ...(loginSrc.match(/<a class="cursor-pointer underline[^>]*>/g) || []),
     ...(restoreSrc.match(/<a class="cursor-pointer underline[^>]*>/g) || []),
   ]
-  assert.equal(anchors.length, 4, `登录页与恢复组件假锚点共应有 4 个，实际 ${anchors.length}`)
+  assert.equal(anchors.length, 6, `登录页与恢复组件假锚点共应有 6 个，实际 ${anchors.length}`)
   for (const a of anchors) {
     assert.match(a, /role="button"/)
     assert.match(a, /tabindex="0"/)

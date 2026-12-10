@@ -156,7 +156,7 @@ function deleteTeacher(slug) {
 
 // 用一条 registry 登记打开对应的库。所有「按账号 / 按班 / 按库文件」的入口最终都走这里，
 // 保证隐私模式的解锁语义只有一份（密码优先、失败再试恢复词、解出的钥匙只进内存）。
-function openRec(rec, { password, mnemonic } = {}) {
+function openRec(rec, { password, mnemonic, migrate = false } = {}) {
   const encrypted = rec.encrypted !== 0;
   if (rec.protect === 1) {
     const unlocked = unlockPrivacy(rec, { password, mnemonic });
@@ -164,13 +164,17 @@ function openRec(rec, { password, mnemonic } = {}) {
     setUnlockedKey(rec.slug, unlocked.key, unlocked.by);
     return {
       slug: rec.slug,
-      conn: getConn(rec.slug, unlocked.key, encrypted),
+      conn: getConn(rec.slug, unlocked.key, encrypted, { migrate }),
       protect: true,
       unlockedBy: unlocked.by,
     };
   }
   const passphrase = encrypted ? unwrapKey(rec.wrapped_key) : null;
-  return { slug: rec.slug, conn: getConn(rec.slug, passphrase, encrypted), protect: false };
+  return {
+    slug: rec.slug,
+    conn: getConn(rec.slug, passphrase, encrypted, { migrate }),
+    protect: false,
+  };
 }
 
 // 通过账号定位并打开其对应的班主任库（供登录 / 忘记密码使用）。
@@ -357,7 +361,8 @@ function resolveByDbFile(filename) {
   }
   const encrypted = rec.encrypted !== 0;
   const passphrase = encrypted ? unwrapKey(rec.wrapped_key) : null;
-  const conn = getConn(slug, passphrase, encrypted); // 打开失败(钥匙不匹配)会在此抛错
+  // 本机恢复要马上读写这个库，按需升级必须一起做（v0 库直接进业务会因为缺列而 500）。
+  const conn = getConn(slug, passphrase, encrypted, { migrate: true }); // 打开失败(钥匙不匹配)会在此抛错
   const row = conn.prepare('SELECT username FROM users ORDER BY id LIMIT 1').get();
   if (!row) throw new Error('该数据库内没有可用账号');
   return { slug, username: row.username };

@@ -65,6 +65,13 @@ const BACKEND_FAIL_TIMEOUT = process.env.SIM_BACKEND_FAIL ? 3000 : 30000
 // 每次 startBackend 复位：一次启动尝试对应一条原因，避免把上一轮的陈年错误当成这一轮的。
 let lastBackendFailReason = null
 
+// stderr 致命标记 → 给人看的一行原因。主进程不写 UI 文案（措辞在渲染层），
+// 但这句会进「复制诊断信息」，所以必须说清是哪一类，不能一律写成主密钥。
+const FatalKindMessages = {
+  master_key_unavailable: '后端进程报告主密钥缺失或不可用',
+  migration_failed: '后端进程报告数据库结构升级失败',
+}
+
 /** 记一条失败原因（只保留第一条有效原因时抛出的那条，后来的只补 message 不覆盖 kind）。 */
 function noteBackendFail(code, message) {
   const next = normalizeBackendFail({ code, message })
@@ -328,7 +335,9 @@ async function compileBackendProcess() {
     fatalErrBuffer += String(chunk)
     if (fatalErrBuffer.length > 4096) fatalErrBuffer = fatalErrBuffer.slice(-4096)
     const fatalKind = classifyFatalBackendOutput(fatalErrBuffer)
-    if (fatalKind) noteBackendFail(fatalKind, '后端进程报告主密钥缺失或不可用')
+    // message 必须随 kind 走：写死一句「主密钥缺失」会把结构升级失败讲成别的事，
+    // 而失败页的标题就是按 kind 取的、hint 又按 message 补充 —— 两处对不上就是在误导用户。
+    if (fatalKind) noteBackendFail(fatalKind, FatalKindMessages[fatalKind] || '后端进程报告致命错误')
   }
   const onProcessorError = (err) => {
     const msg = `后端启动失败(error): ${err?.message || err}\n`

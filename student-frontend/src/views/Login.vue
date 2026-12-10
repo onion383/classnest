@@ -21,6 +21,12 @@
         <template v-if="cardMode === 'login'">
           <h2 class="text-xl font-bold mb-4">班集登录</h2>
           <p v-if="loginError" class="text-danger text-[15px] font-medium mb-2">{{ loginError }}</p>
+          <!-- 升级失败时给两条真能走出去的路。不给「用恢复词」：恢复词同样要先打开库，
+               撞的是同一堵墙（发版清单 1.1 ⑥ 已核）。 -->
+          <div v-if="loginErrorIsMigration" class="flex flex-wrap gap-x-4 gap-y-1 mb-2 text-xs">
+            <a class="cursor-pointer underline text-text-muted" role="button" tabindex="0" @click="openLogDir" @keydown.enter.prevent="openLogDir" @keydown.space.prevent="openLogDir">打开日志目录</a>
+            <a class="cursor-pointer underline text-text-muted" role="button" tabindex="0" @click="switchMode('restore')" @keydown.enter.prevent="switchMode('restore')" @keydown.space.prevent="switchMode('restore')">从备份包恢复</a>
+          </div>
           <input v-model="username" placeholder="账号" aria-label="账号" autocomplete="off" class="border border-border p-2 w-full mb-2 rounded-xl" />
           <input v-pwd v-model="password" type="password" placeholder="密码（留空则无密码登录）" aria-label="密码（留空则无密码登录）" autocomplete="new-password" class="border border-border p-2 w-full mb-4 rounded-xl" />
           <div class="flex gap-2">
@@ -270,6 +276,28 @@ const username = ref('');
 const password = ref('');
 const confirm = ref('');
 const loginError = ref('');            // 登录失败时内联显示在表单上方
+const loginErrorCode = ref('');        // 后端 code：只有 MIGRATION_FAILED 才挂「打开日志 / 从备份恢复」
+// 只认这一个 code：其它失败（密码错 / 隐私档未解锁）不该出现「从备份恢复」这种重手段。
+const loginErrorIsMigration = computed(() => loginErrorCode.value === 'MIGRATION_FAILED');
+// 数据升级失败时用户最需要的是「日志在哪」——路径由主进程给（get-data-directories 的 logsDir），
+// 渲染层不自己拼，拼错会静默打开一个不存在的目录。
+async function openLogDir() {
+  try {
+    const info = await window.electron?.invoke?.(INVOKE.GET_DATA_DIRECTORIES);
+    const dir = info && info.logsDir;
+    if (!dir) {
+      useNotification().warning('找不到日志目录，请从「设置 → 打开日志目录」进入');
+      return;
+    }
+    const res = await window.electron.invoke(INVOKE.OPEN_FOLDER, dir);
+    if (res && res.success === false) {
+      useNotification().error(res.error || '打开日志目录失败');
+    }
+  } catch (err) {
+    reportError(err, { action: '打开日志目录' });
+    useNotification().error('打开日志目录失败');
+  }
+}
 // 忘记密码：menu=选择方式 | phrase=恢复词恢复 | local=本机信息恢复 | history-dir=从其他历史目录恢复 | setpass=强制设新密码
 const recoverStep = ref('menu');
 const historyDirs = ref([]);
@@ -333,7 +361,7 @@ function onPhraseCopyCancel() {
   switchMode('register')
 }
 function switchMode(m) {
-  mode.value = m; loginError.value = ''; busy.value = false;
+  mode.value = m; loginError.value = ''; loginErrorCode.value = ''; busy.value = false;
   // 注册页不再默认预选安全等级（进来没有选择 → 不弹任何说明），
   // 只有用户自己选到「普通密码 / 超级隐私」时由 watch(securityLevel) 弹一次说明。
   if (m === 'recover') {
@@ -444,6 +472,7 @@ function onRestoreRestored({ token, mediaToken, user, confirmed }) {
 // 不再开第二条签发路径。
 function login() {
   loginError.value = '';
+  loginErrorCode.value = '';
   busy.value = true;
   // 返回 Promise：设密收尾要等它完成再解 busy，否则按钮会提前恢复可点。
   return axios.post('/api/login', { username: username.value, password: password.value }).then(res => {
@@ -457,6 +486,7 @@ function login() {
     const data = (err.response && err.response.data) || {};
     // 账号/密码错误：内联显示在表单上方，不再弹提示条
     loginError.value = data.error || '登录失败';
+    loginErrorCode.value = data.code || '';
     // 失败后清空密码：共享设备上不在内存/输入框里留明文（F06-08）
     password.value = '';
   }).finally(() => { busy.value = false; });

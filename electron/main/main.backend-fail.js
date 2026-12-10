@@ -25,6 +25,7 @@ const KNOWN_KINDS = new Set([
   'crash_loop', // 启动阶段连续崩溃，自动重启次数用尽
   'backend_exit', // 起来就退出（非信号、非零退出码）
   'master_key_unavailable', // DB 主密钥解不开/缺失：换用户、重置系统、网盘没同步完、手滑删了 core 里的 key
+  'migration_failed', // 数据库结构升级失败（库比程序新 / 账本漂移 / 结构声明做不了 / 终检不符）
   'unknown', // 兜底
 ])
 
@@ -36,6 +37,9 @@ const MAX_MESSAGE_CHARS = 200
 const CODE_KIND_MAP = {
   DbMasterKeyUnavailableError: 'master_key_unavailable',
   ERR_MASTER_KEY_UNAVAILABLE: 'master_key_unavailable',
+  // 迁移失败的统一 code（student-backend/migrations/index.js 的 MIGRATION_FAILED）。
+  // 调用点知道语义时直接传它，别让文本规则去猜。
+  MIGRATION_FAILED: 'migration_failed',
 }
 
 // 文本 → kind 的判定规则。顺序有意义：ENOENT 最具体，先判。
@@ -48,6 +52,10 @@ const TEXT_RULES = [
   { kind: 'port_in_use', re: /EADDRINUSE|address already in use|EACCES[\s\S]*bind/i },
   { kind: 'file_locked', re: /EBUSY|SQLITE_BUSY|database is locked|EPERM[\s\S]*(rename|unlink)/i },
   { kind: 'disk_full', re: /ENOSPC|no space left/i },
+  // 迁移失败**必须排最后**：升级途中撞上「另一个窗口占着库」时，message 里会同时出现
+  // 「迁移执行失败」和「database is locked」—— 用户该做的是关掉那个窗口（file_locked 的提示），
+  // 不是去检查版本。反过来排就会给出没法执行的建议。
+  { kind: 'migration_failed', re: /结构版本|高于当前程序支持|迁移账本|schema_migrations|结构声明无法自动执行|迁移执行失败|库结构与声明不一致/i },
 ]
 
 /**
@@ -91,6 +99,12 @@ function classifyFatalBackendOutput(text) {
   const s = typeof text === 'string' ? text : ''
   if (/未配置主密钥|主密钥\s*(?:缺失|不可用)|DB_MASTER_KEY\s*(?:缺失|未配置|not configured)/i.test(s)) {
     return 'master_key_unavailable'
+  }
+  // 索引库在 listen 之前打开失败：app.js 打这一行后 exit(1)（见 app.js 的启动前置段）。
+  // **只认 `[fatal]` 前缀**：班级库预热失败打的是 `[migrate] ... 升级失败`，那是「某个班打不开」，
+  // 应用还能用别的班 —— 把它判成启动失败会让失败页盖住一个本来可用的程序。
+  if (/\[fatal\]\s*索引库[^\n]*失败/i.test(s)) {
+    return 'migration_failed'
   }
   return null
 }

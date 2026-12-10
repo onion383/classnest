@@ -309,6 +309,17 @@
       @create-class="createClass"
       @cancel="showClassModal = false"
     />
+    <!-- 切班被挡：必须用弹窗，不能用一闪而过的通知条。
+         失败时界面完全不变（仍停原班），toast 几秒消失后用户会以为已经切过去了。 -->
+    <ConfirmDialog
+      :visible="!!switchBlockedMessage"
+      title="无法进入该班级"
+      :message="switchBlockedMessage"
+      :show-cancel="false"
+      confirm-text="确定"
+      @confirm="switchBlockedMessage = ''"
+      @overlay="switchBlockedMessage = ''"
+    />
   </div>
 </template>
 
@@ -328,6 +339,7 @@ import { createLatest } from '../utils/latestOnly.js'
 import { useDisposables } from '../utils/disposables.js'
 import { prefetch } from '../utils/dialogPrefetch'
 import IconGlyph from '../components/base/IconGlyph.vue'
+import ConfirmDialog from '../components/base/ConfirmDialog.vue'
 import AnimatedClock from '../components/AnimatedClock.vue'
 import ClippedText from '../components/ClippedText.vue'
 // 班级信息弹窗不在首屏显示：首次点开时再加载，避免入口包多背约 6KB。
@@ -346,6 +358,8 @@ mark('DashboardView 加载')
 
 const router = useRouter()
 const { success: notifySuccess, error: notifyError } = useNotification()
+// 切班被拦下的原因（MIGRATION_FAILED）。空串 = 不显示弹窗。
+const switchBlockedMessage = ref('')
 
 // ========== 数据 ==========
 
@@ -472,7 +486,13 @@ async function switchClass(slug) {
     applyClassSwitch(target?.className)
   } catch (e) {
     switchingClass.value = false
-    notifyError(e?.response?.data?.error || '切换班级失败，请重试')
+    const data = (e && e.response && e.response.data) || {}
+    // 迁移失败不重试也没用（库的版本就是比程序新，或库本身有问题），必须停下来把话说清。
+    if (data.code === 'MIGRATION_FAILED') {
+      switchBlockedMessage.value = data.error || '该班级数据升级失败，暂时无法进入'
+      return
+    }
+    notifyError(data.error || '切换班级失败，请重试')
   }
 }
 async function loadClassInfo() {

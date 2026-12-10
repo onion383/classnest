@@ -13,17 +13,57 @@ const {
   beginConnUse, endConnUse, isConnInUse, getDatabase, sqlKey,
 } = require('./dbManager.base');
 
-// 打开（或打开后初始化）某个 slug 对应的库并缓存
-function getConn(slug, passphrase, encrypted = true) {
+// 「真正要用这个班」时才做的结构校验/升级。与 migrateWarmDb 同源，区别只在失败处理：
+//   · 本函数**抛出**（登录 / 切班 / 恢复要让用户看到「升级未完成」）；
+//   · 预热那条是 best-effort（某个班打不开不该拦住启动）。
+function migrateConn(conn, slug) {
+  // 懒加载：dbManager 与 migrations 不在模块顶层互相 require
+  const { runMigrations } = require('../migrations');
+  const { EXPECTED } = require('../migrations/snapshot');
+  try {
+    const r = runMigrations(conn, { expected: EXPECTED });
+    try {
+      console.log(r.skipped
+        ? `[migrate] ${slug} 结构校验通过（v${r.to}）`
+        : `[migrate] ${slug} 升级完成：v${r.from} → v${r.to}，applied: [${r.applied.join(', ')}]`);
+    } catch (_) { /* best-effort: 打点失败不影响迁移结果 */ }
+    return r;
+  } catch (err) {
+    try { console.error(`[migrate] ${slug} 升级失败：`, err.message); } catch (_) { /* best-effort */ }
+    throw err;
+  }
+}
+
+// 打开（或打开后初始化）某个 slug 对应的库并缓存。
+//
+// opts.migrate：按需升级（0.1.0 起）。**只有「用户要进这个班」的入口才传 true**
+// （登录 / 切班 / 本机恢复 / 恢复词改密），原因是：
+//   · 探测类入口（/accounts 列账号、启动预热）如果也迁移，打开登录页就等于把所有班
+//     挨个升级一遍，而那片代码的 catch 会把失败当成「该库无效」直接跳过 ——
+//     用户看到的是「我另一个班不见了」，而不是「数据升级未完成」；
+//   · 缓存命中（绝大多数请求）走不到这里，所以成本只在冷开库那一次（一次全表 PRAGMA 对账）。
+// 不传给 withDb（请求级热路径）：能走到业务请求说明登录/切班已经验过这个库；
+// 极端的「进程外换了 exe」会在登录那一步被拦住。
+function getConn(slug, passphrase, encrypted = true, opts = {}) {
   if (connCache.has(slug)) {
     touchConn(slug);
-    return connCache.get(slug);
+    const cached = connCache.get(slug);
+    // 缓存命中也要验一次：库很可能在登录之前就被**探测类**入口打开了
+    // （registryListValid 列账号、启动预热都会走 getConn 且不传 migrate），
+    // 那时没做版本校验。如果只看「缓存 miss 才迁移」，登录就会永远跳过校验 ——
+    // 实测过这个坑：登录日志里只有外键探测，没有 migrate 那一行。
+    // 成本：一次全表 PRAGMA 对账（登录/切班这两个低频入口才走到这里，withDb 不传）。
+    if (opts && opts.migrate) migrateConn(cached, slug);
+    return cached;
   }
   const _t0 = Date.now();
   const conn = openFile(dbFilePath(slug), passphrase, encrypted);
   const _t1 = Date.now();
   try {
     initSchema(conn);
+    // 迁移放在 initSchema 之后：新库要先建全表，才有「结构对账」可谈；
+    // 老库这边 initSchema 全是 IF NOT EXISTS，只增不减，不会动到已有数据。
+    if (opts && opts.migrate) migrateConn(conn, slug);
     // 首屏请求的第一笔同步开销就在这里（KDF + 全量 DDL 检查），而它发生在
     // 「连接已 accept、路由还没进去」的窗口里 —— 表现是首屏请求凭空多等 100ms+。
     if (process.env.PERF_STARTUP === '1') {
@@ -203,10 +243,12 @@ function lockDb(slug) {
 // 后端就绪后的后台暖机：把一次性冷启动成本（require 原生 sqlite 模块、打开 index.db）
 // 放到 listen 就绪信号之后、用户首个请求到达之前悄悄完成，消除登录/首屏的等待。
 // 暖机失败不抛出，正常走懒加载兜底（与原先行为一致）。
+// 索引库的「打开 + 版本校验」入口。**不吞错**：0.1.0 起它被 app.js 放在 listen 之前调用，
+// 打不开就 exit(1)，让主进程落启动失败页（见发端清单 1.1 ⑥ 与 app.js 的启动前置段）。
+// 以前这里套了一层 try 当「暖机失败无所谓」—— 但索引库不是暖机，它是账号名册，
+// 打不开等于应用全废，静默吞掉只会让用户看到「界面正常、登录永远失败」。
 function warmup() {
-  try {
-    ensureIndex();
-  } catch (_) { /* best-effort: 暖机失败不影响正常懒加载路径 */ }
+  ensureIndex();
 }
 
 // ---------- 「上次真正用的是哪个库」----------
@@ -252,28 +294,15 @@ function rememberedDb() {
 //   · 这里已经拿到了库钥匙（能打开 = 能升级），且只在启动时跑一次，不会跟着每个请求；
 //   · **不能**挂到 getConn 的通用路径上 —— 登录页列账号（registryListValid）会对每个
 //     非隐私班各开一次库，挂上去就等于「打开登录页就把所有班都升级一遍」。
+//     所以 getConn 用的是 opts.migrate（只有登录/切班/恢复传），默认不迁移。
 //   · 隐私库走不到这里：warmupMostRecent 在 protect===1 时已提前 return（钥匙只在登录后内存里）。
-//
-// expected 传 snapshot：班级库有 32 张业务表 + 15 个视图，才有「校验」可谈；
-// 索引库那边传 null（snapshot 不描述它，见 dbManager.base.js 的 migrateIndexDb）。
 //
 // 失败不阻断启动：外层 warmupMostRecent 是 best-effort，首屏请求照旧自己冷开。
 // 但失败必须留一行日志 —— 否则「升级没做成」在用户那边表现为无声的版本落后。
 function migrateWarmDb(conn, slug) {
   try {
-    // 懒加载，避免 dbManager 与 migrations 在模块顶层互相 require
-    const { runMigrations } = require('../migrations');
-    const { EXPECTED } = require('../migrations/snapshot');
-    const r = runMigrations(conn, { expected: EXPECTED });
-    if (r.skipped) {
-      try { console.log(`[migrate] ${slug} 结构校验通过（v${r.to}）`); } catch (_) { /* best-effort */ }
-    } else {
-      try { console.log(`[migrate] ${slug} 升级完成：v${r.from} → v${r.to}，applied: [${r.applied.join(', ')}]`); } catch (_) { /* best-effort */ }
-    }
-  } catch (err) {
-    try { console.error(`[migrate] ${slug} 升级失败：`, err.message); } catch (_) { /* best-effort */ }
-    throw err;
-  }
+    migrateConn(conn, slug);
+  } catch (_) { /* best-effort: 升级失败不阻断启动，用户真进这个班时 getConn 会再撞一次并带上人话 */ }
 }
 
 // 首屏第一笔同步开销的提前量（2026-11-14 打包版精确归因）：

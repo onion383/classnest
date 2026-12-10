@@ -16,7 +16,7 @@ const { app, BrowserWindow, desktopCapturer, screen, dialog, shell } = require('
 const { CH, IPC } = require('./channels')
 const path = require('path')
 const fs = require('fs')
-const { resolveDataDir, resolveContentDir, resolveThumbsDir, resolveSkillsDir } = require('./main.config')
+const { resolveDataDir, resolveContentDir, resolveThumbsDir, resolveSkillsDir, resolveLogsDir } = require('./main.config')
 const ports = require('../../config/ports.cjs')
 const {
   resolveSafeFolder,
@@ -141,6 +141,9 @@ function registerDialogsIpc(opts = {}) {
   IPC.handle(CH.GET_DATA_DIRECTORIES, () => {
     return {
       dataDir: resolveDataDir(),
+      // 日志目录：设置页/登录页的「打开日志目录」出口用它，避免渲染层自己拼
+      // `${dataDir}\logs`（拼错了会静默打开一个不存在的目录）。
+      logsDir: resolveLogsDir(),
       thumbsDir: resolveThumbsDir(),
       skillsDir: resolveSkillsDir(),
       defaultDataDir: path.join(app.getPath('userData'), 'data'),

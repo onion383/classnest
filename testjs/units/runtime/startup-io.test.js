@@ -160,11 +160,10 @@ test('首屏：jsonwebtoken 必须在 warmupStep 预热，不许落在首个请�
   const warm = findFunction(ast, 'warmupStep')
   assert.ok(warm, 'warmupStep 必须存在')
 
-  const dbWarm = findCalls(warm.node, 'dbManager.warmup')[0]
   const authWarm = findCalls(warm.node, 'warmupAuth')[0]
-  assert.ok(dbWarm, 'warmupStep 里必须先做数据库暖机')
-  assert.ok(authWarm && authWarm.start > dbWarm.start,
-    '鉴权预热必须排在数据库暖机之后、同一个 warmupStep 内')
+  // 索引库已前移到 listen 之前，暖机里不再有「数据库暖机」这一步可排（见 openIndexBeforeListen）。
+  assert.equal(findCalls(warm.node, 'dbManager.warmup').length, 0, '暖机里不该再开索引库')
+  assert.ok(authWarm, '鉴权预热必须在 warmupStep 内（首屏请求之前）')
   // 不许在模块顶层直接预热（那会拖慢后端就绪）：所有 warmupAuth 调用都必须落在 warmupStep 里
   for (const c of findCalls(ast.program, 'warmupAuth')) {
     assert.ok(c.start >= warm.start && c.end <= warm.end, '不许在模块顶层直接预热 warmupAuth()')
@@ -381,13 +380,25 @@ test('首屏：账号库预热排在 warmup 之后、跳过隐私库、走 connC
   const warm = findFunction(ast, 'warmupStep')
   assert.ok(warm, 'warmupStep 必须存在')
 
-  const dbWarm = findCalls(warm.node, 'dbManager.warmup')[0]
-  // 只认「调用」不管参数形态：预热要传 slug（warmupMostRecent(sessions.recentSlug())），
-  // 写死空参形态会让判据在正常改动后假红。
   const recentWarm = findCalls(warm.node, 'dbManager.warmupMostRecent')[0]
-  assert.ok(dbWarm, 'warmupStep 里必须先做数据库暖机')
-  assert.ok(recentWarm && recentWarm.start > dbWarm.start,
-    '账号库预热必须排在数据库暖机之后（同一个 warmupStep 内）')
+  // 索引库已前移到 listen 之前（openIndexBeforeListen）：暖机里再开一次是多余的，
+  // 更糟的是那一步「必须成功」，放进本段的 try 里会让它的失败重新变成静默。
+  assert.equal(findCalls(warm.node, 'dbManager.warmup').length, 0,
+    '索引库不该在暖机里再开一次（它是启动前置，不是暖机）')
+  assert.ok(recentWarm, 'warmupStep 里要预热上次那个班（首屏首笔 KDF 提前付掉）')
+
+  // 启动前置段：索引库的打开/迁移必须在这里，且排在 listen 之前 ——
+  // 只有「还没发出 backend-ready 就失败」，splash 的失败页才挂得上（见 1.1 ⑥）。
+  const openIdx = findFunction(ast, 'openIndexBeforeListen')
+  assert.ok(openIdx, 'openIndexBeforeListen 必须存在（索引库是启动前置）')
+  assert.ok(findCalls(openIdx.node, 'dbManager.ensureIndex').length > 0, '前置段必须真的打开索引库')
+  for (const c of findCalls(ast.program, 'dbManager.ensureIndex')) {
+    assert.ok(c.start >= openIdx.start && c.end <= openIdx.end, 'ensureIndex 只许在 openIndexBeforeListen 里调用')
+  }
+  const appSrc = srcOf('student-backend/app.js')
+  const callOpen = appSrc.indexOf('openIndexBeforeListen();')
+  const callStart = appSrc.indexOf('startServer(PORT);')
+  assert.ok(callOpen > 0 && callOpen < callStart, '索引库必须排在 listen 之前')
   for (const c of findCalls(ast.program, 'dbManager.warmupMostRecent')) {
     assert.ok(c.start >= warm.start && c.end <= warm.end, '不许在模块顶层直接预热（会拖慢「后端就绪」信号）')
   }
@@ -626,4 +637,45 @@ test('占位页移除必须有非 rAF 的兜底路径', () => {
   const ms = constDecl.init.value
   assert.ok(ms >= 200 && ms <= 600,
     `兜底时长 ${ms}ms 不合理：须 >=200（不误伤实测 ~180ms 的重排帧边界）且 <=600（否则和 900ms 的 rAF 暂停没区别）`)
+})
+
+// 按需升级的接线（0.1.0 · 清单 1.1 ⑥）：谁能触发迁移、谁不能。
+// 这段守的是「范围」而不是「实现」：探测入口一旦误传 migrate，打开登录页就会把
+// 所有班挨个升级，失败还会让该班从账号列表里静默消失；withDb 误传则变成每请求对账。
+test('按需升级：登录/切班/恢复传 migrate，探测入口与 withDb 不传', () => {
+  const connSrc = srcOf('student-backend/dbManager/dbManager.conn.js')
+  const accSrc = srcOf('student-backend/dbManager/dbManager.account.js')
+
+  // 1) 缓存命中分支也必须迁移：库常在登录之前被探测入口先打开（实测：登录日志里
+  //    只有外键探测、没有 migrate 那行，因为预热已经把连接放进了 connCache）。
+  const atCached = connSrc.indexOf('const cached = connCache.get(slug)')
+  assert.ok(atCached > 0, '定位缓存命中分支失败')
+  const cachedSeg = connSrc.slice(atCached, atCached + 700)
+  // @pin student-backend/dbManager/dbManager.conn.js#getConn
+  assert.match(cachedSeg, /opts\.migrate\)\s*migrateConn\(cached, slug\)/,
+    '缓存命中时不迁移 → 登录会因「预热先打开」而永久跳过版本校验')
+
+  // 2) openRec 必须把开关透传到 getConn（两条分支：隐私 / 普通）
+  // @pin student-backend/dbManager/dbManager.account.js#openRec
+  assert.match(accSrc, /getConn\(rec\.slug, unlocked\.key, encrypted, \{ migrate \}\)/, '隐私档分支丢了 migrate')
+  // @pin student-backend/dbManager/dbManager.account.js#openRec
+  assert.match(accSrc, /getConn\(rec\.slug, passphrase, encrypted, \{ migrate \}\)/, '普通分支丢了 migrate')
+
+  // 3) withDb 是请求级热路径，绝不能传 migrate（否则每个请求都做一次全表对账）
+  const atWithDb = connSrc.indexOf('function withDb(')
+  assert.ok(atWithDb > 0, '定位 withDb 失败')
+  // @pin student-backend/dbManager/dbManager.conn.js#withDb
+  assert.match(connSrc.slice(atWithDb, atWithDb + 1200), /getConn\(slug, passphrase, encrypted\);/,
+    'withDb 不许传 migrate')
+
+  // 4) 四个「要进这个班」的入口都要传；探测性质的一个都不许。
+  // @pin student-backend/routes/auth.js#*
+  assert.match(srcOf('student-backend/routes/auth.js'),
+    /resolveClass\(String\(username\), classSlug, \{ password, mnemonic, migrate: true \}\)/, '登录没按需升级')
+  // @pin student-backend/routes/account.js#*
+  assert.match(srcOf('student-backend/routes/account.js'),
+    /resolveClass\(u\.username, target, \{ migrate: true \}\)/, '切班没按需升级')
+  // @pin student-backend/dbManager/dbManager.account.js#resolveByDbFile
+  assert.match(srcOf('student-backend/dbManager/dbManager.account.js'),
+    /getConn\(slug, passphrase, encrypted, \{ migrate: true \}\)/, '本机恢复没按需升级')
 })

@@ -778,12 +778,24 @@ router.post('/switch-class', auth(), (req, res) => {
   // 目标库必须真的能打开才换 token，否则切过去之后每个请求都会 500。
   // 隐私模式的班若本次会话还没解锁过库钥匙，这里会抛 PRIVACY_UNLOCK → 让前端要密码。
   try {
-    dbManager.resolveClass(u.username, target);
+    // migrate:true：切班就是「要从这个班读写」，先校验再升级；失败走下面的 MIGRATION_FAILED 分支。
+    // 切班是原子的（resolveClass 失败 → 不换 token），所以不会出现「进了一个半升级的库」。
+    dbManager.resolveClass(u.username, target, { migrate: true });
   } catch (err) {
     if (err.code === 'PRIVACY_UNLOCK') {
       return res.status(403).json({
         error: '该班级已开启超级隐私模式，请重新输入密码后切换',
         code: 'CLASS_NEEDS_PASSWORD',
+      });
+    }
+    if (err.code === 'MIGRATION_FAILED') {
+      // 升级失败不是「暂时打不开」：用户要知道是数据升级的问题，且不能误以为可以重试绕过。
+      // 切班是原子的（resolveClass 失败 → 不换 token），所以「强行进入一个迁移失败的库」
+      // 这条路径不存在 —— 前端收到这个 code 用弹窗停住，不要用一闪而过的通知条。
+      console.warn('[account] 目标班级升级失败:', err.message);
+      return res.status(409).json({
+        error: '该班级数据升级失败，暂时无法进入',
+        code: 'MIGRATION_FAILED',
       });
     }
     // 409 是业务校验分支，但 err.message 可能带文件路径/errno，对外用固定文案（V10-K01-01）。

@@ -42,15 +42,52 @@ function runWarmupStep(env) {
   return calls
 }
 
-test('真跑 warmupStep：安装预热不建 index.db、不开账号库', () => {
-  const calls = runWarmupStep({ CLASSNEST_INSTALL_WARMUP: '1' })
-  assert.ok(!calls.includes('dbManager.warmup'), '安装预热绝不能建 index.db')
-  assert.ok(!calls.includes('dbManager.warmupMostRecent'), '安装预热绝不能开账号库')
+test('真跑 warmupStep：安装预热不开账号库、正常启动照常预热', () => {
+  const install = runWarmupStep({ CLASSNEST_INSTALL_WARMUP: '1' })
+  assert.ok(!install.includes('dbManager.warmupMostRecent'), '安装预热绝不能开账号库')
+  // 索引库已经前移到 listen 之前（见 openIndexBeforeListen），暖机里不该再开第二次：
+  // 那一步是「必须成功」，放进本段的 try 里会让它的失败又被吞掉。
+  assert.ok(!install.includes('dbManager.warmup'), '索引库不该在暖机里再开一次')
+
+  const normal = runWarmupStep({})
+  assert.deepEqual(normal, ['dbManager.warmupMostRecent'])
 })
 
-test('真跑 warmupStep：正常启动仍照常建库预热（不误伤正常首屏性能）', () => {
-  const calls = runWarmupStep({})
-  assert.deepEqual(calls, ['dbManager.warmup', 'dbManager.warmupMostRecent'])
+test('真跑 openIndexBeforeListen：三种情况的行为（这才是 #47 与失败可见性的接点）', () => {
+  const calls = []
+  const exits = []
+  const errors = []
+  const fakeDbManager = (impl) => ({ ensureIndex: impl })
+  const fakeProcess = (env) => ({ env, exit: (code) => { exits.push(code) } })
+  const fakeConsole = { error: (...a) => errors.push(a.join(' ')) }
+  // stderr 走 fs.writeSync(2, ...)：pipe 上的 console 是异步写，紧接的 exit(1) 会丢日志，
+  // 而这一行正是主进程判定 migration_failed 的唯一线索 —— 所以判据要盯真实的写入口。
+  const fakeFs = { writeSync: (fd, text) => errors.push(String(text)) }
+  const body = extractFunctionBody(appSrc, 'openIndexBeforeListen')
+  const run = ({ env, dbm }) => {
+    const fn = new Function('dbManager', 'process', 'console', 'fs', body)
+    fn(dbm, fakeProcess(env), fakeConsole, fakeFs)
+  }
+
+  // ① 安装器预热：一次都不许开（否则建出 index.db → 首次真启动被当成非首启）
+  run({ env: { CLASSNEST_INSTALL_WARMUP: '1' }, dbm: fakeDbManager(() => calls.push('ensureIndex')) })
+  assert.deepEqual(calls, [], '安装预热不能创建 index.db')
+  assert.deepEqual(exits, [], '安装预热不该退出')
+
+  // ② 正常启动：开一次，不退出
+  run({ env: {}, dbm: fakeDbManager(() => calls.push('ensureIndex')) })
+  assert.deepEqual(calls, ['ensureIndex'])
+  assert.deepEqual(exits, [])
+
+  // ③ 打不开：必须先打 [fatal] 前缀（主进程只认它），再 exit(1) ——
+  //    退出是关键：停在「界面正常、登录永远失败」比拒启更糟。
+  run({
+    env: {},
+    dbm: fakeDbManager(() => { throw new Error('这个库的结构版本是 99，高于当前程序支持的 1。') }),
+  })
+  assert.deepEqual(exits, [1], '索引库失败必须退出，否则失败页没机会出现')
+  assert.ok(errors.length === 1 && /^\[fatal\]\s*索引库/.test(errors[0]), `致命行前缀必须是 [fatal]：${errors[0]}`)
+  assert.ok(errors[0].includes('高于当前程序支持'), '原始原因要带出去，否则失败页只剩一句通用文案')
 })
 
 test('静态接线：主进程设标志、后端读标志、安装器跑 warmup、首启仍看 index.db', () => {
@@ -65,7 +102,14 @@ test('静态接线：主进程设标志、后端读标志、安装器跑 warmup�
 
   const noComments = appSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
   assert.match(noComments, /process\.env\.CLASSNEST_INSTALL_WARMUP === '1'/, '后端必须读标志')
-  assert.match(noComments, /if \(!installWarmup\)[\s\S]{0,120}dbManager\.warmup\(\)/, '建库必须在非安装预热分支')
+  // 索引库在 listen 之前打开（openIndexBeforeListen），且被同一个标志挡住
+  assert.match(
+    noComments,
+    /function openIndexBeforeListen\(\) \{\s*if \(process\.env\.CLASSNEST_INSTALL_WARMUP === '1'\) return;/,
+    '建库必须在启动前置段里、且被安装预热标志挡住',
+  )
+  assert.match(noComments, /openIndexBeforeListen\(\);\s*startServer\(PORT\)/, '索引库必须排在 listen 之前')
+  // 暖机里只剩账号库这一步需要标志挡住
   const guardCount = (noComments.match(/if \(!installWarmup\)/g) || []).length
-  assert.equal(guardCount, 2, '建库与开账号库两步都要被标志挡住')
+  assert.equal(guardCount, 1, '暖机只该剩「开账号库」一步被标志挡住')
 })

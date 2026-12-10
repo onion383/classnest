@@ -8,12 +8,13 @@
 //
 // 判据都指向真实行为：真 sqlite 连接、真 user_version、真 schema_migrations 行。
 // 变异反证：把 STEPS 改回 [] → 「一次运行 applied [1]」变红；
-//           把「高于当前程序支持」的提示改掉 → 对应用例红。
+//           去掉 migrationError 里的 err.code → 三条 err.code 判据全红（code 是
+//           routes/auth.js 与 main.backend-fail.js 唯一认得出来的契约）。
 // =========================================================================
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
-const { runMigrations, STEPS } = require('../../../student-backend/migrations')
+const { runMigrations, STEPS, MIGRATION_FAILED } = require('../../../student-backend/migrations')
 
 const fx = createBackendDb({ label: 'migration-engine' })
 test.after(() => fx.close())
@@ -50,7 +51,7 @@ test('v1 空基线：一次运行记账 + 推版本，二次运行跳过', () =>
   assert.deepEqual(ledgerRows(db), rows)
 })
 
-test('库版本高于程序：抛错并提示升级/恢复', () => {
+test('库版本高于程序：抛 MIGRATION_FAILED 并提示升级/恢复', () => {
   const db = fx.conn
   resetToFresh(db)
   runMigrations(db, { expected: null })
@@ -58,11 +59,11 @@ test('库版本高于程序：抛错并提示升级/恢复', () => {
 
   assert.throws(
     () => runMigrations(db, { expected: null }),
-    (e) => /高于当前程序支持/.test(e.message),
+    (e) => e.code === MIGRATION_FAILED && /高于当前程序支持/.test(e.message),
   )
 })
 
-test('账本与代码不一致：抛错并说明原因', () => {
+test('账本与代码不一致：抛 MIGRATION_FAILED（不是通用 Error）', () => {
   const db = fx.conn
   resetToFresh(db)
   runMigrations(db, { expected: null })
@@ -73,18 +74,18 @@ test('账本与代码不一致：抛错并说明原因', () => {
 
   assert.throws(
     () => runMigrations(db, { expected: null }),
-    (e) => /迁移账本与代码不一致/.test(e.message),
+    (e) => e.code === MIGRATION_FAILED && /迁移账本与代码不一致/.test(e.message),
   )
 })
 
-test('结构声明做不了（只有列名、没有定义）：抛错并说明原因', () => {
+test('结构声明做不了（只有列名、没有定义）：抛 MIGRATION_FAILED', () => {
   const db = fx.conn
   resetToFresh(db)
   const steps = [{ version: 1, name: 'only-name', structure: { students: ['没有定义的列'] } }]
 
   assert.throws(
     () => runMigrations(db, { steps, expected: null }),
-    (e) => /结构声明无法自动执行/.test(e.message),
+    (e) => e.code === MIGRATION_FAILED && /结构声明无法自动执行/.test(e.message),
   )
 })
 

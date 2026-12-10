@@ -1,7 +1,9 @@
-// ==================== 迁移运行器（尚未接入任何启动路径） ====================
+// ==================== 迁移运行器 ====================
 //
-// 这里是「打开某个库时要不要升级它」的唯一入口。**目前没有被任何代码 require**，
-// 所以它一行都不会执行 —— 这是故意的：先有零件，等第一版发布前再接线。
+// 这里是「打开某个库时要不要升级它」的唯一入口。0.1.0 起有两处生产调用：
+//   · dbManager.base.js 的 ensureIndex() —— 索引库，启动 listen 之前（失败即拒启）；
+//   · dbManager.conn.js 的 migrateWarmDb() —— 上次用过的那个班级库，启动预热时。
+// 其余班级库在 0.2.0 接（「用哪个班才升级哪个班」，见发版清单 1.1 ③/⑥）。
 //
 // 一次升级的四步（对应草案 §5）：
 //   1. 版本链：user_version 落后 → 逐条跑 STEPS 里更新的步骤（每步：结构声明 → 搬数据 → 记账）
@@ -35,9 +37,24 @@ const STEPS = [
   { version: 1, name: '0.1.0 基线' },   // 无 structure、无 data：空跑一趟，只记账
 ]
 
-// 代码认知的最新版本：清单里最大那个；没有迁移时是 0。
+// 代码认知的最新版本：清单里最大那个；没有任何步骤时是 0。
 function codeVersion(steps) {
   return (steps || []).reduce((max, s) => Math.max(max, Number(s.version) || 0), 0)
+}
+
+// 迁移失败的统一错误类型。带上 code 的原因：
+//   · electron/main/main.backend-fail.js 靠它把「升级失败」和「密码错 / 未知错误」分开；
+//   · routes/auth.js 的 /login 与 /switch-class 必须识别它（否则会被当成「账号或密码错误」，
+//     /login 还会计一次登录失败，连试几次触发节流把用户锁在门外 —— 隐私库尤其致命）。
+// 注意：恢复词救不了这里 —— /recover-password 同样要先打开库，撞的是同一堵墙。
+const MIGRATION_FAILED = 'MIGRATION_FAILED'
+
+function migrationError(message, { cause, backupPath } = {}) {
+  const suffix = backupPath ? `｜升级前备份：${backupPath}` : ''
+  const err = new Error(`${message}${suffix}`)
+  err.code = MIGRATION_FAILED
+  if (cause) err.cause = cause
+  return err
 }
 
 // 版本步骤里的 structure 两种写法都收：
@@ -64,18 +81,18 @@ function normalizeStructure(structure) {
 function applyStep(db, step, expected) {
   if (step.structure) {
     const shape = normalizeStructure(step.structure)
-    if (expected) {
+      if (expected) {
       // 有全量清单时，确认这一版声明的表确实在清单里 —— 防止写错表名后「静默什么都没做」
       for (const table of Object.keys(shape.tables)) {
         if (!Object.prototype.hasOwnProperty.call(expected.tables || {}, table)) {
-          throw new Error(`迁移 ${step.version} 声明了清单里没有的表：${table}`)
+          throw migrationError(`迁移 ${step.version} 声明了清单里没有的表：${table}`)
         }
       }
     }
     const res = converge(db, shape)
     if (res.blocked.length) {
       const detail = res.blocked.map((b) => `${b.target}：${b.reason}`).join('；')
-      throw new Error(`迁移 ${step.version} 的结构声明无法自动执行（${detail}）`)
+      throw migrationError(`迁移 ${step.version} 的结构声明无法自动执行（${detail}）`)
     }
   }
   if (typeof step.data === 'function') step.data(db)
@@ -140,7 +157,7 @@ function runMigrations(db, { steps = STEPS, expected = null, backup = null, onPr
   const current = ledger.readVersion(db)
 
   if (current > code) {
-    throw new Error(
+    throw migrationError(
       `这个库的结构版本是 ${current}，高于当前程序支持的 ${code}。`
       + '请升级到更新的版本，或从升级前的备份恢复 —— 用旧程序打开新库会静默丢字段。',
     )
@@ -150,29 +167,46 @@ function runMigrations(db, { steps = STEPS, expected = null, backup = null, onPr
   if (!todo.length) {
     // 常见路径：版本已经对齐。仍然做一次结构终检（很便宜，一次 PRAGMA 全表），
     // 因为它能抓住「代码加了列但忘了写版本文件」——那正是纯加法开发时最容易出的错。
-    if (expected) assertConverged(db, expected)
+    if (expected) assertFinal(db, expected, null)
     return { skipped: true, from: current, to: code, applied: [] }
   }
 
   const drift = ledger.verify(db, list)
   if (drift.length) {
-    throw new Error(`迁移账本与代码不一致：\n- ${drift.map((d) => `v${d.version}：${d.reason}`).join('\n- ')}`)
+    throw migrationError(`迁移账本与代码不一致：\n- ${drift.map((d) => `v${d.version}：${d.reason}`).join('\n- ')}`)
   }
 
   // 备份**只做一次**，在改动任何东西之前。每条迁移都备份一次是最容易把升级拖成几秒的写法。
   // 备份实现由调用方注入（生产用 dbManager.backup.js）：WAL 模式下自己 copyFile 拿到的是残缺快照。
-  if (typeof backup === 'function') backup({ fromVersion: current, toVersion: code })
+  // 返回值约定：备份函数返回实际写入的路径时，失败信息会带上它 —— 用户才知道该恢复哪个文件。
+  const backupPath = typeof backup === 'function' ? (backup({ fromVersion: current, toVersion: code }) || null) : null
 
   ledger.ensure(db)
-  runSteps(db, todo, expected, onProgress)
+  try {
+    runSteps(db, todo, expected, onProgress)
+  } catch (e) {
+    // 任何一步失败都归成同一个契约：code 一致、附上备份路径。
+    // 已经带 code 的（结构声明做不了）原样抛出，不再包一层。
+    throw e.code === MIGRATION_FAILED ? e : migrationError(`迁移执行失败：${e.message}`, { cause: e, backupPath })
+  }
 
   // 保底 + 终检。保底补的是「忘了写版本文件」的差异，终检保证修不了的一律报错。
   if (expected) {
     inTx(db, () => { converge(db, expected) })
-    assertConverged(db, expected)
+    assertFinal(db, expected, backupPath)
   }
 
   return { skipped: false, from: current, to: code, applied: todo.map((s) => Number(s.version)) }
+}
+
+// 终检失败 → 统一错误类型（附升级前备份路径，没有则不提）。
+// 单独抽出来的原因：skipped 分支与升级分支都要用，且两处都必须带 code。
+function assertFinal(db, expected, backupPath) {
+  try {
+    assertConverged(db, expected)
+  } catch (e) {
+    throw migrationError(e.message, { cause: e, backupPath })
+  }
 }
 
 // 诊断用：这个库还有哪些版本没跑（不写库、不备份）。给「设置 → 关于」或排障脚本用。
@@ -182,4 +216,4 @@ function pending(db, steps = STEPS) {
   return list.filter((s) => Number(s.version) > current).map((s) => ({ version: Number(s.version), name: s.name }))
 }
 
-module.exports = { STEPS, codeVersion, normalizeStructure, runMigrations, pending }
+module.exports = { STEPS, codeVersion, normalizeStructure, runMigrations, pending, MIGRATION_FAILED, migrationError }

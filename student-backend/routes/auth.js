@@ -83,7 +83,21 @@ router.get('/accounts', (req, res) => {
       res.set('Retry-After', String(gate.retryAfter));
       return res.status(429).json({ error: '请求过于频繁，请稍后再试', retry_after: gate.retryAfter });
     }
-    res.json({ accounts: dbManager.registryListValid() });
+    try {
+      res.json({ accounts: dbManager.registryListValid() });
+    } catch (err) {
+      // 索引库升级失败：绝不能让前端把「库打不开」当成「没有账号」去显示空列表。
+      // 文案不提恢复词 —— 恢复词同样要先打开库，撞的是同一堵墙（发版清单 1.1 ⑥）。
+      if (err.code === 'MIGRATION_FAILED') {
+        console.warn('[accounts] 索引库升级失败:', err.message);
+        return res.status(409).json({
+          accounts: [],
+          error: '数据升级未完成，请安装最新版本后重试；仍失败请查看应用日志',
+          code: 'MIGRATION_FAILED',
+        });
+      }
+      throw err;
+    }
 });
 
 // 轻量登录态校验：前端在进入内部页前调用，确认本地 token 仍被后端接受。
@@ -145,6 +159,14 @@ router.post('/db-login', (req, res) => {
     const r = dbManager.resolveByDbFile(file);
     res.json({ slug: r.slug, username: r.username });
   } catch (err) {
+    // 升级失败不能说成「文件不对」：用户会以为选错了库，反复重选。
+    if (err.code === 'MIGRATION_FAILED') {
+      console.warn('[db-login] 数据库升级失败:', err.message);
+      return res.status(409).json({
+        error: '数据升级未完成，请安装最新版本后重试；仍失败请查看应用日志',
+        code: 'MIGRATION_FAILED',
+      });
+    }
     res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
   }
 });
@@ -208,6 +230,13 @@ router.post('/db-recover', (req, res) => {
       },
     });
   } catch (err) {
+    if (err.code === 'MIGRATION_FAILED') {
+      console.warn('[db-recover] 数据库升级失败:', err.message);
+      return res.status(409).json({
+        error: '数据升级未完成，请安装最新版本后重试；仍失败请查看应用日志',
+        code: 'MIGRATION_FAILED',
+      });
+    }
     res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
   }
 });
@@ -245,7 +274,9 @@ router.post('/login', async (req, res) => {
   // 用 index.db 定位账号对应的班主任库，打开它并校验密码（账号存于各库内的 users）
   let resolved;
   try {
-    resolved = dbManager.resolveClass(String(username), classSlug, { password, mnemonic });
+    // migrate:true = 「用户要进这个班」，先校验再升级（失败会抛 MIGRATION_FAILED → 409、不计登录失败）。
+    // 探测类入口（/accounts 列账号、findAccountsByPhrase 试恢复词）一律不传，否则会把所有班挨个升级。
+    resolved = dbManager.resolveClass(String(username), classSlug, { password, mnemonic, migrate: true });
   } catch (err) {
     if (err.code === 'PRIVACY_UNLOCK') {
       // 超级隐私模式：库钥匙解不开就到此为止，不泄露账号是否存在
@@ -255,6 +286,16 @@ router.post('/login', async (req, res) => {
     if (err.code === 'CLASS_NOT_OWNED') {
       // 参数错误（不是凭证错误），不计数
       return res.status(400).json({ error: userError(err, '操作失败，详情见应用日志') });
+    }
+    if (err.code === 'MIGRATION_FAILED') {
+      // 这不是凭证问题：**不 failOnce()、不报「账号或密码错误」**。
+      // 计数的后果是连试几次触发节流锁定，而那时用户只剩恢复词一条路，恢复词又救不了
+      // 升级失败（它同样要先打开库）—— 等于把账号彻底锁死。
+      console.warn('[login] 数据库升级失败:', err.message);
+      return res.status(409).json({
+        error: '数据升级未完成，数据未被删除。请安装最新版本后重试；仍失败请查看应用日志',
+        code: 'MIGRATION_FAILED',
+      });
     }
     console.warn('[login] 打开账号库失败:', err.message);
     failOnce();
@@ -582,7 +623,8 @@ router.post('/recover-password', async (req, res) => {
   if (dbManager.isProtected(name)) {
     let resolved;
     try {
-      resolved = dbManager.resolveByUsername(name, { mnemonic: phrase });
+      // 恢复词改密要马上写这个库（换密码包裹 + 写哈希），按需升级必须一起做。
+      resolved = dbManager.resolveByUsername(name, { mnemonic: phrase, migrate: true });
     } catch (_) {
       return res.status(403).json({ error: '恢复词不正确' });
     }
@@ -616,7 +658,7 @@ router.post('/recover-password', async (req, res) => {
 
   let resolved;
   try {
-    resolved = dbManager.resolveByUsername(name);
+    resolved = dbManager.resolveByUsername(name, { migrate: true });
   } catch (err) {
     return sendError(res, err);
   }

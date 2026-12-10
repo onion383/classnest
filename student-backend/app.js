@@ -459,27 +459,26 @@ function startServer(port, attempt = 0) {
     // 每步之间事件循环能回到 poll 阶段处理网络请求（见文件末尾「让路链」说明）。
     const warmupStep = () => {
       // 安装器预热（--warmup，CLASSNEST_INSTALL_WARMUP=1）只暖模块/文件缓存：
-      // dbManager.warmup() 里的 ensureIndex() 会**创建 index.db**，warmupMostRecent() 会开账号库 ——
-      // 两者都会让首次真启动把新装机器判成"非首启"，跳过引导向导（#47）。
-      // 因此安装预热跳过这两步；鉴权模块预热是纯内存加载，保留。
+      // warmupMostRecent() 会开账号库，那会让首次真启动把新装机器判成"非首启"，
+      // 跳过引导向导（#47）；索引库那边同样有守卫（见文件末尾的启动前置段）。
+      // 因此安装预热跳过这一步；鉴权模块预热是纯内存加载，保留。
       const installWarmup = process.env.CLASSNEST_INSTALL_WARMUP === '1';
-      // warmup 会加载 sqlite 原生模块、打开加密库并 initSchema —— 它不阻塞「就绪」信号，
-      // 却直接决定第一个请求能不能立刻返回，也就是首屏数据什么时候到，因此单独计时。
+      // 索引库（含迁移）已经在 listen 之前打开过（见本文件末尾的启动前置段），这里不再开第二次：
+      // 那一段是「必须成功」，本段是「能省就省」，混在同一个 try 里会把两者的性质搞混。
+      // 暖机只剩两件可选的事：鉴权模块预热、上次用过的班级库预热。
       const _warmT0 = Date.now();
-      if (!installWarmup) {
-        try { dbManager.warmup(); } catch (_) { /* best-effort: 暖机失败不影响正常懒加载路径 */ }
-      }
       // 鉴权模块预热：jsonwebtoken 首次 require 实测 79ms，原先落在首个请求的
       // verifyToken 里 —— 那次同步加载会把同时到达的首屏请求一起挡住（87~133ms 停顿）。
       // 放在这里：listen 已就绪（就绪信号不受影响）、首屏请求还没到，正好错开。
       try { warmupAuth(); } catch (_) { /* best-effort: 鉴权预热失败走懒加载兜底 */ }
-      try { console.log(`[boot] +${Date.now() - _bootT0}ms 数据库 warmup 完成（本段 ${Date.now() - _warmT0}ms）`); } catch (_) { /* best-effort: 打点失败不影响启动 */ }
+      try { console.log(`[boot] +${Date.now() - _bootT0}ms 鉴权预热完成（本段 ${Date.now() - _warmT0}ms）`); } catch (_) { /* best-effort: 打点失败不影响启动 */ }
       // 首屏第一笔同步开销提前（2026-11-14 打包版归因）：第一个请求进 auth 的 withDb 时
       // 才第一次开账号库，「KDF + openFile」实测 41~58ms；better-sqlite3 是同步的，这一笔
       // 会把同时到达的另外 4 个首屏请求一起挡在「连接到达」之后（dashboard 因此白等约 50ms）。
       // 这里趁「就绪已完成、首个请求还没到」的空窗先打开上次真正用过的那个库
       // （后端自己在 withDb 里把 slug 记在 data/.last-db，不靠会话猜）。
-      // 与上面分开计时：上面那条日志的「本段」口径（含 sqlite 模块加载 + index 库 + 鉴权）保持不变。
+      // 与上面分开计时：上面那条日志的「本段」口径（只含鉴权模块预热）与本段互不影响。
+      // 索引库的成本不在这里 —— 它已经在 listen 之前付过了。
       const _wuT0 = Date.now();
       if (!installWarmup) {
         try { dbManager.warmupMostRecent(); } catch (_) { /* best-effort: 账号库预热失败，首屏请求照旧冷开 */ }
@@ -842,5 +841,32 @@ try {
 } catch (err) {
   console.error('[security-transition] 启动自愈异常：', err.message);
 }
+
+// 索引库是**启动前置**，不是暖机：没有它就没有账号名册，任何登录都会失败。
+// 为什么必须在 listen 之前（2026-12-10 定，见发版清单 1.1 ⑥）：
+//   · 失败页（splash 的 fail-box）只挂在启动占位页上，首屏一就绪就被移除；
+//     若失败发生在就绪之后，广播过去也只会 `if (!splashEl.isConnected) return` —— 静默。
+//   · 所以只有「还没发出 backend-ready 就失败」才看得见，用户才能拿到「重启后端 / 退出应用」。
+// 代价是端口就绪最多晚 40~60ms（冷启动时被渲染窗口加载掩盖，热启动最坏接近 50ms）。
+// **安装器预热（--warmup）必须跳过**：它会创建 index.db，让新装机器被判成「非首启」
+// 而跳过引导向导（#47）。
+// 抽成具名函数是为了能被单测真跑（install-warmup-no-db.test.js 注入假 dbManager/process）。
+function openIndexBeforeListen() {
+  if (process.env.CLASSNEST_INSTALL_WARMUP === '1') return;
+  try {
+    dbManager.ensureIndex();
+  } catch (err) {
+    // 这行是主进程唯一能认出「升级失败」的线索（classifyFatalBackendOutput 只认 [fatal] 前缀），
+    // 改文案前先看 electron/main/main.backend-fail.js。
+    // 用 fs.writeSync(2) 而不是 console.error：主进程用 pipe 收 stderr，pipe 上的 console
+    // 是异步写，紧跟的 process.exit(1) 会把还没 flush 的那行一起带走 —— 那样失败页只能退到
+    // 「启动后立即退出」，丢掉真正的原因。
+    const line = `[fatal] 索引库打开或升级失败：${err && err.message}\n`;
+    try { fs.writeSync(2, line); } catch (_) { try { console.error(line); } catch (_) { /* best-effort: 连 stderr 都写不了，只能静默退出 */ } }
+    process.exit(1);
+  }
+}
+
+openIndexBeforeListen();
 
 startServer(PORT);

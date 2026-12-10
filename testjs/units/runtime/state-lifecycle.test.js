@@ -61,7 +61,7 @@ const LOGIN = 'student-frontend/src/views/Login.vue'
 function buildLogin() {
   const src = read(LOGIN)
   const factory = new Function(
-    'loginError', 'busy', 'username', 'password', 'confirm', 'axios',
+    'loginError', 'loginErrorCode', 'busy', 'username', 'password', 'confirm', 'axios',
     'setToken', 'storeMediaToken', 'setCurrentUser', 'router',
     `${extractFunctionDecl(src, 'clearPlainPassword')}
 ${extractFunctionDecl(src, 'login')}
@@ -69,13 +69,13 @@ return { login, clearPlainPassword };`,
   )
   return (post) => {
     const state = {
-      loginError: { value: '' }, busy: { value: false },
+      loginError: { value: '' }, loginErrorCode: { value: '' }, busy: { value: false },
       username: { value: 'teacher' }, password: { value: 'plain-secret' },
       confirm: { value: 'plain-secret' },
       token: null, media: null, user: null, pushed: [],
     }
     const api = factory(
-      state.loginError, state.busy, state.username, state.password, state.confirm,
+      state.loginError, state.loginErrorCode, state.busy, state.username, state.password, state.confirm,
       { post },
       (t) => { state.token = t },
       (m) => { state.media = m },
@@ -105,6 +105,7 @@ test('F06-08 行为：登录失败 → 清口令并把错误写进表单，不�
   await settle()
   assert.deepEqual(env.pushed, [], '失败不能跳转')
   assert.equal(env.loginError.value, '密码错误', '后端原因要显示出来')
+  assert.equal(env.loginErrorCode.value, '', '密码错不是迁移失败：不许挂「从备份恢复」那种重手段')
   assert.equal(env.password.value, '', '失败也要清空，方便用户重试且不留明文')
   assert.equal(env.busy.value, false)
 })
@@ -114,15 +115,15 @@ test('变异反证：把 clearPlainPassword() 从成功分支挪走，成功判�
   const decl = extractFunctionDecl(src, 'login').replace('\n    clearPlainPassword();', '')
   assert.notEqual(decl, extractFunctionDecl(src, 'login'), '变异没匹配到成功分支里的清口令调用')
   const factory = new Function(
-    'loginError', 'busy', 'username', 'password', 'confirm', 'axios',
+    'loginError', 'loginErrorCode', 'busy', 'username', 'password', 'confirm', 'axios',
     'setToken', 'storeMediaToken', 'setCurrentUser', 'router',
     `${extractFunctionDecl(src, 'clearPlainPassword')}
 ${decl}
 return { login, clearPlainPassword };`,
   )
   const password = { value: 'plain-secret' }
-  const state = { loginError: { value: '' }, busy: { value: false }, username: { value: 'u' }, confirm: { value: '' } }
-  const api = factory(state.loginError, state.busy, state.username, password, state.confirm,
+  const state = { loginError: { value: '' }, loginErrorCode: { value: '' }, busy: { value: false }, username: { value: 'u' }, confirm: { value: '' } }
+  const api = factory(state.loginError, state.loginErrorCode, state.busy, state.username, password, state.confirm,
     { post: async () => ({ data: { token: 't', user: {} } }) },
     () => {}, () => {}, () => {}, { push: () => {} })
   api.login()

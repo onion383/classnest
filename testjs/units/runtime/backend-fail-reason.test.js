@@ -160,10 +160,64 @@ test('V12.1-43 变异反证：摘掉 stderr 回喂接线 → 判据必须红', (
     assert.match(s, /fatalErrBuffer = fatalErrBuffer\.slice\(-4096\)/, 'stderr 必须滚动缓冲防分片')
   }
   check(src)
-  // 摘掉回喂：把 onErrData 里那几行删掉
-  const broken = src.replace(/    fatalErrBuffer \+= String\(chunk\)\n[\s\S]*?if \(fatalKind\) noteBackendFail\(fatalKind, '[^']*'\)\n/, '')
+  // 摘掉回喂：把分类调用换成常量 null（等价于「stderr 不再参与判定」）
+  const broken = src.replace(
+    'const fatalKind = classifyFatalBackendOutput(fatalErrBuffer)',
+    'const fatalKind = null',
+  )
   assert.notEqual(broken, src, '变异锚点没命中')
   assert.throws(() => check(broken), /回喂分类/)
+})
+
+// ---------- A4. 迁移失败（0.1.0 接线引入的新失败点）----------
+
+test('索引库在 listen 前失败的 stderr 归为 migration_failed', () => {
+  // app.js 的启动前置段：索引库打不开就 console.error('[fatal] 索引库打开或升级失败：…') 后 exit(1)。
+  // 这是**唯一**能把「启动即失败」带出子进程的线索（错误发生在 listen 之前，主进程 fork catch 拿不到）。
+  for (const msg of [
+    '[fatal] 索引库打开或升级失败： 这个库的结构版本是 99，高于当前程序支持的 1。',
+    '[fatal] 索引库升级失败： 迁移账本与代码不一致',
+  ]) {
+    assert.equal(classifyFatalBackendOutput(msg), 'migration_failed', msg)
+  }
+})
+
+test('班级库预热失败（[migrate] 日志）不能被判成启动失败', () => {
+  // 判据守的是「范围」不是「措辞」：某个班打不开时应用还能用别的班，
+  // 把它判成启动失败会让失败页盖住一个本来可用的程序。
+  for (const msg of [
+    '[migrate] 2f8a1c 升级失败： database is locked',
+    '[migrate] 2f8a1c 结构校验通过（v1）',
+  ]) {
+    assert.equal(classifyFatalBackendOutput(msg), null, msg)
+  }
+})
+
+test('迁移错误文本归为 migration_failed（四条抛点都要认）', () => {
+  for (const msg of [
+    '这个库的结构版本是 99，高于当前程序支持的 1。',
+    '迁移账本与代码不一致：\n- v1：指纹不匹配',
+    '迁移 1 的结构声明无法自动执行（students：没有列定义）',
+    '迁移执行失败：disk I/O error',
+    '库结构与声明不一致（2 处）：\n- 表 students：自愈后仍然缺失',
+  ]) {
+    assert.equal(classifyBackendFailMessage(msg), 'migration_failed', msg)
+  }
+})
+
+test('迁移失败规则排在锁/磁盘之后：真因是「另一个窗口占着库」时给出可执行的建议', () => {
+  // 升级途中撞上占用时，message 里会同时有「迁移执行失败」和 database is locked。
+  // 顺序反了就会让用户去「检查程序版本」，而他真正该做的是关掉那个窗口。
+  assert.equal(classifyBackendFailMessage('迁移执行失败：database is locked'), 'file_locked')
+  assert.equal(classifyBackendFailMessage('迁移执行失败：ENOSPC: no space left on device'), 'disk_full')
+})
+
+test('迁移失败文案不承诺「恢复词」（恢复词同样要先打开库，救不了）', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  const v = describeBackendFail({ kind: 'migration_failed' })
+  assert.ok(!/恢复词|恢复密钥|12\s*个词/.test(v.hint), '升级失败时恢复词走不通，不能把它写成出路')
+  assert.ok(/最新版本/.test(v.hint), '装过旧版是最常见原因，必须给出')
+  assert.ok(/备份/.test(v.hint), '库损坏时备份是唯一出路，必须给出')
 })
 
 // ---------- B. 渲染层：kind → 文案 ----------

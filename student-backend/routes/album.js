@@ -6,7 +6,7 @@ const path = require('path');
 const { db } = require('../db');
 const albumStore = require('../services/albumStore');
 const dbManager = require('../dbManager/dbManager');
-const { moveToTrash, restoreToOriginal, deleteThumb } = require('../albumOps');
+const { moveToTrash, restoreToOriginal, statOrRestore, deleteThumb } = require('../albumOps');
 const albumThumbs = require('../albumThumbs');
 // 「清理微缩图」只做文件删除（纯 fs，可单测）；索引与数据库一律不动，恢复靠 /thumb 的现场重建
 const { purgeThumbFiles } = require('../services/thumbPurge');
@@ -930,12 +930,11 @@ router.get('/photo/:photoId/file', async (req, res) => {
   try {
     const photo = albumStore.photoById(Number(req.params.photoId));
     if (!photo) return res.status(404).json({ error: '照片不存在' });
-    let stat;
-    try {
-      stat = await fsp.stat(photo.file_path);
-    } catch (_) {
-      return res.status(404).json({ error: '源文件已不存在' });
-    }
+    // 强杀可能留下「索引在、文件已进回收站」的半状态（删除走到 moveToTrash、
+    // 还没走到 deletePhotoRow）。读路径先尝试从回收站搬回，恢复后正常返回；
+    // 真没有文件（用户自己挪走/盘没挂）仍回 404。不写库、不扫全表。
+    let stat = await statOrRestore(photo);
+    if (!stat) return res.status(404).json({ error: '源文件已不存在' });
     const total = stat.size;
     const mime = contentTypeOf(photo.file_name);
     const range = req.headers.range;
@@ -1430,12 +1429,9 @@ router.get('/photo/:photoId/save-as', async (req, res) => {
   try {
     const photo = albumStore.photoById(Number(req.params.photoId));
     if (!photo) return res.status(404).json({ error: '照片不存在' });
-    let stat;
-    try {
-      stat = await fsp.stat(photo.file_path);
-    } catch (_) {
-      return res.status(404).json({ error: '源文件已不存在' });
-    }
+    // 与 /photo/:id/file 同源的半状态补偿：文件在回收站就搬回再另存。
+    let stat = await statOrRestore(photo);
+    if (!stat) return res.status(404).json({ error: '源文件已不存在' });
     // 附带 download 头，触发浏览器「另存为」
     res.setHeader('Content-Type', contentTypeOf(photo.file_name));
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(photo.file_name)}`);

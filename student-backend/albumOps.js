@@ -91,6 +91,25 @@ function originalFileExists(photo) {
   return !!(photo && photo.file_path && fs.existsSync(photo.file_path));
 }
 
+// 读源文件时发现「索引还在、文件却不在」的半状态：删除走到 moveToTrash、
+// 还没走到 deletePhotoRow 就被强杀。归档名带照片 id + 原名，能精确认出是哪张，
+// 所以读路径可以安全地把它搬回原位。
+// 只补偿、不写库：索引本来就指向这个文件，搬回后两边自然一致。
+// 没有归档（用户自己挪走文件、外接盘没挂载）就返回 null，由调用方照旧报 404。
+// 末尾无条件再 stat 一次：并发读时另一个请求可能已搬回，直接认现成的结果。
+async function statOrRestore(photo) {
+  if (!photo || !photo.file_path) return null
+  try {
+    return await fsp.stat(photo.file_path)
+  } catch (_) { /* best-effort: 源文件不在，往下试回收站 */ }
+  try {
+    await restoreToOriginal(photo)
+  } catch (_) { /* best-effort: 搬回失败也再 stat 一次，可能已被并发请求搬回 */ }
+  try {
+    return await fsp.stat(photo.file_path)
+  } catch (_) { return null }
+}
+
 // 删除某照片的缩略图缓存（路径由 {slug}/{photoId}.jpg 确定）。文件不存在则忽略。
 // 传入 slug 时（当前请求上下文可取）按库定位；不传则退化为清内存缓存，
 // 磁盘文件由调用方在拿到 slug 后处理。
@@ -104,4 +123,4 @@ async function deleteThumb(photo, slug) {
   await fsp.unlink(tp).catch(() => {}); // best-effort: 索引已忘，缩略图清理失败可忽略
 }
 
-module.exports = { THUMB_DIR, TRASH_DIR, trashPathFor, legacyTrashPathFor, moveToTrash, restoreToOriginal, originalFileExists, deleteThumb };
+module.exports = { THUMB_DIR, TRASH_DIR, trashPathFor, legacyTrashPathFor, moveToTrash, restoreToOriginal, originalFileExists, statOrRestore, deleteThumb };

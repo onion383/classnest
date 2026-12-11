@@ -25,6 +25,21 @@ const accessLog = require('../../../services/accessLogStore');
 
 const router = express.Router();
 
+// 报给 MCP 客户端的 serverInfo.version。外部客户端会把它显示给用户、也会记进日志，
+// 所以必须是产品真实版本，不能写死 —— 写死的结果是预览版对外宣称 1.0.0。
+// 取值顺序：主进程 fork 时注入的 APP_VERSION（打包后唯一可靠来源）→ 后端 package.json（开发/测试）。
+// 两个都没有时给 0.0.0，宁可显示「未知版本」也不编一个。
+function resolveServerVersion() {
+  const fromEnv = String(process.env.APP_VERSION || '').trim()
+  if (fromEnv) return fromEnv
+  try {
+    const v = require('../../../package.json').version
+    if (v) return String(v)
+  } catch (_) { /* best-effort: 打包后模块被 bundle，读不到 package.json 属正常 */ }
+  return '0.0.0'
+}
+const SERVER_VERSION = resolveServerVersion();
+
 let _handlerPromise = null;
 
 // 首次请求时加载 SDK 并构造 handler。每请求一个新 McpServer（v2 无状态要求），
@@ -35,7 +50,7 @@ function getHandler() {
     const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server');
     const { z } = require('zod');
     const factory = () => {
-      const server = new McpServer({ name: '班集', version: '1.0.0' });
+      const server = new McpServer({ name: '班集', version: SERVER_VERSION });
       // 工具 handler 统一包装：从 ALS 取 token 绑定的 slug（外部客户端无法伪造）→ 绑库
       // → 调 mcpTools → 序列化回填文本。args 原样透传，不含任何 slug 字段。
       // 第二参 ctx 显式传 slug 给工具层（走混淆 restore/substitute）——不倒挂 require
@@ -329,5 +344,6 @@ module.exports = {
   authMcp,
   MCP_SLUG_ALS,
   publicToolError,
+  SERVER_VERSION,
   _resetForTest: () => { _handlerPromise = null; },
 };

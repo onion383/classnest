@@ -95,9 +95,15 @@ async function main() {
   const { tools } = await client.listTools();
   console.error(`[classnest-mcp] 镜像 ${tools.length} 个工具`);
 
+  // 对外 serverInfo.version 同样镜像后端：本转发器由外部 AI 客户端拉起，拿不到主进程
+  // fork 后端时注入的 APP_VERSION，但握手时已连上后端，直接取它自报的版本即可，
+  // 避免写死成预览期的 1.0.0。取不到（后端匿名或旧 SDK）时给 0.0.0，与后端兜底一致。
+  const backendInfo = typeof client.getServerVersion === 'function' ? client.getServerVersion() : null;
+  const serverVersion = (backendInfo && backendInfo.version) || '0.0.0';
+
   // serveStdio 的 factory 每次连接调用一次：注册镜像工具，调用时转发到后端。
   const handle = serveStdio(() => {
-    const server = new McpServer({ name: '班集', version: '1.0.0' });
+    const server = new McpServer({ name: '班集', version: serverVersion });
     for (const tool of tools) {
       const jsonSchema = tool.inputSchema || { type: 'object', properties: {} };
       let inputSchema;

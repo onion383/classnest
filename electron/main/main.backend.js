@@ -394,6 +394,8 @@ async function compileBackendProcess() {
           NODE_COMPILE_CACHE: compileCacheDir,
           SECURE_MASTER: getMasterKey(),
           DB_MASTER_KEY: dbKey,
+          // 产品版本：打包后后端读不到 package.json，MCP 的 serverInfo 只能靠这里注入
+          APP_VERSION: app.getVersion(),
           ...aiDevPromptEnv(),
         },
       })
@@ -458,6 +460,8 @@ async function compileBackendProcess() {
       NODE_COMPILE_CACHE: compileCacheDir,
       SECURE_MASTER: getMasterKey(),
       DB_MASTER_KEY: dbKey,
+      // 产品版本：打包后后端读不到 package.json，MCP 的 serverInfo 只能靠这里注入
+      APP_VERSION: app.getVersion(),
       ...aiDevPromptEnv(),
     },
   })

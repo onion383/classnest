@@ -384,6 +384,10 @@ test('方向B 端到端：token 鉴权 + 只读工具 + 两步式写 + 越权防
     const stdioClient = new Client({ name: 'stdio-test', version: '1.0.0' })
     await stdioClient.connect(transport)
     try {
+      // 转发器对外报的版本必须镜像后端，不能写死预览期的 1.0.0
+      const expectedVersion = client.getServerVersion().version
+      assert.equal(stdioClient.getServerVersion().version, expectedVersion,
+        '转发器 serverInfo.version 应与后端一致（改回写死值即失败）')
       const names = (await stdioClient.listTools()).tools.map((x) => x.name).sort()
       assert.deepEqual(names, ['get_proposal_result', 'list_tables', 'propose_batch', 'propose_write', 'read_doc', 'read_table', 'search'])
       const r = await stdioClient.callTool({ name: 'read_table', arguments: { table: 'students' } })

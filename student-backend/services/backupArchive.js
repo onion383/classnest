@@ -102,9 +102,9 @@ async function writeBundle(plan, writable) {
   }
 
   const manifest = {
-    // 清单自身的格式版本，与 bundle.json 的包版本（BUNDLE_VERSION）无关：
-    // 恢复只按 meta.version 判版本，这里只描述 manifest 的字段布局。
-    version: 3,
+    // 不带版本号：清单的字段布局由 verifyManifest 逐项兜住（缺项 / 大小 / sha256 /
+    // 未登记文件四类都整包拒绝），写一个没人读的数字只会让人以为「改它有用」。
+    // 包格式版本只认 bundle.json 的 meta.version（BUNDLE_VERSION）。
     generatedAt: new Date().toISOString(),
     // 排序让两次备份的清单可 diff（文件遍历顺序依赖文件系统）
     files: records.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),

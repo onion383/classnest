@@ -521,6 +521,8 @@ function readWebSearchOn() {
   try { return localStorage.getItem(AI_WEB_SEARCH_KEY) !== '0' } catch (_) { return true }
 }
 
+// 截屏方式不做记忆：每次点截图都要在小窗里当场选一次，所以这里没有本地持久化。
+
 // 弹窗按需异步加载（首屏不带这份代码）。defineAsyncComponent 在动态 import 失败后
 // 不会自动重试，组件会永久卡在"点了没反应"（HMR/依赖重优化期间的瞬时不稳就会触发）。
 // 这里包一层重试：最多 3 次、间隔 300ms，让偶发加载失败能自愈，不必整页刷新。
@@ -572,6 +574,7 @@ const composer = ref(null)
 const d = useDisposables()
 let cancelRegionKey = null
 let cancelOutside = null
+let captureRetracted = false // 本次截屏是否把 AI 浮窗收起了（收起才需要在结束时重新展开）
 const _unmounted = ref(false) // 卸载后异步回调（markdown 预加载）不再写组件状态
 const enabled = ref(null) // null=加载中, false=未启用, true=已启用
 const busy = ref(false)
@@ -805,20 +808,23 @@ function onConvSelect(id) {
   convDrawerOpen.value = false
 }
 // 截屏：主进程截取整屏返回冻结画面，本组件铺满整屏显示冻结画面供框选，确定后作为图片附件交给 AI
-async function captureScreenshot() {
+// hideMain：截图里是否隐藏主窗口 —— 由截图按钮上方的小窗当场选择，不记忆（每次都要重新选）。
+// 不传（如别处直接触发）时按模式取默认：主页面模式隐藏主窗口、浮窗模式不隐藏。
+async function captureScreenshot(hideMain) {
   const { error: notifyError } = useNotification()
   if (capturing.value || regionShot.value) return
+  const hide = typeof hideMain === 'boolean' ? hideMain : !props.floating
   capturing.value = true
   try {
-    // 浮窗模式：主窗口保持可见（画面带上应用界面），先把 AI 浮窗收起到图标位置，
+    // 浮窗模式「不隐藏主窗口」：主窗口保持可见（画面带上应用界面），先把 AI 浮窗收起到图标位置，
     // 等收起动画走完再截，避免浮窗被截进画面；截屏结束后由 endRegionSelect 通知宿主重新展开。
-    // 主页面模式：把 hideMain 传给主进程，截屏期间主窗口临时隐藏（截图不带应用界面），
-    // 选区遮罩阶段再由 region-show 把窗口铺满整屏重新显示出来。
-    if (props.floating) {
+    // 选「隐藏主窗口」时主窗口整块透明，浮窗跟着一起看不见，不用再收起这一步。
+    if (props.floating && !hide) {
       emit('capture-start')
+      captureRetracted = true
       await new Promise((r) => setTimeout(r, 160))
     }
-    const res = await window.electron.invoke(INVOKE.SCREENSHOT_REGION, { hideMain: !props.floating })
+    const res = await window.electron.invoke(INVOKE.SCREENSHOT_REGION, { hideMain: hide })
     if (!res || !res.success) throw new Error((res && res.error) || '截屏失败')
     regionShot.value = res.dataUrl
     regionRect.value = null
@@ -918,8 +924,8 @@ async function endRegionSelect() {
   regionRect.value = null
   regionDragging.value = false
   regionStart.value = null
-  // 窗口模式：截屏流程结束，通知宿主把收起的 AI 浮窗重新展开
-  if (props.floating) emit('capture-end')
+  // 窗口模式：本次真的收起过浮窗才需要通知宿主重新展开（「隐藏主窗口」时它没被收起）
+  if (captureRetracted) { captureRetracted = false; emit('capture-end') }
 }
 // 聊天区滚动到接近顶部时补载更早的历史消息（贴底由 scrollBottom 负责）
 function onMsgScroll() {

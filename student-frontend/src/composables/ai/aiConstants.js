@@ -103,3 +103,6 @@ export const AI_PERMISSION_FULL = 'full'
 // 联网搜索开关（localStorage 持久化）：仅 DeepSeek 模式下可用，默认开启。
 // 存 '0' 表示关闭，其它值（含未设置）均视为开启。
 export const AI_WEB_SEARCH_KEY = 'ai_web_search_enabled'
+
+// 截屏方式（隐藏 / 不隐藏主窗口）故意不做持久化：每次点截图都在小窗里当场选一次，
+// 所以这里没有对应的 localStorage 键。旧的 'ai_shot_hide_main' 已废弃，读到也不必管。

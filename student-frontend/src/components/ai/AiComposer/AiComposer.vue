@@ -285,6 +285,32 @@
         </div>
       </Transition>
     </Teleport>
+    <!-- 截屏方式小窗：贴在截图按钮正上方，点一项即按该方式开截。
+         不做记忆，所以两项都不带选中态/勾勾 —— 每次弹出来都是让用户当场选。
+         与权限菜单同款 Teleport + 按钮定位，原因相同（毛玻璃主题的 contain:paint 会裁掉内部弹出层）。 -->
+    <Teleport to="body">
+      <Transition name="shot-menu">
+        <div
+          v-if="shotMenuOpen"
+          ref="shotMenuRef"
+          data-ai-float-keep
+          class="shot-menu-card w-44 rounded-lg border border-border shadow-lg p-1.5 bg-white/55 backdrop-blur-md ai-glass-panel text-left z-[10005]"
+          :style="shotMenuStyle"
+        >
+          <div class="px-2 py-1 text-[11px] text-text-muted">截屏方式</div>
+          <!-- 选项用 div 而非 button：毛玻璃主题会给所有 button 加描边皮肤 -->
+          <div
+            v-for="o in SHOT_OPTIONS"
+            :key="o.label"
+            class="w-full flex items-center px-2 py-2 rounded-md text-sm text-text transition-theme cursor-pointer hover:bg-surface-hover"
+            :title="o.hint"
+            @click="pickShotMode(o.hideMain)"
+          >
+            <span>{{ o.label }}</span>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
     <input
       ref="fileInput"
       type="file"
@@ -428,8 +454,9 @@
       <div class="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
         <button
           v-if="!busy"
+          ref="shotBtn"
           class="dlg-close"
-          @click="$emit('screenshot')"
+          @click="toggleShotMenu"
           :disabled="capturing"
           title="截屏并作为图片发给 AI"
         ><IconGlyph :name="capturing ? 'loading' : 'camera'" :size="15" tint="current" /></button>
@@ -617,6 +644,12 @@
 .perm-menu-enter-active { transition: opacity 0.14s ease, scale 0.14s cubic-bezier(0.16, 1, 0.3, 1); }
 .perm-menu-leave-active { transition: opacity 0.1s ease, scale 0.1s ease-in; }
 .perm-menu-enter-from, .perm-menu-leave-to { opacity: 0; scale: 0.96; }
+
+/* ===== 截屏方式小窗：与权限菜单同款淡入 + 从按钮上方轻微放大 ===== */
+.shot-menu-card { transform-origin: bottom center; }
+.shot-menu-enter-active { transition: opacity 0.14s ease, scale 0.14s cubic-bezier(0.16, 1, 0.3, 1); }
+.shot-menu-leave-active { transition: opacity 0.1s ease, scale 0.1s ease-in; }
+.shot-menu-enter-from, .shot-menu-leave-to { opacity: 0; scale: 0.96; }
 
 /* ===== 输入框外壳：附件与文字共享这一个边框 =====
    边框/底色/聚焦发光全部走主题变量，与全站输入框同一套观感。
@@ -826,12 +859,17 @@ const permMenuRef = ref(null)
 const fileInput = ref(null)
 const textareaRef = ref(null)
 const permBtn = ref(null)
+const shotBtn = ref(null)
+const shotMenuRef = ref(null)
 
 const OTHER_KEY = ASK_OTHER_KEY
 const OTHER_LABEL = ASK_OTHER_LABEL
 const aiPermissionFull = AI_PERMISSION_FULL
 const permMenuOpen = ref(false)
 const permBtnRect = ref(null) // 「权限」按钮的视口位置（菜单按它定位，贴在按钮正上方）
+// 截屏方式小窗：点截图按钮先弹它，选「隐藏/不隐藏主窗口」后立即开截
+const shotMenuOpen = ref(false)
+const shotBtnRect = ref(null) // 「截屏」按钮的视口位置（小窗按它定位）
 // 技能候选菜单：输入框打「/」时展开，按「/」后的关键词过滤技能名
 const skillMenuOpen = ref(false)
 const skillQuery = ref('')
@@ -840,6 +878,12 @@ const skillIdx = ref(0)
 const PERMISSION_OPTIONS = [
   { value: 'approve', label: '全部审批' },
   { value: AI_PERMISSION_FULL, label: '完全权限' },
+]
+// 截屏方式选项：hideMain=true 截图里不含本应用界面，false 则带上（说明收进 title，不占行）。
+// 不记忆上次选择，所以这两项没有「当前选中」概念，小窗里不画勾也不上主色。
+const SHOT_OPTIONS = [
+  { hideMain: true, label: '隐藏主窗口', hint: '截屏里不含本应用界面' },
+  { hideMain: false, label: '不隐藏主窗口', hint: '截屏会带上本应用界面' },
 ]
 
 // 点击输入区以外的任意位置关闭浮窗用的文档级监听：登记进 disposables，卸载自动摘
@@ -1049,16 +1093,16 @@ const singleSkipMode = computed(() => {
   const qs = askQuestions.value
   return qs.length === 1 && _isSingleUnpicked(qs[0])
 })
-// 权限菜单定位：fixed 坐标由按钮 rect 推出，底边贴在按钮上方 6px 处。
+// 小菜单定位（权限挡位、截屏方式共用）：fixed 坐标由按钮 rect 推出，底边贴在按钮上方 6px 处。
 // 浮窗模式下菜单 teleport 到 body，必须盖过 z-[20001] 的 AI 浮窗面板，否则被面板挡住看不到。
-const permMenuStyle = computed(() => {
-  const r = permBtnRect.value
-  if (!r) return { display: 'none' }
+function popMenuStyle(rect) {
+  if (!rect) return { display: 'none' }
   return {
-    position: 'fixed', left: `${r.left}px`, top: `${r.top - 6}px`, transform: 'translateY(-100%)',
+    position: 'fixed', left: `${rect.left}px`, top: `${rect.top - 6}px`, transform: 'translateY(-100%)',
     zIndex: props.floating ? 20100 : 10005,
   }
-})
+}
+const permMenuStyle = computed(() => popMenuStyle(permBtnRect.value))
 // 技能候选：排除已选，按「/」后的关键词做大小写不敏感的子串匹配
 const skillList = computed(() => {
   const q = (skillQuery.value || '').toLowerCase()
@@ -1083,16 +1127,23 @@ onMounted(() => {
     const btn = permBtn.value
     const inBtn = !!(btn && btn.contains(t))
     if (permMenuOpen.value && !inMenu && !inBtn) permMenuOpen.value = false
+    // 截屏方式小窗同样被 teleport 到 body：菜单内点击要放行，按钮自己负责开合
+    const shotMenu = shotMenuRef.value
+    const inShotMenu = !!(shotMenu && shotMenu.contains(t))
+    const shotButton = shotBtn.value
+    const inShotBtn = !!(shotButton && shotButton.contains(t))
+    if (shotMenuOpen.value && !inShotMenu && !inShotBtn) shotMenuOpen.value = false
     if (skillMenuOpen.value && !inRoot) skillMenuOpen.value = false
     if (!props.pendingAsk) return
-    if (inRoot || inMenu) return
+    if (inRoot || inMenu || inShotMenu) return
     emit('dismiss')
   }
-  // Esc 也收起权限菜单（焦点通常停在输入框里，此时也要能关）；预览打开时先关预览
+  // Esc 也收起权限菜单 / 截屏方式小窗（焦点通常停在输入框里，此时也要能关）；预览打开时先关预览
   const _onDocKeyDown = (e) => {
     if (e.key !== 'Escape') return
     if (previewKind.value) { closePreview(); return }
     if (permMenuOpen.value) permMenuOpen.value = false
+    if (shotMenuOpen.value) shotMenuOpen.value = false
   }
   d.listen(document, 'mousedown', _onDocMouseDown, true)
   d.listen(document, 'keydown', _onDocKeyDown, true)
@@ -1133,6 +1184,20 @@ function togglePermMenu() {
 function pickPermission(mode) {
   permMenuOpen.value = false
   emit('pick-permission', mode)
+}
+// 开合截屏方式小窗：与权限菜单同一套定位口径（贴在「截屏」按钮正上方）
+const shotMenuStyle = computed(() => popMenuStyle(shotBtnRect.value))
+function toggleShotMenu() {
+  if (shotMenuOpen.value) { shotMenuOpen.value = false; return }
+  const r = shotBtn.value && shotBtn.value.getBoundingClientRect()
+  if (!r || !r.width) return
+  shotBtnRect.value = { left: r.left, top: r.top }
+  shotMenuOpen.value = true
+}
+// 选中某种截屏方式：收起小窗并立刻按该方式开截（只对这一次生效，父侧不记忆）
+function pickShotMode(hideMain) {
+  shotMenuOpen.value = false
+  emit('screenshot', hideMain)
 }
 // 输入变化：命中「/触发词」则展开技能候选菜单，否则收起；顺带按内容重算输入框高度
 function onComposerInput(e) {

@@ -223,3 +223,42 @@ test('[变异反证] 抹掉浮窗层级或过渡后判据必须红', () => {
   assert.notEqual(lowShutdown, shutdown, '变异未匹配：关闭弹窗层级')
   assert.throws(() => rules(c, ring, lowShutdown), undefined, '关闭弹窗退回低层级后判据仍绿 = 假绿')
 })
+
+// 截图按钮上方的小窗（选「隐藏 / 不隐藏主窗口」）同样是 teleport 到 body 的浮层，
+// 与权限菜单共用定位实现。判据都指向真实分支：改回「按钮一键直发」
+// 「浮窗无条件收起 / 无条件发 capture-end」「截屏方式重新落盘」都会红。
+test('[接线] 截图按钮先开小窗选截法，选项把 hideMain 交给父侧', () => {
+  const c = read(COMPOSER)
+  const a = read(ASSISTANT)
+  const start = c.indexOf('<Transition name="shot-menu">')
+  const end = c.indexOf('ref="fileInput"')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(c, /ref="shotBtn"[\s\S]{0,200}@click="toggleShotMenu"/,
+    "截图按钮必须开小窗；直接 $emit('screenshot') 会让「选哪种截法」静默失效")
+  assert.ok(start > 0 && end > start, '小窗必须插在输入框元素之前（结构判据的前提）')
+  const block = c.slice(start, end)
+  assert.match(block, /v-for="o in SHOT_OPTIONS"/, '小窗要按 SHOT_OPTIONS 渲染两项')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(c, /emit\('screenshot', hideMain\)/, '选项必须带 hideMain 回传，否则父侧只能猜')
+  assert.match(block, /data-ai-float-keep/, '缺这个标记时点小窗会被判成「浮窗外部」而收起浮窗')
+  assert.match(block, /:style="shotMenuStyle"/, '定位要按按钮 rect 给出（贴按钮上方）')
+  // @pin student-frontend/src/components/ai/AiComposer/AiComposer.vue#*
+  assert.match(c, /const shotMenuStyle = computed\(\(\) => popMenuStyle\(shotBtnRect\.value\)\)/,
+    '截屏小窗与权限菜单必须共用同一份定位/层级实现（各自写一份会让层级判据被副本救活）')
+  // @pin student-frontend/src/views/AiAssistant.vue#*
+  assert.match(a, /INVOKE\.SCREENSHOT_REGION, \{ hideMain: hide \}/,
+    'hideMain 必须来自用户选择（改回 !props.floating 就没有选择这回事了）')
+  assert.match(a, /if \(props\.floating && !hide\) \{[\s\S]{0,200}captureRetracted = true/,
+    '只有「不隐藏且浮窗」才需要先收起浮窗（隐藏主窗口时它跟着不可见，白等 160ms）')
+  assert.match(a, /if \(captureRetracted\) \{ captureRetracted = false; emit\('capture-end'\) \}/,
+    'capture-end 只在本次真收起过时发，否则会把没收起的浮窗「展开」一次')
+  assert.match(a, /const hide = typeof hideMain === 'boolean' \? hideMain : !props\.floating/,
+    '无参触发（别处直接调）时按模式取默认：主页面隐藏 / 浮窗不隐藏')
+  // 截屏方式不做记忆：每次弹小窗都是空白的让用户当场选，所以父侧不落盘、子侧不画勾。
+  assert.doesNotMatch(a, /AI_SHOT_HIDE_MAIN_KEY|localStorage\.setItem\([^)]*shot/i,
+    '截屏方式一旦落盘，小窗就会带上「上次的选择」，用户要求每次重新选')
+  assert.doesNotMatch(block, /✓/,
+    '小窗里不许出现勾勾：两项都没有「当前选中」概念')
+  assert.doesNotMatch(c, /o\.hideMain === shotHideMain/,
+    '去掉上次选择的蓝色高亮（text-primary）后，选项不该再按某个值比色')
+})

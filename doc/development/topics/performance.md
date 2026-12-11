@@ -106,7 +106,7 @@ flowchart TD
 | 时间轴虚拟滚动 | `usePhotoTimeline` 只挂载视口附近分组 | 大相册不卡 |
 | 字体子集 | `utils/pdfFont.js` + `hbSubset.js` 按实际字符子集 | PDF 体积与内存 |
 | 避免同步 IO | 缩略图改用异步读 + 内存 LRU（`fs.existsSync` 实测 100~524us 会阻塞） | 单请求 1829us → 167us |
-| 回环预连接（已撤回） | `index.html` 曾加 `preconnect`（预连接）并把地址由 `localhost` 改成 IPv4 字面量 `127.0.0.1:3000`，2026-11-09 打包复测后整行删除 | 三包同口径对比（`localhost` / `127.0.0.1` / 无），慢簇占比 2/7 → 10/11 → 5/5，与预连接有无无关，「同源预连接放大慢簇」的归因作废；同源请求本就不需要预连接，源码注释已写明别加回来（见第 7 节） |
+| 回环预连接（已撤回） | `index.html` 曾加 `preconnect`（预连接）并把地址由 `localhost` 改成 IPv4 字面量 `127.0.0.1:3000`，2026-11-09 打包复测后整行删除 | 三包同口径对比（`localhost` / `127.0.0.1` / 无），慢簇占比 2/7 → 10/11 → 5/5，与预连接有无无关，「同源预连接放大慢簇」的归因作废；同源请求本就不需要预连接，源码注释已写明不要重新加入（见第 7 节） |
 | 主密钥预取 | `preload.js` 在页面脚本之前（`document-start`）发起 `get-master-key`，渲染层经 `window.__MASTER_KEY__.get()` 复用同一个在途 `promise` | 把 18~30ms 的跨进程往返从握手关键路径挪到页面解析之前；取不到时回退现场 `invoke`。⚠️ 有相位副作用：省下的约 20ms 会让裸 `fetch` 早于后端 `listen`（监听）发出，撞连接被拒并触发约 210ms 固定退避，**必须与下一行配套**（见第 7 节） |
 | 握手前等后端就绪 | `secureChannel.js` 在 `ensureSession()` 的裸 `fetch` 之前 `await waitForBackendReady(1500)`（等待后端就绪，短超时不抛错） | 无论主密钥是否预取，都不让首条请求落到后端 `listen` 之前；等待计入 `keygen` 分段，保持 `IPC` / `fetch` 两个判据口径纯净。超时照发，交回既有重试链，避免每轮重试各白等一遍 |
 | 回环地址统一 | 6 处 `localhost:3000` 改为 `127.0.0.1:3000`（`httpClient` / `apiUrl` 必须同步改，否则 host-only Cookie 域分裂） | 打包版热启动界面可见约 844ms → 640ms |
@@ -208,7 +208,7 @@ flowchart TD
 
 前两块合计 226ms（35%）是 Electron 进程加载、建窗与 fork，平台固定；可动的是后三段合计 52%。
 
-**口径坑**：`dashboard.js` 的 `res.json()` 在打点前同步执行，且 `responseEncrypt`（响应加密）包装了 `res.json` → `[boot] dashboard 首屏聚合 7ms` **已含** `JSON.stringify` + 加密 + 发送，不是只算查询；AES-256-GCM 实测 1MB 仅 0.8ms，加解密不是首屏 102ms 的主因。
+**口径风险**：`dashboard.js` 的 `res.json()` 在打点前同步执行，且 `responseEncrypt`（响应加密）包装了 `res.json` → `[boot] dashboard 首屏聚合 7ms` **已含** `JSON.stringify` + 加密 + 发送，不是只算查询；AES-256-GCM 实测 1MB 仅 0.8ms，加解密不是首屏 102ms 的主因。
 
 **未定位项（本轮零代码改动、打点未动）**：首屏 102ms 里后端只占 7ms，余下约 95ms 无归属；静态入口资源 375KB（JS 254KB + CSS 123KB，其中 `styles-*.css` 单文件 111KB 最大），是「首屏体积不是瓶颈」在 325KB 时代之后待重判的对象。两项都需先定位再谈改动，别照体积猜收益。
 

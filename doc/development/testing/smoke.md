@@ -104,7 +104,7 @@ classnest/
 | [`album-thumbs-abort-test.cjs`](../../../testjs/smoke/album-thumbs-abort-test.cjs) | 临时 DATA_DIR + 真实路由 | 滑走即中断：Node 不会因为 HTTP 断开就停掉 handler，后端必须显式检查 `res` 的关闭事件并 `shouldAbort`；不检查则 CPU 照跑完、配额一直占着，新的一屏排不进队 |
 | [`album-thumbs-preview-quota-test.cjs`](../../../testjs/smoke/album-thumbs-preview-quota-test.cjs) | 临时 DATA_DIR + 真实路由 | 预览额度回归：预览与扫描生成**分开计数**（`PREVIEW_LIMIT=48` 只管排队深度、`MAX_CONCURRENT_THUMBS=4` 才是 CPU 并发）；断开后立刻归还 `claimed - started`，预览请求可插队批量生成 |
 | [`album-thumbs-purge-test.cjs`](../../../testjs/smoke/album-thumbs-purge-test.cjs) | 临时 DATA_DIR + 真实路由 | 清理接口的三个承诺：①删得干净（当前账号 + 其他未打开账号的目录）；②索引一行不动（`album_photos`、`thumb_path`、`thumb_v`）；③之后按需重建，不靠缓存文件 |
-| [`album-thumbs-rebuild-batch-test.cjs`](../../../testjs/smoke/album-thumbs-rebuild-batch-test.cjs) | 临时 DATA_DIR + 真实路由 | 清理后「一屏图立刻长回来」：只造 2 张测不出真实坑，这里造一屏 12~40 张 —— 全部无缓存时会同时撞上现场生成配额闸，判据锁「整批都能出图」而不是部分成功 |
+| [`album-thumbs-rebuild-batch-test.cjs`](../../../testjs/smoke/album-thumbs-rebuild-batch-test.cjs) | 临时 DATA_DIR + 真实路由 | 清理后「一屏图立刻长回来」：只造 2 张无法覆盖真实风险，这里造一屏 12~40 张 —— 全部无缓存时会同时撞上现场生成配额闸，判据锁「整批都能出图」而不是部分成功 |
 | [`album-thumbs-sweep-test.cjs`](../../../testjs/smoke/album-thumbs-sweep-test.cjs) | 临时 DATA_DIR + 真实路由 | 孤儿回收的**精准**：默认只读只报数、一个文件不删；`apply=true` 只删没有索引引用的 jpg（含删账号残留目录与旧扁平结构），正在用的图不动 |
 | [`_thumb-frames.cjs`](../../../testjs/smoke/_thumb-frames.cjs) | 共用脚手架 | 批量缩略图**流式**响应的帧解析：`[id: uint32 LE][len: uint32 LE][JPEG]` 逐帧拼接。帧自带 id 是流式的前提 —— 服务端写第一帧时还不知道最终会发出哪些 id，没法再用响应头与段序对位 |
 | [`late-route-flush-test.cjs`](../../../testjs/smoke/late-route-flush-test.cjs) | 隔离后端 + 真实 HTTP | 启动期「延后路由按需注册」：就绪后 0ms 打 `/api/ai/config` 也不 404、环境变量确实生效（否则假绿）、请求处理期间追加的 layer 同次命中、前缀边界不误放 `/api/datax`、定时到点复用入口幂等 |

@@ -153,7 +153,7 @@ classnest/
 #### [`services/importBatch.js`](../../../student-backend/services/importBatch.js) · 批量导入幂等（F07-04）
 - **定位**：同一份表重复导入不产生重复记录。不按内容去重（同学生同天同项目加两次分合法），按「是不是同一份文件」——对入参算稳定指纹，命中就回原结果不新建。
 - **指纹**：`fingerprintOf({ fields, rows, mode, studentIds })`，sha256 + 键递归排序的稳定序列化；任一项变了就是另一份导入。
-- **存储**：独立表 `import_batches`（fingerprint 主键 / created_json / created_at），不动主表——老库 `CREATE IF NOT EXISTS` 即可，无 ALTER / 数据迁移。`recordBatch` 用 `ON CONFLICT DO UPDATE` 覆盖，force 新建后指向最新那批。
+- **存储**：独立表 `import_batches`（fingerprint 主键 / created_json / created_at），不动主表——旧库 `CREATE IF NOT EXISTS` 即可，无 ALTER / 数据迁移。`recordBatch` 用 `ON CONFLICT DO UPDATE` 覆盖，force 新建后指向最新那批。
 - **导出**：`stableStringify`、`fingerprintOf`（纯函数）、`findBatch`、`recordBatch`（需与写记录同事务，由路由保证）。
 - **调用方**：`routes/scores.js` 的 `POST /api/scores/import`。
 

@@ -17,7 +17,13 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 import { countExpectations } from './docs-counts.mjs'
+
+// 书面语词表与单元测试共用一份（testjs/tools/written-style.cjs）。
+// 规则抄两份的结局是「工具放过、测试报红」，然后有人去改测试。
+const require = createRequire(import.meta.url)
+const { scanText, isDevDoc, formatHit } = require('./written-style.cjs')
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const DOC_DIR = path.join(ROOT, 'doc')
@@ -418,23 +424,17 @@ for (const s of suite) {
   for (const p of missingPaths) problems.push(`doc-tree 列出但文件不存在：${p}`)
 }
 
-// 9) 禁用词 / 英文标识配中文 / 字段标签加粗 --------------------------------
+// 9) 书面语 / 英文标识配中文 / 字段标签加粗 --------------------------------
 {
-  // 禁用词：开发文档禁「什么 / 怎么做 / 为什么 / 之类 / 约定」，全部文档禁「约定」
-  const BANNED_DEV = ['什么', '怎么做', '为什么', '之类', '约定']
-  const banned = []
+  // 书面语：词表与单元测试共用 testjs/tools/written-style.cjs（唯一来源）。
+  // 开发文档口径更严（另含「坑」「卡死」「红了」等专用词与句尾语气词），
+  // 用户手册与 README 只受通用词约束。豁免写在行内：<!-- 书面语守卫豁免 -->
+  const style = []
   for (const f of docFiles()) {
-    const isDev = rel(f).startsWith('doc/development/')
-    const words = isDev ? BANNED_DEV : ['约定']
-    read(f).split(/\r?\n/).forEach((line, i) => {
-      if (line.includes('禁用词')) return // 规则说明本身会列出禁用词，豁免
-      for (const w of words) {
-        if (line.includes(w)) banned.push(`${rel(f)}:${i + 1}（${w}）`)
-      }
-    })
+    for (const h of scanText(read(f), { dev: isDevDoc(rel(f)) })) style.push(formatHit(rel(f), h))
   }
-  checks.push({ name: '文档禁用词', ok: banned.length === 0, detail: `命中 ${banned.length} 处` })
-  for (const b of banned.slice(0, 20)) problems.push(`禁用词：${b}`)
+  checks.push({ name: '文档书面语', ok: style.length === 0, detail: `命中 ${style.length} 处` })
+  for (const s of style.slice(0, 20)) problems.push(`书面语：${s}`)
 
   // 英文标识配中文：代码围栏外的正文行，出现反引号标识时整行不能没有中文
   // licenses.md 为许可证原文（法律文本必须保留英文），单独豁免

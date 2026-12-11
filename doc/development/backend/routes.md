@@ -306,7 +306,7 @@ flowchart TD
 
 配套模块：[`undo.helpers.js`](../../../student-backend/routes/undo/undo.helpers.js)（记录构造/方向切换辅助）、[`undo.records.js`](../../../student-backend/routes/undo/undo.records.js)（`undo_history` 读写、裁剪与 redo 侧失效）、[`undo.expected.js`](../../../student-backend/routes/undo/undo.expected.js)（撤销前的「期望状态」校验：整行快照比对、格子类比对当前值、复合回插检查显式 id 是否被占用；跳过中间记录撤旧记录时业务化拒绝，而不是盲目回写吞掉后续改动）、[`undo.recovery.js`](../../../student-backend/routes/undo/undo.recovery.js)（文件补偿待办的收敛，见下）。
 
-带文件操作的一步（`photo_trash`）跨 async，进不了事务，只能「先做不可逆的那步 + 失败时反向补偿」。补偿再失败时状态停在半途（文件在原位、索引缺失），执行器抛的 `fileLeftover` 除了给用户看的文案，还带一个 `compensation`（`op` + 动作自身需要的参数），由 `flip` 落成 `undo_file_pending` 的一行；启动时（首屏之后）和打开更改审查面板时各扫一遍，成功即出队，失败累加重试计数，满 3 次标 `dead` 并计入面板上的「N 条文件操作未收尾」，用户可以点重试（`POST /pending/retry`）。收敛动作必须幂等：上次其实成功了、只是进程在删待办前被 kill 的情况要能原地过。
+带文件操作的一步（`photo_trash`）跨 async，进不了事务，只能「先做不可逆的那步 + 失败时反向补偿」。补偿再失败时状态停在半途（文件在原位、索引缺失），执行器抛的 `fileLeftover` 除了给用户看的文案，还带一个 `compensation`（`op` + 动作自身需要的参数），由 `flip` 落成 `undo_file_pending` 的一行；启动时（首屏之后）和打开更改审查面板时各扫一遍，成功即出队，失败累加重试计数，满 3 次标 `dead` 并计入面板上的「N 条文件操作未收尾」，用户可以点重试（`POST /pending/retry`）。收敛动作必须幂等：上次实际上成功了、只是进程在删待办前被 kill 的情况要能原地过。
 
 ### 8. AI（[`routes/ai/ai.js`](../../../student-backend/routes/ai/ai.js)（AI 接口聚合），`/api/ai`（AI 接口前缀））
 

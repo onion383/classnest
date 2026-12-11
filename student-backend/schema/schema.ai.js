@@ -70,6 +70,11 @@ function migrateAi(conn) {
       process_json TEXT DEFAULT '',
       -- 该条消息附带的文件（[{name, text}]，JSON 字符串），供后续轮次仍能读取
       attachments_json TEXT DEFAULT '',
+      -- 提问时老师所在的页面（前端 route name，白名单校验后才写；空=没带/不认识）。
+      -- **只留档、不进上下文**：所有重建上下文的 SELECT 都是显式列名，不选这一列，
+      -- 所以模型永远看不到它。若把它混进 content，历史每轮都会带旧页面，
+      -- 模型会误以为「我们一直在那一页讨论」——那比没有更糟。
+      page TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_ai_messages_conv ON ai_messages (conversation_id, id);

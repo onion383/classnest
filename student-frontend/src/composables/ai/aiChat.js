@@ -616,7 +616,9 @@ export function useAiChat(ctx) {
         }
         // 安全通道开启时整体加密请求体；关闭时原样明文（后端中间件透明兼容）
         // 本轮由用户在输入框按「/」启用的技能（md 指令文件名）：后端读取内容注入系统提示
-        const payload = { messages: history, attachments, conversationId: ctx.conversationId.value || 0, skills: ctx.selectedSkills.value || [], webSearch: ctx.webSearchOn.value !== false }
+        // page：老师此刻所在页面的 route name，后端按白名单转成一句「本页有哪几张表」的提示。
+        // 只在请求里走一趟、不落库 —— 所以历史消息不带旧页面，模型看到的永远是「他现在在哪」。
+        const payload = { messages: history, attachments, conversationId: ctx.conversationId.value || 0, skills: ctx.selectedSkills.value || [], webSearch: ctx.webSearchOn.value !== false, page: (ctx.pageKey && ctx.pageKey()) || '' }
         const doSend = async () => apiFetch('/api/ai/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -948,6 +950,9 @@ export function useAiChat(ctx) {
           ])
         : content
       const body = { role, content: payload }
+      // 提问时所在的页面：只留档（后端白名单校验后写进 ai_messages.page），不进模型上下文。
+      // 只给用户消息带 —— 助手消息和它对同一轮、同一页。
+      if (role === 'user' && ctx.pageKey) body.page = ctx.pageKey()
       // 助手消息的过程块（步骤 / 思维链 / 耗时）一并落库，刷新后仍可查看
       if (process) body.process = process
       // 本轮上传的文件随消息落库，供后续轮次在完整上下文里读取

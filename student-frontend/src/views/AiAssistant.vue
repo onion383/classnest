@@ -481,7 +481,7 @@
 <script setup vapor>
 import { ref, computed, watch, onMounted, onActivated, onUnmounted, defineAsyncComponent, nextTick, toRef } from 'vue'
 import { useDisposables } from '../utils/disposables.js'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
 import { useNotification } from '../composables/useNotification.js'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
@@ -563,6 +563,9 @@ const props = defineProps({
 const emit = defineEmits(['close', 'capture-start', 'capture-end'])
 
 const router = useRouter()
+// 当前页面：随每轮请求带给后端，让它知道老师是在哪一页问的（浮窗常驻，所以必须是
+// 发送那一刻现读 —— 读成 ref 会在打开浮窗那一刻冻结，之后切页就不更新了）。
+const route = useRoute()
 
 // 模板 ref
 const msgBox = ref(null)
@@ -696,6 +699,8 @@ const ctx = {
   askPage, permissionMode, webSearchOn, permConfirmShow, skillOptions, selectedSkills,
   // props（toRef，供模块经 ctx.floating.value 读）
   floating: toRef(props, 'floating'),
+  // 当前页面名（函数而非值：发送时才读，切页后下一轮自动跟着变）
+  pageKey: () => (route.name ? String(route.name) : ''),
   // 模板 ref
   msgBox, composer,
   // 事件

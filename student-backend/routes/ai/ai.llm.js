@@ -5,12 +5,16 @@ const { describeFrontSettingsCompact } = require('./ai.tools/tools.schema');
 const { resolveEndpoint, reasoningParams } = require('./ai.config');
 const { guardedFetch } = require('../../services/aiEndpoint');
 const { privacy } = require('../../services/aiPrivacy');
+const { describePage } = require('./ai.pages');
 
 // ---------------- 长期记忆（md 文档） ----------------
 // 记忆读写由 dbManager 统一实现（dataDir/ai-memory/<slug>.md），与备份/恢复共用；
 // 此处只负责把记忆注入系统提示、并提供界面读写接口。
 // skills：本轮由用户启用的技能（md 指令文件），[{ name, content }]，内容注入提示并要求模型遵循。
-function buildSystemPrompt(slug, attachments, summary, skills) {
+// pageKey：老师此刻所在页面的 route name（前端每轮随请求带上）。只用来消歧「他说的是眼前这张表」，
+//   并告诉他这页有哪几张表能写、哪几张只能读 —— 键必须落在 ai.pages.js 的白名单里，
+//   未知值整段不注入（见那里的注释：page 是外部输入，不能直接拼进提示）。
+function buildSystemPrompt(slug, attachments, summary, skills, pageKey) {
   // AI 数据保护：注入的三段文本（长期记忆 / 对话摘要 / 技能 md）都来自用户库里的自由文本，
   // 可能含真名真号。在系统提示出口统一出站替换；隐私关闭时门面零拷贝直接返回原值。
   const out = (v) => privacy.substitute(v, slug);
@@ -22,6 +26,10 @@ function buildSystemPrompt(slug, attachments, summary, skills) {
   if (process.env.ELECTRON_RUN_AS_NODE !== '1' && process.env.CLASSNEST_AI_DEV_PROMPT === '1') {
     prompt = prompt.replace(ROLE_INTRO, ROLE_INTRO + DEV_PROMPT_INTRO);
   }
+  // 老师此刻在哪一页：紧跟角色句，让「他现在看着什么」成为最早建立的上下文。
+  // 文案全是固定中文（不含学生信息），仍走出站替换，与其它几段保持同一出口。
+  const pageText = out(describePage(pageKey));
+  if (pageText) prompt += `\n\n${pageText}`;
   // 坑5：隐私模式下补一条措辞，覆盖 SYSTEM_PROMPT 第 4/10/19 条「按姓名填」的说法。
   // 不改写常量本身（关闭时行为必须和以前一致），只在开关打开时追加。
   if (privacy.enabled(slug)) {

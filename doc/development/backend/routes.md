@@ -35,6 +35,7 @@ classnest/
     │   │   ├── ai.js  # AI 接口聚合
     │   │   ├── ai.llm.js  # LLM 调用与工具集
     │   │   ├── ai.memory.js  # GET/PUT /memory（读取/保存长期记忆）
+    │   │   ├── ai.pages.js  # 前端路由名 → 「老师此刻在哪一页」提示（白名单）
     │   │   ├── ai.skills.js  # GET /skills（技能列表）、GET /skills/:name（技能详情）、POST…
     │   │   ├── ai.subagent-tools.js  # 子代理只读白名单
     │   │   ├── ai.upload.js  # POST /upload（文本/PDF/Word/PPT/Excel 解析，临时文件用完即删…
@@ -323,7 +324,7 @@ flowchart TD
 
 其余 AI 文件（无 `router.get/post` 或只做内部能力，不单独挂接口）：
 
-- [`ai.js`](../../../student-backend/routes/ai/ai.js)（聚合挂载）、[`ai.budget.js`](../../../student-backend/routes/ai/ai.budget.js)（AI 调用预算闸门：主对话与子助手共用的用量记账与限额）、[`ai.constants.js`](../../../student-backend/routes/ai/ai.constants.js)（读写表白名单）、[`ai.helpers.js`](../../../student-backend/routes/ai/ai.helpers.js)（列元数据归一）、[`ai.llm.js`](../../../student-backend/routes/ai/ai.llm.js)（LLM 调用与工具集）、[`ai.subagent-tools.js`](../../../student-backend/routes/ai/ai.subagent-tools.js)（子代理只读白名单）。
+- [`ai.js`](../../../student-backend/routes/ai/ai.js)（聚合挂载）、[`ai.budget.js`](../../../student-backend/routes/ai/ai.budget.js)（AI 调用预算闸门：主对话与子助手共用的用量记账与限额）、[`ai.constants.js`](../../../student-backend/routes/ai/ai.constants.js)（读写表白名单）、[`ai.helpers.js`](../../../student-backend/routes/ai/ai.helpers.js)（列元数据归一）、[`ai.llm.js`](../../../student-backend/routes/ai/ai.llm.js)（LLM 调用与工具集）、[`ai.pages.js`](../../../student-backend/routes/ai/ai.pages.js)（前端路由名 → 页面提示文案：只认白名单键，`page` 是外部输入、直接拼进 system prompt 等于开后门）、[`ai.subagent-tools.js`](../../../student-backend/routes/ai/ai.subagent-tools.js)（子代理只读白名单）。
 - 工具定义与执行（由 `tools.js`（工具门面）装配）：
 
 | 文件 | 职责 |

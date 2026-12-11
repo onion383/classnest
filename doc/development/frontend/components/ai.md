@@ -121,7 +121,7 @@ classnest/
     - 排队消息：`queued`（`[{ id, text, files, conversationId }]`，输入框上方逐条显示，每条带 ↑ 插队与 ✕ 移除）。
   - `emits`（向父级抛出的动作）
     - 输入与发送：`update:input`（新文本）、`send`（提交本轮输入，无 payload）、`interrupt`（中断流式，无 payload）、`remove-queued`（按 `id` 从等待队列移除）、`promote-queued`（按 `id` 把排队消息送到当前流：纯文本经 `POST /api/ai/chat/inject` 在下一轮工具调用前并入上下文；后端下发 `injected` 事件表示已被消费，前端在插入点把当前助手气泡封口、后续 delta 写进新气泡（点一次 ↑ 就多一个回合），没赶进工具轮窗口的由流末 `sendFollowUp()` 兜底起一轮；带附件只置顶、等整轮结束按原路径发）。落库顺序为「上一段 AI → 用户补充 → 下一段 AI」，与界面一致。
-    - 附件与截屏：`attach`（新增一个附件对象：`name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel`；可连续触发）、`remove-attachment`（按 `id` 移除一个）、`screenshot`（请求截屏，无 payload）。
+    - 附件与截屏：`attach`（新增一个附件对象：`name` / `isImage` / `dataUrl` / `textContent` / `sizeLabel`；可连续触发）、`remove-attachment`（按 `id` 移除一个）、`screenshot`（请求截屏，payload 为 `hideMain` 布尔：`true` 截图里不含本应用界面、`false` 带上；由截图按钮上方的小窗先选再发，**不做记忆**——父侧不落盘、小窗也不带上次的选中状态，每次都要当场选）。
     - 分步提问：`pick`（`page` + 选项值）、`other`（`page` + 自定义文本）、`next` / `submit` / `skip` / `dismiss`（下一题 / 提交 / 跳过 / 关闭，无 payload）。
     - 提案：`confirm`（确认执行提案）、`dismiss-proposal`（关闭提案，无 payload）。
     - 设置：`pick-permission`（目标权限模式）、`update:modelId`（目标模型 id）、`select-skill`（技能名）、`remove-skill`（技能名）、`toggle-search`（切换联网，无 payload）。

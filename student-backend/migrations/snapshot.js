@@ -51,6 +51,7 @@ const EXPECTED = {
       "content": "TEXT DEFAULT ''",
       "process_json": "TEXT DEFAULT ''",
       "attachments_json": "TEXT DEFAULT ''",
+      "page": "TEXT DEFAULT ''",
       "created_at": "DATETIME DEFAULT CURRENT_TIMESTAMP"
     },
     "ai_models": {

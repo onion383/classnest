@@ -5,6 +5,8 @@ const aiConversationStore = require('../../services/aiConversationStore');
 const dbManager = require('../../dbManager/dbManager');
 const { currentSettings } = require('./ai.config');
 const { buildSystemPrompt, consumeStream, getMainTools, networkError } = require('./ai.llm');
+// 页面白名单：注入提示与「消息落库留档」共用同一份判定，未知值两边都当没传
+const { knownPageKey } = require('./ai.pages');
 const { toolResultContent, hasUnbackedToolClaim } = require('./ai.helpers');
 const { privacy } = require('../../services/aiPrivacy');
 // 工具执行器惰性加载：仅在执行工具/取工具信息时才 require
@@ -138,7 +140,10 @@ router.post('/conversations/:id/messages', (req, res) => {
       }
       try { attachmentsJson = JSON.stringify(attachments.filter((a) => a && a.name && a.text)); } catch (_) { attachmentsJson = ''; }
     }
-    const info = aiConversationStore.insertMessage(req.params.id, role, content, processJson, attachmentsJson);
+    // 老师提问时所在的页面：只对用户消息留档，且必须过白名单（脏值存成空串而不是原样入库）。
+    // 助手消息不记 —— 和提问是同一轮同一页，重复存只会让「这条是谁在哪问的」变模糊。
+    const page = role === 'user' ? knownPageKey(req.body.page) : '';
+    const info = aiConversationStore.insertMessage(req.params.id, role, content, processJson, attachmentsJson, page);
     aiConversationStore.touch(req.params.id);
     if (role === 'user') {
       // 用第一条用户消息作标题
@@ -320,7 +325,9 @@ router.post('/chat/stream', async (req, res) => {
   // 跨轮补证据：把此前轮次实际执行过的工具步骤追加到系统提示末尾。
   // 只用一段文本，不改消息序列形状（不插入中间 system 消息、不重放 tool_calls），
   // 因此对所有上游接口都兼容；没有历史工具记录时 toolTrace 为空串，零影响。
-  const systemText = buildSystemPrompt(slug, attachments, convCtx && convCtx.summary, skills)
+  // 老师此刻所在页面（前端每轮带上 route name）：只用于消歧与提示本页可写表，
+  // 键在 ai.pages.js 白名单里才生效，未知值等于没传。
+  const systemText = buildSystemPrompt(slug, attachments, convCtx && convCtx.summary, skills, req.body && req.body.page)
     + (convCtx ? convCtx.toolTrace : '');
   // 3.3：老师亲口打进来的姓名、以及落库为真值的历史消息，都要出站替换成代号，
   // 否则「工具结果里是代号、用户话里是真名」两套并存，模型必然对不上。

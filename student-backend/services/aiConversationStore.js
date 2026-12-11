@@ -65,9 +65,12 @@ function listMessagesPage(conversationId, { beforeId, afterId, limit }) {
   `).all(...params)
 }
 
-function insertMessage(conversationId, role, content, processJson, attachmentsJson) {
-  const r = db.prepare('INSERT INTO ai_messages (conversation_id, role, content, process_json, attachments_json, created_at) VALUES (?,?,?,?,?,?)')
-    .run(conversationId, role, content, processJson, attachmentsJson, nowIso())
+// page：提问时老师所在页面（route name，已由调用方白名单校验，未知传 ''）。
+// 只留档：本文件所有读取消息的 SELECT 都是显式列名且不含 page，
+// 所以它永远不会随上下文进模型（见 schema.ai.js 的说明）。
+function insertMessage(conversationId, role, content, processJson, attachmentsJson, page) {
+  const r = db.prepare('INSERT INTO ai_messages (conversation_id, role, content, process_json, attachments_json, page, created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(conversationId, role, content, processJson, attachmentsJson, page || '', nowIso())
   // 用户设了保留档位才清（默认永久时 autoClean 是空操作）；延迟 require 避免加载期成环。
   require('./retentionStore').autoClean('messages')
   return r

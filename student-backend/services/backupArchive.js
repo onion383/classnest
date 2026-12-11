@@ -1,10 +1,12 @@
 // =========================================================================
-// backupArchive.js —— 账号备份包 v5 的写包器（ZIP：库 + 用户文件 + 清单）
+// backupArchive.js —— 账号备份包的写包器（ZIP：库 + 用户文件 + 清单，包格式见 BUNDLE_VERSION）
 //
 // 为什么要带文件：旧的单班备份包只带「库文件 + AI 长期记忆」。
 // 收据原件（uploads/）、AI 技能、相册/收据回收站、整库快照全都不在包里 ——
 // 换台机器恢复出来的是一个「收据全都打不开」的库，而界面不会告诉用户少了什么
-// （审查 v6 · N2-02）。v3 起把用户文件全部带上，v5 扩成账号级（一个账号的全部班级），并在 manifest 里逐项记字节数与 sha256，
+// （审查 v6 · N2-02）。发布前这些是内部编号（v3 起把用户文件全部带上、v5 扩成账号级），
+// 首发时已归零为 BUNDLE_VERSION=1；下面沿用当时的叙述说明「为什么包里要有这些文件」。
+// 包里逐项记字节数与 sha256，
 // 还原时可以逐项核对「到底恢复了几个文件」。
 //
 // 这个模块只做「写包」，不碰还原（还原要覆盖当前库，是另一条更危险的路径）。
@@ -33,6 +35,14 @@ const yauzl = createRequire(path.join(ROOT, 'package.json'))('yauzl')
 const META_ENTRY = 'bundle.json'
 const MANIFEST_ENTRY = 'manifest.json'
 
+// 包格式版本 —— **对外协议号**，写包与读包共用这一个常量（两处各写一份数字迟早漂，
+// 漂了就是「自己导出的包自己读不了」）。
+//
+// 归一到 1 是刻意的：v2..v5 是发布前的内部迭代（v3/v4 单班包、v5 账号级包），
+// 发布前一次性归零，避免首发就带着一串用户永远看不到的历史号。
+// 发布之后**只能往上加，不能再改这个数**：那时已经有用户手里的包，改了等于全部作废。
+const BUNDLE_VERSION = 1
+
 // 派生数据：可由原图重建，不入包（写进 manifest.omitted 让用户知道）
 const RECONSTRUCTIBLE = ['album-thumbs']
 
@@ -54,7 +64,7 @@ function listFiles(root) {
 }
 
 /**
- * 写一个账号备份包（v5 的 ZIP 体；manifest 格式版本另计）。
+ * 写一个账号备份包（ZIP 体，包格式见 BUNDLE_VERSION；manifest 格式版本另计）。
  * @param {{
  *   meta: object,
  *   files?: Array<{name: string, path: string}>,
@@ -92,7 +102,8 @@ async function writeBundle(plan, writable) {
   }
 
   const manifest = {
-    // 清单自身的格式版本，与 bundle.json 的包版本（v5）无关，恢复只按 meta.version 判版本。
+    // 清单自身的格式版本，与 bundle.json 的包版本（BUNDLE_VERSION）无关：
+    // 恢复只按 meta.version 判版本，这里只描述 manifest 的字段布局。
     version: 3,
     generatedAt: new Date().toISOString(),
     // 排序让两次备份的清单可 diff（文件遍历顺序依赖文件系统）
@@ -249,10 +260,15 @@ async function extractAndVerify(zipPath, destDir) {
     return JSON.parse(fs.readFileSync(abs, 'utf8'))
   }
   const meta = readJson(META_ENTRY)
-  // v5 = 账号级备份（一个账号的全部班级 + accounts/registry + 账号偏好）。
-  // v3/v4 是单班包，已随多班级升级下线：项目没有正式用户，不做兼容债。
-  // 老包在这里统一拦下，提示必须是「请用新版导出」而不是含糊的版本号。
-  if (meta.version !== 5) throw new Error('备份包版本过旧，请用新版导出账号备份')
+  // 包版本只认这一个数，**且不能靠「数字大小」判新旧**：
+  // 编号在首发前归过零（v2..v5 是历史内部编号，现已复用为从 1 起算），
+  // 所以老的 v4/v5 包和未来的 v2 包都只是「不等于 1」，大小关系没有意义 ——
+  // 按大小写提示会把「该重新导出的旧包」说成「请升级软件」，反而误导。
+  // 提示里带两个数字，排查时一眼能对上是哪个包。
+  const pkgVersion = Number(meta.version) || 0
+  if (pkgVersion !== BUNDLE_VERSION) {
+    throw new Error(`备份包格式不兼容（包 v${pkgVersion}，当前支持 v${BUNDLE_VERSION}），请用当前版本的程序重新导出账号备份`)
+  }
   const manifest = readJson(MANIFEST_ENTRY)
   const problems = await verifyManifest(destDir, manifest)
   if (problems.length) {
@@ -363,4 +379,4 @@ function mergeDir(srcDir, destDir) {
   return count
 }
 
-module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, restoreDirFromBackup, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS }
+module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, restoreDirFromBackup, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS, BUNDLE_VERSION }

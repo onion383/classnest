@@ -136,7 +136,7 @@ async function makeBundle({ slug = '@aaaaaaaaaaaa', username = '张三', encrypt
   const base = `classes/${slug}`
   const plan = {
     meta: {
-      version: 5,
+      version: 1,
       filesMode,
       slug,
       username,
@@ -249,7 +249,7 @@ test('包里没有 memory.md → 不覆盖现有记忆（别把 AI 记忆清空�
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
     meta: {
-      version: 5, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
+      version: 1, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
       account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: [{ slug: '@aaaaaaaaaaaa', encrypted: false, registry: { class_name: '测试班' } }],
     },
@@ -277,7 +277,7 @@ test('包里没有 db/ 库文件 → 报错，且一个目录都没替换', asyn
   // 故意只有 uploads、没有 db/ —— 用来证「先确认库文件存在，再动目录」这个顺序
   await writeBundle({
     meta: {
-      version: 5, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
+      version: 1, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
       account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: [{ slug: '@aaaaaaaaaaaa', registry: { class_name: '测试班' } }],
     },
@@ -431,7 +431,7 @@ test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不�
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
     meta: {
-      version: 5,
+      version: 1,
       filesMode: 'plain',
       username: '张老师',
       account: { username: '张老师', passwordHashOmitted: true, role: 'teacher' },
@@ -707,7 +707,7 @@ test('V11-E-01 恢复中途失败：已替换的目录必须一起回滚', async
   const zipPath = path.join(src, 'bundle.zip')
   const plan = {
     meta: {
-      version: 5, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
+      version: 1, filesMode: 'plain', slug: '@aaaaaaaaaaaa', username: '张三',
       account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: ['@aaaaaaaaaaaa', '@bbbbbbbbbbbb'].map((slug) => ({
         slug, className: '测试班', encrypted: true, key: 'k', registry: { protect: 0, class_name: '测试班' },
@@ -765,7 +765,7 @@ test('V11-INCR-32 混合等级包：加密班有 files.bin、明文班没有 →
     const zipPath = path.join(src, 'bundle.zip')
     const plan = {
       meta: {
-        version: 5,
+        version: 1,
         // 包级保留旧标记以兼容旧恢复端；班级级 filesMode 才是权威
         filesMode: 'encrypted',
         slug: '@aaaaaaaaaaaa',
@@ -1104,7 +1104,7 @@ async function makeTwoClassBundle({ slugs = ['@aaaaaaaaaaaa', '@bbbbbbbbbbbb'], 
   seed(up, { '新照片.jpg': 'new' })
   const plan = {
     meta: {
-      version: 5, filesMode: 'plain', username: '张三',
+      version: 1, filesMode: 'plain', username: '张三',
       account: { username: '张三', passwordHashOmitted: true, role: 'teacher' },
       classes: slugs.map((slug) => ({
         slug, className: '测试班', encrypted: true, key: 'k', registry: { protect: 0, class_name: '测试班' },

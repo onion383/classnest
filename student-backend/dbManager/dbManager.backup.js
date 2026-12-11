@@ -198,7 +198,7 @@ async function restoreBundle({ slug, username, data, srcPath, srcWal, dbKey, enc
   // 用本机主密钥重新包裹库钥匙后登记，后续登录走常规主密钥路径即可打开；
   // 明文库无需钥匙，wrapped_key 留空占位（NOT NULL 约束）
   if (registryRow) {
-    // v5 账号包：整行落位，班名/隐私标记/口令包裹/账号归属都从包里原样带回来。
+    // 账号包（bundle 的 BUNDLE_VERSION）：整行落位，班名/隐私标记/口令包裹/账号归属都从包里原样带回来。
     registryImportRow(registryRow);
   } else {
     registryUpsert(slug, username, encrypted ? wrapKey(dbKey) : '', encrypted ? 1 : 0);

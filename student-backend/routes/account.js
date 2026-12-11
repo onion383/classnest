@@ -32,8 +32,8 @@ const { revokeAccountSessions, rotateAccountSessions } = require('../services/cr
 const securityTransition = require('../services/securityTransition');
 const { rollback: rollbackSecurityTransition } = require('../services/securityRollback');
 const { renameUsernameWithCompensation } = require('../services/accountRename');
-// 账号备份包 v5（ZIP）：库 + 用户文件 + 清单，流式写 / 解包校验
-const { writeBundle, ZIP64_LIMITS } = require('../services/backupArchive');
+// 账号备份包（ZIP，格式版本见 backupArchive.BUNDLE_VERSION）：库 + 用户文件 + 清单，流式写 / 解包校验
+const { writeBundle, ZIP64_LIMITS, BUNDLE_VERSION } = require('../services/backupArchive');
 const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
 // 导出转正闸：写完的临时包按恢复端同一套判据回读，过了才推给浏览器
 const { verifyExportedBundle } = require('../services/exportVerify');
@@ -41,10 +41,10 @@ const { verifyExportedBundle } = require('../services/exportVerify');
 const backupMutex = require('../services/backupMutex');
 const { finished, pipeline } = require('node:stream/promises');
 const { localDateStr } = require('../utils/date');
-// v5 包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
+// 账号包的落盘（写库 + 替换目录 + 清列缓存）只有一份，两个恢复入口共用
 const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, checkRestoreOwnership, pickRestoreUserId } = require('../services/bundleRestore');
 
-// v5 备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
+// 账号备份包上传：multer 惰性加载（只在「还原」时用，不压在启动路径上）
 let _backupUpload = null;
 function backupUploadMw() {
   if (!_backupUpload) {
@@ -78,7 +78,7 @@ function exportPasswordError(pwd) {
   return classes >= 3 ? null : '导出密码至少 12 位，或至少 8 位且包含三类字符';
 }
 
-// 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（旧 JSON 包与 v5 ZIP 包共用）。
+// 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（旧 JSON 包与现在的 ZIP 包共用）。
 // 安全相关的东西不能有两个版本：任何一处放宽，另一处就是漏洞。
 // 返回 { error, status?, bundle, wantEncrypt, keyFields }
 async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }) {
@@ -137,7 +137,7 @@ async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }
   return { bundle, wantEncrypt, keyFields, wrapPwd };
 }
 
-// 账号备份导出 v5（ZIP）：一个账号一个包，带上它名下**所有班级**的库与文件、
+// 账号备份导出（ZIP）：一个账号一个包，带上它名下**所有班级**的库与文件、
 // accounts/registry 元信息和账号偏好。登录按账号走，备份也按账号走 —— 不再有「单班包」。
 // 流式写、不驻留内存；密码校验与库钥匙逐班包裹沿用 resolveExportKeying。
 router.post('/export-zip', auth(), async (req, res) => {
@@ -252,7 +252,8 @@ router.post('/export-zip', auth(), async (req, res) => {
   }
 
   const meta = {
-    version: 5,
+    // 包格式版本：写包与读包共用 backupArchive.BUNDLE_VERSION 这一个数，别在这里另写一份
+    version: BUNDLE_VERSION,
     filesMode,
     packageEncrypted: !!packagePwd,
     exportedAt: new Date().toISOString(),
@@ -386,7 +387,7 @@ router.post('/restore-zip-offline/precheck', (req, res, next) => backupUploadMw(
   }
 });
 
-// 账号备份恢复（v5 ZIP · 离线引导，无需登录）：
+// 账号备份恢复（ZIP · 离线引导，无需登录）：
 // 新电脑一个账号都没有时唯一能走的路径 —— 没有 JWT 可依，账号身份只能取自包内 bundle.json。
 // 一次恢复这个账号名下的全部班级；v3/v4 单班包在 extractAndVerify 就被拒绝（不做兼容债）。
 router.post('/restore-zip-offline', (req, res, next) => backupUploadMw()(req, res, next), async (req, res) => {

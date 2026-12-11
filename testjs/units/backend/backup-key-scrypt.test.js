@@ -60,13 +60,15 @@ test('decryptBundleKey：新字段解出；缺 salt 的旧包被拒绝', () => {
     /缺少口令派生盐|旧格式包已不支持/)
 })
 
-test('静态：导出端写 salt/params、账号包版本 5；源码无单次 SHA-256 包裹', () => {
+test('静态：导出端写 salt/params、包版本走单个常量；源码无单次 SHA-256 包裹', () => {
   const account = fs.readFileSync(path.join(BACKEND, 'routes/account.js'), 'utf8')
   assert.match(account, /newPrivacySalt\(\)/, '导出必须生成随机 salt')
   assert.match(account, /keyFields\.passwordSalt\s*=/, 'salt 必须写进 keyFields → meta')
   assert.match(account, /keyFields\.kdfParamsPassword\s*=/, '参数必须写进 keyFields → meta')
   assert.match(account, /wrapKeyByPrivacySecret\(bundle\.key/, '必须用 scrypt 包裹库钥匙')
-  assert.match(account, /version:\s*5/, '包版本必须升到账号级 5')
+  // 包版本只许引用 backupArchive.BUNDLE_VERSION：写包/读包各写一个数字迟早漂，
+  // 漂了就是「自己导出的包自己读不了」。数字本身不在这条断言里钉，由端到端测试覆盖。
+  assert.match(account, /version:\s*BUNDLE_VERSION/, '导出端必须用共享常量 BUNDLE_VERSION，不许硬编码数字')
   assert.match(account, /classes:\s*classMetas/, '必须一次导出账号名下所有班级')
   assert.match(account, /account:\s*\{/, '必须带 accounts 凭证，不能等首次登录补建')
   assert.match(account, /prefs:\s*\{/, '必须带账号偏好')
@@ -79,7 +81,7 @@ test('静态：导出端写 salt/params、账号包版本 5；源码无单次 SH
   assert.match(noComments, /unwrapKeyByPrivacySecret\(wrappedByPassword/, '恢复端必须用 scrypt 解包')
 
   const archive = fs.readFileSync(path.join(BACKEND, 'services/backupArchive.js'), 'utf8')
-  assert.match(archive, /meta\.version !== 5/, '必须拒收旧版单班包')
+  assert.match(archive, /pkgVersion\s*!==\s*BUNDLE_VERSION/, '必须按 BUNDLE_VERSION 拒收格式不兼容的包')
 
   const restore = fs.readFileSync(path.join(BACKEND, 'services/bundleRestore.js'), 'utf8')
   assert.match(restore, /passwordSalt:\s*c\.passwordSalt/, '恢复端必须按班透传 salt')

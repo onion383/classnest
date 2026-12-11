@@ -108,37 +108,37 @@ test('包里带全了库 + 用户目录 + 记忆，manifest 逐项可校验', as
   }
 })
 
-test('包版本 v5 与清单格式版本 v3 各管各的：写 v5 包时 manifest.version 仍是 3', async () => {
+test('包版本 v1 与清单格式版本 v3 各管各的：写 v1 包时 manifest.version 仍是 3', async () => {
   const f = path.join(tmp, 'v5.txt')
   fs.writeFileSync(f, 'x')
   const zipPath = path.join(tmp, 'v5.zip')
   const ws = fs.createWriteStream(zipPath)
-  await writeBundle({ meta: { version: 5, username: 'tester', classes: [] }, files: [{ name: 'v5.txt', path: f }] }, ws)
+  await writeBundle({ meta: { version: 1, username: 'tester', classes: [] }, files: [{ name: 'v5.txt', path: f }] }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
   const byName = new Map((await readZip(zipPath)).map((e) => [e.name, e.data]))
-  assert.equal(JSON.parse(byName.get('bundle.json').toString('utf8')).version, 5)
+  assert.equal(JSON.parse(byName.get('bundle.json').toString('utf8')).version, 1)
   // @pin student-backend/services/backupArchive.js#manifest
   assert.equal(JSON.parse(byName.get('manifest.json').toString('utf8')).version, 3)
 })
 
-test('[变异反证] 把清单格式版本改成包版本：同一写包流程 manifest.version=5，判据红', async () => {
+test('[变异反证] 把清单格式版本改成包版本：同一写包流程 manifest.version=1，判据红', async () => {
   const { loadMutated } = require('#testjs/units/_mechanism.cjs')
   const anchor = '    version: 3,'
   const src = read('student-backend/services/backupArchive.js').replace(/\r\n/g, '\n')
   // @pin student-backend/services/backupArchive.js#manifest
   assert.ok(src.includes(anchor), '清单版本锚点变了，同步改变异')
   const mut = loadMutated('student-backend/services/backupArchive.js',
-    (s) => s.replace(anchor, '    version: 5,'))
+    (s) => s.replace(anchor, '    version: 1,'))
   const f = path.join(tmp, 'v5-mut.txt')
   fs.writeFileSync(f, 'x')
   const zipPath = path.join(tmp, 'v5-mut.zip')
   const ws = fs.createWriteStream(zipPath)
-  await mut.writeBundle({ meta: { version: 5 }, files: [{ name: 'v5-mut.txt', path: f }] }, ws)
+  await mut.writeBundle({ meta: { version: 1 }, files: [{ name: 'v5-mut.txt', path: f }] }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
   const byName = new Map((await readZip(zipPath)).map((e) => [e.name, e.data]))
-  assert.equal(JSON.parse(byName.get('manifest.json').toString('utf8')).version, 5,
+  assert.equal(JSON.parse(byName.get('manifest.json').toString('utf8')).version, 1,
     '变异体把两个版本混成一个 —— 判据必须抓到')
 })
 

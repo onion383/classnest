@@ -28,7 +28,7 @@ async function makeBundle() {
   const zipPath = path.join(tmp, 'bundle.zip')
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({
-    meta: { version: 5, slug: '@abc', username: '张三', account: { username: '张三' }, classes: [{ slug: '@abc' }] },
+    meta: { version: 1, slug: '@abc', username: '张三', account: { username: '张三' }, classes: [{ slug: '@abc' }] },
     files: [{ name: 'db/@abc.db', path: dbFile }],
     dirs: [{ prefix: 'uploads', dir: uploads }],
   }, ws)
@@ -48,7 +48,7 @@ test('正常包：解包 + 校验通过，内容与包一致', async () => {
   assert.equal(fs.readFileSync(path.join(dest, 'db/@abc.db'), 'utf8'), '假库内容')
 })
 
-test('老单班包（v4）被拒绝，提示用新版导出（不做兼容债）', async () => {
+test('非当前格式的包（这里用 v4）被拒绝，提示重新导出（不做兼容债）', async () => {
   const dbFile = path.join(mk('old-src'), 'x.db')
   fs.writeFileSync(dbFile, '假库内容')
   const zipPath = path.join(tmp, 'old-v4.zip')
@@ -56,7 +56,7 @@ test('老单班包（v4）被拒绝，提示用新版导出（不做兼容债）
   await writeBundle({ meta: { version: 4, slug: '@abc', encrypted: false, key: null } }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
-  await assert.rejects(() => extractAndVerify(zipPath, mk('old-out')), /请用新版导出/)
+  await assert.rejects(() => extractAndVerify(zipPath, mk('old-out')), /备份包格式不兼容（包 v4，当前支持 v1）/)
 })
 
 const manifestOf = (dest) => JSON.parse(fs.readFileSync(path.join(dest, 'manifest.json'), 'utf8'))

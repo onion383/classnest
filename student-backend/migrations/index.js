@@ -30,11 +30,34 @@ const { converge, assertConverged } = require('./converge')
 //   {
 //     version: 2,                      // 整数，与 user_version 同口径
 //     name: 'students-show-column',    // 账本里给人看，改完就别再动
-//     structure: { students: { 是否住校: "TEXT NOT NULL DEFAULT ''" } },
-//     data(db) { /* 只有要 SELECT 出数据时才写；写了就自动单独开事务 */ },
+//     data(db) {
+//       // 碰业务表一律 data + 自检（规矩 1）：索引库里没有这张表，直接跳过
+//       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'students'").get()) return
+//       const cols = new Set(db.prepare('PRAGMA table_info(students)').all().map((c) => c.name))
+//       if (cols.has('是否住校')) return   // 幂等（规矩 2）
+//       db.exec("ALTER TABLE students ADD COLUMN 是否住校 TEXT NOT NULL DEFAULT ''")
+//     },
 //   }
+//
+// `structure` 字段还在，但它只在「每个库都一定有这张表」时才安全 —— 目前不存在这种表
+// （索引库没有任何业务表），所以现实里一律用上面这种 data 自检写法。
 const STEPS = [
-  { version: 1, name: '0.1.0 基线' },   // 无 structure、无 data：空跑一趟，只记账
+  // v1 = 首发基线：没有 structure、没有 data，落库动作只有「账本记一行 + user_version = 1」。
+  //
+  // 开发期曾经有过 v2（给 ai_messages 加 page 列），发布前已把编号归零：
+  // 那一列直接写进了 schema.ai.js 的建表语句，新库建出来就有，不需要补列步骤。
+  // 发布前没有用户库，保留中间编号只会让账本看起来像走过五代。**发布之后新增步骤从 v2 开始。**
+  //
+  // ⚠️ 加新步骤时的三条规矩（第一条是真踩过的实机事故，2026-12-11）：
+  //   1) STEPS 是**全局版本链**，索引库（index.db）也在同一条链上跑
+  //      （dbManager.base.js 打开索引库时同样调 runMigrations，只是 expected 传 null）。
+  //      索引库里没有任何业务表 —— 所以碰业务表的步骤必须写成 data 里自检表存在再动手，
+  //      **不能用 structure**：缺表会被 converge 判成 blocked，直接把启动抛死（后端 5 次重连全失败）。
+  //   2) 步骤必须幂等：靠数据特征判断（表在不在、列集合里有没有），不靠版本号。
+  //      这样即使某天 user_version 被重置，重跑也安全。
+  //   3) 已记账的步骤不能再改：账本里存了 version+name+structure+data 的指纹，
+  //      改了代码下次开库就抛「账本与代码不一致」。要改只能新开一版。
+  { version: 1, name: '0.1.0 基线' },
 ]
 
 // 代码认知的最新版本：清单里最大那个；没有任何步骤时是 0。
@@ -154,9 +177,11 @@ function runSteps(db, todo, expected, onProgress) {
 function runMigrations(db, { steps = STEPS, expected = null, backup = null, onProgress = null } = {}) {
   const list = [...(steps || [])].sort((a, b) => Number(a.version) - Number(b.version))
   const code = codeVersion(list)
-  const current = ledger.readVersion(db)
+  let current = ledger.readVersion(db)
 
   if (current > code) {
+    // 库比程序新：必须拒启。这是防止「旧程序打开新库静默丢字段」的唯一保护，
+    // 不允许任何形式的自动降级 —— 降版本号应走「备份包 + 重建」，不能靠程序自己退。
     throw migrationError(
       `这个库的结构版本是 ${current}，高于当前程序支持的 ${code}。`
       + '请升级到更新的版本，或从升级前的备份恢复 —— 用旧程序打开新库会静默丢字段。',

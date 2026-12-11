@@ -115,6 +115,7 @@
       v-model:visible="chatDlg.visible"
       :conversation-id="chatDlg.id"
       :conversation-name="chatDlg.name"
+      :conversations="conversations"
     />
 
     <!-- Markdown 文件导出弹窗（仅格式 + 文件名） -->

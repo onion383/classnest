@@ -43,7 +43,7 @@ classnest/
 ### [ExportExcel/ExportExcel.vue](../../../../student-frontend/src/components/import-export/ExportExcel/ExportExcel.vue) · 导出面板
 - **定位**：全应用的导出入口，支持导出选中行或全部；格式由 `FORMAT_OPTIONS`（格式选项表）决定：**`HTML`（网页）/ `Excel(xlsx)`（工作簿）/ `CSV`（逗号分隔文本）/ `Markdown`（轻量标记文本）/ 纯文本 / `JSON`（结构化文本）/ 图片(`PNG`）/ `PDF`（便携文档）**。
 - **对外接口**：
-  - `props`（组件属性）：`rows`（行数据，必填）/ `fields`（字段，必填）/ `selectedRowKeys`（选中行键）/ `defaultFilename`（默认文件名）/ `tableElement`（表格元素）/ `groupSource`（分组来源）/ `isVisible`（是否可见）/ `title`（标题）/ `excludeFormats`（排除格式）/ `hideFieldPicker`（隐藏字段选择）/ `disableExport`（禁用导出）
+  - `props`（组件属性）：`rows`（行数据，必填）/ `fields`（字段，必填）/ `selectedRowKeys`（选中行键）/ `defaultFilename`（默认文件名）/ `tableElement`（表格元素）/ `groupSource`（分组来源）/ `isVisible`（是否可见）/ `title`（标题）/ `excludeFormats`（排除格式）/ `hideFieldPicker`（隐藏字段选择）/ `hideRowPicker`（只隐藏「导出行」，调用方没有行勾选时用）/ `disableExport`（禁用导出）
   - `emits`（组件事件）：`export-start`（开始导出）/ `export-finish`（导出完成）/ `export-error`（导出失败）/ `update:isVisible`（显隐更新）
   - `slots`（插槽）：`extraOptions`（在导出选项区插入自定义控件）
 - **内部实现**：`pickFields`（选择列）→ `packRows`（选择行）→ `runExport`（按格式分派）；`PDF` 走 `html2canvas`（网页转图片库）+ `jsPDF`（PDF 生成库），中文字体动态子集见 [`utils/pdfFont.js`](../../../../student-frontend/src/utils/pdfFont.js)；文件名校验与保存对话框走主进程 `save-file`（保存文件通道）。

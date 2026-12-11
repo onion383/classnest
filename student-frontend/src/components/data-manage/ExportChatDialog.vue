@@ -4,7 +4,16 @@
     <div class="bg-surface p-5 rounded-lg shadow-card border border-border dialog-card chat-card flex flex-col relative">
       <h3 class="text-lg font-bold mb-3">导出聊天记录</h3>
 
-      <div class="mb-4 flex flex-col min-h-0">
+      <!-- 选择对话：只在调用方给了会话清单时出现（数据导出面板的「AI 对话」、数据管理的会话列表）。
+           「全部对话」= 把所有会话的消息按时间顺序拼成一张表，列里多一列「对话」。 -->
+      <div v-if="convOptions.length" class="mb-4">
+        <p class="font-semibold mb-2">选择对话：</p>
+        <AppSelect v-model="pickedConv" aria-label="选择对话" class="w-full" :options="convOptions" />
+      </div>
+
+      <!-- 消息勾选区：AI 消息表导出时整块隐藏（那是「整表备份」，不该让人一条条挑），
+           只留对话选择 / 导出范围 / 格式 / 文件名。 -->
+      <div v-if="!hideMessagePicker" class="mb-4 flex flex-col min-h-0">
         <div class="flex items-center justify-between mb-2">
           <p class="font-semibold">选择聊天记录：</p>
           <div class="flex items-center gap-1">
@@ -25,6 +34,11 @@
             class="msg-row flex items-start gap-2 px-2.5 py-2 border-b border-border last:border-b-0"
           >
             <input type="checkbox" class="mt-1 shrink-0" :aria-label="`选择消息：${(m.content || '（无内容）').slice(0, 20)}`" :checked="isSelected(m.id)" @change="toggle(m.id)" />
+            <span
+              v-if="showConvTag"
+              class="shrink-0 text-[11px] leading-5 px-1.5 rounded mt-0.5 max-w-[7rem] truncate conv-tag"
+              :title="m.convTitle || '未命名对话'"
+            >{{ m.convTitle || '未命名对话' }}</span>
             <span
               class="shrink-0 text-[11px] leading-5 px-1.5 rounded mt-0.5"
               :class="m.role === 'user' ? 'role-user' : 'role-ai'"
@@ -47,7 +61,7 @@
           <span>已选 {{ selectedIds.length }} / {{ msgs.length }} 条</span>
         </div>
       </div>
-      <CustomScrollbar :target="listRef" />
+      <CustomScrollbar v-if="!hideMessagePicker" :target="listRef" />
 
       <div class="mb-4">
         <p class="font-semibold mb-2">导出范围：</p>
@@ -91,6 +105,12 @@ const props = defineProps({
   visible: { type: Boolean, default: false },
   conversationId: { type: [Number, String], default: null },
   conversationName: { type: String, default: '' },
+  // 会话清单（[{ id, title }]）：给了就出现「选择对话」下拉，可选「全部对话」。
+  // 不给则沿用老行为——只导 conversationId 这一个会话。
+  conversations: { type: Array, default: () => [] },
+  // 隐藏「选择聊天记录」整块（勾选 / 角色筛选 / 全选）：数据导出面板的「AI 消息」
+  // 是整表备份，不需要一条条挑；AI 对话那条仍然保留勾选。
+  hideMessagePicker: Boolean,
 })
 const emit = defineEmits(['update:visible'])
 const { success: notifySuccess, error: notifyError, info: notifyInfo } = useNotification()
@@ -115,8 +135,29 @@ const range = ref('content')
 const exportFormat = ref('md')
 const filename = ref('')
 const exporting = ref(false)
+// 当前选中的对话：'all' 或某个会话 id。仅在 props.conversations 非空时有意义
+const pickedConv = ref('all')
 // 消息列表滚动容器（自定义滚动条的目标）
 const listRef = ref(null)
+
+// 「全部对话」排在最前；只有一个会话时不必给「全部」（它就是那一个）
+const convOptions = computed(() => {
+  const list = props.conversations.map((c) => ({ value: c.id, label: c.title || '未命名对话' }))
+  return list.length > 1 ? [{ value: 'all', label: `全部对话（${list.length} 个）` }, ...list] : list
+})
+const isAllConv = computed(() => props.conversations.length > 1 && pickedConv.value === 'all')
+// 消息行里是否显示对话名：只在「全部」时显示，单会话时那列是废话
+const showConvTag = computed(() => isAllConv.value)
+
+// 本次要拉哪些会话的消息
+function targetConversations() {
+  if (!props.conversations.length) {
+    return props.conversationId == null ? [] : [{ id: props.conversationId, title: props.conversationName }]
+  }
+  if (pickedConv.value === 'all') return props.conversations
+  const one = props.conversations.find((c) => String(c.id) === String(pickedConv.value))
+  return one ? [one] : []
+}
 
 const visibleMsgs = computed(() => {
   if (filter.value === 'user') return msgs.value.filter((m) => m.role === 'user')
@@ -128,6 +169,10 @@ const allSelected = computed(() => {
   return !!vis.length && vis.every((m) => selectedIds.value.includes(m.id))
 })
 
+// 打开时初始化；切换对话时重拉消息（onOpen 自己会拉一次，用 suppress 避免重复请求）。
+// ⚠️ 必须在下面那个 immediate 的 watch 之前声明：immediate 会立刻执行 onOpen，
+// 而 onOpen 里要读写这个标志 —— 声明晚了就是 TDZ「Cannot access before initialization」。
+let suppressReload = false
 watch(() => props.visible, (v) => { if (v) onOpen() }, { immediate: true })
 
 function isSelected(id) { return selectedIds.value.includes(id) }
@@ -157,32 +202,63 @@ function reasoningOf(m) {
   const steps = Array.isArray(m.steps) ? m.steps : []
   return steps.filter((s) => s.kind === 'reason' && s.text).map((s) => s.text).join('\n\n').trim()
 }
+// 打开时初始化；切换对话时重拉消息（onOpen 自己会拉一次，用 suppress 避免重复请求）
+watch(pickedConv, () => {
+  if (suppressReload || !props.visible) return
+  filename.value = defaultName()
+  loadMessages()
+})
+
+function defaultName() {
+  if (isAllConv.value) return '聊天记录'
+  const one = targetConversations()[0]
+  return (one && one.title) || props.conversationName || '聊天记录'
+}
 function onOpen() {
   filter.value = 'all'
   range.value = 'content'
   exportFormat.value = 'md'
-  filename.value = props.conversationName || '聊天记录'
   expandedIds.value = []
   selectedIds.value = []
   exporting.value = false
+  suppressReload = true
+  // 从数据管理的会话列表进来：默认选中的就是点的那一条；从数据导出面板进来（没传 id）：默认全部
+  pickedConv.value = props.conversations.length
+    ? (props.conversationId != null ? props.conversationId : 'all')
+    : 'all'
+  suppressReload = false
+  filename.value = defaultName()
   loadMessages()
+}
+// 拉一个会话的消息，整理成导出用的扁平结构
+async function fetchOne(conv, seqRef) {
+  const { data } = await axios.get(`/api/ai/conversations/${conv.id}/messages`)
+  return parseMessages(data.data)
+    .map((m) => ({
+      id: m._id != null ? m._id : `x${conv.id}-${seqRef.n++}`,
+      convTitle: conv.title || '',
+      role: m.role,
+      content: (m.content || '').trim(),
+      reasoning: reasoningOf(m),
+    }))
+    .filter((m) => m.content || m.reasoning)
 }
 async function loadMessages() {
   msgs.value = []
-  if (props.conversationId == null) return
+  const targets = targetConversations()
+  if (!targets.length) return
   loading.value = true
   try {
-    const { data } = await axios.get(`/api/ai/conversations/${props.conversationId}/messages`)
-    let seq = 0
-    msgs.value = parseMessages(data.data)
-      .map((m) => ({
-        id: m._id != null ? m._id : `x${seq++}`,
-        role: m.role,
-        content: (m.content || '').trim(),
-        reasoning: reasoningOf(m),
-      }))
-      .filter((m) => m.content || m.reasoning)
-    selectedIds.value = msgs.value.map((m) => m.id)
+    const seqRef = { n: 0 }
+    const out = []
+    // 全部对话时按 4 个一批并发：会话多时一口气全发会同时占满连接池，
+    // 反而让「正在加载」卡在最后几个上；串行又太慢。
+    for (let i = 0; i < targets.length; i += 4) {
+      const parts = await Promise.all(targets.slice(i, i + 4).map((c) => fetchOne(c, seqRef)))
+      for (const p of parts) out.push(...p)
+    }
+    msgs.value = out
+    selectedIds.value = out.map((m) => m.id)
   } catch (err) {
     // 失败不能显示成「没有可导出的聊天记录」：区分故障与空数据（F02-10）
     msgs.value = []
@@ -191,13 +267,16 @@ async function loadMessages() {
   }
   finally { loading.value = false }
 }
-// 依据导出范围拼出二维数据（列 + 行）
+// 依据导出范围拼出二维数据（列 + 行）；「全部对话」时前面多一列对话名，
+// 否则几十个会话的消息混在一张表里，看不出哪句属于哪段对话
 function buildTable() {
   const sel = msgs.value.filter((m) => selectedIds.value.includes(m.id))
   const role = (m) => (m.role === 'user' ? '用户' : 'AI回复')
-  if (range.value === 'reasoning') return { columns: ['角色', '思维链'], rows: sel.map((m) => [role(m), m.reasoning]) }
-  if (range.value === 'all') return { columns: ['角色', '内容', '思维链'], rows: sel.map((m) => [role(m), m.content, m.reasoning]) }
-  return { columns: ['角色', '内容'], rows: sel.map((m) => [role(m), m.content]) }
+  const head = showConvTag.value ? ['对话'] : []
+  const row = (m, ...cells) => (showConvTag.value ? [m.convTitle || '', ...cells] : cells)
+  if (range.value === 'reasoning') return { columns: [...head, '角色', '思维链'], rows: sel.map((m) => row(m, role(m), m.reasoning)) }
+  if (range.value === 'all') return { columns: [...head, '角色', '内容', '思维链'], rows: sel.map((m) => row(m, role(m), m.content, m.reasoning)) }
+  return { columns: [...head, '角色', '内容'], rows: sel.map((m) => row(m, role(m), m.content)) }
 }
 function cancel() { emit('update:visible', false) }
 async function doExport() {
@@ -246,6 +325,11 @@ async function doExport() {
 .role-ai {
   background: color-mix(in srgb, var(--color-success, #10b981) 18%, transparent);
   color: var(--color-success, #10b981);
+}
+/* 「全部对话」时每行前面的对话名：弱化处理，别和角色标签抢注意力 */
+.conv-tag {
+  background: color-mix(in srgb, var(--color-text-muted, #6b7280) 12%, transparent);
+  color: var(--color-text-muted, #6b7280);
 }
 .filename-input {
   transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;

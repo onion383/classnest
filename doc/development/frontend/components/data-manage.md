@@ -48,7 +48,8 @@ classnest/
 - **定位**：设置页「数据管理」分区的主体。列出 20 张业务表（行数、勾选、单表导出），顶部「全部导出 / 选中导出」把多张表打成一个 zip。
 - **搜索**：标题行右侧的搜索框（外观与设置页顶部那个一致），结果是**过滤列表**而不是设置页那样的跳转定位，所以没有悬浮弹窗与键盘高亮。匹配口径沿用同一套 —— 命中「表名片段」或「拼音首字母」（`py` 由 `GET /tables` 下发），`Esc` 清空。无匹配时面板内换成放大镜 + 带搜索词的结果文案 +「清除搜索」按钮（与表格 / 时间轴空态同款），固定 296px 高度不变；真没数据的空态仍是单行文字。搜索状态下「全部导出」变成「导出筛选的 N 张」，只导当前筛出来的表；「选中导出」仍按勾选走（筛选只是视图，取消勾选才会改动集合）。
 - **对外接口**：无 props / emits（自包含，直接挂在 `SettingsView`）。
-- **内部实现**：`GET /api/data/tables` 取清单（默认全选）；「全部/选中导出」打开 `ExportExcel` 弹窗（`hideFieldPicker` 隐藏选列 + `extraOptions` 插槽放「选择导出的表」和 zip 密码 + `customExport` 接管导出动作）；每行的「导出」也走同一个弹窗，只是恢复选列。
+- **内部实现**：`GET /api/data/tables` 取清单（默认全选）；「全部/选中导出」打开 `ExportExcel` 弹窗（`hideFieldPicker` 隐藏选列 + `extraOptions` 插槽放「选择导出的表」和 zip 密码 + `customExport` 接管导出动作）；每行的「导出」也走同一个弹窗，只是恢复选列，并用 `hideRowPicker` 去掉「导出行」（这里没有行勾选）。
+- **AI 的两张表例外**：「AI 对话」与「AI 消息」行的「导出」都不弹表格窗口，改为拉 `GET /api/ai/conversations` 后打开 `ExportChatDialog`（默认「全部对话」，可下拉切单个会话）—— 前者只有标题/消息数/时间，后者有正文但没有思维链（`process_json` 没被读），只有对话窗口的「全部」范围才导得出思维链。
 - **收据原件**：勾选了「班费记录」（key 为 `fees`）时，插槽里多一个「同时导出收据文件」开关（`AppSwitch`），开启后 zip 里多 `收据文件/{收支编码}/{原文件名}`。前端此时只有表格化文本、拿不到收据原始路径，所以传 `includeReceipts: true` 让后端按库里的 `fee_records` 自己分组（与班费页传 `receiptGroups` 的「页面口径」不同，见 [backend/routes.md](../../backend/routes.md) 第 9 节）。取消勾选班费表后开关消失，且 `runZip` 会再挡一次。
 - **打包链路**：逐表用 `useExportFormats` 生成文件（注入 `saveFile` 收集 blob，不落单个文件）→ base64 → `POST /api/data/zip` → 现有 `SAVE_FILE` 通道落盘（因此**不需要新增 IPC 通道**）。
 - **使用方**：`SettingsView`（数据管理分区）。
@@ -70,9 +71,10 @@ classnest/
 - **使用方**：`DataManageDialog`。
 
 ### [ExportChatDialog.vue](../../../../student-frontend/src/components/data-manage/ExportChatDialog.vue) · 对话导出
-- **对外接口**：`props: visible / conversationId(null) / conversationName('')`；`emits: update:visible`。
-- **内部实现**：按范围导出（全部 / 仅用户 / 仅 AI / 仅最后输出 / 仅思维链）。
-- **使用方**：`DataManageDialog`。
+- **对外接口**：`props: visible / conversationId(null) / conversationName('') / conversations([])`；`emits: update:visible`。
+- **内部实现**：给了 `conversations`（`[{id,title}]`）就出「选择对话」下拉（`全部对话` + 各会话，只有 1 个会话时不显示「全部」），`全部` 时按 4 个一批并发拉每个会话的消息、表格多一列「对话」；不给则沿用只导 `conversationId` 一个会话的老行为。导出范围仍为 全部 / 仅用户 / 仅 AI / 仅最后输出 / 仅思维链。
+- **思维链来源**：`ai_messages.process_json`（`process.reasoning`，为空再从 `steps` 里筛 `kind==='reason'` 拼接），经 `parseMessages` 还原。
+- **使用方**：`DataManageDialog`（会话列表每行「导出」，默认选中该会话）、`DataExportPanel`（「AI 对话」行，默认「全部对话」）。
 
 ### [AccessLogDialog.vue](../../../../student-frontend/src/components/data-manage/AccessLogDialog.vue) · 数据访问记录弹窗
 - **定位**：AI 与 MCP 两个入口共用的访问记录时间线，读与写合成一条，`source` 固定各自一侧。

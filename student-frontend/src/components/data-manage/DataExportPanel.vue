@@ -74,12 +74,14 @@
 
     <!-- 导出选项弹窗：完全复用 ExportExcel。
          zip 模式下由 extraOptions 插槽补「选择导出的表」和密码，导出动作经 customExport 接管；
-         单表模式什么都不传，就是页面里原本的「选列 / 选格式 / 改文件名 → 存一个文件」。 -->
+         单表模式是「选列 / 选格式 / 改文件名 → 存一个文件」，并隐藏「导出行」——
+         这里的表没有行勾选（selectedRowKeys 从不传），「仅选中行 (0)」永远点不动。 -->
     <ExportExcel
       v-if="dlg.visible"
       :rows="dlg.rows"
       :fields="dlg.fields"
       :hide-field-picker="dlg.mode === 'zip'"
+      :hide-row-picker="dlg.mode === 'single'"
       :allow-empty="dlg.mode === 'single'"
       :exclude-formats="['image', 'pdf']"
       :default-filename="dlg.filename"
@@ -137,6 +139,15 @@
         </div>
       </template>
     </ExportExcel>
+
+    <!-- 对话导出：「AI 对话」行走这里（与数据管理的会话导出同一个组件），
+         默认「全部对话」，可下拉切到单个会话。 -->
+    <ExportChatDialog
+      v-if="chatDlg.visible"
+      v-model:visible="chatDlg.visible"
+      :conversations="chatDlg.conversations"
+      :hide-message-picker="chatDlg.hidePicker"
+    />
   </div>
 </template>
 
@@ -150,6 +161,9 @@ import IconGlyph from '../base/IconGlyph.vue'
 // 但静态 import 会把 ExportExcel + exporters 两个 chunk 打进设置页首屏（约 33KB）。
 // 改成 async 组件 + 动态 import，让它们跟着弹窗一起按需加载。
 const ExportExcel = defineAsyncComponent(() => import('../import-export/ExportExcel/ExportExcel.vue'))
+// AI 对话不按普通表导出：走对话导出窗口（能选会话 / 选消息 / 选思维链），
+// 与「数据管理」里会话列表的「导出」是同一个组件，避免两套口径。
+const ExportChatDialog = defineAsyncComponent(() => import('./ExportChatDialog.vue'))
 import { saveZipWithDialog } from '../../utils/saveFile.js'
 import { blobToBase64 } from '../../utils/base64.js'
 import { localDateStr } from '../../utils/dateTime.js'
@@ -198,6 +212,8 @@ watch(keyword, () => {
 
 // 弹窗状态。mode='zip' 打包多表；mode='single' 走 ExportExcel 原生的单文件导出
 const dlg = ref(newDialog())
+// 对话导出（「AI 对话」行专用）：独立一个弹窗，不走上面的表格导出
+const chatDlg = ref({ visible: false, conversations: [], hidePicker: false })
 
 function newDialog() {
   return {
@@ -257,8 +273,13 @@ function openZipDialog(scope) {
 }
 
 // 单表导出：先把数据取回来，再交给导出弹窗（能选列、选格式、改文件名）
+// AI 的两张表例外：它们的「导出」是对话导出窗口（选会话 / 选消息 / 含思维链），不是表格。
+//   · AI 对话：只有标题/消息数/时间，正文在 ai_messages 里；保留消息勾选（挑着导）；
+//   · AI 消息：整表备份，隐藏消息勾选区，选个范围直接导全部。
 async function exportSingle(t) {
   if (loadingSingle.value) return
+  if (t.key === 'aiConversations') { await openChatExport(false); return }
+  if (t.key === 'aiMessages') { await openChatExport(true); return }
   loadingSingle.value = true
   try {
     const sources = await fetchSources([t.key])
@@ -284,6 +305,24 @@ async function exportSingle(t) {
 
 function onDlgVisible(v) {
   if (!v) dlg.value = { ...dlg.value, visible: false }
+}
+
+// 「AI 对话 / AI 消息」行：先取会话清单，再开对话导出窗口（默认「全部对话」）
+// hidePicker：AI 消息是整表备份，隐藏消息勾选区
+async function openChatExport(hidePicker = false) {
+  if (loadingSingle.value) return
+  loadingSingle.value = true
+  try {
+    const { data } = await axios.get('/api/ai/conversations')
+    const list = (data.data || []).map((c) => ({ id: c.id, title: c.title || '未命名对话' }))
+    // 空列表不弹窗：弹一个只有「全部对话（0 个）」的下拉没有任何可做的事
+    if (!list.length) { notifyInfo('还没有聊天记录可以导出'); return }
+    chatDlg.value = { visible: true, conversations: list, hidePicker }
+  } catch (err) {
+    notifyError(err.response?.data?.error || '读取聊天记录失败')
+  } finally {
+    loadingSingle.value = false
+  }
 }
 
 // ---------- zip 导出（由弹窗的 customExport 调用） ----------

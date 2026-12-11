@@ -28,7 +28,7 @@
           <p v-else-if="isGroupMode && selectedGroups.length === 0" class="text-danger text-sm mt-1">请至少选择一个小组</p>
         </div>
 
-        <div class="mb-4" v-if="!isGroupMode">
+        <div class="mb-4" v-if="!isGroupMode && !hideRowPicker">
           <p class="font-semibold mb-2">导出行：</p>
           <label class="flex items-center gap-2 mb-1">
             <input type="radio" value="all" v-model="rowMode" /> 全部行
@@ -92,6 +92,10 @@ const props = defineProps({
   excludeFormats: { type: Array, default: () => [] },
   // 隐藏「选择要导出的列 / 导出行」区块：数据不是表格行、列固定时使用（如相册索引）
   hideFieldPicker: Boolean,
+  // 只隐藏「导出行」：调用方根本没有行勾选（如数据管理里点某张表导出），
+  // 此时「仅选中行 (0)」永远是灰的，摆着只会让人以为「我是不是该先勾点什么」。
+  // 与 hideFieldPicker 分开：单表导出仍要选列，只是不需要选行。
+  hideRowPicker: Boolean,
   // 外部强制禁用「导出」按钮（如数据还在异步加载，避免导出空表）
   disableExport: Boolean,
   // 接管导出动作：传入后点「导出」不落单个文件，而是调用它并把格式/文件名交过去
@@ -189,6 +193,7 @@ const ctx = {
   groupSource: toRef(props, 'groupSource'),
   excludeFormats: toRef(props, 'excludeFormats'),
   hideFieldPicker: toRef(props, 'hideFieldPicker'),
+  hideRowPicker: toRef(props, 'hideRowPicker'),
   tableElement: toRef(props, 'tableElement'),
   isVisible: toRef(props, 'isVisible'),
   title: toRef(props, 'title'),
@@ -288,7 +293,7 @@ async function doExport() {
   // 隐藏选列区块时视为「全列 / 全部行」，不再做列与行的筛选
   if (!props.hideFieldPicker && selectedColumns.value.length === 0) return;
   let exportRows = [...props.rows];
-  if (!props.hideFieldPicker && rowMode.value === 'selected') {
+  if (!props.hideFieldPicker && !props.hideRowPicker && rowMode.value === 'selected') {
     exportRows = exportRows.filter(r => props.selectedRowKeys.includes(r.id) || props.selectedRowKeys.includes(r._rowKey));
   }
   if (!exportRows.length && !props.allowEmpty) { notifyInfo('没有数据可以导出'); close(); return; }

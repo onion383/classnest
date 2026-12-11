@@ -194,7 +194,8 @@ test('接线：三个调用点不再各写一份 Blob 解析，统一用 friendl
   const settings = read('student-frontend/src/views/SettingsView/SettingsView.data.js')
   assert.match(settings, /import \{ friendlyError \} from '\.\.\/\.\.\/utils\/blobError\.js'/)
   assert.ok(!/function readBlobError|await readBlobError/.test(settings), '设置页还留着本地重复解析')
-  assert.match(settings, /ctx\.showAlert\(friendlyError\(err, '导出失败'\)\)/)
+  // 导出失败改走 toast 提示条（弹窗不关，用户能直接改密码重试）；仍用 friendlyError 取后端原因
+  assert.match(settings, /useNotification\(\)\.error\(friendlyError\(err, '导出失败'\)\)/)
 
   const excel = read('student-frontend/src/components/import-export/ExportExcel/ExportExcel.vue')
   assert.match(excel, /import \{ friendlyError \} from '\.\.\/\.\.\/\.\.\/utils\/blobError\.js'/)

@@ -8,6 +8,7 @@
             text="默认永久保存，不会自动清理；选好档位点「确定」才生效，已有数据超期会先提示。「删除全部」需二次确认；清空回收站后不能再撤销还原。"
             aria-label="账号数据管理说明"
             :size="13"
+            :z-index="10022"
           />
         </div>
         <button class="dlg-close" title="关闭" aria-label="关闭账号数据管理" @click="close">✕</button>

@@ -160,16 +160,16 @@ test('[行为] 两次导出密码不一致时拦截导出：真跑 exportDb 前�
     dbEncrypted: { value: true }, exportEncrypt: { value: true },
     exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
     exportProgress: { value: 0 }, busyExport: { value: false },
-    showAlert: (m) => events.push({ alert: m }),
   }
   const deps = {
     clearRefs: () => 0,
-    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {}, useNotification: () => ({ success: () => {} }),
+    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {},
+    useNotification: () => ({ warning: (m) => events.push({ warning: m }) }),
     axios: { post: async () => { throw new Error('不该发出导出请求') } },
   }
   const run = new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))
   await run()
-  assert.ok(events.some((e) => /两次输入的导出密码不一致/.test(e.alert || '')),
+  assert.ok(events.some((e) => /两次输入的导出密码不一致/.test(e.warning || '')),
     '不一致必须给出明确提示，不能闷头导出')
   assert.equal(ctx.busyExport.value, false, '拦截时不能进入 busy 态')
 })
@@ -188,11 +188,11 @@ test('[变异反证] 抹掉二次确认校验：错密码也会导出 —— 判
     dbEncrypted: { value: true }, exportEncrypt: { value: true },
     exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
     exportProgress: { value: 0 }, busyExport: { value: false },
-    showAlert: (m) => events.push({ alert: m }),
   }
   const deps = {
     clearRefs: () => 0,
-    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {}, useNotification: () => ({ success: () => {} }),
+    ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {},
+    useNotification: () => ({ success: () => {}, warning: (m) => events.push({ warning: m }), error: () => {} }),
     friendlyError: (err) => String(err && err.message || err),
     axios: { post: async () => { sent = true; return { data: new Blob() } } },
   }

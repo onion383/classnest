@@ -47,6 +47,15 @@ test('loadUndo({silent,mode})：静默时不置 undoLoading，正常时置', () 
   assert.match(DATA, /ctx\.undoLoading\.value = false/, '两种路径都在 finally 收尾')
 })
 
+test('动作后的重拉一律静默（否则工具栏跟着跳）', () => {
+  // 工具栏里「已记 N 条」按 !undoLoading 挂载：撤销/重做后若走非静默重拉，它先消失再出现，
+  // 同一行的「来源」「清空所有记录」跟着左跳再弹回 —— 用户 2026-12-11 报的「上面那块跳闪」。
+  // 只有 onMounted 首拉允许非静默（那时列表本来就是空的，不存在宽度变化）。
+  assert.equal((VUE.match(/ctx\.loadUndo\(\)/g) || []).length, 1, '除首拉外不许有非静默的裸调用')
+  assert.equal((DATA.match(/await ctx\.loadUndo\(\)/g) || []).length, 0, '动作后的重拉必须带 silent:true')
+  assert.match(VUE, /v-if="!undoLoading \|\| hasUndoRecords"/, '条数要常驻：工具栏宽度不能取决于「正在读」')
+})
+
 test('[变异反证] 去掉静默参数 / 去掉保滚动，接线判据必红', () => {
   const at = VUE.indexOf('onActivated(() => {')
   const block = VUE.slice(at, VUE.indexOf('\n})', at))

@@ -273,6 +273,11 @@ export function useSettingsData(ctx) {
     // 分页懒加载：首屏只拉一页（mode='replace'），滚到底追加下一页（mode='append'），
     // 与学生管理页 useTableCRUD 同口径。silent=true 切回页面时不闪 loading 文案。
     // 每页返回按 id DESC（新→旧）；累积的 undoRecords 已按该顺序排列，直接 fold。
+    //
+    // **动作后的重拉一律 silent**（撤销 / 重做 / 只撤 / 清空 / 改保留期 / 补文件）：
+    // 非静默会置 undoLoading，而工具栏里「已记 N 条」按 !undoLoading 挂载 —— 它一消失，
+    // 同一行的「来源」下拉和「清空所有记录」就往左跳一下，回来再弹回去，整块工具栏闪烁
+    // （2026-12-11 用户报「点撤销时上面那一块跳闪」）。首拉仍走非静默，那时列表本来就是空的。
     async loadUndo({ silent = false, mode = 'replace' } = {}) {
       if (!silent) ctx.undoLoading.value = true
       const paged = ctx.undoPaging && mode !== 'full'
@@ -333,7 +338,7 @@ export function useSettingsData(ctx) {
         const { data } = await retryPendingFile()
         ctx.undoPendingFile.value = Number(data.pendingFile) || 0
         ctx.notifySuccess(`已补完 ${data.fixed || 0} 条文件操作`)
-        await ctx.loadUndo()
+        await ctx.loadUndo({ silent: true })
       } catch (err) {
         const body = err.response?.data || {}
         ctx.undoPendingFile.value = Number(body.pendingFile) || ctx.undoPendingFile.value
@@ -382,7 +387,7 @@ export function useSettingsData(ctx) {
         useNotification().error(apiErrorNotice(err, '回退失败，这条之后的数据可能已被改动'))
       } finally {
         ctx.busyUndo.value = false
-        await ctx.loadUndo()
+        await ctx.loadUndo({ silent: true })
       }
     },
     // 一行 = 一步。按钮只作用于「这一步」，不连带更新的改动：
@@ -414,7 +419,7 @@ export function useSettingsData(ctx) {
         useNotification().error(apiErrorNotice(err, '撤销失败，这一步之后的数据可能已被改动'))
       } finally {
         ctx.busyUndo.value = false
-        await ctx.loadUndo()
+        await ctx.loadUndo({ silent: true })
       }
     },
     // 只撤「这一条」：跳过它后面的记录，只把这一条写回原值。
@@ -429,7 +434,7 @@ export function useSettingsData(ctx) {
         useNotification().error(apiErrorNotice(err, '只撤失败，请从最新的一条开始退'))
       } finally {
         ctx.busyUndo.value = false
-        await ctx.loadUndo()
+        await ctx.loadUndo({ silent: true })
       }
     },
     async redoEntry(entry) {
@@ -446,7 +451,7 @@ export function useSettingsData(ctx) {
         useNotification().error(apiErrorNotice(err, '重做失败'))
       } finally {
         ctx.busyUndo.value = false
-        await ctx.loadUndo()
+        await ctx.loadUndo({ silent: true })
       }
     },
     // 清空全部更改记录：与危险区同一套「确定键先置灰 + 倒计时」。
@@ -470,7 +475,7 @@ export function useSettingsData(ctx) {
           await clearUndo('all')
         } finally {
           ctx.busyUndo.value = false
-          await ctx.loadUndo()
+          await ctx.loadUndo({ silent: true })
         }
       }
       let remain = 5
@@ -518,7 +523,7 @@ export function useSettingsData(ctx) {
           if (del > 0) {
             ctx.notifySuccess(`已清理超过${retentionLabel(p)}的更改记录 ${del} 条`)
             // 删过就要重拉：列表与「已记 N 条」都要跟着变
-            await ctx.loadUndo()
+            await ctx.loadUndo({ silent: true })
           }
         } catch (err) {
           ctx.undoRetention.value = prev
@@ -901,18 +906,18 @@ export function useSettingsData(ctx) {
       const loginPwd = ctx.exportPassword.value
       // 有密码账号：必须先校验登录密码
       if (needsPassword && !loginPwd) {
-        ctx.showAlert('请输入登录密码以导出账号备份')
+        useNotification().warning('请输入登录密码以导出账号备份')
         return
       }
       // 明文库也能勾选加密（整包加密），一律单独填导出密码，不回退到登录密码；强度由后端统一判定
       if (ctx.exportEncrypt.value) {
         if (!ctx.exportDbPwd.value) {
-          ctx.showAlert('请设置独立导出密码以加密备份')
+          useNotification().warning('请设置独立导出密码以加密备份')
           return
         }
         // 包里不存导出密码，打错就没有第二次机会 —— 必须两遍一致才放行。
         if (ctx.exportDbPwd.value !== ctx.exportDbPwdConfirm.value) {
-          ctx.showAlert('两次输入的导出密码不一致')
+          useNotification().warning('两次输入的导出密码不一致')
           return
         }
       }
@@ -948,11 +953,12 @@ export function useSettingsData(ctx) {
         // 同步 revokeObjectURL 会让下载拿到 0 字节文件。
         setTimeout(() => URL.revokeObjectURL(url), 1000)
         ctx.closeModal()
+        // 这条长告知含「导出密码不在包内，请记牢」，必须留在屏幕上直到用户确认，不能像 toast 那样自动消失
         ctx.showAlert('账号备份导出成功：包含该账号名下所有班级的数据与文件，请妥善保管；加密导出时所用的独立导出密码不在包内，请一并记住')
       } catch (err) {
         // 导出失败：弹窗还开着，口令不能留在内存里等用户下次打开（v11 · INCR-16）
         clearRefs([ctx.exportPassword, ctx.exportDbPwd, ctx.exportDbPwdConfirm])
-        ctx.showAlert(friendlyError(err, '导出失败'))
+        useNotification().error(friendlyError(err, '导出失败'))
       } finally {
         ctx.busyExport.value = false
         setCloseGuard(false)

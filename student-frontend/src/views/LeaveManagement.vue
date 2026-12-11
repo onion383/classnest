@@ -956,18 +956,18 @@ onBeforeUnmount(() => { _stopOverdueTimer() })
   backdrop-filter: none;
 }
 /* 「今日到班」两张表的空态压矮。表格默认空态是 min-height:240px + padding:24px + gap:16px，
-   在这两张 fit-content 的窄卡片里显得空荡；这里缩到 180px、内边距与间距各收一档
-   （内容自然高约 168px，最终高度由 min-height 兜在 180px，原 240px）。
+   在这两张 fit-content 的窄卡片里显得空荡；这里缩到 160px、内边距与间距各收一档
+   （内容自然高约 168px → 收完 padding/gap 约 160px，最终高度由 min-height 兜住，原 240px）。
    两张表都带 leave-empty-sm，保持上下两张卡片高度观感一致。 */
 .leave-empty-sm :deep(.dt-empty) {
-  min-height: 180px;
-  padding: 18px 20px;
-  gap: 12px;
+  min-height: 160px;
+  padding: 16px 20px;
+  gap: 10px;
 }
 /* 判定中的静默占位必须压到同一高度。它和空态是前后脚切换的
    （260ms 判定窗口结束后 emptyPending → emptyVisible），
-   一个留 240px、一个 180px 就会看到 60px 的高度跳动。 */
+   一个留 240px、一个 160px 就会看到 80px 的高度跳动。 */
 .leave-empty-sm :deep(.dt-empty-pending) {
-  min-height: 180px;
+  min-height: 160px;
 }
 </style>

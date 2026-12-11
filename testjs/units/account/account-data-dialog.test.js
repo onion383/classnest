@@ -208,29 +208,76 @@ test('⑬ 两类回收站都只有一个「管理」入口；恢复在弹窗内�
   const preview = read('components/dialogs/TrashPreviewDialog.vue')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /api\/retention\/trash-file/, '预览要走安全文件接口')
-  assert.match(preview, /api\/retention\/restore-receipt/, '恢复要走收据专用接口')
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#restore
+  assert.match(preview, /api\/retention\/restore-receipt/, '收据恢复走收据专用接口')
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#restore
+  assert.match(preview, /api\/retention\/restore-album-file/, '相册恢复走撤销记录接口，不猜原路径')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /apiFetch/, '二进制预览必须走带鉴权的 apiFetch，不能裸 img src')
   assert.match(preview, /URL\.revokeObjectURL/, 'objectURL 要释放，避免内存泄漏')
-  // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
-  assert.match(preview, /kind === 'receiptTrash'/, '恢复按钮要按类型显示')
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#*
+  assert.match(preview, /:title="kind === 'albumTrash' \? '需要对应的撤销记录，记录被清除则无法恢复'/,
+    '相册恢复按钮要提示依赖撤销记录')
   const host = read('views/SettingsView/SettingsView.vue')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(host, /@view-trash="openTrashPreview"/, '设置页要接 viewTrash')
 })
 
-test('⑭ 回收站预览首次打开就能加载（v-if 懒挂载需 immediate watcher）', () => {
+test('⑭ 回收站预览首次打开就能加载，且关闭时能跑完离场动画', () => {
   const host = read('views/SettingsView/SettingsView.vue')
   const tag = (host.match(/<TrashPreviewDialog[^>]*>/) || [])[0]
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.ok(tag, '设置页必须挂 TrashPreviewDialog')
-  assert.match(tag, /v-if="trashPreviewKind"/, '弹窗走 v-if 懒挂载')
+  // 挂载与显隐必须分开：只写 v-if + :visible="true" 的话，关闭时整块被卸载，
+  // DialogShell 的离场动画根本没机会跑（2026-12-11 用户报「两个回收站窗口无关闭动画」）。
+  assert.match(tag, /v-if="trashPreviewMounted"/, '首次打开才挂载，异步组件仍懒加载')
+  assert.match(tag, /:visible="trashPreviewOpen"/, '显隐交给 :visible，关闭动画才跑得出来')
+  assert.doesNotMatch(tag, /:visible="true"/, '不能再用固定 true 的显隐')
+  const openFn = host.slice(host.indexOf('function openTrashPreview('), host.indexOf('function openTrashPreview(') + 260)
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
-  assert.match(tag, /:visible="true"/, '宿主用固定 true + v-if 控制显隐，首帧不会有 visible 变化')
+  assert.match(openFn, /trashPreviewMounted\.value = true/, '打开时先挂载')
+  assert.match(openFn, /trashPreviewOpen\.value = true/, '再打开')
   const preview = read('components/dialogs/TrashPreviewDialog.vue')
   // @pin student-frontend/src/components/dialogs/AccountDataDialog.vue#*
   assert.match(preview, /watch\(\(\)\s*=>\s*props\.visible[\s\S]{0,160}immediate:\s*true/,
     '没有 immediate，首次挂载时 load() 永远不执行，删掉的文件明明在回收站却显示「暂无文件」')
+})
+
+test('⑭c 弹窗内的 ⓘ 气泡层级必须高于弹窗本身', () => {
+  // AppHelp 默认 zIndex = 10000。弹窗层级一旦高过它（账号数据管理 10012、回收站 10014），
+  // 气泡就渲染在弹窗下面 —— 点 ⓘ 看起来毫无反应。这条按目录扫一遍，避免下一个弹窗再踩。
+  const dir = path.join(SRC, 'components/dialogs')
+  const offenders = []
+  for (const name of fs.readdirSync(dir).filter((n) => n.endsWith('.vue'))) {
+    const src = fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n')
+    const helps = src.match(/<AppHelp[\s\S]*?\/>/g) || []
+    if (!helps.length) continue
+    const shell = (src.match(/<DialogShell[^>]*>/) || [])[0] || ''
+    // 只认字面量层级；写成 :z-index="zIndex" 的（值由调用方给）跳过，避免误判
+    const shellZ = Number((shell.match(/:z-index="(\d+)"/) || [])[1]) || 0
+    if (shellZ <= 10000) continue
+    for (const block of helps) {
+      if (!/:z-index="/.test(block)) offenders.push(`${name}（弹窗 ${shellZ}）`)
+    }
+  }
+  assert.deepEqual(offenders, [], '这些弹窗里的 ⓘ 没传 z-index，气泡会被弹窗盖住')
+})
+
+test('⑭b 回收站里的预览必须压在弹窗之上（否则点了看不到 / 退出动画被盖掉）', () => {
+  const src = read('components/dialogs/TrashPreviewDialog.vue')
+  const viewer = read('components/base/MediaViewer.vue')
+  // 查看器默认 10004、文档灯箱原来写死 10002，回收站弹窗是 10014：低于弹窗就会被整个盖住。
+  // 打开时表现为「点预览没反应」；关闭时宿主弹窗重新显示、盖在淡出上，表现为「没有退出动画」。
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#*
+  assert.match(src, /:z-index="zIndex \+ 10"/, '传给 MediaViewer 的层级要高于本弹窗')
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#*
+  assert.match(src, /:style="\{ zIndex: zIndex \+ 10 \}"/, '文档灯箱也要高于本弹窗')
+  // @pin student-frontend/src/components/dialogs/TrashPreviewDialog.vue#*
+  assert.doesNotMatch(src, /z-\[10002\]/, '别再把灯箱层级写死（写死就会低于弹窗，动画被盖）')
+  // @pin student-frontend/src/components/base/MediaViewer.vue#*
+  assert.match(viewer, /zIndex: \{ type: Number, default: 10004 \}/, '查看器层级要可覆盖，默认值不能丢')
+  // @pin student-frontend/src/components/base/MediaViewer.vue#*
+  assert.match(viewer, /:style="\{ zIndex \}"/, '层级要真的绑到根元素上')
 })
 
 test('⑮ 回收站复刻收据弹窗的列表形态，且没有上传区', () => {

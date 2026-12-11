@@ -1,6 +1,6 @@
 <template>
   <DialogShell :visible="visible" :z-index="50" overlay-class="bg-black/30">
-      <div class="bg-surface rounded-xl p-6 w-[680px] max-w-[94vw] shadow-card border border-border dialog-card">
+      <div ref="cardRef" class="bg-surface rounded-xl p-6 w-[680px] max-w-[94vw] shadow-card border border-border dialog-card">
         <div class="flex items-center justify-between mb-4">
           <h3 class="text-lg font-bold">值日设置</h3>
           <button
@@ -109,7 +109,7 @@
         <div class="mb-4">
           <p class="font-semibold mb-2 text-text">劳动项目</p>
           <div
-            class="min-h-[120px] rounded-lg border-2 border-dashed border-border p-2 space-y-2"
+            class="min-h-[120px] max-h-[240px] overflow-y-auto overscroll-contain app-custom-scroll rounded-lg border-2 border-dashed border-border p-2 space-y-2"
             :class="dragSource ? 'border-primary/60' : ''"
             @dragover.prevent="onBoxOver"
             @drop.prevent="onBoxDrop"
@@ -156,21 +156,9 @@
 
         <!-- 可拖入的项目池 -->
         <div class="mb-5">
-          <p class="font-semibold mb-2 text-text">可选项目</p>
-          <div class="flex flex-wrap gap-2">
-            <span
-              v-for="name in poolChips"
-              :key="name"
-              class="px-3 py-1.5 rounded-lg border text-sm cursor-move select-none transition-theme"
-              :class="isInList(name)
-                ? 'opacity-40 border-border bg-surface-hover text-text-muted'
-                : 'border-info/40 bg-info/10 text-info hover:bg-info/20'"
-              :draggable="!isInList(name)"
-              @dragstart="onPoolDrag(name)"
-              :title="isInList(name) ? '已在列表' : '拖入上方方框'"
-            >{{ name }}</span>
-
-            <!-- 添加项目 -->
+          <!-- 「添加项目」挪到标题行：项目池很长时它会滚出视野，放在滚动区里就点不到了 -->
+          <div class="flex items-center justify-between gap-3 mb-2">
+            <p class="font-semibold text-text">可选项目</p>
             <div class="flex items-center gap-1.5">
               <template v-if="adding">
                 <input
@@ -189,6 +177,20 @@
                 @click="startAdd"
               >+ 添加项目</button>
             </div>
+          </div>
+          <!-- 与劳动项目同口径：限高 + 内部滚动，池子再大也不会把弹窗顶出窗口 -->
+          <div class="flex flex-wrap gap-2 max-h-[132px] overflow-y-auto overscroll-contain app-custom-scroll pr-1">
+            <span
+              v-for="name in poolChips"
+              :key="name"
+              class="px-3 py-1.5 rounded-lg border text-sm cursor-move select-none transition-theme"
+              :class="isInList(name)
+                ? 'opacity-40 border-border bg-surface-hover text-text-muted'
+                : 'border-info/40 bg-info/10 text-info hover:bg-info/20'"
+              :draggable="!isInList(name)"
+              @dragstart="onPoolDrag(name)"
+              :title="isInList(name) ? '已在列表' : '拖入上方方框'"
+            >{{ name }}</span>
           </div>
         </div>
 
@@ -244,6 +246,7 @@ import IconGlyph from '../base/IconGlyph.vue'
 import AppSwitch from '../base/AppSwitch.vue'
 import AppSelect from '../base/AppSelect.vue'
 import { useNotification } from '../../composables/useNotification.js'
+import { useCardHeightAnimation } from '../../composables/useCardHeightAnimation.js'
 import { watchVisibleHydrate } from '../../composables/watchVisibleHydrate.js'
 import { resolveHeader, normalizeLoose } from '../../utils/importSheet.js'
 // 值日列名的前端唯一来源（内置列 / 周期选项 / 任务分组 / 派生规则）
@@ -273,6 +276,12 @@ const props = defineProps({
   config: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['save', 'cancel', 'update:weekdayWeighted'])
+
+// 弹窗高度过渡：增删劳动项目、切日常/大扫除（时间设置整块换形）都会让卡片瞬跳。
+// 这些变化来自插槽内容、组件内部看不到，所以交给 ResizeObserver 跟卡片自身高度 ——
+// 与收据 / 访问记录 / 导出同款公用动画，见 composables/useCardHeightAnimation.js
+const cardRef = ref(null)
+useCardHeightAnimation(cardRef)
 
 // 星期权重开关：直通父组件（父组件持有唯一状态），两个弹窗改一处两处同步。
 // 注意：这是显示维度的偏好（存 localStorage），不随「保存设置」落库，

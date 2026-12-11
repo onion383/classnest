@@ -236,8 +236,9 @@
     <CustomScrollbar :target="gridTable" />
   <!-- 布局变动窗口里表格内容淡出，只剩一块玻璃容易被当成卡死：
        表格区域中央给与首屏占位页（splash）同款的双环圈圈 + 文案。与 DynamicTable
-       用同一个 .layout-shift-hint，显示由 <html> 上的 class 驱动（见 styles/index.css）。 -->
-  <div class="layout-shift-hint" aria-hidden="true">
+       用同一个 .layout-shift-hint，显示由 <html> 上的 class 驱动（见 styles/index.css）。
+       判定中 / 加载失败不渲染：那时网格还没画出来，提示一句「正在调整」是空话。 -->
+  <div v-if="!loadError && emptyReady" class="layout-shift-hint" aria-hidden="true">
     <svg class="hint-ring" width="34" height="34" viewBox="0 0 22 22">
       <circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="3" />
       <circle class="hint-ring-arc" cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="42" stroke-dashoffset="12" stroke-linecap="round" />

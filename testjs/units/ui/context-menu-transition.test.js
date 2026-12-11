@@ -74,29 +74,21 @@ function toastBlock(name) {
   return m[1]
 }
 
-test('提示条进入/退出/补位三段动画时长统一 0.35s', () => {
-  for (const name of ['enter-active', 'leave-active', 'move']) {
+test('提示条进入/补位 0.35s，退出回到第一版 0.25s ease-in', () => {
+  for (const name of ['enter-active', 'move']) {
     const b = toastBlock(name)
     assert.match(b, /0\.35s/, `.nt-${name} 时长要 0.35s`)
     assert.doesNotMatch(b, /0\.25s|0\.32s/, `.nt-${name} 不该残留旧时长`)
   }
-})
-
-test('提示条退出与进入用同一条缓动曲线，不再用 ease-in', () => {
   const leave = toastBlock('leave-active')
-  assert.match(leave, /cubic-bezier\(0\.22, 1, 0\.36, 1\)/, '退出须用平滑曲线')
-  assert.doesNotMatch(leave, /ease-in\b/, '退出不该再用 ease-in（收尾突然消失）')
-  assert.match(toastBlock('enter-active'), /cubic-bezier\(0\.22, 1, 0\.36, 1\)/, '进入与退出须同一曲线')
+  assert.match(leave, /0\.25s/, '退出时长回到第一版 0.25s')
+  assert.doesNotMatch(leave, /0\.35s/, '退出不该用 0.35s 平滑曲线（前段消失太快，像唰一下没了）')
 })
 
-test('[变异反证] 退出退回 0.25s ease-in 后判据必须红', () => {
-  const s = fs.readFileSync(TOAST, 'utf8')
-  const broken = s.replace(
-    /\.nt-leave-active \{\n  transition: opacity 0\.35s cubic-bezier\(0\.22, 1, 0\.36, 1\),\n              transform 0\.35s cubic-bezier\(0\.22, 1, 0\.36, 1\);/,
-    '.nt-leave-active {\n  transition: opacity 0.25s ease-in,\n              transform 0.25s ease-in;'
-  )
-  assert.notEqual(broken, s, '变异必须命中退出动画规则')
-  const b = broken.match(/\.nt-leave-active\s*\{([\s\S]*?)\}/)[1]
-  assert.throws(() => assert.match(b, /0\.35s/), undefined, '退回旧时长后判据仍绿 = 假绿')
-  assert.throws(() => assert.doesNotMatch(b, /ease-in\b/), undefined, '退回 ease-in 后判据仍绿 = 假绿')
+test('提示条退出用 ease-in 平缓淡出，进入仍用平滑曲线', () => {
+  const leave = toastBlock('leave-active')
+  assert.match(leave, /ease-in\b/, '退出须用 ease-in（前段慢、后段快，淡出更平缓）')
+  assert.doesNotMatch(leave, /cubic-bezier/, '退出不该再用 ease-out 曲线')
+  assert.match(toastBlock('enter-active'), /cubic-bezier\(0\.22, 1, 0\.36, 1\)/, '进入保持平滑曲线')
 })
+

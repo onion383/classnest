@@ -26,6 +26,9 @@
 
     <!-- 下拉菜单（Teleport 到 body 避免被父容器 overflow/transform/backdrop-filter 裁剪） -->
     <Teleport to="body">
+      <!-- 下拉菜单快进快出（0.12s 淡入淡出）：只用 opacity，不动 menuStyle 里的
+           transform（向上展开靠 translateY(-100%) 贴边，位移动画会把它顶掉）。 -->
+      <Transition name="av-sel">
       <ul v-if="open" :id="menuId" ref="menuRef" class="av-select__menu" :style="menuStyle" role="listbox">
         <li
           v-for="(opt, i) in list"
@@ -43,6 +46,7 @@
         </li>
         <li v-if="!list.length" class="av-select__option av-select__option--empty" role="presentation">无选项</li>
       </ul>
+      </Transition>
       <!-- 下拉候选：细滑块 + 无箭头 + 悬停淡入。菜单是 fixed + Teleport，滚动条用 fixed 模式跟随 -->
       <CustomScrollbar
         v-if="open"

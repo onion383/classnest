@@ -6,12 +6,15 @@
   -->
   <Teleport to="body">
     <Transition name="dialog">
+      <!-- 遮罩必须显式 no-drag：引导首页 .welcome 是整片 -webkit-app-region:drag，
+           覆盖其上、未声明 no-drag 的元素会被 Electron 判定成「拖动窗口」而吞掉点击
+           （pointer-events:none 对拖动区判定无效，见 theme-glass.css 的同类注释）。 -->
       <div
         v-if="visible"
         ref="overlayEl"
         class="fixed inset-0 flex items-center justify-center"
         :class="overlayClass"
-        :style="{ zIndex }"
+        :style="{ zIndex, WebkitAppRegion: 'no-drag' }"
         role="dialog"
         aria-modal="true"
         :aria-label="label || undefined"

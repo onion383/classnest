@@ -145,3 +145,24 @@
   backdrop-filter: blur(var(--glass-blur, 18px)) saturate(1.2);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
 }
+
+/* 下拉菜单快进快出：只淡入淡出、不碰 menuStyle 的 transform（向上展开靠
+   translateY(-100%) 贴边）。0.12s 比提示条 0.25s 再快一倍，点开不拖沓。 */
+.av-sel-enter-active,
+.av-sel-leave-active {
+  transition: opacity 0.12s ease;
+}
+.av-sel-enter-from,
+.av-sel-leave-to {
+  opacity: 0;
+}
+/* 退出中脱离布局：避免 leave 阶段菜单仍占着 Teleport 的位置影响下一次定位 */
+.av-sel-leave-active {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .av-sel-enter-active,
+  .av-sel-leave-active {
+    transition: none;
+  }
+}

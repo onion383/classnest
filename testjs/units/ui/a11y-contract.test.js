@@ -194,6 +194,46 @@ test('[静态] N5-11 DialogShell 有 dialog 语义、打开聚焦、Tab 陷阱�
   assert.match(src, /const list = focusables\(root\)/)
 })
 
+// 纯函数：遮罩在整片 drag 的窗口上（引导首页 .welcome）是否仍可点击。
+// Electron 把覆盖其上、未声明 no-drag 的元素判成「拖动窗口」吞掉点击；
+// pointer-events 对拖动区判定无效，只能靠 -webkit-app-region:no-drag。
+function overlayClickable(src) {
+  const tag = (src.match(/<div[\s\S]*?ref="overlayEl"[\s\S]*?>/) || [])[0] || ''
+  return /WebkitAppRegion:\s*'no-drag'/.test(tag)
+}
+
+test('[静态] DialogShell 遮罩显式 no-drag：drag 首页的弹窗按钮可点', () => {
+  const src = read(SHELL)
+  assert.equal(overlayClickable(src), true, '遮罩必须声明 WebkitAppRegion: no-drag')
+  // 变异反证：摘掉声明 → 判据必须转红
+  const mutated = src.replace("WebkitAppRegion: 'no-drag'", 'zIndex')
+  assert.notEqual(mutated, src, '变异必须命中源码')
+  assert.equal(overlayClickable(mutated), false, '摘掉 no-drag → 判据必须红')
+})
+
+// 纯函数：确认弹窗是否把显隐完全交给 DialogShell 内的 <Transition>。
+// 调用方若再套一层 v-if，值变 false 时整个 DialogShell 被卸载，leave 动画没机会播。
+function confirmDialogTransition(src) {
+  const opens = [...src.matchAll(/<ConfirmDialog\b([\s\S]*?)\/>/g)].map((m) => m[1])
+  return {
+    count: opens.length,
+    noOuterIf: opens.length > 0 && opens.every((attrs) => !/\bv-if=/.test(attrs)),
+    hasVisible: opens.length > 0 && opens.every((attrs) => /:visible=/.test(attrs)),
+  }
+}
+
+test('[静态] 引导页确认弹窗只传 :visible，不套外层 v-if（否则关闭动画丢失）', () => {
+  const src = read('student-frontend/src/subwindows/setup/Setup.vue')
+  const shape = confirmDialogTransition(src)
+  assert.ok(shape.count >= 4, `引导页应有至少 4 个确认弹窗，实际 ${shape.count}`)
+  assert.equal(shape.noOuterIf, true, 'ConfirmDialog 不能带外层 v-if —— 会连 <Transition> 一起卸掉')
+  assert.equal(shape.hasVisible, true, 'ConfirmDialog 必须传 :visible 驱动内部 Transition')
+  // 变异反证：给一个弹窗加回外层 v-if → 判据必须转红
+  const mutated = src.replace('<ConfirmDialog\n    :visible="quitWarnVisible"',
+    '<ConfirmDialog\n    v-if="quitWarnVisible"\n    :visible="quitWarnVisible"')
+  assert.notEqual(mutated, src, '变异必须命中源码')
+  assert.equal(confirmDialogTransition(mutated).noOuterIf, false, '加回外层 v-if → 判据必须红')
+})
 
 // 弹窗里的 ⓘ 按钮聚焦即弹气泡（AppHelp 的 onFocus 走 showNow，无 60ms 延迟）。
 // DialogShell 打开时把焦点给第一个可聚焦控件，若该控件恰好是 ⓘ，用户什么都没做就被

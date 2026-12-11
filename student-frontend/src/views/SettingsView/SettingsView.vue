@@ -303,7 +303,11 @@
             <AppSelect :model-value="undoRetention" aria-label="更改记录保留期" :options="RETENTION_OPTIONS"
               compact class="w-24" @change="changeUndoRetention" />
           </div>
-          <span v-if="!undoLoading" class="text-xs text-text-muted whitespace-nowrap">已记 {{ undoPage.total }} 条</span>
+          <!-- 条数常驻：只要有记录就一直占着这一格。以前只写 !undoLoading，动作后重拉会把它
+               临时卸掉，同行右侧的「来源」「清空」跟着左跳再弹回 —— 就是「点撤销上面那块跳闪」。
+               现在重拉一律静默（见 SettingsView.data.js 的 loadUndo 注释），这里再兜一道：
+               有记录就渲染，不让工具栏的宽度取决于「正在读」。 -->
+          <span v-if="!undoLoading || hasUndoRecords" class="text-xs text-text-muted whitespace-nowrap tabular-nums">已记 {{ undoPage.total }} 条</span>
           <!-- 来源筛选：与其他下拉同一套组件（原生 select 的箭头/圆角/毛玻璃都对不齐，
                而且它是浏览器原生弹层，glass 主题压不到它） -->
           <div class="text-xs text-text-muted flex items-center gap-1.5">
@@ -978,7 +982,11 @@
 
     <!-- 账号数据管理：空间管理区「管理」入口打开（默认永久，删除全部需显式点击） -->
     <AccountDataDialog v-model:visible="accountDataVisible" @view="openDataManageFromSettings" @view-snapshots="openSnapshotPickerFromSettings" @view-trash="openTrashPreview" @changed="onAccountDataChanged" />
-    <TrashPreviewDialog v-if="trashPreviewKind" :visible="true" :kind="trashPreviewKind" :z-index="10014" @close="trashPreviewKind = ''" @changed="loadDiskUsage(true)" />
+    <!-- 回收站预览：挂载与显隐分开。以前是 v-if + :visible="true"，关的时候整块被卸载，
+         DialogShell 的离场动画根本没机会跑（两个回收站窗口「啪」一下就没了，无关闭动画）。
+         现在首次打开才挂载（异步组件仍懒加载），之后用 :visible 控制，关闭动画能走完；
+         kind 保留上一次的值，关闭那 0.2 秒里标题不会先变空。 -->
+    <TrashPreviewDialog v-if="trashPreviewMounted" :visible="trashPreviewOpen" :kind="trashPreviewKind" :z-index="10014" @close="trashPreviewOpen = false" @changed="loadDiskUsage(true)" />
     <!-- 四层：管理 10012 → 选择/数据管理 10014 → 具体快照管理 10016 → 内部确认 10017 -->
     <DataManageDialog v-if="dataManageOpened" v-model:visible="dataManageOpen" :z-index="10014" />
     <SnapshotPickerDialog v-if="snapshotPickerOpened" :visible="snapshotPickerOpen" :z-index="10014" @close="snapshotPickerOpen = false" @pick="openSnapshotDialog" />
@@ -1330,10 +1338,15 @@ function openSnapshotPickerFromSettings() {
   snapshotPickerOpen.value = true
 }
 // 按域打开快照管理；上层弹窗保持打开，关掉子弹窗后能回到它。
-const trashPreviewKind = ref('')
+// kind 记住上一次的域（关闭动画期间标题还在），显隐单独一个开关。
+const trashPreviewKind = ref('albumTrash')
+const trashPreviewOpen = ref(false)
+const trashPreviewMounted = ref(false)
 function openTrashPreview(kind) {
   if (!['albumTrash', 'receiptTrash'].includes(kind)) return
   trashPreviewKind.value = kind
+  trashPreviewMounted.value = true
+  trashPreviewOpen.value = true
 }
 const snapshotDialog = ref('')
 function openSnapshotDialog(domain) {

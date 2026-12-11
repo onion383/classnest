@@ -93,3 +93,22 @@ test('父组件仍是懒挂载（前提变了本文件的判据要一起复核�
   assert.match(view, /v-if="settingsMounted"/, '值日设置弹窗应按 mounted 标记懒挂载')
   assert.match(view, /v-if="weightAlgoMounted"/, '权重算法弹窗也是懒挂载')
 })
+
+test('劳动项目列表限高可滚 + 卡片高度变化走公用动画', () => {
+  // 2026-12-11 用户报：项目一多，列表把弹窗顶出窗口，底部「保存设置」被切掉。
+  // 列表必须有上限并内部滚动；卡片高度变化（增删项目、切日常/大扫除）走公用动画，
+  // 而不是瞬跳 —— 同一个 composable 收据 / 访问记录 / 导出都在用。
+  const src = stripComments(read(SETTINGS_DIALOG))
+  // @pin student-frontend/src/components/dialogs/DutySettingsDialog.vue#*
+  assert.match(src, /max-h-\[\d+px\][^"]*overflow-y-auto/, '劳动项目列表要限高并内部滚动')
+  // @pin student-frontend/src/components/dialogs/DutySettingsDialog.vue#*
+  assert.match(src, /ref="cardRef"/, '卡片要挂 ref 供高度动画观察')
+  // @pin student-frontend/src/composables/useCardHeightAnimation.js#useCardHeightAnimation
+  assert.match(src, /useCardHeightAnimation\(cardRef\)/, '高度变化要走公用动画，别自己写一套')
+  // 可选项目池同样会无限变长；「添加项目」必须留在滚动区外，否则池子一长就点不到
+  // @pin student-frontend/src/components/dialogs/DutySettingsDialog.vue#*
+  assert.match(src, /max-h-\[132px\][^"]*overflow-y-auto/, '可选项目池也要限高')
+  const poolHead = src.slice(src.indexOf('可选项目'), src.indexOf('v-for="name in poolChips"'))
+  // @pin student-frontend/src/components/dialogs/DutySettingsDialog.vue#*
+  assert.match(poolHead, /@click="startAdd"/, '「添加项目」要放在滚动区外')
+})

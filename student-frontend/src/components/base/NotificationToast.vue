@@ -272,11 +272,12 @@ function onAction(item) {
   transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1),
               transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
-/* 退出与进入/补位统一时长和缓动：ease-in 前半段几乎不动、收尾突然消失，
-   单条提示时没有 nt-move 补位衬托就显得像「唰一下没了」。改用同一条平滑曲线。 */
+/* 退出用 0.25s ease-in（第一版）：与进入共用 ease-out 曲线时，opacity 在头 100ms
+   就掉到 0.18、150ms 剩 0.07，视觉上像「唰一下没了」，尽管名义时长有 0.35s。
+   ease-in 前段慢、后段快，淡出过程反而更平缓。进入/补位仍保持 0.35s 平滑曲线。 */
 .nt-leave-active {
-  transition: opacity 0.35s cubic-bezier(0.22, 1, 0.36, 1),
-              transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.25s ease-in,
+              transform 0.25s ease-in;
 }
 
 .nt-enter-from {

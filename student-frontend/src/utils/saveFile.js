@@ -47,9 +47,11 @@ export async function saveBlobWithDialog(defaultName, blob) {
 // 不再把几十上百 MB 的包塞进 SAVE_FILE 的 50MB IPC 通道。
 // 入参与 /api/data/zip 一致（entries / receiptGroups / includeReceipts / password / filename）。
 // 返回值语义与 saveBlobWithDialog 相同：路径 = 成功，'' = 取消，抛错 = 失败。
-export async function saveZipWithDialog(defaultName, body) {
+// url 可选：回收站要打 /api/retention/zip-to-file（那份按 kind 打包，契约相同），
+// 默认仍是 /api/data/zip-to-file —— 现有调用方签名不变。
+export async function saveZipWithDialog(defaultName, body, url = '/api/data/zip-to-file') {
   const safeName = sanitizeFileName(defaultName)
-  const { data } = await axios.post('/api/data/zip-to-file', { ...body, filename: safeName })
+  const { data } = await axios.post(url, { ...body, filename: safeName })
   if (!data || !data.path) throw new Error((data && data.error) || '导出文件生成失败')
   const result = await window.electron.invoke(INVOKE.SAVE_FILE_FROM_PATH, {
     defaultName: data.filename || safeName,

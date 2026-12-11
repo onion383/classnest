@@ -140,6 +140,17 @@ function receiptOriginalName(archived) {
   return m ? m[1] : null
 }
 
+// 相册归档名：{photoId}_{原名}（写侧见 albumOps.trashPathFor）。
+// 拆不出正整数 id + 非空原名就拒绝恢复 —— 不猜原目录，也不猜是哪张照片。
+// id 用来定位删除时的撤销记录，完整 file_path 只在那条记录的 payload 里。
+function albumArchiveInfo(archived) {
+  const m = /^(\d+)_(.+)$/.exec(String(archived || ''))
+  if (!m) return null
+  const photoId = Number(m[1])
+  if (!Number.isSafeInteger(photoId) || photoId <= 0) return null
+  return { photoId, name: m[2] }
+}
+
 function daysFromPolicy(p) {
   if (!POLICIES.includes(p) || p === 'forever') return null
   const days = Number(String(p).replace('d', ''))
@@ -318,7 +329,8 @@ function applyNow(patch, slug = DEFAULT_SLUG) {
 }
 
 // 恢复收据：从 receipt-trash 搬回 uploads 根目录，并去掉归档前缀还原原名。
-// 相册不提供恢复——归档名只含 {id}_{原名}，没记原目录，猜回去会放错地方。
+// 相册不走这里：归档名只含 {id}_{原名}，完整原路径在 photo_trash 撤销记录里，
+// 由 /restore-album-file 复用撤销执行器还原，不靠猜目录（见 routes/retention.js）。
 function restoreReceipt(key, slug = DEFAULT_SLUG) {
   // 回收站按班分桶：key 形如 "@班/归档名"，搬回该班的 uploads 子目录。
   // 没有班级号的老路径直接拒绝（无正式用户，不做兼容）。
@@ -393,7 +405,34 @@ function autoClean(kind) {
   return { deleted: db.prepare(`DELETE FROM ${table} WHERE ${timeColOf(kind)} < ? ${sqlWhere(kind)}`).run(cutoffFor(days)).changes, days }
 }
 
+// 打包下载用：回收站里**全部**文件的绝对路径（不走 list 的 200 条展示上限 ——
+// 「下载全部」就是全部）。只给两个文件类回收站用。
+function trashFilesForZip(kind, slug = DEFAULT_SLUG) {
+  if (!FILE_KINDS.includes(kind)) return []
+  return collectFiles(kind, null, slug)
+}
+
+// 永久删除回收站里的单个文件：回收站本身就是「已删除」的终点，这里不再进二次回收。
+// 路径校验复用 findTrashFile（basename + 班桶 + 拒绝符号链接），不另写一份。
+function deleteTrashFile(kind, key, slug = DEFAULT_SLUG) {
+  if (!FILE_KINDS.includes(kind)) return { ok: false, error: '该类型不支持删除单个文件' }
+  const parts = String(key || '').split('/').filter(Boolean)
+  // 空 key 是「文件不存在」，不是跨班：必须先于跨班守卫判断，否则 parts[0]=undefined
+  // 会被判成别班 → 路由回 403，语义错位（路由层 keyFirst 对空串也是 falsy 跳过）。
+  if (!parts.length) return { ok: false, error: '文件不存在或路径无效' }
+  // 跨班守卫与 restoreReceipt 同口径：别班 key 明确标 crossClass，路由回 403（V11-P-01）
+  if (parts[0] !== slugOf(slug)) return { ok: false, crossClass: true, error: '归档文件不属于当前班级' }
+  const found = findTrashFile(kind, key, slug)
+  if (!found) return { ok: false, error: '文件不存在或路径无效' }
+  try {
+    fs.unlinkSync(found.path)
+    return { ok: true, name: found.name }
+  } catch (err) {
+    return { ok: false, error: '删除失败：' + ((err && err.message) || '未知错误') }
+  }
+}
+
 module.exports = {
   KINDS, POLICIES, readPolicy, writePolicy, stats, list, deleteAll, preview, applyNow, autoClean,
-  findTrashFile, restoreReceipt,
+  findTrashFile, restoreReceipt, trashFilesForZip, deleteTrashFile, receiptOriginalName, albumArchiveInfo,
 }

@@ -5,7 +5,8 @@
       <div
         v-if="visible"
         ref="rootEl"
-        class="fixed inset-0 z-[10004] flex flex-col album-viewer"
+        class="fixed inset-0 flex flex-col album-viewer"
+        :style="{ zIndex }"
         role="dialog"
         aria-modal="true"
         aria-label="媒体查看器"
@@ -141,6 +142,9 @@ const props = defineProps({
   // [{ src, name, isVideo }]
   items: { type: Array, default: () => [] },
   index: { type: Number, default: 0 },
+  // 层级：默认压在普通弹窗（10001~10006）之上。宿主弹窗自己层级更高时必须显式抬高，
+  // 否则预览被那个弹窗盖住 —— 回收站弹窗是 10014，所以它传 zIndex + 10。
+  zIndex: { type: Number, default: 10004 },
 })
 const emit = defineEmits(['update:visible', 'update:index'])
 

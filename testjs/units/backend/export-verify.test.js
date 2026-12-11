@@ -54,7 +54,7 @@ async function zipOf(plan, out) {
 
 function goodPlan(dbFile) {
   return {
-    meta: { version: 5, username: 'tester', classes: [{ slug: SLUG, filesMode: 'plain' }] },
+    meta: { version: 1, username: 'tester', classes: [{ slug: SLUG, filesMode: 'plain' }] },
     files: [{ name: `classes/${SLUG}/db/${SLUG}.db`, path: dbFile }],
     omitted: [],
   }
@@ -72,7 +72,7 @@ function verify(zip, opts = {}) {
 async function fakeManifestZip(out, dbFile) {
   const ws = fs.createWriteStream(out)
   const zip = createZipWriter(ws)
-  await zip.add({ name: 'bundle.json', data: JSON.stringify({ version: 5, classes: [{ slug: SLUG }] }) })
+  await zip.add({ name: 'bundle.json', data: JSON.stringify({ version: 1, classes: [{ slug: SLUG }] }) })
   const rec = await zip.add({ name: `classes/${SLUG}/db/${SLUG}.db`, path: dbFile })
   await zip.add({
     name: 'manifest.json',
@@ -93,7 +93,7 @@ test('好包放行：按恢复端同一套判据回读 + 逐班 integrity_check'
   const db = makeDb(path.join(root, 'good', 'db'))
   const zip = await zipOf(goodPlan(db), path.join(root, 'good.zip'))
   const out = await verify(zip)
-  assert.equal(out.meta.version, 5)
+  assert.equal(out.meta.version, 1)
   assert.equal(out.manifest.fileCount, 1)
 })
 
@@ -129,7 +129,7 @@ test('加密文件容器：口令错在导出侧就被挡下，正确口令放�
   ])
   try {
     const plan = {
-      meta: { version: 5, classes: [{ slug: SLUG, filesMode: 'encrypted' }] },
+      meta: { version: 1, classes: [{ slug: SLUG, filesMode: 'encrypted' }] },
       files: [
         { name: `classes/${SLUG}/db/${SLUG}.db`, path: db },
         { name: `classes/${SLUG}/files.bin`, path: enc.file },
@@ -153,7 +153,7 @@ test('整包加密容器：GCM tag 验过才放行，口令错不推包', async 
       verifyExportedBundle({ ...common, exportPwd: 'wrong-pwd', classes: [{ slug: SLUG, key: null }] }),
       /Unsupported state|authenticate|格式|密码|口令/)
     const out = await verifyExportedBundle({ ...common, exportPwd: 'right-pwd', classes: [{ slug: SLUG, key: null }] })
-    assert.equal(out.meta.version, 5)
+    assert.equal(out.meta.version, 1)
   } finally {
     container.cleanup()
   }

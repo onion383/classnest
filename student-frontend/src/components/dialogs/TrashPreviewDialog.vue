@@ -1,20 +1,33 @@
 <template>
-  <!-- 收据回收站：复刻「管理收据」的列表形态，只去掉上传区；删除动作换成恢复 -->
+  <!-- 回收站：复刻「管理收据」的列表形态，只去掉上传区。
+       两个回收站都有「恢复 / 删除 / 全部删除 / 下载全部」（删除永久生效）；
+       相册的恢复不猜路径，靠删除时登记的撤销记录还原文件 + 索引。 -->
   <DialogShell :visible="visible && !docItem" :z-index="zIndex" @overlay="close">
     <div class="receipt-card bg-surface rounded-lg border border-border shadow-card dialog-card flex flex-col p-5">
       <div class="flex items-center justify-between mb-3 flex-shrink-0">
         <div class="flex items-center gap-1.5">
           <h3 class="text-lg font-bold text-text">{{ label }}</h3>
+          <!-- 气泡层级必须高于本弹窗（10014）：AppHelp 默认 10000，不传就会被弹窗盖住，
+               点 ⓘ 像没反应。与本弹窗的预览层用同一个基准。 -->
           <AppHelp
             :text="helpText"
             aria-label="回收站预览说明"
             :size="13"
+            :z-index="zIndex + 10"
           />
         </div>
         <button class="dlg-close" title="关闭" @click="close">✕</button>
       </div>
 
-      <h4 class="text-sm font-semibold text-text mb-1.5 flex-shrink-0">{{ viewTitle }}</h4>
+      <!-- 表头右侧跟着「管理收据」的布局：全部删除（红色）+ 下载全部。
+           两个回收站都支持全部删除/打包下载；恢复入口见每行，相册要有对应撤销记录才恢复得了。 -->
+      <div class="flex items-center justify-between mb-1.5 flex-shrink-0">
+        <h4 class="text-sm font-semibold text-text m-0">{{ viewTitle }}</h4>
+        <div class="flex items-center gap-2">
+          <button class="rc-btn rc-btn--danger shrink-0" :disabled="busyAll" @click="askClearAll">全部删除</button>
+          <button class="rc-btn shrink-0" :disabled="busyAll || !items.length" @click="downloadAll">{{ busyAll ? '打包中…' : '下载全部' }}</button>
+        </div>
+      </div>
       <div class="rc-list app-custom-scroll flex-1 min-h-0 overflow-y-auto border border-border rounded-lg">
         <div v-if="loading" class="text-xs text-text-muted p-3">加载中…</div>
         <div v-else-if="error" class="text-xs text-danger p-3">{{ error }}</div>
@@ -31,11 +44,12 @@
           <button class="rc-btn shrink-0" @click="view(asFile(it))">{{ viewLabel(it) }}</button>
           <button class="rc-btn shrink-0" :disabled="downloading" @click="download(asFile(it))">下载</button>
           <button
-            v-if="kind === 'receiptTrash'"
             class="rc-btn shrink-0"
             :disabled="busyRestore"
+            :title="kind === 'albumTrash' ? '需要对应的撤销记录，记录被清除则无法恢复' : '搬回 uploads 并还原原名'"
             @click="restore(it)"
           >{{ busyRestore ? '恢复中…' : '恢复' }}</button>
+          <button class="rc-btn rc-btn--danger shrink-0" :disabled="busyRemove" @click="askRemove(it)">删除</button>
         </div>
       </div>
 
@@ -44,14 +58,30 @@
         <button class="bg-surface-hover hover:bg-border text-text border border-border px-4 py-1.5 rounded transition-theme" @click="close">关闭</button>
       </div>
     </div>
+
+    <!-- 删除一律二次确认：回收站是删除的终点，从这里删掉不可再恢复。
+         确认框层级要高于宿主弹窗（10014），否则被遮罩盖住、点了没反应。 -->
+    <ConfirmDialog
+      :visible="confirm.open"
+      :title="confirm.title"
+      :message="confirm.message"
+      :confirm-text="confirm.confirmText"
+      :show-cancel="true"
+      :z-index="zIndex + 10"
+      @confirm="onConfirm"
+      @cancel="confirm.open = false"
+    />
   </DialogShell>
 
-  <!-- 图片/视频：与管理收据同一个 MediaViewer -->
+  <!-- 图片/视频：与管理收据同一个 MediaViewer。
+       查看器默认层级 10004，比本弹窗的 10014 低 —— 不抬高就会被弹窗整个盖住，
+       点「直接预览」看起来毫无反应（2026-12-11 用户报「预览在最下面，看不到」）。 -->
   <MediaViewer
     v-if="mediaOpen"
     :visible="mediaOpen"
     :items="mediaItems"
     :index="mediaIndex"
+    :z-index="zIndex + 10"
     @update:index="mediaIndex = $event"
     @update:visible="onMediaVisible"
   >
@@ -60,10 +90,14 @@
     </template>
   </MediaViewer>
 
-  <!-- PDF / Markdown：同一个文档灯箱；回收站文件不在 uploads，只能走带鉴权的 blob URL -->
+  <!-- PDF / Markdown：同一个文档灯箱；回收站文件不在 uploads，只能走带鉴权的 blob URL。
+       层级同样要压在本弹窗之上（原来把层级写死成 10002，比弹窗的 10014 低）：
+       关灯箱的一瞬间宿主弹窗会重新显示，盖在灯箱上，0.22s 的淡出被它挡得干干净净 ——
+       看起来就是「灯箱没有退出动画」。 -->
   <Teleport to="body">
     <Transition name="preview">
-      <div v-if="docItem" ref="docViewerEl" class="fixed inset-0 z-[10002] flex flex-col album-viewer" role="dialog" aria-modal="true" aria-label="文档预览" tabindex="-1" @click.self="closeDoc">
+      <div v-if="docItem" ref="docViewerEl" class="fixed inset-0 flex flex-col album-viewer"
+        :style="{ zIndex: zIndex + 10 }" role="dialog" aria-modal="true" aria-label="文档预览" tabindex="-1" @click.self="closeDoc">
         <div class="viewer-main flex-1 flex min-h-0">
           <div class="viewer-stage flex-1 min-w-0 relative">
             <button
@@ -89,13 +123,14 @@
 
 <script setup vapor>
 // 收据回收站预览：列表形态与管理收据一致（无上传区），预览/下载仍走安全接口。
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, reactive, watch, onBeforeUnmount } from 'vue'
 import axios from 'axios'
 import DialogShell from '../base/DialogShell.vue'
 import AppHelp from '../base/AppHelp.vue'
 import MediaViewer from '../base/MediaViewer.vue'
+import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { apiFetch } from '../../utils/apiUrl.js'
-import { saveBlobWithDialog } from '../../utils/saveFile.js'
+import { saveBlobWithDialog, saveZipWithDialog } from '../../utils/saveFile.js'
 import { useNotification } from '../../composables/useNotification.js'
 import { renderMarkdown } from '../../composables/ai/aiMarkdown.js'
 import { createLatest } from '../../utils/latestOnly.js'
@@ -117,6 +152,11 @@ const loading = ref(false)
 const error = ref('')
 const downloading = ref(false)
 const busyRestore = ref(false)
+const busyRemove = ref(false)
+const busyAll = ref(false)
+// 删除确认：mode='one' 带单项 key，mode='all' 清空当前回收站。确认走同一个 handler，
+// 避免两处各写一次校验（回收站是删除的终点，这里没有第二次后悔的机会）。
+const confirm = reactive({ open: false, mode: '', key: '', title: '', message: '', confirmText: '删除' })
 const mediaOpen = ref(false)
 const mediaItems = ref([])
 const mediaIndex = ref(0)
@@ -131,8 +171,8 @@ useModalFocus(() => !!docItem.value, docViewerEl, closeDoc)
 const label = computed(() => props.kind === 'receiptTrash' ? '收据回收站' : '相册回收站')
 const viewTitle = computed(() => props.kind === 'receiptTrash' ? '查看收据' : '查看照片')
 const helpText = computed(() => props.kind === 'receiptTrash'
-  ? '收据可点「恢复」搬回 uploads 目录并还原原名；若原位置已有同名文件会拒绝，避免覆盖。'
-  : '相册回收站的图片可预览、可下载。归档名未保存原目录，这里不做恢复；要放回原位请用原有的 Ctrl+Z 撤销。')
+  ? '收据可点「恢复」搬回 uploads 目录并还原原名；若原位置已有同名文件会拒绝，避免覆盖。\n「下载全部」把当前回收站的文件打包；「删除 / 全部删除」永久删除，不可恢复。'
+  : '相册回收站的图片可预览、可下载、可恢复。恢复靠删除时的撤销记录搬回原文件并还原索引；记录被清除时无法恢复。\n「下载全部」把当前回收站的文件打包；「删除 / 全部删除」永久删除，不可恢复。')
 
 // 关掉 Chromium 内置阅读器工具栏（与收据弹窗同款）
 const PDF_VIEW_PARAMS = '#toolbar=0&navpanes=0&scrollbar=0&view=FitH'
@@ -307,7 +347,11 @@ async function restore(it) {
   if (busyRestore.value) return
   busyRestore.value = true
   try {
-    const { data } = await axios.post('/api/retention/restore-receipt', { key: it.key })
+    // 收据固定搬回 uploads；相册的归档名只有 id，必须走专用接口按撤销记录还原原路径+索引。
+    const url = props.kind === 'albumTrash'
+      ? '/api/retention/restore-album-file'
+      : '/api/retention/restore-receipt'
+    const { data } = await axios.post(url, { kind: props.kind, key: it.key })
     if (!data || !data.ok) throw new Error((data && data.error) || '恢复失败')
     notifySuccess(`已恢复：${data.name}`)
     await load()
@@ -319,10 +363,82 @@ async function restore(it) {
   }
 }
 
+// 下载全部：回收站文件不在 uploads，后端按 kind 整包打到导出临时目录（/api/retention/zip-to-file），
+// 前端复用 saveZipWithDialog 的磁盘中转 + 保存对话框契约。不逐条下载——几百张收据会弹几百次保存框。
+async function downloadAll() {
+  if (busyAll.value || !items.value.length) return
+  busyAll.value = true
+  try {
+    const saved = await saveZipWithDialog(label.value, { kind: props.kind }, '/api/retention/zip-to-file')
+    if (saved) notifySuccess('已保存')
+  } catch (e) {
+    notifyError('下载失败：' + (e.message || '未知错误'))
+  } finally {
+    busyAll.value = false
+  }
+}
+
+function askRemove(it) {
+  confirm.mode = 'one'
+  confirm.key = it.key
+  confirm.title = '删除文件'
+  confirm.message = `确定删除「${displayName(it.name)}」吗？回收站里的文件删除后无法恢复。`
+  confirm.confirmText = '删除'
+  confirm.open = true
+}
+
+function askClearAll() {
+  if (!items.value.length) return
+  confirm.mode = 'all'
+  confirm.key = ''
+  confirm.title = '清空回收站'
+  confirm.message = `确定删除「${label.value}」里的全部 ${items.value.length} 个文件吗？删除后无法恢复。`
+  confirm.confirmText = `全部删除(${items.value.length})`
+  confirm.open = true
+}
+
+async function onConfirm() {
+  if (!confirm.open) return
+  const { mode, key } = confirm
+  confirm.open = false
+  if (mode === 'one') {
+    if (busyRemove.value) return
+    busyRemove.value = true
+    try {
+      const { data } = await axios.post('/api/retention/delete-trash-file', { kind: props.kind, key })
+      if (!data || !data.ok) throw new Error((data && data.error) || '删除失败')
+      notifySuccess(`已删除：${data.name}`)
+      await load()
+      emit('changed')
+    } catch (e) {
+      notifyError('删除失败：' + (e.response?.data?.error || e.message))
+    } finally {
+      busyRemove.value = false
+    }
+  } else if (mode === 'all') {
+    if (busyAll.value) return
+    busyAll.value = true
+    try {
+      // 复用已有的 clear 接口（它本就要求前端二次确认）。
+      const { data } = await axios.post('/api/retention/clear', { kind: props.kind })
+      if (!data || !data.ok) throw new Error((data && data.error) || '删除失败')
+      notifySuccess(`已删除 ${data.deleted} 个文件`)
+      await load()
+      emit('changed')
+    } catch (e) {
+      notifyError('删除失败：' + (e.response?.data?.error || e.message))
+    } finally {
+      busyAll.value = false
+    }
+  }
+}
+
 function close() { emit('close') }
 
-// 宿主用 v-if + :visible="true" 控制显隐：首次挂载 visible 已是 true，
-// 普通 watch 不触发 → 明明有文件却显示空列表。
+// 宿主首次打开才挂载（异步组件保持懒加载），显隐改由 :visible 切换：
+// 挂载那一刻 visible 已是 true，普通 watch 不触发 → 必须 immediate，否则文件明明在却显示空列表。
+// 关闭时 visible 变 false：先做资源收尾，再让 DialogShell 跑完离场动画（宿主不能卸载组件，
+// 否则动画无从播放）。
 watch(() => props.visible, v => { if (v) load(); else { revoke(); mediaOpen.value = false; closeDoc() } }, { immediate: true })
 onBeforeUnmount(revoke)
 </script>
@@ -354,6 +470,14 @@ onBeforeUnmount(revoke)
 .rc-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+/* 与管理收据同款的红色危险按钮：全部删除 / 单行删除 */
+.rc-btn--danger {
+  color: var(--color-danger, #dc2626);
+  border-color: color-mix(in srgb, var(--color-danger, #dc2626) 35%, transparent);
+}
+.rc-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger, #dc2626) 12%, transparent);
 }
 .rc-pdf-sheet,
 .rc-md-sheet {

@@ -90,6 +90,25 @@ function latestByKey(key, dir, full = false) {
   return db.prepare(`SELECT ${cols} FROM undo_history WHERE key = ? AND dir = ? ORDER BY id DESC LIMIT 1`).get(key, dir)
 }
 
+// 相册回收站「恢复」用：按归档名里的 photoId 找**仍可撤销**的 photo_trash 记录。
+// 只认 dir=1（删除已登记、尚未撤销）；dir=0 表示照片已回到相册，回收站里不会再有它。
+// 不按文件名猜路径 —— 返回记录 id，由 photo_trash 执行器用 payload 里的完整 photo 行
+// 做「搬回文件 + 插回索引」，与用户点 Ctrl+Z 走的是同一条原子路径。
+function findPendingPhotoTrash(photoId, fileName) {
+  const rows = db.prepare(
+    "SELECT id, payload FROM undo_history WHERE type = 'photo_trash' AND dir = 1 ORDER BY id DESC"
+  ).all()
+  for (const row of rows) {
+    const p = safeJson(row.payload, {}, 'undo_history.payload')
+    const ph = p && p.photo
+    if (!ph || ph.id !== photoId) continue
+    if (fileName && ph.file_name !== fileName) continue
+    if (typeof ph.file_path !== 'string' || !ph.file_path) continue
+    return row.id
+  }
+  return null
+}
+
 // 新增记录：**清空全部 redo → 插入**，两步必须同事务。
 // 只清本 key 会在跨 key 批次里留下「另一半还能重做」的残尾。
 // 保留策略（老的每 key 50 条 + 30 天自动删）已移除：撤销记录改由 retentionStore 统一管理，
@@ -618,6 +637,7 @@ module.exports = {
   listForAccess,
   findById,
   latestByKey,
+  findPendingPhotoTrash,
   push,
   claimDir,
   releaseDir,

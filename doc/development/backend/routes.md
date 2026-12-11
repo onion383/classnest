@@ -83,7 +83,7 @@ classnest/
 - **定位**：后端 HTTP 路由层（`student-backend/routes/`），负责挂载点、接口清单与每个接口的处理链。
 - **公共逻辑**：所有业务接口经 `auth(['teacher'])`（鉴权中间件，只允许教师角色）→ `JWT`（登录令牌）校验 → `dbManager.withDb`（按当前库执行回调的包装函数）绑定当前库；路由内做参数校验、`sanitize`（数据清洗）清洗、事务写库、撤销登记与统一 JSON 响应。
 - **局限**：不展开数据层加密/多库细节、安全通道握手、AI 提案与撤销执行器内部实现；这些见 [data-layer.md](./data-layer.md)、[topics/security.md](../topics/security.md)、[topics/ai.md](../topics/ai.md)。
-- **规模**：共 271 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
+- **规模**：共 274 条路由（`METHOD path`，含 `historyRoutes` 工厂），由 `docs-verify` 从路由源码现算。
 
 
 ### 处理标准的写法
@@ -400,6 +400,9 @@ flowchart TD
 | POST | `/clear` | `{ kind }`：手动清除，前端必须二次确认；`kind` 走 `KINDS` 白名单，不接受任意字符串 |
 | GET | `/trash-file` | `?kind=albumTrash\|receiptTrash&path=…` 读回收站文件缩略/预览，路径限 `trashDir` 内、不跟随符号链接 |
 | POST | `/restore-receipt` | 从收据回收站还原单据；只认受信任的回收站目录，防路径穿越 |
+| POST | `/restore-album-file` | 从相册回收站还原照片：归档名只有 `{photoId}_{原名}`，原路径在 `photo_trash` 撤销记录里 —— 按 id 找仍可撤销的那条，复用撤销执行器（`flip`）搬回文件 + 插回索引，不猜目录；记录已被清除时明确拒绝 |
+| POST | `/delete-trash-file` | `{ kind, key }`：永久删除回收站里的单个文件（回收站是删除的终点，不再进二次回收）；路径校验复用 `findTrashFile` |
+| POST | `/zip-to-file` | `{ kind }`：把整个回收站打包到导出临时目录，契约与 `/api/data/zip-to-file` 一致（前端复用同一套保存流程）；收据还原原名，重名补 `(2)(3)` |
 
 ---
 

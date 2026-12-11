@@ -69,6 +69,10 @@ let lastBackendFailReason = null
 // 但这句会进「复制诊断信息」，所以必须说清是哪一类，不能一律写成主密钥。
 const FatalKindMessages = {
   master_key_unavailable: '后端进程报告主密钥缺失或不可用',
+  // classifyFatalBackendOutput 会把「[fatal] 索引库…失败」按文本细分成下面三类。
+  // 漏一个就会落到调用点的 `|| '后端进程报告致命错误'`，失败页详情又变成看不出所以然。
+  db_too_new: '后端进程报告：数据来自更新版本的程序',
+  migration_schema_mismatch: '后端进程报告：数据结构与程序对不上',
   migration_failed: '后端进程报告数据库结构升级失败',
 }
 

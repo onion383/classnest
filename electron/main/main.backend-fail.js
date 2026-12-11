@@ -25,7 +25,10 @@ const KNOWN_KINDS = new Set([
   'crash_loop', // 启动阶段连续崩溃，自动重启次数用尽
   'backend_exit', // 起来就退出（非信号、非零退出码）
   'master_key_unavailable', // DB 主密钥解不开/缺失：换用户、重置系统、网盘没同步完、手滑删了 core 里的 key
-  'migration_failed', // 数据库结构升级失败（库比程序新 / 账本漂移 / 结构声明做不了 / 终检不符）
+  // 迁移失败的三种，用户该做的事完全不同，不能共用一句「数据升级未完成」：
+  'db_too_new', // 库比程序新（装过新版又回退了 exe）→ 装回最新版即可，重试与备份都多余
+  'migration_schema_mismatch', // 结构与程序声明对不上（缺列/缺表，终检拦下）→ 只能从备份恢复
+  'migration_failed', // 兜底：账本漂移 / 步骤执行失败 / 声明做不了
   'unknown', // 兜底
 ])
 
@@ -55,7 +58,15 @@ const TEXT_RULES = [
   // 迁移失败**必须排最后**：升级途中撞上「另一个窗口占着库」时，message 里会同时出现
   // 「迁移执行失败」和「database is locked」—— 用户该做的是关掉那个窗口（file_locked 的提示），
   // 不是去检查版本。反过来排就会给出没法执行的建议。
-  { kind: 'migration_failed', re: /结构版本|高于当前程序支持|迁移账本|schema_migrations|结构声明无法自动执行|迁移执行失败|库结构与声明不一致/i },
+  //
+  // 同一组里按「用户该做什么」从具体到笼统排（2026-12-11 实机事故后拆的）：
+  //   ① 库比程序新 —— 装回最新版就能开，重试和恢复备份都是白做；
+  //   ② 结构对不上 —— 程序自己补不齐，只能从备份恢复；
+  //   ③ 其余（账本漂移、步骤执行失败、声明做不了）—— 落兜底，让用户重试 + 发日志。
+  // 三类的文案在渲染层 utils/backendFail.js，拆 kind 不拆文案就等于没拆。
+  { kind: 'db_too_new', re: /高于当前程序支持的|结构版本是\s*\d+[^\n]*高于/i },
+  { kind: 'migration_schema_mismatch', re: /库结构与声明不一致|自愈后仍然缺失|结构校验未通过/i },
+  { kind: 'migration_failed', re: /结构版本|迁移账本|schema_migrations|结构声明无法自动执行|迁移执行失败|库结构与声明不一致/i },
 ]
 
 /**
@@ -103,8 +114,13 @@ function classifyFatalBackendOutput(text) {
   // 索引库在 listen 之前打开失败：app.js 打这一行后 exit(1)（见 app.js 的启动前置段）。
   // **只认 `[fatal]` 前缀**：班级库预热失败打的是 `[migrate] ... 升级失败`，那是「某个班打不开」，
   // 应用还能用别的班 —— 把它判成启动失败会让失败页盖住一个本来可用的程序。
+  //
+  // 这里只「确认是迁移失败」，具体是哪一类交给 TEXT_RULES 细分（单一规则源）：
+  // 同一个「[fatal] 索引库…失败」头，后面可能是「库比程序新」也可能是「缺表」，
+  // 一律返回 migration_failed 等于把刚拆开的三类又合并回去。
   if (/\[fatal\]\s*索引库[^\n]*失败/i.test(s)) {
-    return 'migration_failed'
+    const detailed = classifyBackendFailMessage(s)
+    return detailed === 'unknown' ? 'migration_failed' : detailed
   }
   return null
 }
@@ -123,7 +139,14 @@ function normalizeBackendFail(input) {
   // 专用异常类/错误码是主判据（V12.1-42）：先于文本匹配，且不受 skipWhen 影响——
   // 调用点明确说是 DbMasterKeyUnavailableError 就采信，别被 message 里的路径带偏。
   const codeKind = KNOWN_KINDS.has(rawCode) ? rawCode : CODE_KIND_MAP[rawCode]
-  const kind = codeKind || classifyBackendFailMessage(message)
+  // migration_failed 是「大类」不是终点：调用点只可能知道「迁移失败了」，
+  // 具体是「库太新」还是「结构对不上」只有 message 说得清。这里允许文本细分它，
+  // 但白名单之外的细分一律回落大类 —— 不能让文本把 kind 带出已知集合。
+  const refined = codeKind === 'migration_failed' ? classifyBackendFailMessage(message) : ''
+  // 必须排除 unknown：unknown 也在 KNOWN_KINDS 里，直接采信会把「迁移失败」降成兜底
+  const kind = refined && refined !== 'unknown' && KNOWN_KINDS.has(refined)
+    ? refined
+    : (codeKind || classifyBackendFailMessage(message))
   const at = typeof input.at === 'string' && input.at ? input.at : new Date().toISOString()
   return { kind, message, at }
 }

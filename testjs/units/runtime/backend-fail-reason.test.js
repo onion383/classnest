@@ -171,15 +171,20 @@ test('V12.1-43 变异反证：摘掉 stderr 回喂接线 → 判据必须红', (
 
 // ---------- A4. 迁移失败（0.1.0 接线引入的新失败点）----------
 
-test('索引库在 listen 前失败的 stderr 归为 migration_failed', () => {
+test('索引库在 listen 前失败的 stderr：只用来确认「是迁移失败」，类别交给文本细分', () => {
   // app.js 的启动前置段：索引库打不开就 console.error('[fatal] 索引库打开或升级失败：…') 后 exit(1)。
   // 这是**唯一**能把「启动即失败」带出子进程的线索（错误发生在 listen 之前，主进程 fork catch 拿不到）。
-  for (const msg of [
-    '[fatal] 索引库打开或升级失败： 这个库的结构版本是 99，高于当前程序支持的 1。',
-    '[fatal] 索引库升级失败： 迁移账本与代码不一致',
-  ]) {
-    assert.equal(classifyFatalBackendOutput(msg), 'migration_failed', msg)
-  }
+  // 但「是迁移失败」不等于「是哪一类」——同一个 [fatal] 头后面既可能是库太新也可能是缺表，
+  // 一律返回 migration_failed 会把这三类又合并成一句用户看不懂的话（2026-12-11 实机事故）。
+  assert.equal(
+    classifyFatalBackendOutput('[fatal] 索引库打开或升级失败： 这个库的结构版本是 99，高于当前程序支持的 1。'),
+    'db_too_new')
+  assert.equal(
+    classifyFatalBackendOutput('[fatal] 索引库升级失败： 库结构与声明不一致（2 处）'),
+    'migration_schema_mismatch')
+  assert.equal(
+    classifyFatalBackendOutput('[fatal] 索引库升级失败： 迁移账本与代码不一致'),
+    'migration_failed', '细分不了时落大类，不能落 unknown')
 })
 
 test('班级库预热失败（[migrate] 日志）不能被判成启动失败', () => {
@@ -193,16 +198,63 @@ test('班级库预热失败（[migrate] 日志）不能被判成启动失败', (
   }
 })
 
-test('迁移错误文本归为 migration_failed（四条抛点都要认）', () => {
+test('迁移失败按「用户该做什么」分三类，不再一律一句「数据升级未完成」', () => {
+  // ① 库比程序新：装回最新版就能开，重试和恢复备份都是白做
+  assert.equal(
+    classifyBackendFailMessage('这个库的结构版本是 99，高于当前程序支持的 1。'),
+    'db_too_new')
+  // ② 结构对不上：程序自己补不齐，只能从备份恢复
+  assert.equal(
+    classifyBackendFailMessage('库结构与声明不一致（2 处）：\n- 表 students：自愈后仍然缺失'),
+    'migration_schema_mismatch')
+  // ③ 其余（账本漂移 / 步骤执行失败 / 声明做不了）落兜底
   for (const msg of [
-    '这个库的结构版本是 99，高于当前程序支持的 1。',
     '迁移账本与代码不一致：\n- v1：指纹不匹配',
     '迁移 1 的结构声明无法自动执行（students：没有列定义）',
     '迁移执行失败：disk I/O error',
-    '库结构与声明不一致（2 处）：\n- 表 students：自愈后仍然缺失',
   ]) {
     assert.equal(classifyBackendFailMessage(msg), 'migration_failed', msg)
   }
+})
+
+test('调用点只报「迁移失败」时，message 仍能把 kind 细到具体类别', () => {
+  // 索引库致命行的 code 只有 MIGRATION_FAILED 这一种；它就是「大类」，
+  // 不能因为它有值就挡掉 message 里的细分（这正是上次「都是同一句话」的成因之一）。
+  assert.equal(
+    normalizeBackendFail({ code: 'migration_failed', message: '这个库的结构版本是 2，高于当前程序支持的 1。' }).kind,
+    'db_too_new')
+  assert.equal(
+    normalizeBackendFail({ code: 'MIGRATION_FAILED', message: '库结构与声明不一致（1 处）' }).kind,
+    'migration_schema_mismatch')
+  assert.equal(
+    normalizeBackendFail({ code: 'migration_failed', message: 'migration exploded' }).kind,
+    'migration_failed', '细分不出来时必须留在 migration_failed，不能降成 unknown 或兜底页')
+})
+
+test('三类迁移失败的文案各不相同，各自只给这一类成立的动作', async () => {
+  const { describeBackendFail } = await loadFrontend()
+  const tooNew = describeBackendFail({ kind: 'db_too_new' })
+  const mismatch = describeBackendFail({ kind: 'migration_schema_mismatch' })
+  const generic = describeBackendFail({ kind: 'migration_failed' })
+  assert.notEqual(tooNew.title, generic.title, '库太新还显示「数据升级未完成」= 没区分')
+  assert.notEqual(mismatch.title, generic.title, '结构不符还显示「数据升级未完成」= 没区分')
+  // 库太新的时候提「备份恢复」是误导：备份本身就是「旧程序打不开的新库」
+  assert.ok(!/备份/.test(tooNew.hint), '库太新时让用户恢复备份 = 把问题原样搬回来')
+  assert.ok(/最新版本/.test(tooNew.hint), '库太新只有一条出路：装回新版')
+  assert.ok(/备份/.test(mismatch.hint), '结构不符时备份是唯一出路')
+})
+
+test('变异反证：摘掉两条细分规则 → 两类都回落兜底（判据必须红）', () => {
+  const src = fs.readFileSync(abs('electron/main/main.backend-fail.js'), 'utf8').replace(/\r\n/g, '\n')
+  // 把细分规则的 kind 改成兜底 kind，等价于「没拆」——两条断言必须失败
+  const broken = src
+    .replace("{ kind: 'db_too_new', re:", "{ kind: 'migration_failed', re:")
+    .replace("{ kind: 'migration_schema_mismatch', re:", "{ kind: 'migration_failed', re:")
+  assert.notEqual(broken, src, '变异锚点没命中')
+  const box = { exports: {} }
+  new Function('module', 'exports', 'require', broken)(box, box.exports, require)
+  assert.equal(box.exports.classifyBackendFailMessage('这个库的结构版本是 99，高于当前程序支持的 1。'), 'migration_failed')
+  assert.equal(box.exports.classifyBackendFailMessage('库结构与声明不一致（1 处）：自愈后仍然缺失'), 'migration_failed')
 })
 
 test('迁移失败规则排在锁/磁盘之后：真因是「另一个窗口占着库」时给出可执行的建议', () => {
@@ -210,6 +262,19 @@ test('迁移失败规则排在锁/磁盘之后：真因是「另一个窗口占�
   // 顺序反了就会让用户去「检查程序版本」，而他真正该做的是关掉那个窗口。
   assert.equal(classifyBackendFailMessage('迁移执行失败：database is locked'), 'file_locked')
   assert.equal(classifyBackendFailMessage('迁移执行失败：ENOSPC: no space left on device'), 'disk_full')
+})
+
+test('stderr 致命 kind 都有专用一行原因，不漏到「致命错误」泛化句', () => {
+  // 细分 kind 之后，FatalKindMessages 少登记一个就会落到调用点的兜底文案，
+  // 失败页的「错误」行又变成看不出所以然 —— 拆 kind 的意义就没了。
+  const src = fs.readFileSync(abs('electron/main/main.backend.js'), 'utf8').replace(/\r\n/g, '\n')
+  const start = src.indexOf('const FatalKindMessages = {')
+  const end = src.indexOf('}', start)
+  assert.ok(start > 0 && end > start, '找不到 FatalKindMessages 定义')
+  const block = src.slice(start, end)
+  for (const kind of ['master_key_unavailable', 'db_too_new', 'migration_schema_mismatch', 'migration_failed']) {
+    assert.match(block, new RegExp(`\\b${kind}:`), `FatalKindMessages 缺 ${kind}：会落到「致命错误」泛化句`)
+  }
 })
 
 test('迁移失败文案不承诺「恢复词」（恢复词同样要先打开库，救不了）', async () => {

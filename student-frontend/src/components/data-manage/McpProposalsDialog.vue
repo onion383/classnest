@@ -1,6 +1,11 @@
 <template>
   <!-- MCP 提案弹窗：外部 AI 的写入请求都先落成提案，由人在这里确认或拒绝。
-       两个栏目：未处理（要老师决策）/ 已处理（只读历史，按条数保留）。
+       两个栏目：未处理（要老师决策）/ 已处理（决策记录，可整批撤销，按条数保留）。
+       与「MCP 访问记录」刻意分工，不是同一份数据的两个视图：
+         · 那边是审计流水（读 + 已执行的写），不含被拒绝、过期、执行失败；
+         · 这边是决策记录（四种结果都在），且只有这里能撤销。
+       两处各写一份时间轴 CSS，不抽共用件：一边行高定长走虚拟滚动、一边随内容全量渲染，
+       行高口径不同，合并只会把其中一边的取舍强加给另一边。
        自包含：打开时拉一次，可手动刷新；关闭后设置页不再为它维持轮询。 -->
   <DialogShell :visible="visible" :z-index="10070" overlay-class="bg-black/50" @overlay="close">
     <div class="dialog-card bg-surface rounded-lg border border-border shadow-lg p-5 flex flex-col mcp-dialog">
@@ -25,9 +30,9 @@
         </button>
       </div>
 
-      <div ref="scrollEl" class="flex-1 min-h-0 overflow-y-auto app-custom-scroll pr-1" @scroll="onScroll">
-        <!-- 未处理：可确认 / 拒绝 -->
-        <div v-if="tab === 'pending'" class="space-y-2">
+      <!-- 未处理：可确认 / 拒绝。卡片高度随 diff 变，所以自己一个容器、全量渲染 -->
+      <div v-if="tab === 'pending'" class="flex-1 min-h-0 overflow-y-auto app-custom-scroll pr-1">
+        <div class="space-y-2">
           <div v-for="p in pending" :key="p.proposal_id" class="bg-bg-secondary border rounded p-3"
             :class="isDanger(p) ? 'border-danger/50' : 'border-transparent'">
             <!-- 标题说「要改什么」，不用 AI 自填的 label：label 是调用方给的，
@@ -87,34 +92,38 @@
           </p>
         </div>
 
-        <!-- 已处理：只读。不重算 diff（执行后行已是新值），只说动了哪张表、哪一行、结果如何。
-             行虚拟滚动（同 DynamicTable 的垫片结构）：已处理可以堆到几百条，全量挂 DOM 没必要。
-             「未处理」不走这套——那种卡片必须完整显示 diff，高度随内容变，正是行高不定的情形。 -->
-        <div v-else>
-          <div v-if="doneView.padTop" :style="{ height: doneView.padTop + 'px' }"></div>
-          <div v-for="p in doneRows" :key="p.proposal_id"
-            class="prop-card bg-bg-secondary border border-transparent rounded p-2.5 mb-2 flex flex-col overflow-hidden">
-            <div class="flex items-center justify-between gap-3 flex-none h-[18px]">
-              <p class="text-sm font-medium text-text min-w-0 truncate leading-[18px]">{{ summaryOf(p) }}</p>
-              <span class="text-[11px] px-1.5 py-0.5 rounded flex-none" :class="statusClass(p.status)">{{ statusLabel(p.status) }}</span>
-            </div>
-            <!-- ops 区定高 3 行：卡片高度固定是行虚拟滚动的先决条件，多出来的由 overflow 裁掉 -->
-            <div class="mt-1 h-12 overflow-hidden flex-none">
-              <p v-for="(op, i) in p.ops" :key="i" class="text-xs text-text-muted truncate leading-4">
-                {{ op.op_label }} · {{ op.table_label }}<span v-if="op.id"> #{{ op.id }}</span>
-              </p>
-              <p v-if="p.more_ops" class="text-xs text-text-muted truncate leading-4">还有 {{ p.more_ops }} 条操作</p>
-            </div>
-            <p class="mt-auto text-[11px] truncate leading-4"
-              :class="p.status === 'failed' ? 'text-danger' : 'text-text-muted'">
-              {{ fmtTime(p.decided_at || p.created_at) }}<span v-if="resultText(p)"> · {{ resultText(p) }}</span><span v-if="p.label"> · {{ p.label }}</span>
-            </p>
-          </div>
-          <div v-if="doneView.padBottom" :style="{ height: doneView.padBottom + 'px' }"></div>
-          <p v-if="!done.length && loading" class="text-sm text-text-muted py-8 text-center">正在读取记录…</p>
-          <p v-else-if="!done.length" class="text-sm text-text-muted py-8 text-center">暂无已处理记录。</p>
-        </div>
+        <!-- 已处理：决策时间轴。虚拟滚动下沉到 TimelineList（定高行），
+             这里只声明行高与行内容。56 = 第一行 20（状态徽标 / 撤销按钮各带 py-0.5）
+             + 间距 2 + 第二行 16 + 内边距 14（沿用「访问记录」原来的 7px 行内边距），
+             实测 52、留 4px 余量；第二行缺失时由纵向居中吸收差异。 -->
       </div>
+
+      <TimelineList v-else :items="done" :row-height="56" :key-of="(p) => p.proposal_id"
+        :dot-class="dotClass" dot-fill="success" list-label="已处理提案">
+        <template #row="{ item: p }">
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-text-muted tabular-nums flex-none">{{ fmtTime(p.decided_at || p.created_at) }}</span>
+            <span class="prop-act" :class="{ 'is-danger': isDanger(p) }">{{ actLabel(p) }}</span>
+            <span class="text-sm text-text truncate">{{ titleText(p) }}</span>
+            <span v-if="p.op_count > 1" class="text-xs text-text-muted flex-none">{{ p.op_count }} 条</span>
+            <span class="ml-auto flex items-center gap-1 flex-none">
+              <!-- 只有「已执行」需要后悔药：失败已整批回滚、拒绝与过期都没动数据。
+                   撤销走「更改审查」同一套按 origin 整批回退（origin = proposal_id），
+                   所以这里只加入口，不新建第二套撤销逻辑。 -->
+              <button v-if="p.status === 'confirmed'" type="button" :disabled="!!undoingId"
+                class="prop-undo text-xs px-1.5 py-0.5 rounded text-info hover:bg-info/10 transition-theme disabled:opacity-40"
+                :title="flippedIds.has(p.proposal_id) ? '重做这次改动' : '撤销这次改动（数据回到执行前，可再重做）'"
+                @click="toggleUndo(p)">{{ flippedIds.has(p.proposal_id) ? '重做' : '撤销' }}</button>
+              <span class="text-xs px-1.5 py-0.5 rounded" :class="statusClass(p.status)">{{ statusLabel(p.status) }}</span>
+            </span>
+          </div>
+          <p v-if="secondLine(p)" class="text-xs text-text-muted truncate mt-0.5" :title="secondLine(p)">{{ secondLine(p) }}</p>
+        </template>
+        <template #empty>
+          <p v-if="loading" class="text-sm text-text-muted py-8 text-center">正在读取记录…</p>
+          <p v-else class="text-sm text-text-muted py-8 text-center">暂无已处理记录。</p>
+        </template>
+      </TimelineList>
 
       <!-- 保留条数只作用于「已处理」：未处理的是确认队列，任何情况下都不会被裁掉 -->
       <div class="border-t border-border mt-3 pt-3 flex items-center gap-2 text-xs text-text-muted flex-shrink-0">
@@ -128,13 +137,12 @@
 </template>
 
 <script setup vapor>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import axios from 'axios'
 import { useNotification } from '../../composables/useNotification.js'
 import { formatDateTime } from '../../utils/dateTime.js'
-import { useDisposables } from '../../utils/disposables.js'
-import { visibleFixedRows } from '../../utils/virtualRows.js'
 import DialogShell from '../base/DialogShell.vue'
+import TimelineList from '../base/TimelineList.vue'
 import AppHelp from '../base/AppHelp.vue'
 import AppSelect from '../base/AppSelect.vue'
 
@@ -156,21 +164,16 @@ const prefs = ref({ proposal_keep: 0 })
 const busy = ref(false)
 const loading = ref(false)
 
-// 已处理列表的行虚拟滚动。行高是常量（卡片 overflow 裁内容），所以不需要测量每一行。
-const DONE_ROW_H = 110
-const DONE_GAP = 8
-const scrollEl = ref(null)
-const scrollTop = ref(0)
-// 视口高在「可见」之后测一次，之后随窗口缩放更新；默认值只兜首帧
-const viewH = ref(420)
-const d = useDisposables()
+// 已处理列表的虚拟滚动在 TimelineList 里（定高行 + 垫片），这里不再自己算窗口：
+// 行高只在模板上写一次（:row-height="56"），不再有第二个常量需要跟着改。
 
 const proposalHelp = [
   '外部 AI 的写入请求不会直接落库，而是先变成一条提案。',
-  '默认要点「确认执行」才真正写入；点「拒绝」丢弃。写入结果会按「退回/撤销」那套登记，事后仍可回退。',
-  '在设置里开启「自动执行提案」后，新提案不再进这一栏，直接执行并记入「已处理」。',
+  '默认要点「确认执行」才真正写入；点「拒绝」丢弃。执行后可在「已处理」里就地撤销整批改动，撤销后还能重做。',
+  '在设置里开启「自动执行提案」后，新提案不再进这一栏，直接执行并记入「已处理」；这些同样可以撤销。',
   '超过 24 小时未处理的会标记为过期，需让 AI 重新提交。',
   '已处理默认永久保留，系统不会自己删；可在下方改成只留最近若干条。未处理的不会因这个数字消失。',
+  '「已处理」是决策记录：被拒绝、过期、执行失败的也在里面。读取与已执行的写入流水在「MCP 访问记录」，两处保留口径不同。',
 ].join('\n\n')
 
 // 保留档位与后端范围对齐：0=永久（默认，系统不擅自删），50~2000 为限量。
@@ -181,16 +184,6 @@ const keepOptions = computed(() => {
   const nums = KEEP_BASE.includes(cur) ? KEEP_BASE : [...KEEP_BASE, cur].sort((a, b) => a - b)
   return nums.map((v) => ({ value: v, label: v === 0 ? '永久' : `${v} 条` }))
 })
-
-// 窗口由步长直接算出（固定行高 → 前缀和退化成 index * step），上下垫片撑住滚动条
-const doneView = computed(() => visibleFixedRows({
-  scrollTop: scrollTop.value,
-  viewH: viewH.value,
-  rowH: DONE_ROW_H,
-  gap: DONE_GAP,
-  count: done.value.length,
-}))
-const doneRows = computed(() => done.value.slice(doneView.value.start, doneView.value.end))
 
 const STATUS_TEXT = { confirmed: '已执行', rejected: '已拒绝', failed: '失败', expired: '已过期' }
 const STATUS_CLASS = {
@@ -203,32 +196,15 @@ const STATUS_CLASS = {
 // 每次打开都拉一次全量；关闭期间不再轮询（设置页摘要行负责显示条数）
 watch(() => props.visible, (v) => {
   if (!v) return
-  // 打开时回到顶部：上次滚到一半再进来，窗口会按旧 scrollTop 算，露一屏空白
-  scrollTop.value = 0
   refreshAll({ notifyResult: false })
-  nextTick(measureView)
 }, { immediate: true })
-
-function measureView() {
-  const el = scrollEl.value
-  if (el && el.clientHeight) viewH.value = el.clientHeight
-}
-// 只在一列里滚，不需要按 tab 区分：未处理栏没有垫片，写了也不影响渲染
-function onScroll(e) {
-  if (!e.target || tab.value !== 'done') return
-  scrollTop.value = e.target.scrollTop
-}
-d.listen(window, 'resize', () => measureView(), { passive: true })
 
 function close() { emit('close') }
 function switchTab(v) {
   tab.value = v
-  // 两栏共用一个滚动容器：切过去必须先归零，否则已处理按未处理的滚动位置算窗口
-  scrollTop.value = 0
-  if (scrollEl.value) scrollEl.value.scrollTop = 0
-  // 切到已处理时补拉一次：确认动作之后列表已经变了，缓存的不作数
+  // 两栏各自一个滚动容器：切 tab 是卸载再挂载，滚动位置自然归零，不需要手动复位；
+  // 切到已处理时补拉一次：确认动作之后列表已经变了，缓存的不作数。
   if (v === 'done') loadDone().catch(() => {}) // best-effort: 列表补拉失败不影响当前视图
-  nextTick(measureView)
 }
 
 // 提案卡片的显示口径：后端已把值归一（空→null、对象→JSON 文本、过长截断），
@@ -249,6 +225,34 @@ function summaryOf(p) {
   const op = (p.ops || [])[0]
   return op ? `${op.op_label} · ${op.table_label}` : '数据修改提案'
 }
+
+// ---- 时间轴条目的三段文字（已处理栏）----
+// 与卡片不同，时间轴把「动作」「对象」「说明」拆成三段：动作做小标签、对象做标题、
+// 说明落到第二行。信息量不变，但扫视时先看到「什么时候、动了哪张表」。
+function actLabel(p) {
+  if (p.op_count > 1) return '批量'
+  const op = (p.ops || [])[0]
+  return op ? (op.op_label || '修改') : '修改'
+}
+function titleText(p) {
+  if (p.op_count > 1) return `${p.op_count} 处改动`
+  const op = (p.ops || [])[0]
+  if (!op) return '数据修改'
+  return op.id ? `${op.table_label} #${op.id}` : op.table_label
+}
+// 第二行只在有内容时出现：结果的解释（失败/过期/已回退）优先，其次 AI 自填的 label。
+// 行高固定，没有第二行时靠纵向居中吸收差异，不会出现"贴顶"。
+function secondLine(p) {
+  return [resultText(p), p.label].filter(Boolean).join(' · ')
+}
+// 圆点语义（通用状态名交给 TimelineList）：实心 = 数据留下了改动，空心 = 没有活跃改动
+function dotClass(p) {
+  if (p.status === 'failed') return 'is-danger'
+  if (p.status === 'expired') return 'is-warn'
+  if (p.status === 'rejected') return 'is-muted'
+  if (flippedIds.value.has(p.proposal_id)) return 'is-muted'
+  return ''
+}
 // 含删除的整卡标红：这是唯一「点下去就丢数据」的形态（虽然还能撤销回来）
 function isDanger(p) {
   return (p.ops || []).some((op) => op.operation === 'delete')
@@ -264,6 +268,9 @@ function resultText(p) {
   const r = p.result || {}
   if (p.status === 'failed') return r.error || '执行失败，数据已回滚'
   if (p.status === 'expired') return '超过 24 小时未处理'
+  // 撤销是「把数据退回去」，不改提案自身的执行事实：状态仍是 confirmed，
+  // 但必须让人看出「这一批改动已经退回去了」，否则会以为界面没反应。
+  if (p.status === 'confirmed' && flippedIds.value.has(p.proposal_id)) return '改动已回退'
   return ''
 }
 function fmtTime(iso) {
@@ -336,16 +343,71 @@ async function decide(id, decision) {
   } catch (e) { notify.error('处理提案失败：' + (e.response?.data?.error || e.message)) }
   finally { busy.value = false }
 }
+
+// 已执行提案的撤销 / 重做。走「更改审查」同一套按 origin 整批回退的接口，
+// origin 就是 proposal_id（mcpProposalExec 登记撤销时传的就是它），所以后端零改动。
+//
+// flippedIds 只记「本次会话内撤过哪几条」用于切换按钮文案：提案自身的状态仍是 confirmed
+// （它确实执行过），撤销没有回写提案表。刷新后这个标记会丢，按钮回到「撤销」，
+// 此时点击由后端按 dir 取不到记录而返回 400 —— 那才是真实状态，不是界面出错。
+const flippedIds = ref(new Set())
+const undoingId = ref('')
+
+async function toggleUndo(p) {
+  const id = p.proposal_id
+  if (!id || undoingId.value) return
+  undoingId.value = id
+  const wasFlipped = flippedIds.value.has(id)
+  try {
+    const r = await axios.post(
+      `/api/undo/origin/${encodeURIComponent(id)}/${wasFlipped ? 'redo' : 'undo'}`,
+    )
+    // 换新 Set 而不是原地 add/delete：模板里用 .has() 判断，原地改不会触发重渲染
+    const next = new Set(flippedIds.value)
+    if (wasFlipped) next.delete(id)
+    else next.add(id)
+    flippedIds.value = next
+    const n = Number(r.data.batch) || 0
+    notify.success(wasFlipped ? `已重做 ${n} 处改动` : `已撤销 ${n} 处改动`)
+    // 数据真的变了：通知外层刷新（设置页的提案摘要、以及各页面按域刷新）
+    emit('changed')
+  } catch (e) {
+    notify.error((wasFlipped ? '重做' : '撤销') + '失败：' + (e.response?.data?.error || e.message))
+  } finally { undoingId.value = '' }
+}
 </script>
 
 <style scoped>
 /* 弹窗固定尺寸：width/height 都写死（不再用 max-height）。
-   两栏共用同一个滚动容器（下面 flex-1 min-h-0 overflow-y-auto），未处理卡片高度随 diff 变、
-   已处理是定高 110px 卡片——若面板高度随内容伸缩，切「未处理/已处理」时窗口就会跳一下。
+   两栏各有一个滚动容器（未处理是卡片列表、已处理是 TimelineList），卡片高度随 diff 变、
+   已处理行定高 48px——若面板高度随内容伸缩，切「未处理/已处理」时窗口就会跳一下。
    固定高度后切换只有内容区重绘，外框一动不动。窄屏退到 92vw / 88vh 仍留边距。 */
-.mcp-dialog { width: min(40rem, 92vw); height: min(80vh, 680px); max-height: none; }
-/* 已处理卡片定高：行虚拟滚动靠 index * step 算位置，高度浮动就会错行。
-   内容超出由 overflow-hidden 裁掉（ops 区本身已是 3 行定高）。
-   110 = 上下 padding 20 + 边框 2 + 标题 18 + 间距 4 + ops 48 + 底部 16 + 余量 2 */
-.prop-card { height: 110px; }
+.mcp-dialog { width: min(40rem, 92vw); height: min(80vh, 680px); max-height: none; }/* 行内「撤销 / 重做」：纯文字按钮。玻璃主题给所有 button 加了 1px 描边 + 荧光描边环
+   （`:root:is([data-theme=glass]) button`，特异性 0,2,1，普通类压不住），11px 的小字会被
+   包成一颗带光晕的胶囊，跟行尾的状态徽标挤成一团。按 .btn-plain 的同一手法在组件层收干净：
+   不要边框、不要外发光、不要 ::before 荧光环；底色只在 hover 时出现。 */
+.prop-undo {
+  border: none !important;
+  box-shadow: none !important;
+}
+.prop-undo::before {
+  display: none !important;
+  content: none !important;
+}
+
+/* 动作标签：已处理行的小标签（时间轴的行框与圆点在 TimelineList 里）。
+   小号同色系，含删除的染红（与「含删除」的危险语义一致） */
+.prop-act {
+  flex: none;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--color-text, #111827) 75%, transparent);
+  background: color-mix(in srgb, var(--color-text, #111827) 8%, transparent);
+}
+.prop-act.is-danger {
+  color: color-mix(in srgb, var(--color-danger, #ef4444) 70%, var(--color-text, #111827));
+  background: color-mix(in srgb, var(--color-danger, #ef4444) 14%, transparent);
+}
 </style>

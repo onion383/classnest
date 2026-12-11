@@ -33,6 +33,7 @@ classnest/
         │       ├── StatBarList.vue  # 条形统计列表
         │       ├── Tabs.vue  # 标签页
         │       ├── ThemePickerDialog.vue  # 主题选择
+        │       ├── TimelineList.vue  # 定高行时间轴列表
         │       ├── TodoBell.vue  # 待处理胶囊
         │       ├── ViewSwitch.vue  # 视图切换
         │       └── WeekSwitcher.vue  # 周切换条
@@ -48,13 +49,13 @@ classnest/
 
 通用 props / emits（如 `visible`、`editingRecord`、`confirm`、`cancel`）的含义见 [components/README.md](./README.md) 的「通用对外接口标准」；本节只补充组件特有接口。
 
-22 个通用件，被各页面与弹窗复用。条目统一：定位 / 对外接口 / 内部实现 / 使用方与注意点。
+23 个通用件，被各页面与弹窗复用。条目统一：定位 / 对外接口 / 内部实现 / 使用方与注意点。
 
 ---
 
 ## 综合概述
 
-- **定位**：基础通用件（`components/base/`），22 个组件覆盖弹窗外壳、表单控件、通知、图标、时间轴与空态。
+- **定位**：基础通用件（`components/base/`），23 个组件覆盖弹窗外壳、表单控件、通知、图标、时间轴与空态。
 - **公共逻辑**：对外接口遵守 [components/README.md](./README.md) 的「通用对外接口标准」；弹窗统一用 `DialogShell`（弹窗外壳组件），图标统一用 `IconGlyph`（统一图标组件），通知统一走 `useNotification()`（全局通知组合式函数）。
 - **局限**：本页只补充组件特有接口，通用 props / emits 的含义见 README，不重复；主题实现见 [misc.md](../misc.md)。
 
@@ -187,6 +188,12 @@ classnest/
 - **定位**：设置页的主题预览与切换（base / glass / glass2），豁免遮罩脉冲。
 - **对外接口**：`emits: close`；内部持有各主题预览色（`base/glass/glass2`）。
 - **使用方**：`SettingsView`（外观设置）。
+
+### [TimelineList.vue](../../../../student-frontend/src/components/base/TimelineList.vue) · 定高行时间轴列表
+- **定位**：只负责「滚动 + 可见窗口 + 行框 + 圆点竖线」的时间轴容器，行内容由调用方用 `#row` 插槽给出。MCP 提案「已处理」与「访问记录」共用，两处此前各写一份「定高 + 垫片 + 滚动监听」。
+- **对外接口**：`props: items / rowHeight(56) / rowGap(0) / keyOf(必填) / dotClass / dotFill('primary') / listLabel`；插槽 `row`（`item`）、`empty`（加载中 / 失败 / 暂无由调用方决定）。
+- **内部实现**：定高行 → 行位置 = `index × step`，窗口由 [`utils/virtualRows.js`](../../../../student-frontend/src/utils/virtualRows.js) 的 `visibleFixedRows` 算出（上下垫片撑住滚动条，不用绝对定位）。窗口结果存 `shallowRef` 且**只在 `start/end/contentH` 真的变了才换引用** —— 滚动一屏才换一行，但 `scroll` 事件每帧都来，用 `computed` 会让 50+ 行 vnode 每帧重新 diff、插槽函数跟着重跑。行高必须固定，内容超出由 `.tl-row` 的 `overflow: hidden` 裁掉。
+- **使用方**：`McpProposalsDialog`（已处理）、`AccessLogDialog`（访问记录）。两处都传 `:row-height="56"`。
 
 ### [ViewSwitch.vue](../../../../student-frontend/src/components/base/ViewSwitch.vue) · 视图切换
 - **定位**：两态/多态切换控件（相册「时间轴 / 相册」、新建相册「文件夹 / 其他相册」）。

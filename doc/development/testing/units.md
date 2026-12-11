@@ -58,6 +58,8 @@ classnest/
         │   ├── ai-privacy-outbound.test.js  # 脱敏异常不发原文 + 附件文件名出站替换（1-9 / #1）
         │   ├── ai-dev-prompt.test.js  # 开发提示词只在源码模式注入：默认生产版 + 打包运行时双保险 + 变异反证
         │   ├── ai-read-tables-known.test.js  # AI 表名单不许手抄出幻觉表（V9-I-75）：三个名单的键都必须在 tableRegistry；每个可读表空库真 SELECT 一次；可写表必须在可读名单里
+        │   ├── ai-page-context.test.js  # 页面感知：白名单键才有提示、脏值等于没传；表名与写权限标注和全局名单对账；页面键必须出现在 router 的 name 里
+        │   ├── ai-message-page.test.js  # 提问页留档：新库带 page 列、索引库跑同一条版本链不炸、脏值落空串、模型侧读不到这一列
         │   ├── ai-privacy-wiring.test.js  # AI 数据保护第 2 批：存储开关 + 最小闭环接线
         │   ├── ai-privacy.test.js  # AI 数据保护第 1 批：纯模块判据，不接线、零行为变化
         │   ├── ai-read-scope-gate.test.js  # AI 读权限闸门覆盖派生读工具（1-6 / #38）
@@ -73,6 +75,7 @@ classnest/
         │   ├── mcp-privacy-split.test.js  # 数据保护「分权」：AI 与 MCP 各一份配置
         │   ├── mcp-privacy.test.js  # U6：数据保护真正作用于 MCP 读写（不是假开关）
         │   ├── mcp-proposal-history.test.js  # 提案的「未处理 / 已处理」两栏与保留条数
+        │   ├── mcp-proposal-undo.test.js  # 提案可撤销重做：单条/批量/删除回原值、重复撤销不重复改、入口只给 confirmed
         │   ├── mcp-rate-limit.test.js  # 方向 B：工具调用频率闸门
         │   ├── mcp-read-scope.test.js  # U7：按表「完全禁止 AI 读取」在 MCP 三处读入口强制执行
         │   ├── mcp-server.test.js  # 方向 B（班集作为 MCP 服务端）端到端验证
@@ -99,7 +102,8 @@ classnest/
         │   ├── album-virtual-all.test.js  # 虚拟相册整册全选（all_from 由后端展开）
         │   ├── thumb-purge.test.js  # 「清理图片微缩图」只删文件
         │   ├── thumb-sweep.test.js  # 「回收孤儿微缩图」的对账与删除
-        │   └── album-delete-compensation.test.js  # 删除照片双写失败补偿（2-5 / #13）
+        │   ├── album-delete-compensation.test.js  # 删除照片双写失败补偿（2-5 / #13）
+        │   └── album-dead-photo-restore.test.js  # 强杀半状态自愈：索引在、文件已进回收站时读路径搬回；无归档仍 404，不猜不造
         ├── backend/
         │   ├── ai-message-length.test.js  # 带图消息不被纯文本上限拦在库外：按内容形态选上限（20 万 / 12MB）+ 变异反证
         │   ├── api-proxy.test.js  # B1 的 /api 同源代理（v6 · 2-15）：只代 /api 与 /api/*、目标 URL 保留 query、方法/请求体/响应流透传、Host/Content-Length 被清理、后端不可达回 503
@@ -110,6 +114,8 @@ classnest/
         │   ├── uploads-slug-guard.test.js  # 按班上传目录守卫：URL 班级号 != 媒体凭据 dbSlug 必须 401，防改 URL 串班读收据
         │   ├── undo-file-pending.test.js  # 文件补偿失败落成待办：入队去重、扫描收敛、到顶标 dead、未知 op 留痕
         │   ├── undo-photo-leftover.test.js  # 照片撤销/重做的文件补偿失败必须透传 leftover，不再只打日志
+        │   ├── trash-recycle-ops.test.js  # 回收站恢复/删除/打包下载：一次磁盘中转、两处删除都二次确认、服务层不受展示上限
+        │   ├── album-trash-restore.test.js  # 相册回收站恢复：按撤销记录还原原路径+索引，无记录时明确失败不造死索引
         │   ├── backend-boundary.test.js  # 写入边界与实际结构脱节：①PATCH /cell 是唯一不经过 normalizeSeats…
         │   ├── backend-consistency.test.js  # 跨库写补偿与信号透传：①PUT /username 的用户名存在两处（index.db 的 …
         │   ├── backend-date.test.js  # 后端日期工具（student-backend/utils/date.js）的回归。这些函数此…
@@ -425,7 +431,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），526 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），532 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -450,7 +456,7 @@ classnest/
 | [`backend-origin.test.js`](../../../testjs/units/backend/backend-origin.test.js) | B1 地址口径（v6 · 2-15）：`apiBaseUrl()` 永远相对路径、`mediaBaseUrl()` 打包补后端绝对地址；httpClient/apiUrl/secureChannel 共用一份；`app://` 协议必须代理 `/api`，主窗口/引导/挂件保持 `app://local` 不换源 | 前端 ESM 动态 `import()` + 源码接线判据；4 条用例 |
 | [`frontend.test.js`](../../../testjs/units/ui/frontend.test.js) | 前端纯函数：图表命中（分带/行/饼扇区/图例）、AI 图表数据解析（类型白名单、项数上限、饼图 Top N + 其他）、热力配色、`collectPdfText` 边界（循环引用/超深递归/空输入）、表格关键字过滤与「无结果」判定 | 前端是 ESM，用 `pathToFileURL` + 动态 `import()` |
 | [`sweep-fixes-b19.test.js`](../../../testjs/units/runtime/sweep-fixes-b19.test.js) | **批 19 基础组件与前端工具的回归**（表驱动 + 真跑源码）：①写请求重发守卫的默认值必须只放行 GET/HEAD（子窗口没传守卫时，写请求在后端重连期间不能重发，否则重复落库）；②字体必须走 `new URL(..., import.meta.url)`（`public/` 下的资源 Vite 不加 content hash → 换字体后仍命中旧缓存）；③明文模式不把登录 JWT 拼进图片 URL（改靠 httpOnly Cookie 同源带凭据）；④`serialSaver` 的静默期要合并连续输入，且 `dirty` 必须在等待**之后**清（反了会多存一轮）；⑤`tableSearch` 的小写缓存必须按原值失效（只看关键字命中会让改过的值搜不到）；⑥`IconGlyph` 的 84 项 `MAP` 不能在 `<script setup>` 里（每实例重建）；⑦`AppSelect` 键盘打开要先初始化 `hoverIdx`（否则二次 Enter 变成 `commit(-1)`）；⑧`rowHeights` 只删失效键、不清空（清空会让滚动位置跳变）；⑨请假编辑模式 `student_id` 为空时不发起保存；⑩`undo_history` 与 `album_photos` 的覆盖索引要真建出来 | 静态形态用 `STATIC_CASES` 表驱动（`forbid` 去注释后匹配、`mustHave` 看全文、`mustNotBeInSetup` 只切 `<script setup>` 块、`minCount` 防「只改一处」）；行为侧用 `new Function` 抽出 `defaultWriteRetryGuard` 的真实函数体、用 `import()` 真跑 `tableSearch` / `serialSaver`；18 条用例 |
-| [`backend-date.test.js`](../../../testjs/units/backend/backend-date.test.js) | **后端日期工具（`student-backend/utils/date.js`）的回归**。这些函数此前在 `routes/duty.js`、`routes/seats.js` 各有一份逐字重复的私有副本，`ai.dataRoutes.js` 还有第三份 `mondayOf`——三份拷贝、零测试。本文件锁三件事：①本地时区口径（`toISOString` 是 UTC，东八区 00:00–08:00 会得到「昨天」）；②`mondayOf` 的周一归属（周日归**上一周**），且传 `Date` 时**不得就地改写**调用方对象（`snapshotBeforeWrite` 后面还要用同一个 `Date` 取快照日期）；③静态守卫——路由层不许再复制一份日期函数，草稿 `savedAt` 不许退回 `toISOString` |
+| [`backend-date.test.js`](../../../testjs/units/backend/backend-date.test.js) | **后端日期工具（`student-backend/utils/date.js`）的回归**。这些函数此前在 `routes/duty.js`、`routes/seats.js` 各有一份逐字重复的私有副本，`ai.dataRoutes.js` 还有第三份 `mondayOf`——三份拷贝、零测试。本文件锁三件事：①本地时区口径（`toISOString` 是 UTC，东八区 00:00–08:00 会得到「昨天」）；②`mondayOf` 的周一归属（周日归**上一周**），且传 `Date` 时**不得就地改写**调用方对象（`snapshotBeforeWrite` 后面还要用同一个 `Date` 取快照日期）；③静态守卫——路由层不许再复制一份日期函数，草稿 `savedAt` 必须是 ISO 8601 UTC（带 Z），不许退回本地无后缀串（2026-12-11 统一时间戳口径，展示层 `new Date()` 转本地） |
 | [`leave-state.test.js`](../../../testjs/units/duty/leave-state.test.js) | **「今天在不在校」的唯一口径**（`utils/leaveState.js`）。回归首页右上角「请假 N」和下面「今日请假」卡片对不上的问题：数字数的是「所有 状态=请假中」（不看日期），卡片筛的是「开始时间=今天」，跨天假只进数字不进卡片。归一后为「状态=请假中 且 开始时间 ≤ 今天 ≤ 结束时间（首尾都算）」，并覆盖提前登记（不算）、过期未销假（不算）、`Date`/带时间串入参、脏数据。末尾静态守卫：首页与桌面挂件都不许再自己写 `状态 === '请假中'` |
 | [`widget-capture.test.js`](../../../testjs/units/desktop/widget-capture.test.js) | **浮窗截屏必须「自己先藏好」**。工具箱浮窗是 `transparent: true`，Windows 上 `setOpacity` 对透明窗口不生效——主进程 `hideWidget`（`setOpacity(0)` + 等 150ms）等于没做，便签窗口那张「加载中」卡片就这样被拍进了自己的注释背景。判据锁调用形态（画面没法在单测里验）：所有浮窗截屏调用方都必须 `from './captureHide.js'` 引入并用 `hideForCapture/restoreAfterCapture`，且传 `hideWidget:false`，不许自己再写一份 `documentElement.style.visibility` |
 | [`smart-group.test.js`](../../../testjs/units/ai/smart-group.test.js) | **智能分组算法（`SmartGroupDialog.pipeline.js`）的回归**：这套算法此前一条单测都没有，于是 `single` 模式在男女比例悬殊时会**静默丢学生**（4 男 4 女分 3 组少 1 人、10 男 1 女分 3 组少 2 人，界面上完全看不出来）。三条判据：①**守恒** —— 任意人数/组数组合下，分配后人数必须恰好等于名册人数；②**语义** —— `G ≥ 2` 时不能出现混性别组；③**均匀** —— 同一性别池内各组人数差 ≤ 1（跨池不能比：5 男 1 女分 3 组时男生组必然 5 人、女生组 1 人）。另含 `G = 1` 边界（男女混合物理上分不开 → 全部塞进唯一那组、满足率如实记 0 而不是谎报 100%）与 1~12 人 × 1~5 组笛卡尔积穷举 | 用 `{ value }` 形状模拟组件的 ref 上下文，经 `pathToFileURL + import()` 真跑源码；判据能区分「改了」与「没改」——把容量退回全局 `target`、把丢弃 `break` 加回去、删掉 `G < 2` 特判，三者都会让测试变红（见 `mutate-sweep-b19.cjs` 的同类做法）；13 条用例 |

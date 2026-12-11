@@ -2,9 +2,11 @@
   <!-- 数据访问记录弹窗：读 + 写合成一条时间线，两个入口共用，source 固定各自一侧
        （AI 只看 ai、MCP 只看 mcp）。全部来源的总览在「设置 → 更改审查」。
        这里的「写」不复制数据：已执行的写来自 undo_history，未执行的来自 MCP 提案，
-       所以同一件事只会出现一次（确认提案后，pending 行换成已执行行）。 -->
+       所以同一件事只会出现一次（确认提案后，pending 行换成已执行行）。
+       本弹窗只做审计：被拒绝、过期、执行失败的提案不进来（它们不留 undo_history），
+       决策与撤销在「MCP 提案」弹窗，两处口径不同。 -->
   <DialogShell :visible="visible" :z-index="zIndex" overlay-class="bg-black/50" @overlay="close">
-    <div class="dialog-card bg-surface rounded-lg border border-border shadow-lg p-5 flex flex-col access-dialog">
+    <div ref="cardRef" class="dialog-card bg-surface rounded-lg border border-border shadow-lg p-5 flex flex-col access-dialog">
       <div class="flex items-center justify-between gap-3 mb-2 flex-shrink-0">
         <div class="flex items-center gap-1.5 min-w-0">
           <IconGlyph :name="source === 'mcp' ? 'brain' : 'ai'" :size="18" />
@@ -27,29 +29,31 @@
         </label>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto app-custom-scroll pr-1">
-        <p v-if="error" class="text-sm text-danger py-6 text-center">{{ error }}</p>
-        <p v-else-if="loading && !logs.length" class="text-sm text-text-muted py-8 text-center">正在读取记录…</p>
-        <p v-else-if="!logs.length" class="text-sm text-text-muted py-8 text-center leading-relaxed">
-          {{ onlyAbnormal ? '没有「被拒」或「失败」的记录 —— 说明没有请求被挡下来。' : emptyText }}
-        </p>
-        <ul v-else class="access-tl">
-          <li v-for="row in logs" :key="row.id" class="access-tl-row">
-            <span class="access-tl-gutter"><i class="access-tl-dot" :class="dotClass(row)"></i></span>
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-xs text-text-muted tabular-nums flex-none">{{ fmtTime(row.at) }}</span>
-                <span class="access-act" :class="{ 'is-write': row.kind === 'write', 'is-pending': row.kind === 'proposal' }">{{ toolLabel(row.tool) }}</span>
-                <span class="text-sm text-text truncate">{{ titleText(row) }}</span>
-                <span class="text-xs text-text-muted flex-none">{{ metaText(row) }}</span>
-                <span v-if="row.result !== 'ok'" class="access-badge" :class="row.result">{{ resultLabel(row.result) }}</span>
-              </div>
-              <p v-if="row.actor" class="text-[11px] text-text-muted truncate mt-0.5">{{ actorText(row.actor) }}</p>
-              <p v-if="row.reason" class="text-[11px] text-text-muted truncate mt-0.5" :title="row.reason">{{ row.reason }}</p>
-            </div>
-          </li>
-        </ul>
-      </div>
+      <p v-if="error" class="text-sm text-danger py-2 text-center flex-shrink-0">{{ error }}</p>
+      <!-- 只读流水也走定高行 + 行虚拟滚动：行数上限 200（跨来源合并最多 480），
+           不必为了偶尔的多一行来源/原因说明就把整表挂成 DOM。第二行由 sourceLine 压成一行。
+           行高 56 = 第一行 20（徽标 / 动作标签）+ 间距 2 + 第二行 16 + 内边距 14，
+           与改动前「访问记录」的 7px 行内边距一致；给小了会裁掉第二行下半截。 -->
+      <TimelineList :items="logs" :row-height="56" :key-of="(r) => r.id" :dot-class="dotClass"
+        dot-fill="primary" list-label="访问记录">
+        <template #row="{ item: row }">
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-text-muted tabular-nums flex-none">{{ fmtTime(row.at) }}</span>
+            <span class="access-act" :class="{ 'is-write': row.kind === 'write', 'is-pending': row.kind === 'proposal' }">{{ toolLabel(row.tool) }}</span>
+            <span class="text-sm text-text truncate">{{ titleText(row) }}</span>
+            <span class="text-xs text-text-muted flex-none">{{ metaText(row) }}</span>
+            <span v-if="row.result !== 'ok'" class="access-badge" :class="row.result">{{ resultLabel(row.result) }}</span>
+          </div>
+          <p v-if="sourceLine(row)" class="text-xs text-text-muted truncate mt-0.5" :title="sourceLine(row)">{{ sourceLine(row) }}</p>
+        </template>
+        <template #empty>
+          <p v-if="loading && !logs.length" class="text-sm text-text-muted py-8 text-center">正在读取记录…</p>
+          <!-- 读取失败由上方那行红字说明，这里不再叠一句「暂无记录」 -->
+          <p v-else-if="!error" class="text-sm text-text-muted py-8 text-center leading-relaxed">
+            {{ onlyAbnormal ? '没有「被拒」或「失败」的记录 —— 说明没有请求被挡下来。' : emptyText }}
+          </p>
+        </template>
+      </TimelineList>
 
       <!-- 记录设置：两个入口共用一份（同一张表，规则不该有两套），所以这里注明 -->
       <div class="border-t border-border mt-3 pt-3 flex items-center gap-2 flex-wrap text-xs text-text-muted flex-shrink-0">
@@ -77,12 +81,14 @@
 <script setup vapor>
 import { computed, ref, watch } from 'vue'
 import DialogShell from '../base/DialogShell.vue'
+import TimelineList from '../base/TimelineList.vue'
 import IconGlyph from '../base/IconGlyph.vue'
 import AppHelp from '../base/AppHelp.vue'
 import AppSelect from '../base/AppSelect.vue'
 import ConfirmDialog from '../base/ConfirmDialog.vue'
 import { useNotification } from '../../composables/useNotification.js'
 import { useAccessLog } from '../../composables/useAccessLog.js'
+import { useCardHeightAnimation } from '../../composables/useCardHeightAnimation.js'
 import { LABELS } from '../../composables/ai/aiConstants.js'
 
 const props = defineProps({
@@ -99,6 +105,14 @@ const {
   logs, total, retentionTotal, summary, config, loading, error, load, saveConfig, clear,
 } = useAccessLog(props.source)
 
+// 弹窗高度过渡：切「仅看被拒与失败」、清空记录时卡片高度会瞬跳，交给 ResizeObserver
+// 跟卡片自身高度 —— 与收据 / 导出同款公用动画，见 composables/useCardHeightAnimation.js
+// skipFirst：打开那一次不播。卡片是内容撑高的（max-height: 86vh），打开时先只有
+// 「正在读取记录…」的一小条，数据回来才长到满高；那 260ms 的生长动画没人看得到，
+// 却要每帧重排整张卡（列表 50+ 行 + 玻璃主题的整卡重绘），点开就是一下顿挫。
+const cardRef = ref(null)
+useCardHeightAnimation(cardRef, { skipFirst: true })
+
 const onlyAbnormal = ref(false)
 const askClear = ref(false)
 
@@ -108,6 +122,7 @@ const helpText = [
   '读和写都在这里；统计窗口为最近 7 天。',
   '写入不重复存：已执行的写来自「更改审查」，未执行的是待确认提案。',
   '不记数据内容，只有表名、条数和结果；回退请用「设置 → 更改审查」。',
+  '被拒绝、过期、执行失败的提案不在此处，见「MCP 提案」；那边是决策记录，可撤销。',
 ].join('\n\n')
 
 const emptyText = '暂无记录'
@@ -181,6 +196,12 @@ function metaText(row) {
   return row.detail || ''
 }
 
+// 第二行压成一行（行高固定 44）：异常原因优先，其次来源。完整文本由 title 兜住，
+// 不再为「来源」和「原因」各占一行 —— 那样行高不定，就没法走行虚拟滚动。
+function sourceLine(row) {
+  return [row.reason || '', row.actor ? actorText(row.actor) : ''].filter(Boolean).join(' · ')
+}
+
 function actorText(actor) {
   return props.source === 'mcp' ? `令牌 · ${actor}` : `对话 · ${actor}`
 }
@@ -189,11 +210,12 @@ function resultLabel(r) {
   return { denied: '已拒绝', failed: '失败', undone: '已撤销', pending: '待确认' }[r] || ''
 }
 
-// 圆点：读=主色实心；写=成功色实心；已撤销/待确认/被拒/失败=空心，颜色只做提示
+// 圆点（通用状态名交给 TimelineList）：读=主色实心；写=成功色实心；
+// 已撤销/待确认/被拒/失败=空心，颜色只做提示
 function dotClass(row) {
   const r = row.result
-  if (r === 'ok') return row.kind === 'write' ? 'is-write' : ''
-  return { denied: 'is-denied', failed: 'is-failed', undone: 'is-undone', pending: 'is-pending' }[r] || ''
+  if (r === 'ok') return row.kind === 'write' ? 'is-success' : ''
+  return { denied: 'is-warn', failed: 'is-danger', undone: 'is-muted', pending: 'is-warn' }[r] || ''
 }
 
 function fmtTime(iso) {
@@ -281,71 +303,6 @@ function close() { emit('close') }
   max-height: 86vh;
 }
 
-/* ===== 时间轴：与「更改审查」同一种语言（圆点 + 竖线），但这里是只读记录 ===== */
-.access-tl {
-  --line: var(--color-border, #e5e7eb);
-  padding: 2px 0;
-}
-.access-tl-row {
-  display: flex;
-  gap: 10px;
-  padding: 7px 4px;
-  border-radius: var(--radius-control, 6px);
-}
-.access-tl-row:hover {
-  background: color-mix(in srgb, var(--color-text, #111827) 4%, transparent);
-}
-.access-tl-gutter {
-  position: relative;
-  width: 12px;
-  flex: none;
-  display: flex;
-  justify-content: center;
-}
-/* 竖线画在 gutter 上；首行从圆点起、末行到圆点止，两端不悬空 */
-.access-tl-gutter::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 1px;
-  background: var(--line);
-  top: 0;
-  bottom: 0;
-}
-.access-tl-row:first-child .access-tl-gutter::before { top: 50%; }
-.access-tl-row:last-child .access-tl-gutter::before { bottom: 50%; }
-.access-tl-row:only-child .access-tl-gutter::before { display: none; }
-.access-tl-dot {
-  position: relative;
-  z-index: 1;
-  width: 7px;
-  height: 7px;
-  margin-top: 7px;
-  border-radius: 999px;
-  background: var(--color-primary, #3b82f6);
-  box-shadow: 0 0 0 3px var(--color-surface, #fff);
-}
-/* 被拒 / 失败用空心点：颜色只做提示，不做第二套配色，保持和时间轴同一套语言 */
-.access-tl-dot.is-denied {
-  background: var(--color-surface, #fff);
-  border: 1.5px solid var(--color-warning, #f59e0b);
-}
-.access-tl-dot.is-failed {
-  background: var(--color-surface, #fff);
-  border: 1.5px solid var(--color-danger, #ef4444);
-}
-/* 写入：成功色实心 —— 与「读」的蓝点区分开，但不做成第二套视觉语言 */
-.access-tl-dot.is-write { background: var(--color-success, #22c55e); }
-.access-tl-dot.is-undone {
-  background: var(--color-surface, #fff);
-  border: 1.5px solid var(--color-border-strong, #9ca3af);
-}
-.access-tl-dot.is-pending {
-  background: var(--color-surface, #fff);
-  border: 1.5px solid var(--color-warning, #f59e0b);
-}
-
 /* 动作：小号同色系标签，不用来源色标（这里来源是固定的，标了也没信息量） */
 .access-act {
   flex: none;
@@ -367,7 +324,7 @@ function close() { emit('close') }
 }
 .access-badge {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 1.5;
   padding: 0 6px;
   border-radius: 999px;

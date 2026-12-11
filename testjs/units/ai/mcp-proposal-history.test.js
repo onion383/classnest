@@ -20,6 +20,9 @@ const { createBackendDb, ROOT, backendRequire } = require('#testjs/units/_db-exp
 
 const BACKEND = abs('student-backend')
 const DIALOG = abs('student-frontend/src/components/data-manage/McpProposalsDialog.vue')
+// 定高行虚拟滚动的唯一实现，两个时间轴（提案已处理 / 访问记录）都走它
+const LIST = abs('student-frontend/src/components/base/TimelineList.vue')
+const ACCESS = abs('student-frontend/src/components/data-manage/AccessLogDialog.vue')
 
 function seedProposal(proposals, db, { operation = 'update', decidedAt = null, status = null } = {}) {
   const id = proposals.create({
@@ -200,39 +203,69 @@ test('提案弹窗：刷新要给反馈，打开时不要弹「已刷新」', ()
   assert.ok(!/catch\s*\(/.test(loadBlocks), 'load 不该内部吞错，交给 refreshAll 汇总')
 })
 
-test('已处理栏走行虚拟滚动，未处理栏不走', () => {
-  // 已处理可以堆到几百条，全量挂 DOM 没必要；未处理的卡片必须完整显示 diff、
-  // 高度随内容变 —— 那正是行高不定的情形，塞进固定步长会错行。所以只对已处理切片。
-  const src = fs.readFileSync(DIALOG, 'utf8')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#onScroll
-  assert.match(src, /@scroll="onScroll"/, '滚动容器要接滚动事件')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
-  assert.match(src, /doneView\.padTop/, '上方垫片')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
-  assert.match(src, /doneView\.padBottom/, '下方垫片')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
-  assert.match(src, /\.prop-card \{ height: \d+px; \}/, '卡片必须定高（虚拟滚动的先决条件）')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
-  assert.match(src, /visibleFixedRows\(/, '计算走共享纯函数')
+test('两条时间轴共用一份定高行虚拟滚动，未处理栏不走', () => {
+  // 已处理可堆到几百条；访问记录上限 200（跨来源合并最多 480）。两处原各写一份
+  // 「定高 + 垫片 + 滚动监听」，行高还要靠注释提醒同步常量。现在实现只有一份：
+  // TimelineList，行高由 row-height 内联，两个消费者只传参。
+  const listSrc = fs.readFileSync(LIST, 'utf8')
+  // @pin student-frontend/src/components/base/TimelineList.vue#onScroll
+  assert.match(listSrc, /@scroll="onScroll"/, '滚动容器要接滚动事件')
+  // 不写死变量名：窗口结果由 computed 换成「只在窗口移动时才换引用的 shallowRef」时，
+  // 前缀从 view. 变成 win.，用变量名当锚点会让守卫变成「改个名字就红」的假失败。
+  // @pin student-frontend/src/components/base/TimelineList.vue#*
+  assert.match(listSrc, /\.padTop/, '上方垫片')
+  // @pin student-frontend/src/components/base/TimelineList.vue#*
+  assert.match(listSrc, /\.padBottom/, '下方垫片')
+  // @pin student-frontend/src/components/base/TimelineList.vue#*
+  assert.match(listSrc, /visibleFixedRows\(/, '计算走共享纯函数')
+  // 行高必须是内联定长：写在 CSS 里就会出现「第二个常量」，改一处忘另一处
+  // @pin student-frontend/src/components/base/TimelineList.vue#*
+  assert.match(listSrc, /height: `\$\{rowHeight\}px`/, '行高要由 row-height 决定，不是随内容')
+  // 定高行的先决条件：内容超出必须裁掉，否则一行撑高、index*step 直接错位
+  // @pin student-frontend/src/components/base/TimelineList.vue#*
+  assert.match(listSrc, /overflow: hidden/, '内容超出要裁掉，否则定高行会被撑开')
 
-  // 未处理区块不许出现垫片：那一段要全量渲染
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
+  const src = fs.readFileSync(DIALOG, 'utf8')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
+  assert.match(src, /<TimelineList[^>]*:row-height="56"/s, '已处理走共享列表组件，行高 56')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
+  assert.ok(!/padTop|padBottom|visibleFixedRows/.test(src), '弹窗自己不再算窗口，虚拟滚动只有一处实现')
+
+  // 访问记录同样走这一份实现：旧的 .access-tl 必须一并删掉，否则两份 CSS 会各自漂移
+  // @pin student-frontend/src/components/data-manage/AccessLogDialog.vue#*
+  const accessSrc = fs.readFileSync(ACCESS, 'utf8')
+  // @pin student-frontend/src/components/data-manage/AccessLogDialog.vue#*
+  assert.match(accessSrc, /<TimelineList[^>]*:row-height="56"/s, '访问记录也走同一个列表组件')
+  // @pin student-frontend/src/components/data-manage/AccessLogDialog.vue#*
+  assert.ok(!/access-tl/.test(accessSrc), '旧的时间轴样式要删干净（留一半就会改一处忘另一处）')
+
+  // 访问记录弹窗的高度随内容变（读取中→列表、切「仅看被拒与失败」、清空记录），
+  // 必须接公用卡片高度动画，否则整块窗瞬跳。与「MCP 提案」不同：那边两栏切换内容高度差
+  // 太大，固定 height 更稳；这边没有栏切换，跟高度动画（收据 / 导出同款）。
+  // 只传 :visible 由 DialogShell 播开合动画 —— 外面再套 v-if 会连壳一起卸掉，动画无从谈起。
+  // @pin student-frontend/src/components/data-manage/AccessLogDialog.vue#cardRef
+  assert.match(accessSrc, /ref="cardRef"[^>]*class="dialog-card/, '卡片要挂 cardRef（动画观察的就是这个元素）')
+  // 允许带选项（skipFirst：打开那一次不播生长动画），但必须还是这个组合式、还是这张卡
+  // @pin student-frontend/src/components/data-manage/AccessLogDialog.vue#cardRef
+  assert.match(accessSrc, /useCardHeightAnimation\(cardRef[,)]/, '卡片高度变化要走公用动画，不能瞬跳')
+
+  // 未处理区块不许进共享列表：卡片高度随 diff 变，定高会把改动内容裁掉
   const pStart = src.indexOf("tab === 'pending'")
   const dStart = src.indexOf('<!-- 已处理')
+  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   assert.ok(pStart > 0 && dStart > pStart, '找不到未处理区块')
   const block = src.slice(pStart, dStart)
-  assert.ok(!/padTop|padBottom/.test(block), '未处理栏不该有垫片')
+  assert.ok(!/TimelineList|padTop|padBottom/.test(block), '未处理栏要全量渲染、不能塞进定高列表')
 
   // 弹窗固定尺寸（2026-12-03 用户报切两栏窗口跳）：两栏内容高度不同，面板必须给固定 height，
-  // 滚动交给内层 flex-1 容器。max-height 会让面板随内容伸缩 —— 切 tab 就跳一下。
-  // 与上面同一用例（同读一个 .vue 文件），不单开纯读用例。
+  // 滚动交给内层容器。max-height 会让面板随内容伸缩 —— 切 tab 就跳一下。
   // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
   const rule = src.match(/\.mcp-dialog\s*\{[^}]*\}/)
   assert.ok(rule, '找不到 .mcp-dialog 样式')
   // max-height 里也含 "height:" 子串，必须锚定分号边界，确认是独立的 height 声明
   assert.match(rule[0], /(?:^|;\s*)height:\s*min\(\d+vh,\s*\d+px\)/, '弹窗高度必须固定，不能随内容伸缩')
   assert.doesNotMatch(rule[0], /max-height:\s*min\(/, '不能用 max-height——内容少时窗口会缩，切 tab 就跳')
-  // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#*
-  assert.match(src, /ref="scrollEl"[^>]*flex-1 min-h-0 overflow-y-auto/, '滚动容器要吃满剩余高度并可滚动')
   // 变异反证：把固定高度改回 max-height 后，上面的判据必须红（否则恒绿）
   const mutated = src.replace(/(height:\s*min\(\d+vh,\s*\d+px\));\s*max-height:\s*none;/, 'max-height: $1;')
   assert.notEqual(mutated, src, '变异没生效，先检查替换串')

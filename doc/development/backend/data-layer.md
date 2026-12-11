@@ -97,14 +97,14 @@ flowchart LR
 
 ### 5. 表结构（[`schema/`](../../../student-backend/schema/schema.js)）
 
-`initSchema(conn)` 对任一班主任库建表，全部 `CREATE TABLE IF NOT EXISTS`；每次打开连接都会执行（老库缺的新表会补建；已有表不补列，见下方「迁移方式」）。
+`initSchema(conn)` 对任一班主任库建表，全部 `CREATE TABLE IF NOT EXISTS`；每次打开连接都会执行（旧库缺的新表会补建；已有表不补列，见下方「迁移方式」）。
 
 | 文件 | 主要表 |
 | --- | --- |
 | [`schema.core.js`](../../../student-backend/schema/schema.core.js) | `students`（学生）、`table_meta`（表元数据）、`users`（用户） |
 | [`schema.fee.js`](../../../student-backend/schema/schema.fee.js) / [`schema.leave.js`](../../../student-backend/schema/schema.leave.js) / [`schema.score.js`](../../../student-backend/schema/schema.score.js) | 班费、请假、分数 |
 | [`schema.schedule.js`](../../../student-backend/schema/schema.schedule.js) / [`schema.seat.js`](../../../student-backend/schema/schema.seat.js) / [`schema.duty.js`](../../../student-backend/schema/schema.duty.js) | 物理槽位表 `*_slots`（按 kind 分行）+ 逻辑名只读视图（`schedule` / `master_schedule` / `duty_layout` / `seat_template` 等），写入走 [`services/slotStore.js`](../../../student-backend/services/slotStore.js) |
-| [`schemaUtil.js`](../../../student-backend/schema/schemaUtil.js) | 建表前小工具 `dropObjectIfExists(conn, name)`：按 `sqlite_master` 里的**真实类型**删除同名对象。`IF EXISTS` 只抑制「不存在」，**不抑制「类型不对」** —— 老库里这些名字可能还是表（如 `schedule` 拆分前），`DROP VIEW IF EXISTS schedule` 会抛 `use DROP TABLE to delete table schedule`，导致 `initSchema` 批量语句中断、库打不开，且报错指不到是哪个名字型不对 |
+| [`schemaUtil.js`](../../../student-backend/schema/schemaUtil.js) | 建表前小工具 `dropObjectIfExists(conn, name)`：按 `sqlite_master` 里的**真实类型**删除同名对象。`IF EXISTS` 只抑制「不存在」，**不抑制「类型不对」** —— 旧库里这些名字可能还是表（如 `schedule` 拆分前），`DROP VIEW IF EXISTS schedule` 会抛 `use DROP TABLE to delete table schedule`，导致 `initSchema` 批量语句中断、库打不开，且报错指不到是哪个名字型不对 |
 | [`schema.history.js`](../../../student-backend/schema/schema.history.js) | `domain_history`（三域历史合并）+ `schedule_history` / `duty_history` / `seat_history` 只读视图 |
 | [`schema.group.js`](../../../student-backend/schema/schema.group.js) | 分组维度/小组/成员 |
 | [`schema.cadre.js`](../../../student-backend/schema/schema.cadre.js) | 班干部职务与成员 |
@@ -127,9 +127,10 @@ flowchart LR
 #### [`schema/tableRegistry.js`](../../../student-backend/schema/tableRegistry.js) · 表名的唯一名单
 
 - **定位**：物理表名、逻辑表名（`slotStore` 的 kind 键）与业务白名单的唯一来源（v6 · 6-2）。
-- **导出**：`PHYSICAL`（按 schema 文件分组）、`ALL_PHYSICAL`、`LOGICAL`（逻辑表 → 物理表）、`ALL_LOGICAL`、`GENERIC_CRUD_TABLES`、`UNDO_WRITE_TABLES`、`UNDO_DOC_TABLES`、`AI_SEARCH_TABLES`、`AI_CHECK_RULE_TABLES`、`AI_SCORE_TABLES`、`DUTY_TABLES`、`SEAT_CURRENT_SLOTS`、`HISTORY_VIEWS`、`isKnownName(name)`。
+- **导出**：`PHYSICAL`（按 schema 文件分组）、`ALL_PHYSICAL`、`LOGICAL`（逻辑表 → 物理表）、`ALL_LOGICAL`、`GENERIC_CRUD_TABLES`、`UNDO_WRITE_TABLES`、`UNDO_DOC_TABLES`、`AI_SEARCH_TABLES`、`AI_CHECK_RULE_TABLES`、`AI_SCORE_TABLES`、`DUTY_TABLES`、`SEAT_CURRENT_SLOTS`、`HISTORY_VIEWS`、`CONTRACT`、`isKnownName(name)`。
 - **单列一份的理由**：表名此前只存在于 DDL 文本与四份白名单数组里，抄漏一处不会报错，只表现为「撤销少记一条 / AI 少查一张表」。本文件只放名字、不 `require` 任何模块 —— 它要被业务代码、路由、单测与 `eslint.config.mjs` 同时引用，带副作用会把 db 拖进纯计算场景。
 - **注意事项**：`PHYSICAL` 与 `schema/*.js` 的 `CREATE TABLE` 是**双向锁定**（多一张、少一张、分组写错都会让 `architecture-guard` 变红）；`LOGICAL` 与 `services/slotStore.js` 的 `SPEC` 同理。新增可撤销表或 AI 可检索表时改这里，不许改调用点的数组。
+- **`CONTRACT`（已发布契约快照）**：32 张表、15 个视图、39 个中文列（`'表.列'`）、7 个 MCP 工具名与备份包版本，全部逐字写死，配 `testjs/units/backend/contract.test.js`。校验方向为单向：清单中的每一项都必须在当前结构中仍然存在，删除或重命名即校验失败，新增则不失败。**每次发版更新 `version` 与 `frozenAt`**，清单本身是该版本的完整快照。变更规则、常见场景与校验失败的含义见 [contract.md](./contract.md)。
 
 ### 6. 备份与加密转换
 

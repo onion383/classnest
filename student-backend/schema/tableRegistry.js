@@ -155,9 +155,147 @@ function isKnownName(name) {
   return ALL_PHYSICAL.includes(name) || ALL_LOGICAL.includes(name) || HISTORY_VIEWS.includes(name);
 }
 
+// ---- 已发布契约快照（0.1.0 起） ----
+//
+// 为什么需要它：发布之后用户磁盘上就有数据了。删一张表、把 `加分时间` 改个名字、
+// 换掉一个 MCP 工具名，老库的数据就读不出来 / 外部客户端写好的调用脚本会静默失效 ——
+// 而在此之前**没有任何机制拦这件事**，全靠人记得。这份清单 + 一条测试就是那道闸。
+//
+// 三条纪律（改动前先读）：
+//   1. **只允许加，不允许减**。测试断言「清单里每一项在当前结构里都还在」，
+//      所以加表/加列/加视图/加工具都不会红；删或改名必红。
+//   2. **每一项都是逐字写死的字面量**，不许写成 `[...ALL_PHYSICAL]`。
+//      那等于拿自己校验自己：删表时 PHYSICAL 同步变少，清单也跟着少，测试永远绿。
+//   3. **每次发版更新 version / frozenAt**，清单本身是「当前版本的完整快照」，
+//      不是「相对上一版的增量」。所以不存在 FROZEN_V1 / FROZEN_V2 两份并存。
+//
+// 唯一真源：tables / views / chineseColumns 与 migrations/snapshot.js 的 EXPECTED 对齐
+// （那边由 `npm run check:schema` 对真实建库结果双向核对），mcpTools 与
+// routes/ai/mcp/mcp.server.js 的 registerTool 调用对齐（由 contract.test.js 静态扫描）。
+// 规则、常见场景（加表/加列/加工具）与报红含义：doc/development/backend/contract.md
+const CONTRACT = Object.freeze({
+  version: '0.1.0',
+  frozenAt: '2026-12-12',
+
+  // 32 张物理表
+  tables: Object.freeze([
+    'access_log',
+    'activities',
+    'ai_conversations',
+    'ai_messages',
+    'ai_models',
+    'ai_settings',
+    'album_photos',
+    'album_scan_tasks',
+    'albums',
+    'cadre_members',
+    'cadres',
+    'countdowns',
+    'domain_history',
+    'duty_slots',
+    'fee_records',
+    'group_dimensions',
+    'group_members',
+    'groups',
+    'import_batches',
+    'leave_records',
+    'mcp_proposals',
+    'mcp_tokens',
+    'schedule_slots',
+    'score_records',
+    'seat_slots',
+    'semesters',
+    'students',
+    'table_meta',
+    'undo_file_pending',
+    'undo_history',
+    'users',
+    'widget_settings',
+  ]),
+
+  // 15 个视图（真源是 migrations/snapshot.js 的 EXPECTED.views；
+  // 注意不是 HISTORY_VIEWS —— 那只有 3 张历史视图）
+  views: Object.freeze([
+    'duty_draft',
+    'duty_history',
+    'duty_layout',
+    'duty_settings',
+    'duty_template',
+    'duty_weight',
+    'master_schedule',
+    'schedule',
+    'schedule_history',
+    'seat_draft',
+    'seat_draft_master',
+    'seat_history',
+    'seat_layout',
+    'seat_template',
+    'seat_weight',
+  ]),
+
+  // 39 个中文列名，写作 `表.列`。改列名 = 老库读不出数据，必须红。
+  chineseColumns: Object.freeze([
+    'activities.主题',
+    'activities.参与人员',
+    'activities.地点',
+    'activities.时间',
+    'activities.简介',
+    'countdowns.名称',
+    'countdowns.包含这一天',
+    'countdowns.截止日',
+    'fee_records.备注',
+    'fee_records.收支金额',
+    'fee_records.收支编码',
+    'fee_records.收支时间',
+    'fee_records.收支类型',
+    'fee_records.收据',
+    'leave_records.姓名',
+    'leave_records.开始时间',
+    'leave_records.备注',
+    'leave_records.家长联系电话',
+    'leave_records.学生联系电话',
+    'leave_records.返校时间',
+    'leave_records.结束时间',
+    'leave_records.类型',
+    'leave_records.状态',
+    'score_records.分值',
+    'score_records.加分时间',
+    'score_records.姓名',
+    'score_records.学号',
+    'score_records.原因',
+    'score_records.成员数',
+    'score_records.类型',
+    'score_records.项目',
+    'students.备注',
+    'students.姓名',
+    'students.学号',
+    'students.学生联系电话',
+    'students.家长联系电话',
+    'students.年级',
+    'students.年龄',
+    'students.班级',
+  ]),
+
+  // 7 个 MCP 工具名：外部客户端按名字调用，改名等于让别人的脚本静默失效
+  mcpTools: Object.freeze([
+    'get_proposal_result',
+    'list_tables',
+    'propose_batch',
+    'propose_write',
+    'read_doc',
+    'read_table',
+    'search',
+  ]),
+
+  // 备份包格式版本：只认 bundle.json 的 version；manifest.json 不带版本号，
+  // 其字段布局由 verifyManifest 逐项校验，没有可冻结的数字。
+  backup: Object.freeze({ bundle: 1 }),
+});
+
 module.exports = {
   PHYSICAL,
   ALL_PHYSICAL,
+  CONTRACT,
   LOGICAL,
   ALL_LOGICAL,
   HISTORY_VIEWS,

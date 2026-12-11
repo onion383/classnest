@@ -19,7 +19,7 @@ classnest/
 │   ├── schema/
 │   │   └── tableRegistry.js   # ALL_PHYSICAL（32 张物理表）、HISTORY_VIEWS
 │   ├── services/
-│   │   └── backupArchive.js   # 备份包 manifest.json 的 version: 3
+│   │   └── backupArchive.js   # BUNDLE_VERSION（bundle.json 包版本，当前 1）；manifest.json 不带版本号
 │   └── utils/
 │       └── json.js            # JSON_VERSION：11 个 JSON 列各自的内部结构版本
 ```
@@ -31,8 +31,8 @@ classnest/
 > 与代码不一致的清单比缺失清单更具误导性。
 >
 > 取数口径：`snapshot.js` 的 `EXPECTED`（32 表 / 24 索引 / 15 视图）、`tableRegistry.js` 的 `ALL_PHYSICAL`、
-> `mcp.server.js` 的 `registerTool`、`backupArchive.js` 的 `BUNDLE_VERSION`（包，当前 1）与 `manifest.version`（清单，3）、
-> `utils/json.js` 的 `JSON_VERSION`。
+> `mcp.server.js` 的 `registerTool`、`backupArchive.js` 的 `BUNDLE_VERSION`（包，当前 1）、
+> `utils/json.js` 的 `JSON_VERSION`。`manifest.json` 不带版本号，其字段布局由 `verifyManifest` 逐项校验。
 
 ---
 
@@ -119,7 +119,7 @@ classnest/
 | 部件 | 版本 | 位置 | 约束 |
 |---|---|---|---|
 | `bundle.json`（包身份：slug / 用户名 / 是否加密 / 钥匙包裹） | **5** | `routes/account.js` | 必须为 zip 的**首个**条目且不压缩（前端仅读开头 64KB 判断是否需口令）；升号后旧包必须在解包阶段被拒，不允许静默兼容 |
-| `manifest.json`（文件清单与校验） | **3** | `services/backupArchive.js` | 与 `bundle.json` 的包版本**独立计数**，两者不得合并为同一编号 |
+| `manifest.json`（文件清单与校验） | 无版本号 | `services/backupArchive.js` | 字段布局由 `verifyManifest` 逐项校验（缺项 / 大小 / sha256 / 未登记文件四类都整包拒绝），不单设版本号 |
 
 ---
 

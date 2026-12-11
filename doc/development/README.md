@@ -44,6 +44,7 @@
 | [`backend/routes.md`](./backend/routes.md) | 每个路由文件、每个 HTTP 接口：入参/出参、涉及的表、是否记撤销、事务与校验要点 |
 | [`backend/services.md`](./backend/services.md) | 抽出来的公共能力：表格服务、历史快照工厂、数据清洗、槽位映射、媒体处理、相册扫描等 |
 | [`backend/data-layer.md`](./backend/data-layer.md) | 数据层：加密 SQLite、多库管理、`schema/` 表结构、连接 LRU、主密钥与迁移 |
+| [`backend/contract.md`](./backend/contract.md) | 已发布契约（`CONTRACT`）：冻结的表、视图、中文列与 MCP 工具名，只允许新增的变更规则，新增字段的操作步骤，校验失败的含义 |
 
 ### 2.4 前端
 
@@ -100,11 +101,11 @@
 | 文档 | 主要内容 |
 | --- | --- |
 | [`testing/README.md`](./testing/README.md) | testjs 目录分工与入库规则、入口命令矩阵、runner 与旗标、结论台账、新增脚本流程 |
-| [`testing/units.md`](./testing/units.md) | 532 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
+| [`testing/units.md`](./testing/units.md) | 534 个单元测试：逐个写覆盖范围、前置依赖、运行方式 |
 | [`testing/behavior.md`](./testing/behavior.md) | 10 个行为层测试：暴露面、失败语义、架构标准、登录态、串行保存等 |
 | [`testing/smoke.md`](./testing/smoke.md) | 28 个链路冒烟脚本：前置环境、产物顺序、退出码判据 |
 | [`testing/probe.md`](./testing/probe.md) | 51 个探针：启动/性能、渲染绘制、相册查看器、表格拖拽、Vapor、其他 |
-| [`testing/tools.md`](./testing/tools.md) | 47 个工具脚本：种子数据、代码统计、边界检查、审计、图标生成、文档一致性校验等 |
+| [`testing/tools.md`](./testing/tools.md) | 48 个工具脚本：种子数据、代码统计、边界检查、审计、图标生成、文档一致性校验等 |
 
 ### 2.8 小组件
 

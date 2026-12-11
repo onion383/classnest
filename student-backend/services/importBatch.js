@@ -13,7 +13,7 @@
 // =========================================================================
 const crypto = require('node:crypto')
 const { db } = require('../db')
-const { now } = require('../utils/sql')
+const { nowIso } = require('../utils/sql')
 
 // 稳定序列化：对象键递归排序，数组保序。NaN / undefined 归一成 null 以免 hash 漂移。
 function stableStringify(v) {
@@ -64,7 +64,7 @@ function recordBatch(fingerprint, ids) {
   db.prepare(`INSERT INTO import_batches (fingerprint, created_json, created_at)
     VALUES (?, ?, ?)
     ON CONFLICT(fingerprint) DO UPDATE SET created_json=excluded.created_json, created_at=excluded.created_at`)
-    .run(fingerprint, JSON.stringify(ids), now())
+    .run(fingerprint, JSON.stringify(ids), nowIso())
   // 与登记同事务清理，失败一起回滚；超过上限时旧批次被淘汰，幂等窗口 = 最近 N 次导入。
   pruneBatches()
 }

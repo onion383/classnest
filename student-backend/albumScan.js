@@ -26,7 +26,9 @@ const albumThumbs = require('./albumThumbs');
 const { readExifDate } = require('./albumExif');
 // 懒加载：ffmpeg 只为视频封面抓帧时使用，且可能触发按需下载
 const { ensureFfmpeg } = require('./services/ffmpeg');
-const { now } = require('./utils/sql');
+// 本文件用 now() 的地方全是时间戳（albums.updated_at / album_scan_tasks），
+// 统一走 ISO 8601 UTC（带 Z）；业务时间（拍摄日期）来自 EXIF，不经过这里。
+const { nowIso: now } = require('./utils/sql');
 const { localDateStr } = require('./utils/date');
 
 // 缩略图尺寸 / 质量 / 缓存版本

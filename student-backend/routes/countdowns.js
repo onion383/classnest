@@ -2,7 +2,7 @@ const express = require('express');
 const { sendError, clientError } = require('../utils/sendError');
 const router = express.Router();
 const { renumber } = require('../db');
-const { now, cleanUp, maxPosition, buildInsert, buildUpdate, isDateStr } = require('../utils/sql');
+const { nowIso, cleanUp, maxPosition, buildInsert, buildUpdate, isDateStr } = require('../utils/sql');
 const { readRowsByIds } = require('../services/createdRows');
 const countdownStore = require('../services/countdownStore');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
@@ -101,7 +101,7 @@ router.post('/import', (req, res) => {
           截止日: deadlineRaw,
           包含这一天: toBool(cell(row, ['包含这一天', '包含截止日当天'])),
         }, EDITABLE, 'countdowns');
-        return { ...data, created_at: now(), position: startPos + idx + 1 };
+        return { ...data, created_at: nowIso(), position: startPos + idx + 1 };
       });
       const ids = countdownStore.insertMany(list);
       return { list, ids };

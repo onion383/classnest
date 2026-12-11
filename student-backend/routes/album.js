@@ -15,7 +15,8 @@ const undoStore = require('../services/undoStore');
 // 「回收孤儿」按库对账后只删没被引用的 jpg（默认只读，apply=true 才真删）
 const { sweepThumbOrphans } = require('../services/thumbSweep');
 const { readExifDetail } = require('../albumExif');
-const { now } = require('../utils/sql');
+// 本文件用 now() 的地方全是时间戳（albums.created_at / updated_at），走 ISO 8601 UTC（带 Z）
+const { nowIso: now } = require('../utils/sql');
 // 扫描子进程管理器：主进程**不跑扫描**，只负责派活/收报活/转发补图需求。
 // 详见本文件末尾「后台扫描：委派给扫描子进程」段与 scanWorker.js 顶部注释。
 const scanWorker = require('../scanWorker');

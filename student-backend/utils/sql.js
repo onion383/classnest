@@ -9,11 +9,24 @@ const { db, getFields } = require('../db');
 const { sanitizeField } = require('../services/sanitize');
 const { validateRow, ValidationError } = require('../services/businessRules');
 
-// 统一时间戳：YYYY-MM-DD HH:mm
+// 业务时间（给人看、可编辑的那种，如「加分时间」的默认值）：本地时间 YYYY-MM-DD HH:mm。
+// 这类值不是时间戳，不参与跨时区换算，保持用户看到的本地口径。
 function now() {
   const d = new Date();
   const p = n => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+// 时间戳（created_at / updated_at / saved_at 这类内部记录）：ISO 8601 UTC，带 Z。
+//
+// 全库时间戳只认这一种形状（用户 2026-12-11 定）。原因：
+//   · 带 Z 才是「自描述」的 —— 读的人不用猜这是哪个时区；
+//   · 展示层 `new Date(t)` 会自动转成本地时间，导出层再统一格式化；
+//   · 此前本地串（无后缀）和 CURRENT_TIMESTAMP（UTC 无后缀）混存，
+//     东八区会把 UTC 那批显示成早 8 小时。
+// ⚠️ 不要用它填业务时间列（加分时间、请假起止、快照日期）—— 那些是「日历日」语义。
+function nowIso() {
+  return new Date().toISOString();
 }
 
 // 列名 → 类型（取自 table_meta；没有 table_meta 的表默认「文字」）
@@ -79,4 +92,4 @@ function isDateStr(value) {
     && d.getDate() === Number(s.slice(8, 10));
 }
 
-module.exports = { now, isDateStr, cleanUp, maxPosition, buildInsert, buildUpdate };
+module.exports = { now, nowIso, isDateStr, cleanUp, maxPosition, buildInsert, buildUpdate };

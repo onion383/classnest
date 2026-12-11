@@ -35,8 +35,9 @@ function findCurrentFlag(id) {
 function create(name, startDate, endDate) {
   const tx = db.transaction(() => {
     db.prepare('UPDATE semesters SET is_current = 0').run()
-    return db.prepare('INSERT INTO semesters (name, start_date, end_date, is_current) VALUES (?,?,?,1)')
-      .run(name, startDate, endDate)
+    // created_at 显式写 ISO 8601 UTC（带 Z），不依赖 CURRENT_TIMESTAMP 的无后缀 UTC
+    return db.prepare('INSERT INTO semesters (name, start_date, end_date, is_current, created_at) VALUES (?,?,?,1,?)')
+      .run(name, startDate, endDate, new Date().toISOString())
   })
   return tx()
 }

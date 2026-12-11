@@ -3,7 +3,7 @@ const { strictShortName } = require('../utils/inputRules');
 const { sendError, clientError } = require('../utils/sendError');
 const router = express.Router();
 const { db } = require('../db');
-const { now, cleanUp, buildInsert, buildUpdate } = require('../utils/sql');
+const { now, nowIso, cleanUp, buildInsert, buildUpdate } = require('../utils/sql');
 const { sanitizeField, normNumber } = require('../services/sanitize');
 const { readRowsByIds } = require('../services/createdRows');
 const { resolveOne, resolvePickedForImport } = require('../services/provisionalStudents');
@@ -111,7 +111,7 @@ router.post('/', (req, res) => {
     data.原因 = sanitizeField(body.原因, 'score_records', '原因');
     // 加分时间按日期列清洗：裸写会把「2026-13-45」这类串原样落库，导出/排序时才炸
     data.加分时间 = sanitizeField(body.加分时间 || now(), 'score_records', '加分时间');
-    data.created_at = now();
+    data.created_at = nowIso();
 
     const result = writeWithUndo(spec, () => buildInsert('score_records', data), (result, hint) => ({ ...hint, table: 'score_records', row: { ...hint, id: result.lastInsertRowid } }));
     res.json({ id: result.lastInsertRowid, message: '添加加分成功', undoId: result.undoId });
@@ -314,7 +314,7 @@ router.post('/import', (req, res) => {
           分值: fen ?? 0,
           原因: sanitizeField(cell(row, ['原因']) || null, 'score_records', '原因'),
           加分时间: time,
-          created_at: now(),
+          created_at: nowIso(),
           source: isGroup ? 'group' : 'personal',
           // 与单条录入/编辑同一 50 字口径（V11.2-07）：此前导入走 sanitizeField
           // 上限 10000，同一小组名从导入进来比单条录入长得多，统计归集对不上。

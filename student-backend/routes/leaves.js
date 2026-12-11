@@ -4,7 +4,7 @@ const { positiveIds } = require('../utils/inputRules');
 const router = express.Router();
 const { db, renumber } = require('../db');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
-const { now, cleanUp, maxPosition, buildInsert, buildUpdate } = require('../utils/sql');
+const { now, nowIso, cleanUp, maxPosition, buildInsert, buildUpdate } = require('../utils/sql');
 const { sanitizeField } = require('../services/sanitize');
 const { validateRow } = require('../services/businessRules');
 const { reorderRows } = require('../services/tableService');
@@ -119,7 +119,7 @@ router.post('/', (req, res) => {
   data.备注 = sanitizeField(body.备注, 'leave_records', '备注');
   data.状态 = '请假中';
   data.返校时间 = null;
-  data.created_at = now();
+  data.created_at = nowIso();
 
   // 跨字段校验：结束时间必须晚于开始时间（不合法直接拒绝，避免写入「负时长 / 倒置」请假）
   validateRow('leave_records', { 开始时间: data.开始时间, 结束时间: data.结束时间 });
@@ -321,7 +321,7 @@ router.post('/import', (req, res) => {
           状态: sanitizeField(cell(row, ['状态']) || '请假中', 'leave_records', '状态'),
           返校时间: cell(row, ['返校时间']) ? sanitizeField(cell(row, ['返校时间']), 'leave_records', '返校时间', '日期') : null,
           备注: sanitizeField(cell(row, ['备注']) || null, 'leave_records', '备注'),
-          created_at: now(),
+          created_at: nowIso(),
         };
       });
 

@@ -17,7 +17,7 @@ const { seatSnapshotPayload, validateSeatSize, fitSeatsToGrid, parseTypesForWrit
 const { isDateStr } = require('../utils/sql');
 // 日期口径统一走 utils/date（本地时区）。此前本文件自己复制了一份
 // localDateStr/parseDateStr/shiftDateStr/mondayOf，与 duty.js 逐字重复。
-const { localDateStr, localDateTimeStr, shiftDateStr, mondayOf } = require('../utils/date');
+const { localDateStr, shiftDateStr, mondayOf } = require('../utils/date');
 
 // 这里的 cols 是**网格列数**（含走廊列）：走廊变成真实列之后，前端 PUT 上来的
 // rows/cols 描述的是整个矩阵，不是「座位列数」。座位列数上限（SEAT_MAX_COLS=30）
@@ -448,9 +448,9 @@ router.put('/draft', (req, res) => {
     const shapeError = gridShapeMismatch(draftTable, rows, cols, !parsedTypes.skip);
     if (shapeError) return res.status(400).json({ error: shapeError });
 
-    // 本地时间口径（与全库一致）。原来用 toISOString() 是 UTC，
-    // 东八区 00:00–08:00 之间存进去的时间戳「日期部分」是昨天。
-    const savedAt = localDateTimeStr();
+    // 全库统一时间戳：ISO 8601 UTC（带 Z）。展示层 new Date() 会转本地，
+    // 导出层再统一格式化 —— 不再存「本地无后缀」这种要靠猜时区的串。
+    const savedAt = new Date().toISOString();
     const patch = {
       mode: mode || 'single',
       rows,

@@ -57,6 +57,8 @@ function migrateAi(conn) {
       summary TEXT DEFAULT '',
       summary_upto INTEGER DEFAULT 0,
       last_prompt_tokens INTEGER DEFAULT 0,
+      -- 时间戳默认值只是兜底：写入端（aiConversationStore）一律显式传 ISO 8601 UTC（带 Z）。
+      -- 别依赖 CURRENT_TIMESTAMP —— 它也是 UTC，但不带后缀，读的人分不清时区。
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );

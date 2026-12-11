@@ -120,12 +120,15 @@ test('路由层不再各自复制日期函数（静态守卫）', () => {
   }
 })
 
-test('草稿保存时间不再用 UTC 口径的 toISOString', () => {
+test('草稿保存时间走统一的 ISO UTC 口径', () => {
+  // 2026-12-11 用户定：全库时间戳统一成 ISO 8601 UTC（带 Z），不再存「本地无后缀」串。
+  // 原来这条守的是相反方向（必须 localDateTimeStr），因为当时担心东八区凌晨写进昨天；
+  // 现在展示层一律 new Date() 转本地、导出层统一格式化，saved_at 也不当日期用，改口径安全。
   for (const rel of ['student-backend/routes/duty.js', 'student-backend/routes/seats.js']) {
     const code = stripComments(fs.readFileSync(abs(rel), 'utf8'))
-    assert.ok(!/savedAt\s*=\s*new Date\(\)\.toISOString\(\)/.test(code),
-      `${rel} 的 savedAt 又退回 UTC 口径（东八区 00:00–08:00 会写进昨天）`)
-    assert.ok(/savedAt\s*=\s*localDateTimeStr\(\)/.test(code),
-      `${rel} 的 savedAt 应走 utils/date 的 localDateTimeStr()`)
+    assert.ok(/savedAt\s*=\s*new Date\(\)\.toISOString\(\)/.test(code),
+      `${rel} 的 savedAt 必须是 ISO 8601 UTC（带 Z）`)
+    assert.ok(!/savedAt\s*=\s*localDateTimeStr\(\)/.test(code),
+      `${rel} 的 savedAt 不能再退回本地无后缀串（读的人分不清时区）`)
   }
 })

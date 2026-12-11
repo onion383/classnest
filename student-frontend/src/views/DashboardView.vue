@@ -219,7 +219,7 @@
             <div v-for="(a, i) in todayActivities" :key="i" class="relative pb-4 last:pb-0">
               <span class="absolute -left-5 top-1.5 w-2 h-2 rounded-full bg-primary"></span>
               <div class="text-text text-sm">{{ a.主题 }}</div>
-              <div class="text-text-muted text-xs mt-0.5">{{ a.开始时间 || a.created_at }}</div>
+              <div class="text-text-muted text-xs mt-0.5">{{ a.开始时间 || createdDate(a.created_at) }}</div>
             </div>
           </div>
           <div v-else class="text-center py-5 text-text-muted text-sm">今日暂无活动</div>
@@ -377,6 +377,14 @@ const todayData = ref({
   todayDuties: [], nearestCountdown: null, todayActivities: [],
 })
 const albumPhoto = ref('')
+// 活动没填「开始时间」时回退到 created_at（现在是 ISO UTC 串，直接显示会带 T/Z）。
+// 这里只取本地日期：时间戳全库统一 UTC，展示必须过一次 Date 才得到用户所在时区的日子。
+function createdDate(v) {
+  if (!v) return ''
+  const d = new Date(v)
+  if (Number.isNaN(d.getTime())) return String(v)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
 // 首页配图抽中的照片 id（后端随缩略图一起放在 X-Photo-Id 响应头里）。
 // 有它才能从首页直接「跳到这张图片」；拿不到头（旧后端 / 被代理剥掉）就退化成只跳相册页。
 const albumPhotoId = ref(0)

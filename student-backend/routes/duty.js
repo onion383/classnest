@@ -9,7 +9,7 @@ const { isDateStr } = require('../utils/sql');
 // 日期口径统一走 utils/date（本地时区）。此前本文件自己复制了一份
 // localDateStr/parseDateStr/shiftDateStr/mondayOf，与 seats.js 逐字重复 ——
 // 同一语义散在多处，改一处不改另一处就是改坏。
-const { localDateStr, localDateTimeStr, shiftDateStr, mondayOf } = require('../utils/date');
+const { localDateStr, shiftDateStr, mondayOf } = require('../utils/date');
 
 // cells 结构：{ 劳动项目名: { 星期几: [学生姓名,...] } }
 // settings 结构：{ days: ['周一',...], items: [{name, difficulty, count}, ...] }
@@ -247,9 +247,9 @@ router.put('/draft', (req, res) => {
   const row = store.getDoc('duty_draft');
   const mergedCells = packMode(row ? row.cells : null, mode, cells);
   const mergedSettings = packMode(row ? row.settings : null, mode, settings || {});
-  // 本地时间口径（与全库一致）。原来用 toISOString() 是 UTC，
-  // 东八区 00:00–08:00 之间存进去的时间戳「日期部分」是昨天。
-  const savedAt = localDateTimeStr();
+  // 全库统一时间戳：ISO 8601 UTC（带 Z）。展示层 new Date() 会转本地，
+  // 导出层再统一格式化 —— 不再存「本地无后缀」这种要靠猜时区的串。
+  const savedAt = new Date().toISOString();
   store.setDoc('duty_draft', {
     cells: JSON.stringify(mergedCells),
     settings: JSON.stringify(mergedSettings),

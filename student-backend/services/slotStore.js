@@ -164,8 +164,10 @@ function histDaily(domain, { from, to, mode } = {}) {
 }
 
 function histInsert(domain, { weekStart = '', snapDate = '', mode = '', payload = {}, origin = 'real' } = {}) {
-  const info = db.prepare('INSERT INTO domain_history (domain, week_start, snap_date, mode, payload, origin) VALUES (?,?,?,?,?,?)')
-    .run(domain, weekStart, snapDate, mode, packJson(payload, 'payload'), origin);
+  // created_at 显式写 ISO 8601 UTC（带 Z）：列上的 CURRENT_TIMESTAMP 是 UTC 却不带后缀，
+  // 读的人分不清时区（2026-12-11 统一口径）。
+  const info = db.prepare('INSERT INTO domain_history (domain, week_start, snap_date, mode, payload, origin, created_at) VALUES (?,?,?,?,?,?,?)')
+    .run(domain, weekStart, snapDate, mode, packJson(payload, 'payload'), origin, new Date().toISOString());
   return Number(info.lastInsertRowid);
 }
 

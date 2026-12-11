@@ -2,12 +2,17 @@
 // 档 C · M12-B7：会话路由与上下文压缩共用这一份读写实现。
 const { db } = require('../db')
 
+// 时间戳显式写 ISO 8601 UTC（带 Z），不依赖列上的 CURRENT_TIMESTAMP 默认值 ——
+// 默认值是 UTC 却不带后缀，读的人分不清时区（2026-12-11 统一口径）。
+const nowIso = () => new Date().toISOString()
+
 function exists(id) {
   return !!db.prepare('SELECT 1 FROM ai_conversations WHERE id = ?').get(id)
 }
 
 function createConversation(title) {
-  return db.prepare('INSERT INTO ai_conversations (title) VALUES (?)').run(title)
+  const ts = nowIso()
+  return db.prepare('INSERT INTO ai_conversations (title, created_at, updated_at) VALUES (?, ?, ?)').run(title, ts, ts)
 }
 
 function listConversations() {
@@ -61,15 +66,15 @@ function listMessagesPage(conversationId, { beforeId, afterId, limit }) {
 }
 
 function insertMessage(conversationId, role, content, processJson, attachmentsJson) {
-  const r = db.prepare('INSERT INTO ai_messages (conversation_id, role, content, process_json, attachments_json) VALUES (?,?,?,?,?)')
-    .run(conversationId, role, content, processJson, attachmentsJson)
+  const r = db.prepare('INSERT INTO ai_messages (conversation_id, role, content, process_json, attachments_json, created_at) VALUES (?,?,?,?,?,?)')
+    .run(conversationId, role, content, processJson, attachmentsJson, nowIso())
   // 用户设了保留档位才清（默认永久时 autoClean 是空操作）；延迟 require 避免加载期成环。
   require('./retentionStore').autoClean('messages')
   return r
 }
 
 function touch(conversationId) {
-  db.prepare('UPDATE ai_conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(conversationId)
+  db.prepare('UPDATE ai_conversations SET updated_at = ? WHERE id = ?').run(nowIso(), conversationId)
 }
 
 // 用第一条用户消息作标题（只替换默认标题）。

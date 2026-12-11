@@ -27,6 +27,7 @@ const { SEAT_CELL, columnLabels, rowIsAisle } = require('../services/seatGrid');
 const dbManager = require('../dbManager/dbManager');
 const fs = require('fs');
 const path = require('path');
+const { localDateTimeStr } = require('../utils/date');
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
@@ -43,6 +44,26 @@ function pick(row, cols) {
     out[c] = v === null || v === undefined ? '' : v;
   }
   return out;
+}
+
+// 导出文件里的时间统一转成本地时间「YYYY-MM-DD HH:MM:SS」。
+//
+// 库里时间戳已统一成 ISO 8601 UTC（带 Z，写入端 utils/sql.nowIso），
+// 但导出是给人看的：原样写进 Excel 是一串 "2026-12-11T11:20:00.000Z"，
+// 不换算就比墙上钟早 8 小时。这里统一转本地口径。
+//
+// 仍兼容无后缀的「日期 时间」串（早期 CURRENT_TIMESTAMP 写下的老数据）：
+// 那种串不带时区、实际是 UTC，补 Z 再解析，否则 V8 会按本地时间读。
+//
+// 纯日期（请假起止、快照日期）不匹配下面的「日期 + 时间」格式，原样返回，不动。
+const UTC_TS_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)$/;
+function toLocalTime(v) {
+  if (v === null || v === undefined || v === '') return '';
+  const s = String(v).trim();
+  const m = UTC_TS_RE.exec(s);
+  // 无时区后缀 = 存的是 UTC，补 Z 再解析；带 Z / 偏移的交给 Date 自己判断
+  const d = m ? new Date(`${m[1]}T${m[2]}Z`) : new Date(s);
+  return Number.isNaN(d.getTime()) ? s : localDateTimeStr(d);
 }
 
 // 单元格里不能出现裸 JSON。快照 payload、班级信息这些天然是结构化数据，
@@ -382,7 +403,7 @@ function tAlbumPhotos() {
 function tDomainHistory() {
   const cols = ['时间', '类型', '周起始', '快照日期', '内容'];
   const rows = all('SELECT * FROM domain_history ORDER BY id ASC').map((r) => ({
-    时间: r.created_at || '',
+    时间: toLocalTime(r.created_at),
     类型: labelOf(DOMAIN_LABELS, r.domain),
     周起始: r.week_start || '',
     快照日期: r.snap_date || '',
@@ -395,7 +416,7 @@ function tDomainHistory() {
 function tUndoHistory() {
   const cols = ['时间', '类型', '说明', '方向', '来源', '内容'];
   const rows = all('SELECT * FROM undo_history ORDER BY id ASC').map((r) => ({
-    时间: r.ts || '',
+    时间: toLocalTime(r.ts),
     类型: labelOf(UNDO_TYPE_LABELS, r.type),
     说明: r.label || '',
     方向: r.dir === 1 ? '撤销' : '重做',
@@ -414,8 +435,8 @@ function tAiConversations() {
   const rows = all('SELECT * FROM ai_conversations ORDER BY id ASC').map((r) => ({
     标题: r.title || '',
     消息数: counts[r.id] || 0,
-    创建时间: r.created_at || '',
-    更新时间: r.updated_at || '',
+    创建时间: toLocalTime(r.created_at),
+    更新时间: toLocalTime(r.updated_at),
   }));
   return table(cols, rows);
 }
@@ -428,7 +449,7 @@ function tAiMessages() {
     对话标题: titles[r.conversation_id] || '',
     角色: r.role === 'user' ? '我' : (r.role === 'assistant' ? 'AI' : (r.role || '')),
     内容: r.content || '',
-    时间: r.created_at || '',
+    时间: toLocalTime(r.created_at),
   }));
   return table(cols, rows);
 }

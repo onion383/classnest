@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { db, renumber } = require('../db');
-const { now, cleanUp, maxPosition, buildInsert, buildUpdate } = require('../utils/sql');
+const { nowIso, cleanUp, maxPosition, buildInsert, buildUpdate } = require('../utils/sql');
 const { readRowsByIds } = require('../services/createdRows');
 const activityStore = require('../services/activityStore');
 const { takeUndoSpec, writeWithUndo } = require('../services/writeWithUndo');
@@ -24,7 +24,7 @@ router.post('/', (req, res) => {
     const body = req.body || {};
     const spec = takeUndoSpec(body);
     const data = cleanUp(body, EDITABLE, 'activities');
-    data.created_at = now();
+    data.created_at = nowIso();
     // position 的「取最大值 + 插入 + 重排」必须在同一个事务里：并发两个 POST 时
     // 两个请求都读到同一个 max，会写出重复 position（审查 v4 · B02-12）。
     const result = writeWithUndo(spec, () => db.transaction(() => {
@@ -118,7 +118,7 @@ router.post('/import', (req, res) => {
             参与人员: cell(row, ['参与人员', '参与人']),
             简介: cell(row, ['简介', '说明']),
           }, EDITABLE, 'activities');
-          return { ...data, created_at: now(), position: startPos + idx + 1 };
+          return { ...data, created_at: nowIso(), position: startPos + idx + 1 };
         });
         return activityStore.insertMany(list);
       })();

@@ -17,7 +17,7 @@
 //   · 升级前备份一次（由调用方注入 backup 函数，本目录不许 require 业务代码）；
 //   · 一版一事务（连续的纯结构步骤会合并成一批，搬数据的步骤各自单独开事务）。
 const ledger = require('./ledger')
-const { converge, assertConverged } = require('./converge')
+const { converge, assertConverged, diffSchema } = require('./converge')
 
 // 版本清单。**这里只声明「本版新增了什么」，绝不引用当前全量清单**（全量在 snapshot.js）。
 //
@@ -190,9 +190,13 @@ function runMigrations(db, { steps = STEPS, expected = null, backup = null, onPr
 
   const todo = list.filter((s) => Number(s.version) > current)
   if (!todo.length) {
-    // 常见路径：版本已经对齐。仍然做一次结构终检（很便宜，一次 PRAGMA 全表），
+    // 常见路径：版本已经对齐。仍然做一次结构保底 + 终检（很便宜，一次 PRAGMA 全表），
     // 因为它能抓住「代码加了列但忘了写版本文件」——那正是纯加法开发时最容易出的错。
-    if (expected) assertFinal(db, expected, null)
+    //
+    // 保底这一步不能省（2026-12-11 审查 SCH-01）：列也可能「写进了建表语句、没写迁移步骤」，
+    // 此时已记账的旧库缺这一列，而新库建出来就有 —— 只终检不保底等于「有自愈能力却够不着」，
+    // 旧库打开即 MIGRATION_FAILED。这里只补列（纯加法、不动已有数据），所以不需要升级前备份。
+    convergeAndAssert(db, expected, null)
     return { skipped: true, from: current, to: code, applied: [] }
   }
 
@@ -216,12 +220,30 @@ function runMigrations(db, { steps = STEPS, expected = null, backup = null, onPr
   }
 
   // 保底 + 终检。保底补的是「忘了写版本文件」的差异，终检保证修不了的一律报错。
-  if (expected) {
-    inTx(db, () => { converge(db, expected) })
-    assertFinal(db, expected, backupPath)
-  }
+  convergeAndAssert(db, expected, backupPath)
 
   return { skipped: false, from: current, to: code, applied: todo.map((s) => Number(s.version)) }
+}
+
+// 结构保底（converge）+ 终检（assertFinal）。两条路径共用：
+//   · 有版本步骤要跑：步骤跑完后补差异；
+//   · 版本已经对齐（skipped）：旧库仍可能缺列，同样要补。
+// 顺序上先做一次对账：结构本来就一致（绝大多数开库）时直接返回 —— 不再多开一个
+// 写事务、也不再重复对账（对账要逐表 PRAGMA，是这个函数的主要成本）。
+// 对账结果为空时终检必定通过（终检只把「缺」与「做不到」当错误），所以提前返回是等价的。
+// converge 自身出错（索引 SQL 写错、表被占用等）包成 migrationError，
+// 否则会以裸 SQLite 错误上抛，启动路径认不出 MIGRATION_FAILED 这个契约。
+function convergeAndAssert(db, expected, backupPath) {
+  if (!expected) return
+  try {
+    const diff = diffSchema(db, expected)
+    if (!diff.missing.length && !diff.blocked.length) return
+    inTx(db, () => { converge(db, expected) })
+  } catch (e) {
+    if (e.code === MIGRATION_FAILED) throw e
+    throw migrationError(`结构自愈失败：${e.message}`, { cause: e, backupPath })
+  }
+  assertFinal(db, expected, backupPath)
 }
 
 // 终检失败 → 统一错误类型（附升级前备份路径，没有则不提）。

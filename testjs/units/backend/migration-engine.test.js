@@ -15,6 +15,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
 const { runMigrations, STEPS, MIGRATION_FAILED } = require('../../../student-backend/migrations')
+const { EXPECTED } = require('../../../student-backend/migrations/snapshot.js')
 
 const fx = createBackendDb({ label: 'migration-engine' })
 test.after(() => fx.close())
@@ -27,6 +28,10 @@ function resetToFresh(db) {
 
 function ledgerRows(db) {
   return db.prepare('SELECT version, name, checksum FROM schema_migrations ORDER BY version').all()
+}
+
+function columnNames(db, table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)
 }
 
 test('v1 空基线：一次运行记账 + 推版本，二次运行跳过', () => {
@@ -49,6 +54,25 @@ test('v1 空基线：一次运行记账 + 推版本，二次运行跳过', () =>
   assert.deepEqual(second.applied, [])
   // 二次运行不改账本：applied_at / checksum 都不能被覆盖
   assert.deepEqual(ledgerRows(db), rows)
+})
+
+// 2026-12-11 审查 SCH-01：旧库的账本已经在 v1、结构却缺列。
+// 真实成因：这一列直接写进了建表语句（schema.ai.js 的 page），没有对应的迁移步骤 ——
+// 新库建出来就有，所以单测夹具走「user_version=0」的升级分支时一帆风顺；
+// 已记账的旧库走 skipped 分支，以前只终检不保底 → 打开即 MIGRATION_FAILED。
+test('版本已对齐但库缺列：skipped 分支也要自愈（SCH-01）', () => {
+  const db = fx.conn
+  resetToFresh(db)
+  runMigrations(db, { expected: EXPECTED })
+  db.exec('ALTER TABLE ai_messages DROP COLUMN page')
+  assert.ok(!columnNames(db, 'ai_messages').includes('page'), '夹具没造出缺列状态')
+
+  const r = runMigrations(db, { expected: EXPECTED })
+  assert.equal(r.skipped, true, '版本已对齐，不应重跑版本步骤')
+  assert.ok(columnNames(db, 'ai_messages').includes('page'),
+    'skipped 分支没有补列 —— 已记账 v1 的旧库会直接拒启')
+  assert.equal(db.pragma('user_version', { simple: true }), 1, '保底补列不该推进版本号')
+  assert.deepEqual(ledgerRows(db).map((x) => x.version), [1], '保底补列不该改账本')
 })
 
 test('库版本高于程序：抛 MIGRATION_FAILED 并提示升级/恢复', () => {

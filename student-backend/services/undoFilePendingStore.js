@@ -37,7 +37,7 @@ function enqueue({ recordId, type, mode, op, payload }) {
       ts = excluded.ts
   `).run(
     Number(recordId) || 0, String(type || ''), String(mode || ''), String(op || ''),
-    packJson(payload || {}, 'undo_file_pending.payload'), ts
+    packJson(payload || {}, 'undo_file_pending_payload'), ts
   )
 }
 

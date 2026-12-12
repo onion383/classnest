@@ -25,6 +25,7 @@ const { abs } = require('#testjs/paths')
 const { CONTRACT } = require(abs('student-backend/schema/tableRegistry.js'))
 const { EXPECTED } = require(abs('student-backend/migrations/snapshot.js'))
 const { BUNDLE_VERSION } = require(abs('student-backend/services/backupArchive.js'))
+const { JSON_VERSION } = require(abs('student-backend/utils/json.js'))
 
 const MCP_SERVER = abs('student-backend/routes/ai/mcp/mcp.server.js')
 
@@ -108,4 +109,52 @@ test('备份包格式版本与实现一致（改版本号 = 用户手里的旧�
   assert.equal(CONTRACT.backup.bundle, BUNDLE_VERSION,
     'CONTRACT.backup.bundle 与 backupArchive.js 的 BUNDLE_VERSION 不一致')
   // manifest 不带版本号：字段布局由 verifyManifest 逐项兜住，行为断言在 backup-archive.test.js
+})
+
+// ==================== JSON 列结构版本登记（0.2.0 清单） ====================
+//
+// `packJson` 用 `JSON_VERSION[col] || 1` 打版本标记。新加一个 JSON 列忘了登记，版本静默
+// 兜底成 1 —— 不报错、不崩溃、界面正常，等形状真变了才发现「读不出这是哪一代」。
+// 这类缺口人工 review 看不出，只能机器对账。
+//
+// 真源两路，都不取自 JSON_VERSION 自身（否则清单少一项，测试同步少一项）：
+//   1) ai_settings 的所有 *_json 列 —— 这组配置由 `packJson(next, col)` 用调用方给的
+//      列名动态写入，静态扫描看不到，只能按列名后缀兜；
+//   2) 源码里 `packJson(x, '字面量')` 的第二参数（含 undo_payload / proposal_payload
+//      这类别名键）。
+//
+// 明确不在范围内的：`ai_messages.process_json` / `attachments_json`、
+// `import_batches.created_json` 是**匿名 JSON**（读侧裸 JSON.parse、写侧裸 JSON.stringify，
+// 从不打 __v），形状兼容由各自读代码兜；塞进 JSON_VERSION 不会改变任何行为，只会让
+// 「登记了 = 安全」变成错觉。slotStore 的 doc 列走动态密钥，新增 object 形态列仍需人工登记。
+
+test('ai_settings 的每个 *_json 列都登记了结构版本', () => {
+  const jsonCols = Object.keys(EXPECTED.tables.ai_settings || {}).filter(c => c.endsWith('_json'))
+  assert.ok(jsonCols.length >= 5, `ai_settings 只解析出 ${jsonCols.length} 个 *_json 列，快照口径可能变了`)
+  const missing = jsonCols.filter(c => !Object.prototype.hasOwnProperty.call(JSON_VERSION, c))
+  assert.deepEqual(missing, [],
+    `这些 JSON 列没进 JSON_VERSION，版本会静默兜底成 1，形状变更时无法分辨新旧：${missing.join('、')}`)
+})
+
+test('源码里 packJson 的字面量版本键都登记了（别名键也要登记）', () => {
+  const root = abs('student-backend')
+  const files = []
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = `${dir}/${e.name}`
+      if (e.isDirectory()) { if (e.name !== 'node_modules') walk(p) }
+      else if (e.name.endsWith('.js') && e.name !== 'app.bundle.js') files.push(p)
+    }
+  }
+  walk(root)
+  const used = new Set()
+  for (const f of files) {
+    const src = fs.readFileSync(f, 'utf8')
+    // 只看同一行内的调用：现有调用都是一行写完，动态密钥（第二参数是变量）自然不会命中。
+    for (const m of src.matchAll(/packJson\([^\n;]*,\s*'([^']+)'\s*\)/g)) used.add(m[1])
+  }
+  // 解析失效时不要静默通过：现有字面量键至少 6 个（class_info / payload / undo_payload / …）
+  assert.ok(used.size >= 6, `只扫描到 ${used.size} 个字面量版本键，规则可能失效了`)
+  const missing = [...used].filter(k => !Object.prototype.hasOwnProperty.call(JSON_VERSION, k))
+  assert.deepEqual(missing, [], `packJson 用了未登记的版本键：${missing.join('、')}`)
 })

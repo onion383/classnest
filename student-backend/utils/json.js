@@ -64,6 +64,8 @@ const JSON_VERSION = Object.freeze({
   mcp_privacy_json: 1,
   mcp_prefs_json: 1,
   log_json: 1,
+  // 账号数据保留策略（ai_settings.retention_json）：{ messages: 'forever'|'7d'|…, history: … }
+  retention_json: 1,
   // 其它对象形态
   class_info: 1,
   // 历史快照（domain_history.payload）：座位那次整体改过形状，是最需要版本标记的一列
@@ -72,6 +74,9 @@ const JSON_VERSION = Object.freeze({
   // 回放时必须知道这份快照是哪一代形状。与 domain_history.payload 分开计数：
   // 两者内容不同源（一份是当日业务快照，一份是单行前后值），形状不会同时变。
   undo_payload: 1,
+  // 撤销的「文件类操作待办」（undo_file_pending.payload）：待搬的文件与进度，
+  // 跨进程重启还在，形状演进同样要能分辨包里的哪一代。
+  undo_file_pending_payload: 1,
   // MCP 提案里的写入意图（mcp_proposals.payload）：确认时直接拿它去执行，
   // 提案可能躺着几小时才被处理，形状变更也要能分辨新旧。
   proposal_payload: 1,

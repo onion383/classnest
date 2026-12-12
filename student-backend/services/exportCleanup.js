@@ -11,8 +11,10 @@
 //   · 主进程启动时也调用一次（消灭强杀遗留的孤儿）；
 //   · 单测能脱离 Express 真跑（dataExport.js 顶层依赖路由，测不了）。
 //
-// 安全：只删严格符合 export_<数字>_<数字>.zip 的文件，且只删超过 maxAgeMs 的；
-// 目录里若有用户自己放的东西一律不动（宁可留垃圾，绝不误删）。
+// 安全：只删严格符合 export_<数字>_<数字>.zip 与 trash_<数字>_<数字>.zip 的文件，
+// 且只删超过 maxAgeMs 的；目录里若有用户自己放的东西一律不动（宁可留垃圾，绝不误删）。
+// trash_ 前缀来自 routes/retention.js 的回收站打包（/zip-to-file），与 export_ 一样
+// 落在本目录、一样由主进程搬走，中断后同样是孤儿 —— 白名单必须覆盖，否则永不清扫。
 // =========================================================================
 const fs = require('fs')
 const path = require('path')
@@ -20,7 +22,8 @@ const os = require('os')
 
 const EXPORT_TMP_DIR = path.join(os.tmpdir(), 'classnest-export')
 const DEFAULT_MAX_AGE_MS = 2 * 60 * 60 * 1000 // 与后端原实现一致：2 小时
-const EXPORT_FILE_RE = /^export_\d+_\d+\.zip$/
+// 两个前缀：export_（班级资料导出）与 trash_（回收站打包）。
+const EXPORT_FILE_RE = /^(?:export|trash)_\d+_\d+\.zip$/
 
 /**
  * 清扫导出临时目录里的过期孤儿。

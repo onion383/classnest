@@ -6,7 +6,7 @@
 // 后端导出前 + 主进程启动时都调用。
 //
 // 判据：真跑清扫函数（造临时目录/文件/时间戳），验证
-//   ① 只删符合 export_<数字>_<数字>.zip 且超过 2 小时的；
+//   ① 只删符合 export_<数字>_<数字>.zip / trash_<数字>_<数字>.zip 且超过 2 小时的；
 //   ② 新文件、近似名、其它文件一律不动（绝不误删用户数据）；
 //   ③ 目录不存在 / 重复清扫都不抛。
 // 变异反证：把命名正则放宽成前缀匹配 → 近似名的用户文件被删，第一条必须红。
@@ -39,6 +39,9 @@ test('只删过期且符合命名规则的导出包，其它一律不动', () =>
   const dir = makeDir([
     ['export_1700000000000_1234.zip', old],  // 该删
     ['export_1699999000000_9.zip', old],     // 该删
+    ['trash_1700000000000_1234.zip', old],   // 回收站打包：同样该删（DS-04）
+    ['trash_1700000000000_1234.zip.tmp', old], // 有额外扩展名：不动
+    ['trash_abc_1234.zip', old],             // 非数字时间戳：不动
     ['export_1700000000000_1234.zip.tmp', old], // 有额外扩展名：不动
     ['export_abc_1234.zip', old],            // 非数字时间戳：不动
     ['export_1700_1234.ZIP', old],           // 大写扩展名：不匹配规则
@@ -47,12 +50,14 @@ test('只删过期且符合命名规则的导出包，其它一律不动', () =>
   ])
   try {
     const removed = sweepExportTmp(dir, NOW)
-    assert.equal(removed, 2, '只删两个过期的合法导出包')
+    assert.equal(removed, 3, '只删三个过期的合法导出包（含 trash_ 前缀）')
     assert.deepEqual(names(dir), [
       'export_1700000000000_1234.zip.tmp',
       'export_1700000000000_9999.zip',
       'export_1700_1234.ZIP',
       'export_abc_1234.zip',
+      'trash_1700000000000_1234.zip.tmp',
+      'trash_abc_1234.zip',
       'classnest-export-user.zip',
     ].sort(), '近似名、新文件、用户文件一个都不能动')
   } finally {
@@ -72,12 +77,16 @@ test('目录不存在不抛、返回 0；重复清扫幂等', () => {
   }
 })
 
-test('命名规则精确：只认 export_<数字>_<数字>.zip', () => {
+test('命名规则精确：只认 export_ / trash_ 前缀 + <数字>_<数字>.zip', () => {
   assert.ok(EXPORT_FILE_RE.test('export_1700000000000_1234.zip'))
+  // @pin student-backend/routes/retention.js#fileName
+  assert.ok(EXPORT_FILE_RE.test('trash_1700000000000_1234.zip'), '回收站打包的孤儿也必须能清扫（DS-04）')
+  assert.ok(!EXPORT_FILE_RE.test('trash_abc_1234.zip'))
   assert.ok(!EXPORT_FILE_RE.test('export_abc_1234.zip'))
   assert.ok(!EXPORT_FILE_RE.test('export_1_1.zip.bak'))
   assert.ok(!EXPORT_FILE_RE.test('export_1_1.rar'))
   assert.ok(!EXPORT_FILE_RE.test('myexport_1_1.zip'))
+  assert.ok(!EXPORT_FILE_RE.test('mytrash_1_1.zip'))
 })
 
 test('变异反证：正则放宽成前缀匹配 → 用户近似名文件被误删', () => {

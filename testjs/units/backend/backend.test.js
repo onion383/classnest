@@ -139,7 +139,9 @@ test('播种：槽位行数与默认配置正确', () => {
 // table_meta，所以元数据说「文字」，年龄就永远不做整数校验。
 test('table_meta 的列类型必须与 DDL 亲和一致（年龄=整数、金额=小数）', () => {
   const conn = fresh()
-  for (const table of ['students', 'fee_records']) {
+  // 2026-12-12：score_records / activities / countdowns 此前一行 meta 都没有，
+  // 一并纳入这条对账 —— 新播种的列类型不许与 DDL 亲和漂移。
+  for (const table of ['students', 'fee_records', 'score_records', 'activities', 'countdowns']) {
     const ddl = conn.prepare(`PRAGMA table_info(${table})`).all()
     const meta = conn.prepare('SELECT column_name, data_type FROM table_meta WHERE table_name = ?').all(table)
     assert.ok(meta.length > 0, `${table} 没有播种 table_meta`)
@@ -160,6 +162,14 @@ test('table_meta 的列类型必须与 DDL 亲和一致（年龄=整数、金额
   assert.equal(typeOf('students', '年龄'), '整数')
   assert.equal(typeOf('fee_records', '收支金额'), '小数')
   assert.equal(typeOf('fee_records', '收支时间'), '日期')
+  // 2026-12-12 新播种的三张表：数值/日期/布尔列必须按真实语义登记，
+  // 否则 AI 的表结构描述与导入的类型映射会一律按「文字」处理。
+  assert.equal(typeOf('score_records', '分值'), '小数')
+  assert.equal(typeOf('score_records', '成员数'), '整数')
+  assert.equal(typeOf('score_records', '加分时间'), '日期')
+  assert.equal(typeOf('activities', '时间'), '日期')
+  assert.equal(typeOf('countdowns', '截止日'), '日期')
+  assert.equal(typeOf('countdowns', '包含这一天'), '整数')
   conn.close()
 })
 

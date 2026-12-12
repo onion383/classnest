@@ -59,6 +59,26 @@ function migrateCore(conn) {
   ];
   FEE_COLUMNS.forEach(([c, t], i) => initMeta.run('fee_records', c, t, i + 1));
 
+  // 加分/扣分、活动、倒计时的 DDL 在 schema.score.js / schema.activity.js，元数据统一在这里播。
+  // 此前这三张表在 table_meta 里一行都没有：AI 的表结构描述只剩裸表名与裸列名，
+  // 列类型一律按「文字」兜底（分值不当小数、成员数不当整数、日期列也不做归一）。
+  // data_type 与 DDL 亲和对齐（REAL → 小数、INTEGER → 整数）；日期列在库里是 TEXT，
+  // 但登记为「日期」才能让导入/编辑走日期归一，与 fee_records.收支时间 同口径。
+  // 包含这一天是 0/1 布尔，按整数登记 —— table_meta 的取值只有文字/整数/小数/日期。
+  const SCORE_COLUMNS = [
+    ['姓名', '文字'], ['学号', '文字'], ['类型', '文字'], ['项目', '文字'],
+    ['分值', '小数'], ['原因', '文字'], ['加分时间', '日期'], ['成员数', '整数'],
+  ];
+  SCORE_COLUMNS.forEach(([c, t], i) => initMeta.run('score_records', c, t, i + 1));
+  const ACTIVITY_COLUMNS = [
+    ['时间', '日期'], ['主题', '文字'], ['地点', '文字'], ['简介', '文字'], ['参与人员', '文字'],
+  ];
+  ACTIVITY_COLUMNS.forEach(([c, t], i) => initMeta.run('activities', c, t, i + 1));
+  const COUNTDOWN_COLUMNS = [
+    ['名称', '文字'], ['截止日', '日期'], ['包含这一天', '整数'],
+  ];
+  COUNTDOWN_COLUMNS.forEach(([c, t], i) => initMeta.run('countdowns', c, t, i + 1));
+
   // ======================== 临时学生 ========================
   // is_provisional 是「成员状态」，不是第二套身份：临时学生与正式学生共用 students.id，
   // 转正只是把这一位从 1 改成 0，所有引用（座位/值日/小组…）都不需要重指。

@@ -8,6 +8,8 @@
 //
 // 判据：① 行为：两班同 id 同名照片归档到不同 slug 子目录、文件都在；各自 restore 还原自己的；
 //       ② 兼容：旧全局路径的归档仍可还原；③ 变异反证：去掉 slug 分桶后碰撞用例失败。
+//       ④ DS-03：原路径已有同名文件时 restoreToOriginal 不覆盖、返回 false 且保留回收站副本；
+//          变异反证：去掉存在性判断后 rename 静默覆盖用户文件。
 // =========================================================================
 const test = require('node:test')
 const { ROOT } = require('#testjs/paths')
@@ -65,11 +67,41 @@ test('兼容：升级前无 slug 分桶的旧归档仍可还原', async () => {
   const slug = '@cccccccccccc'
   const photo = makePhoto(9, slug)
   dbManager.currentSlug = () => slug
+  fs.unlinkSync(photo.file_path) // 模拟当初删除：原位置已无文件
   const legacy = legacyTrashPathFor(photo)
   fs.mkdirSync(path.dirname(legacy), { recursive: true })
   fs.writeFileSync(legacy, 'old-content')
   assert.equal(await restoreToOriginal(photo), true, '新路径找不到时应退回旧路径')
   assert.equal(fs.readFileSync(photo.file_path, 'utf8'), 'old-content')
+})
+
+test('DS-03：原路径已有同名文件时不覆盖，返回 false 并保留回收站副本', async () => {
+  const slug = '@dddddddddddd'
+  const photo = makePhoto(11, slug)
+  dbManager.currentSlug = () => slug
+  await moveToTrash(photo)
+  const archived = trashPathFor(photo)
+  // 原位置被另一份同名文件占住（用户自己放回的 / 另一路并发搬回的）
+  fs.writeFileSync(photo.file_path, 'user-new-file')
+
+  assert.equal(await restoreToOriginal(photo), false, '目标已存在时按恢复失败返回，不静默覆盖')
+  assert.equal(fs.readFileSync(photo.file_path, 'utf8'), 'user-new-file', '原位置那份文件必须原样保留')
+  assert.ok(fs.existsSync(archived), '回收站副本不能丢，留给调用方按已归位处理')
+})
+
+test('变异反证：去掉目标存在性判断后，rename 静默覆盖原位置文件（数据丢失复现）', async () => {
+  const mutated = loadMutated('student-backend/albumOps.js', (s) =>
+    s.replace(/if \(fs\.existsSync\(photo\.file_path\)\) \{[^}]*\}/, ''))
+  const slug = '@eeeeeeeeeeee'
+  const photo = makePhoto(12, slug)
+  dbManager.currentSlug = () => slug
+  const archived = trashPathFor(photo)
+  fs.mkdirSync(path.dirname(archived), { recursive: true })
+  fs.writeFileSync(archived, 'old-content')
+  fs.writeFileSync(photo.file_path, 'user-new-file')
+
+  assert.equal(await mutated.restoreToOriginal(photo), true, '变异实现直接搬回')
+  assert.equal(fs.readFileSync(photo.file_path, 'utf8'), 'old-content', '用户文件被静默覆盖 → 证明判据真跑')
 })
 
 test('变异反证：去掉 slug 分桶后，两班同 id 同名归档到同一路径（碰撞复现）', () => {

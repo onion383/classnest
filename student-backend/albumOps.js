@@ -74,12 +74,22 @@ async function restoreToOriginal(photo) {
     if (fs.existsSync(legacy)) src = legacy;
   }
   if (!fs.existsSync(src)) return false;
+  // 目标路径已有文件时绝不覆盖（DS-03）：rename 在 POSIX 上会静默替换目标，
+  // 原位置那份同名文件（用户自己放的、或另一路并发已搬回的）会当场消失且无法找回。
+  // 这种情形说明「原位置已经有东西」，按恢复失败返回 false，保留回收站副本——
+  // 调用方语义不变：undo 侧会经 originalFileExists 认出文件已归位并补索引（V11-P-02）。
+  if (fs.existsSync(photo.file_path)) {
+    console.warn('[albumOps] 原路径已有同名文件，跳过恢复以免覆盖:', photo.file_path);
+    return false;
+  }
   await fsp.mkdir(path.dirname(photo.file_path), { recursive: true });
   try {
     await fsp.rename(src, photo.file_path);
   } catch (err) {
     if (err.code !== 'EXDEV') throw err;
-    await fsp.copyFile(src, photo.file_path);
+    // 跨设备复制同样不允许覆盖：CHECK_EXCL 让「检查后到复制前」的竞态也以失败告终，
+    // 而不是把并发出现的目标文件冲掉。
+    await fsp.copyFile(src, photo.file_path, fs.constants.COPYFILE_EXCL);
     await fsp.unlink(src);
   }
   return true;

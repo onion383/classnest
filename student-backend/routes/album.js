@@ -1055,6 +1055,10 @@ async function sendThumb(res, photoId, { maxAge = 86400 } = {}) {
         return res.status(404).json({ error: '缩略图排队生成中' });
       }
       claimed += grant;
+      // 生成前先补偿半状态：删除走到「文件已进回收站、索引还没删」就被强杀时，
+      // 库里这一行还在、源文件却不在原位，genThumb 必然失败 → 这一格永远 404。
+      // statOrRestore 只在不需生成时才多一次 stat，且失败也照旧走下面的 404（DS-11）。
+      await statOrRestore(photo);
       const isVideo = mediaTypeOf(photo.file_name) === 'video';
       const regenerated = await genThumb(photo.id, photo.file_path, isVideo, slug, { shouldAbort: () => res.destroyed });
       if (regenerated) {
@@ -1072,6 +1076,7 @@ async function sendThumb(res, photoId, { maxAge = 86400 } = {}) {
         return res.status(404).json({ error: '缩略图排队生成中' });
       }
       claimed += grant;
+      await statOrRestore(photo); // 同上：缓存小图丢了要回源生成，源文件可能还躺在回收站
       const isVideo = mediaTypeOf(photo.file_name) === 'video';
       const regenerated = await genThumb(photo.id, photo.file_path, isVideo, slug, { shouldAbort: () => res.destroyed });
       if (!regenerated) return res.status(404).json({ error: '缩略图生成失败' });
@@ -1143,13 +1148,14 @@ router.get('/photo/:photoId/locate', (req, res) => {
 //
 // 源文件已被删除时仍返回文件名/路径/库内大小，依赖读文件的字段留空——
 // 这种照片在查看器里本来就显示不出来，信息面板给「未知」比整个面板报错更合理。
+// 走 statOrRestore 而不是裸 stat：删除中途被强杀会留下「文件在回收站、索引还在」的
+// 半状态，此时裸 stat 读不到源文件，面板会显示「未知」且不恢复；补偿后按真实文件读（DS-11）。
 router.get('/photo/:photoId/info', async (req, res) => {
   try {
     const photo = albumStore.photoById(Number(req.params.photoId));
     if (!photo) return res.status(404).json({ error: '照片不存在' });
 
-    let stat = null;
-    try { stat = await fsp.stat(photo.file_path); } catch (_) { /* best-effort: 源文件不在了，用库里的兜底 */ }
+    const stat = await statOrRestore(photo);
 
     const detail = stat ? await readExifDetail(photo.file_path) : {};
     res.json({

@@ -11,7 +11,9 @@
 // 判据：
 //   ① 行为：statOrRestore 三种输入（源文件在 / 有归档可搬回 / 无归档仍缺）真跑；
 //   ② 真 HTTP：模拟半状态后 GET /file 与 /save-as 都 200 且文件回到原位；
-//   ③ 接线 + 变异反证：两个 handler 都调用 statOrRestore，换回裸 stat 必须红。
+//   ③ 真 HTTP（DS-11）：/info 与 /thumb 同样自愈 —— 前者按磁盘真实大小返回元数据，
+//      后者能拿回收站里的源文件现场重建缩略图（此前这两条只裸 stat，半状态恒失败）；
+//   ④ 接线 + 变异反证：两个读源文件 handler 都调用 statOrRestore，换回裸 stat 必须红。
 // =========================================================================
 const test = require('node:test')
 const assert = require('node:assert/strict')
@@ -32,7 +34,9 @@ process.env.DB_MASTER_KEY = process.env.DB_MASTER_KEY || 'album-dead-test-key'
 process.env.DATA_DIR = DATA_DIR
 
 const { statOrRestore, moveToTrash, trashPathFor } = require(path.join(BACKEND, 'albumOps'))
-const { createBackendDb } = require('#testjs/units/_db-express-fixture.cjs')
+const { createBackendDb, backendRequire } = require('#testjs/units/_db-express-fixture.cjs')
+// 缩略图用例要真图：sharp 是后端依赖，用后端的 require 解析，避免宿主目录找不到
+const sharp = backendRequire('sharp')
 
 const fx = createBackendDb({ label: 'album-dead', currentSlug: '@dead', dataDir: DATA_DIR })
 test.before(async () => { await fx.mount('/api/album', 'student-backend/routes/album.js') })
@@ -110,6 +114,34 @@ test('真 HTTP：模拟强杀半状态后 GET /save-as 自愈并返回 200', asy
   assert.equal(r.status, 200, JSON.stringify(r.json))
   assert.ok(fs.existsSync(file), '另存后文件必须已搬回原位')
   assert.equal(fs.readFileSync(file, 'utf8'), 'save-bytes')
+})
+
+test('真 HTTP（DS-11）：模拟强杀半状态后 GET /info 自愈，返回磁盘真实大小', async () => {
+  const file = makeSource('dead-info.jpg', 'info-bytes')
+  const photo = { id: 6, file_name: 'dead-info.jpg', file_path: file }
+  seedPhoto(6, file)
+  assert.equal(await moveToTrash(photo), true)
+  assert.ok(!fs.existsSync(file))
+
+  const r = await fx.call('GET', '/api/album/photo/6/info')
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.ok(fs.existsSync(file), '信息面板读取后文件必须已搬回原位')
+  assert.equal(r.json.data.fileSize, Buffer.byteLength('info-bytes'), '以磁盘实际大小为准 → 确实按搬回后的文件读')
+})
+
+test('真 HTTP（DS-11）：模拟强杀半状态后 GET /thumb 仍能现场重建缩略图', async () => {
+  const file = path.join(DATA_DIR, 'photo-file', 'dead-thumb.jpg')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  await sharp({ create: { width: 320, height: 240, channels: 3, background: '#336699' } })
+    .jpeg({ quality: 80 }).toFile(file)
+  const photo = { id: 7, file_name: 'dead-thumb.jpg', file_path: file }
+  seedPhoto(7, file)
+  assert.equal(await moveToTrash(photo), true)
+  assert.ok(!fs.existsSync(file), '前置条件：源文件已进回收站')
+
+  const r = await fx.call('GET', '/api/album/photo/7/thumb')
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.ok(fs.existsSync(file), '现场生成缩略图前必须先把源文件搬回原位')
 })
 
 function readHandler(method, route) {

@@ -60,8 +60,17 @@ function diffSchema(db, expected) {
   const blocked = []
   const tables = spec.tables || {}
 
+  // 一次读全 sqlite_master 建 Map，替代原来「每个表/索引/视图各查一次」。
+  // sqlite_master 无索引，原写法每查一次全表扫一遍，是 O(n²)（32 表时约 1000 次比较，
+  // 表数一多就放大）。Map 快照只在本次 diff 内用：converge 先算完 missing 再逐条执行、
+  // 执行阶段不重新检测，assertConverged 会再调一次重新构建，故不会过时。
+  // hasTable / hasView / hasIndex 三个原函数保留不删（外部引用不受影响）。
+  const meta = new Map(
+    db.prepare('SELECT name, type FROM sqlite_master').all().map((r) => [r.name, r.type]),
+  )
+
   for (const [table, cols] of Object.entries(tables)) {
-    if (!hasTable(db, table)) {
+    if (!meta.has(table)) {
       blocked.push({ kind: 'missing_table', target: table, reason: '缺表：先跑 schema 层的 CREATE TABLE，这里不重复建表' })
       continue
     }
@@ -79,10 +88,10 @@ function diffSchema(db, expected) {
   }
 
   for (const [name, sql] of Object.entries(spec.indexes || {})) {
-    if (!hasIndex(db, name)) missing.push({ kind: 'missing_index', target: name, sql })
+    if (meta.get(name) !== 'index') missing.push({ kind: 'missing_index', target: name, sql })
   }
   for (const [name, sql] of Object.entries(spec.views || {})) {
-    if (!hasView(db, name)) missing.push({ kind: 'missing_view', target: name, sql })
+    if (meta.get(name) !== 'view') missing.push({ kind: 'missing_view', target: name, sql })
   }
 
   // 库里多出来的表 / 视图：只提示，不动。系统表与账本表天然不在清单里，跳过。

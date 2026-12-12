@@ -75,7 +75,7 @@ classnest/
         │   ├── mcp-privacy-split.test.js  # 数据保护「分权」：AI 与 MCP 各一份配置
         │   ├── mcp-privacy.test.js  # U6：数据保护真正作用于 MCP 读写（不是假开关）
         │   ├── mcp-proposal-history.test.js  # 提案的「未处理 / 已处理」两栏与保留条数
-        │   ├── mcp-proposal-undo.test.js  # 提案可撤销重做：单条/批量/删除回原值、重复撤销不重复改、入口只给 confirmed
+        │   ├── mcp-proposal-undo.test.js  # 提案可撤销重做：单条/批量/删除回原值、重复撤销不重复改、入口只给 confirmed、撤销方向由后端下发（重开窗口仍显示已回退）
         │   ├── mcp-rate-limit.test.js  # 方向 B：工具调用频率闸门
         │   ├── mcp-read-scope.test.js  # U7：按表「完全禁止 AI 读取」在 MCP 三处读入口强制执行
         │   ├── mcp-server.test.js  # 方向 B（班集作为 MCP 服务端）端到端验证
@@ -125,7 +125,8 @@ classnest/
         │   ├── route-error-leak.test.js  # 路由 catch 不泄漏内部错误：/db-encryption 的 NDJSON done 帧走 userError 脱敏 + 日志
         │   ├── slug-path-guard.test.js  # 六条 slug 路径入口统一 safeSlug 抛错（旧 default 兜底会静默混桶）
         │   ├── backend.test.js  # 后端数据层与纯逻辑：建表最终形态（四张合并表、旧逻辑名退化为只读视图、播种行数）、domai…
-        │   ├── contract.test.js  # 已发布契约冻结（tableRegistry 的 CONTRACT）：32 表 / 15 视图 / 39 中文列 / 7 MCP 工具名只允许新增、不允许删除或重命名，备份包版本与实现一致
+        │   ├── contract.test.js  # 已发布契约冻结（tableRegistry 的 CONTRACT）：32 表 / 15 视图 / 39 中文列 / 7 MCP 工具名只允许新增、不允许删除或重命名，备份包版本与实现一致；另含 JSON_VERSION 登记守卫（ai_settings 的 *_json 列 + 源码 packJson 的字面量键）
+        │   ├── diff-schema.test.js  # converge 对账的判定语义真跑：缺表/缺列/缺索引/缺视图 + 同名类型冲突；放宽 hasView 判定的变异反证
         │   ├── batch-delete.test.js  # 批量删除端点（v6 · 1-8）：一次 POST 删 N 条、position 重排、脏 id 整批回滚、minCount 不绕过、单条 DELETE 保留
         │   ├── backup-archive.test.js  # v5 账号包的写包器「带全了哪些东西」（manifest 不带版本号；N2-02）：库三件套（含 -wal / -shm）+ 长期…
         │   ├── export-verify.test.js  # 导出转正闸：真写包再真回读，清单篡改 / 库截断 / 容器口令错都挡下；摘掉 integrity_check 的变异反证
@@ -433,7 +434,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），534 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），535 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -450,6 +451,7 @@ classnest/
 | [`backend-consistency.test.js`](../../../testjs/units/backend/backend-consistency.test.js) | **跨库写补偿与信号透传**：①`PUT /username` 的用户名存在两处（`index.db` 的 registry + 业务库 `users`），两个 SQLite 文件事务无法跨库 → 业务库写失败时必须**补偿**（把 registry 改回旧名，且回滚前确认 registry 当前仍是本次写入的新名，否则会覆盖并发改名）；②`album` 的 `DELETE /:id` 两条 DELETE 各自提交 → 中途失败留下「照片索引已删、相册还在」的半截状态；③改名跳过级联时后端已回 `skipped='duplicate-name'`，前端必须消费并提示 | 需 `student-backend` 依赖；`require.cache` 换 `db.js` 的 `db`（第 K 次写抛错）+ `getFields`；11 条用例 |
 | [`backend-limits.test.js`](../../../testjs/units/backend/backend-limits.test.js) | **无界资源与入口收敛**：①`ffmpeg` 下载递归跟随重定向**无次数上限** → 重定向环会无限递归爆栈；②`sessions` 的 sid 名单**无 TTL / 无容量上限** → `.sessions.json` 单调增长，登出只删一个 sid；③恢复词哈希**没有版本标识** → 将来换算法时无法区分新旧哈希（台账说的「确认门熵不足」在代码里并不存在）；④`undo` 路由的 `:id` 未按项目既有口径收敛整数 | 需 `student-backend` 依赖；`require.cache` 换 `db.js` 的 `db` 导出（**必须早于 require 路由/slotStore**，它们解构捕获 `db`） |
 | [`backend-sideeffect.test.js`](../../../testjs/units/backend/backend-sideeffect.test.js) | **校验阶段的副作用与文件+索引非原子**：①`assertDutyRefs` 在**校验阶段**就写库（建临时学生），而 `resolveNames` 自带事务 → 提前提交，后续 `setDoc` 失败救不回来 → 名册凭空多一个学生、值日表却没存（孤儿）；②`photo_trash` 的 undo 先搬文件再插索引，两步非原子 → 中间态「文件在、索引不在」，用户看不到照片但文件已归位 | 需 `student-backend` 依赖；`require.cache` 换 `db.js` 的 `db` 导出 + `getFields`，同进程起 Express 打真实 HTTP |
+| [`diff-schema.test.js`](../../../testjs/units/backend/diff-schema.test.js) | **converge 对账的判定语义**（预读 Map 改造的守卫）：用 `node:sqlite` 真跑 `diffSchema`——缺表进 blocked、缺列可加进 missing/不可加进 blocked、缺索引/缺视图进 missing、extra 只提示不改。关键是**同名对象类型冲突**（索引名冒充视图、视图名冒充索引）区分三种判定：把 `hasView` 从 `meta.get(name)==='view'` 放宽成 `meta.has(name)` 时第 2 条用例变红，已做变异反证。此前文档误指向 `lifecycle-migration.test.js`（实际只覆盖 disposables），已更正 | 真跑 `node:sqlite`，5 条用例 |
 | [`migration-engine.test.js`](../../../testjs/units/backend/migration-engine.test.js) | **迁移引擎在真库上的行为**（v1 空基线接线后补）：①一次运行写账本 + 把 `user_version` 推到 1，二次运行 `skipped` 且不改写 `applied_at`/`checksum`；②库版本高于程序 → 抛错并提示升级/恢复；③账本 checksum 被篡改 → 抛错并说明原因；④结构声明只给列名（无定义）→ 抛错并说明原因；⑤`STEPS` 必须含 v1 基线且版本号是整数 —— 这几条是「启动被拒」的前置契约，改回 `STEPS = []` 就会红 | 需 `student-backend` 依赖；内存库夹具 `createBackendDb`，每个用例先 `DROP TABLE schema_migrations` + `user_version = 0` 回到未升级态；5 条用例 |
 | [`restore-sidecar-order.test.js`](../../../testjs/units/backend/restore-sidecar-order.test.js) | **恢复换库后旧 `-wal` / `-shm` 必须紧跟 `rename` 清掉**：清侧车循环原来在 `try/finally` 之外，中间隔着 `cleanPending` / `pruneDbBackups` / `cleanTmp` → 强杀落进「新库已 `rename`、旧 WAL 还在」的窗口，下次启动 SQLite 把旧日志重放到新库（加密库报 `file is not a database`；明文库**静默回到恢复前的数据**，`integrity_check` 仍报 ok）。判据真跑：在 `rename` 的瞬间制造一份旧 WAL 残留，断言 `pruneDbBackups` 介入时侧车已被清掉；反证：把循环挪回 `finally` 之后，`prune` 时 WAL 必在 | 需 `student-backend` 依赖；临时 `DATA_DIR` + 运行时改写 `dbManager.backup.js` 源码做变异反证；2 条用例 |
 | [`ai-limits.test.js`](../../../testjs/units/ai/ai-limits.test.js) | **AI 链路的边界校验与预算闸门**：①上游 tool_call 的空 id / 空 name / 重复 id 必须收口（空 `tool_call_id` 会让上游 400），且工具名分片下发与整名重复下发都要拼对；②快照标识必须唯一（同毫秒创建不互相覆盖）且列表按真实时间排序；③「会话不存在」与「没有会话」两种语义必须区分 —— 前者明确报错、前端自愈，不能静默回退；④`web_search` 要接客户端取消信号（用户中断后不必等满 30s）；⑤统一预算闸门：子助手的 `usage` 必须记进共享账本（原先被直接丢弃）、超限即拦 | 需 `student-backend` 依赖；桩掉 `fetch` 跑真实 `consumeStream`，桩掉 `fs.readdirSync` 跑真实 `snapshotFiles`，桩掉 `consumeStream` 跑真实 `runOneSubagent`；21 条用例 |

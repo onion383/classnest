@@ -11,6 +11,7 @@ classnest/
     ├── tools/
     │   ├── album-sql-args.js  # 相册 SQL 参数构造核对
     │   ├── audit-coverage.mjs  # 覆盖矩阵生成器：按「入口 × 不变量」扫描守卫证据，输出 PASS / GAP / UNKN…
+    │   ├── bench-converge.cjs  # converge 对账基准：内置旧写法 vs 当前实现，逐字节比对 + 耗时，不一致即 FAIL
     │   ├── bundle-diff.mjs  # 构建产物体积差异
     │   ├── ci-staged.cjs  # 提交前一键验证：建隔离 worktree 应用暂存 patch，调 ci-test-job 跑全套 CI 闸门，全绿才提交
     │   ├── ci-test-job.cjs  # CI test job 全部闸门的唯一定义：CI workflow 与 ci:staged 都调它，杜绝清单漂移
@@ -115,6 +116,7 @@ classnest/
 | [`gdi-shot-bench.cjs`](../../../testjs/tools/gdi-shot-bench.cjs) | GDI 截图性能基准 | 直接运行 |
 | [`measure-startup.mjs`](../../../testjs/tools/measure-startup.mjs) | 启动耗时；`--backend-only` / `--dev` / `--json` / `--runs` / `--exe`；数据隔离在 `%LOCALAPPDATA%\ClassNestStartupMeasure` | 直接运行 |
 | [`vapor-bench.mjs`](../../../testjs/tools/vapor-bench.mjs) | Vapor 通道基准 | 直接运行 |
+| [`bench-converge.cjs`](../../../testjs/tools/bench-converge.cjs) | converge 对账基准：内置旧写法（`sqlite_master` 逐次查）对比当前 `diffSchema`（预读 Map），同一份清单下 `JSON.stringify` 逐字节比对，不一致即退出码 1；`--repo` / `--target` / `--quick` / `--rounds`，不做门限判定 | `node testjs/tools/bench-converge.cjs --repo .` |
 | [`bundle-diff.mjs`](../../../testjs/tools/bundle-diff.mjs) | 构建产物体积差异 | 直接运行 |
 | [`inp-compare.mjs`](../../../testjs/tools/inp-compare.mjs) | 两组配置的 INP 对比（如 3.5 / 3.6、VDOM / Vapor） | 直接运行 |
 | [`search-bench.cjs`](../../../testjs/tools/search-bench.cjs) | 全局搜索接口耗时：灌 2 万条加扣分、3 万张照片的内存库，测端到端 p50/p90，并对照旧实现「拉 1000 行 + 逐格拼音」的成本；`--runs=N` 控制轮次，不做门限判定 | 直接运行 |

@@ -1,13 +1,12 @@
-name: 问题反馈
-description: 报告一个 bug 或使用中遇到的异常
+name: 反馈（问题 / 建议）
+description: 报告问题、对已有功能提建议，或提出新功能
 title: "[反馈] "
-labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈。请尽量填全下面几项——尤其**版本号**和**日志**，
-        没有这两样时排查基本靠猜。
+        感谢反馈。**请先在「分类」里选一项**，再按对应部分填写 —— 分类决定了后续怎么处理：
+        问题类会按 bug 排查，建议类会进排期池。
 
         **提交前请先搜索已有 issue**：重复或高度类似的问题会被关闭，
         并请到已有 issue 下继续讨论（那里可能已经有结论或临时解法）。
@@ -22,6 +21,19 @@ body:
       options:
         - label: 我已搜索过现有 issue，没有重复或类似的问题（有的话我直接去那条下补充）
           required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: 分类
+      description: 必选。「问题」= 功能不对 / 报错 / 数据异常；「对已有功能的建议」= 现有功能用起来不顺；「新功能建议」= 现在还没有的能力
+      options:
+        - 问题
+        - 对已有功能的建议
+        - 新功能建议
+        - 其他
+    validations:
+      required: true
 
   - type: dropdown
     id: version
@@ -39,30 +51,34 @@ body:
     id: windows
     attributes:
       label: Windows 版本
-      description: "例如：Windows 11 23H2 64 位"
+      description: 问题类请填（例如：Windows 11 23H2 64 位）；建议类可留空
       placeholder: Windows 11 23H2 64 位
     validations:
-      required: true
+      required: false
 
   - type: dropdown
     id: security
     attributes:
       label: 账号安全等级
-      description: 超级隐私模式下很多操作要重新解锁，排查路径不同，所以单独问
+      description: 只在「问题」且与登录 / 隐私 / 恢复有关时填 —— 超级隐私模式下很多操作要重新解锁，排查路径不同
       options:
         - 明文（无密码）
         - 有登录密码
         - 超级隐私模式
         - 多个账号 / 不确定
     validations:
-      required: true
+      required: false
 
   - type: textarea
-    id: what-happened
+    id: detail
     attributes:
-      label: 发生了什么
-      description: 你期望的结果 vs 实际看到的结果
-      placeholder: 点「切换班级」后，提示该班级数据升级失败，无法进入。
+      label: 详细说明
+      description: |
+        问题：你期望的结果 vs 实际看到的结果；建议：现在用起来哪里不顺、希望变成什么样。
+        新功能：你带班的真实场景是什么、想省掉哪一步操作。
+      placeholder: |
+        问题：点「切换班级」后，提示该班级数据升级失败，无法进入。
+        建议：座位表拖拽后希望有一次「撤销」，现在只能重新拖。
     validations:
       required: true
 
@@ -70,7 +86,7 @@ body:
     id: steps
     attributes:
       label: 复现步骤
-      description: 越具体越好；只在特定班级或特定操作后出现，请写明
+      description: 问题类请填，越具体越好；只在特定班级或特定操作后出现，请写明
       placeholder: |
         1. 打开应用，登录 xxx
         2. 点右上角班级 → 切到「高一(2)班」
@@ -83,8 +99,8 @@ body:
     attributes:
       label: 日志
       description: |
-        把 `logs/` 下最近修改的 `startup.log`、`backend.log` 内容贴在这里（可直接拖入文件）。
-        日志里含本机路径与账号名，介意可先替换掉再贴。
+        问题类建议贴：`logs/` 下最近修改的 `startup.log`、`backend.log` 内容（可直接拖入文件）。
+        日志含本机路径与账号名，介意可先替换掉再贴。
       render: text
     validations:
       required: false

@@ -32,7 +32,7 @@ classnest/
 | 1 | 启用 V8 编译缓存：`require('module').enableCompileCache(userData/node-compile-cache)` | 必须在**任何** `require`（模块加载函数）之前；不能写 `module.enableCompileCache`（Electron 的 `module` 是 CJS（CommonJS 模块规范）包装对象，不是 Node 的 `Module` 实例） |
 | 2 | 记录启动计时器 `startupTimer`（`main.startup-timer.js`）并启用开发期 `_profMark` / `_profReq` 打点 | 打点只在 `!app.isPackaged`（非打包环境）生效，打包版是空操作 |
 | 3 | 加载关键路径模块（`main.config`、`main.protocol`、`main.window-material`、`main.web-prefs`、`main.tray`、`main.backend`、`main.widget`、`main.webview-guard`、`main.path-guard`） | 这些模块顶层无立即副作用；IPC 注册都在本文件显式调用 |
-| 4 | 6 个非关键模块改用 `lazyModule()`（惰性加载）：`main.usb`、`main.updater`、`main.dialogs`、`main.apps`、`main.perf`、`main.migration` | 冷启动时这 6 个 require 合计约 300ms，推迟到建窗之后，避免进首屏关键路径 |
+| 4 | 6 个非关键模块改用 `lazyModule()`（惰性加载）：`main.usb`、`main.updater`、`main.dialogs`、`main.apps`、`main.perf`、`main.migration` | 冷启动时这 6 个 require 合计约 300ms，推迟到建窗之后，避免进首屏关键路径。**注意 `main.perf` 的惰性很容易被依赖方破坏**：`main.backend` 曾顶层 `require('./main.perf')` 转达 mem-report / gc-report，等于把 perf 连同 disk-usage / eventloop 又拉回关键路径（启动日志里那一条 `require ./main.perf（0ms）` 就是"已缓存"的证据）。现已改成用到再取；给惰性模块新增依赖前，先确认引用方自己不在关键路径上 |
 | 5 | `pathGuard.setProtectedRoots([app.getAppPath()])`（设置受保护根目录） | 安装目录（打包后为只读 asar（Electron 应用归档包））禁止被 IPC 写入或启动 |
 | 6 | `app.commandLine.appendSwitch('js-flags', '--expose-gc')`（追加 Node 启动参数） | 必须在 ready 之前，主进程与各渲染进程才会暴露 `gc`（垃圾回收接口） |
 | 7 | `app.requestSingleInstanceLock()`（单实例锁）+ `second-instance`（二次启动） | 未拿到锁的实例在 `whenReady` 里直接退出；二次启动会唤起或重建主窗口 |

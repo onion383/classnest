@@ -14,6 +14,9 @@
 //
 // 与 perf.js 的耦合：后端内存自报 / GC 的一次性等待者归 perf.js 所有，本模块的
 // onBackendMessage 把 mem-report / gc-report 转发给 perf.handleBackendMemReport / GcReport。
+// 这条依赖**必须惰性取**（见下方 getPerf）：perf.js 会连带 disk-usage / eventloop /
+// privateWorkingSet 一串模块，而这两条消息只可能在性能面板采样期间出现。顶层 require
+// 等于把这一串重新拉回启动关键路径，让 main.js 的 lazyModule('./main.perf') 白做。
 // =========================================================================
 
 const { app } = require('electron')
@@ -25,7 +28,13 @@ const fs = require('fs')
 const { rotateIfNeeded } = require('./main.logRotator')
 const { atomicWriteFileSync } = require('./main.atomic-write')
 const startupTimer = require('./main.startup-timer')
-const perf = require('./main.perf')
+// 用到再取：mem-report / gc-report 都在「性能面板已开始采样」之后才会出现，
+// 首次调用时再加载，不占启动关键路径（热盘实测：混在启动序列里增量约 2ms，单独加载约 8ms）。
+let _perf = null
+const getPerf = () => {
+  if (!_perf) _perf = require('./main.perf')
+  return _perf
+}
 const { getMasterKey, resolveDataDir, resolveLogsDir, getDbMasterKey, resolveCompileCacheDir, resolveRuntimePortPath } = require('./main.config')
 const { sweepStaleWriteProbes } = require('./main.write-probe')
 // 失败原因归一化（纯函数，不 require electron，可单测）
@@ -584,12 +593,12 @@ function onBackendMessage(msg) {
   }
   // 性能面板：唤醒后端内存自报等待者
   if (msg.type === 'mem-report') {
-    perf.handleBackendMemReport(msg.mem || null)
+    getPerf().handleBackendMemReport(msg.mem || null)
     return
   }
   // 性能面板：唤醒后端 GC 等待者
   if (msg.type === 'gc-report') {
-    perf.handleBackendGcReport(!!msg.ok)
+    getPerf().handleBackendGcReport(!!msg.ok)
     return
   }
   if (msg.type !== 'backend-ready') return

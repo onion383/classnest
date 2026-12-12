@@ -149,7 +149,7 @@ test('B01-05 截屏选区：残留会话先还原再重新开始（不永久卡�
   const origGet = desktopCapturer.getSources
   desktopCapturer.getSources = async () => ([{
     display_id: '1',
-    thumbnail: { toPNG: () => Buffer.from('png'), toJPEG: () => Buffer.from('jpg') },
+    thumbnail: { toPNG: () => Buffer.from('png'), toJPEG: () => Buffer.from('jpg'), isEmpty: () => false },
   }])
 
   try {
@@ -201,7 +201,7 @@ async function withCapturableSources(fn) {
   const orig = desktopCapturer.getSources
   desktopCapturer.getSources = async () => ([{
     display_id: '1',
-    thumbnail: { toPNG: () => Buffer.from('png'), toJPEG: () => Buffer.from('jpg') },
+    thumbnail: { toPNG: () => Buffer.from('png'), toJPEG: () => Buffer.from('jpg'), isEmpty: () => false },
   }])
   try {
     return await fn()
@@ -369,6 +369,32 @@ test('B01-10 screenshot-capture：sources 为空时返回可读错误而不是�
   assert.strictEqual(contract.isFailure(r), true, '空 sources 应判为失败')
   assert.strictEqual(r.error, '没有可截取的屏幕')
   assert.ok(!/Error invoking remote method/.test(r.error || ''))
+})
+
+test('B01-10 screenshot-capture：缩略图是空图时返回可读错误（UI-0047064-01）', async () => {
+  const mainWin = fakeWindow()
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => null,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: () => {},
+  })
+  const { desktopCapturer } = require('electron')
+  const orig = desktopCapturer.getSources
+  // 没权限 / 画面受保护时 desktopCapturer 返回的缩略图是空图：toPNG 会给全透明图，
+  // 不判空则整屏画成黑色，用户拿不到任何原因。
+  desktopCapturer.getSources = async () => ([{
+    display_id: '1',
+    thumbnail: { toPNG: () => Buffer.from(''), isEmpty: () => true },
+  }])
+  try {
+    const shot = handlers.get('screenshot-capture')
+    const r = await shot({ sender: {} }, { hideWidget: false })
+    assert.strictEqual(contract.isFailure(r), true, '空图必须判为失败')
+    assert.match(String(r.error), /画面为空/, '错误必须说清「画面为空」而不是让界面黑屏')
+  } finally {
+    desktopCapturer.getSources = orig
+  }
 })
 
 test('B01-06 save-file：写盘失败判为失败（不是取消）', async () => {

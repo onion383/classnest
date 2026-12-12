@@ -395,6 +395,11 @@ function registerDialogsIpc(opts = {}) {
       // 会抛 TypeError（读 undefined 的属性）→ handler reject → 前端拿到的是
       // Electron 包装的 "Error invoking remote method"，真实原因全丢（B01-10）。
       if (!primarySource) return contract.fail('没有可截取的屏幕')
+      // 缩略图为空（系统未授予屏幕录制权限 / 画面受保护）时，toJPEG 只会得到一张全透明的图：
+      // 存下来是一张「黑图」，用户不知道是权限问题（UI-0047064-01）。提前判空给可读原因。
+      if (primarySource.thumbnail.isEmpty()) {
+        return contract.fail('截屏画面为空（可能是系统未授予屏幕录制权限，或当前画面受保护）')
+      }
       // 用 JPEG 而不是 PNG：同一屏实测 toPNG 172ms / 0.51MB，toJPEG(90) 15ms / 0.24MB。
       // 截屏是「点一下就要结果」的操作，编码时间比无损更值得省；质量 90 对界面截图够用。
       const image = primarySource.thumbnail.toJPEG(JPEG_QUALITY)
@@ -582,6 +587,13 @@ function registerDialogsIpc(opts = {}) {
       if (!primarySource) {
         restoreAfterRegion()
         return contract.fail('没有可截取的屏幕')
+      }
+      // 缩略图可能是一张空图：系统没给屏幕录制权限（macOS）或画面受保护（DRM / 部分远程桌面）时，
+      // toPNG 照样返回一张全透明的图。不判空的话渲染层会把整屏画成黑色，用户以为软件坏了
+      // 却看不到任何原因（UI-0047064-01）。这里提前判空并给出可读的错误。
+      if (primarySource.thumbnail.isEmpty()) {
+        restoreAfterRegion()
+        return contract.fail('截屏画面为空（可能是系统未授予屏幕录制权限，或当前画面受保护）')
       }
       const image = primarySource.thumbnail.toPNG()
       return contract.ok({ dataUrl: `data:image/png;base64,${image.toString('base64')}` })

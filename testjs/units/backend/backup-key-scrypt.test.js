@@ -81,7 +81,8 @@ test('静态：导出端写 salt/params、包版本走单个常量；源码无�
   assert.match(noComments, /unwrapKeyByPrivacySecret\(wrappedByPassword/, '恢复端必须用 scrypt 解包')
 
   const archive = fs.readFileSync(path.join(BACKEND, 'services/backupArchive.js'), 'utf8')
-  assert.match(archive, /pkgVersion\s*!==\s*BUNDLE_VERSION/, '必须按 BUNDLE_VERSION 拒收格式不兼容的包')
+  assert.match(archive, /pkgVersion\s*<\s*MIN_VERSION/, '低于下限的包必须按「过旧」拒收，提示重新导出')
+  assert.match(archive, /pkgVersion\s*>\s*CURRENT_VERSION/, '高于上限的包必须按「包比程序新」拒收，提示升级程序')
 
   const restore = fs.readFileSync(path.join(BACKEND, 'services/bundleRestore.js'), 'utf8')
   assert.match(restore, /passwordSalt:\s*c\.passwordSalt/, '恢复端必须按班透传 salt')

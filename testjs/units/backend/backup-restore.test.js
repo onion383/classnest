@@ -48,15 +48,22 @@ test('正常包：解包 + 校验通过，内容与包一致', async () => {
   assert.equal(fs.readFileSync(path.join(dest, 'db/@abc.db'), 'utf8'), '假库内容')
 })
 
-test('非当前格式的包（这里用 v4）被拒绝，提示重新导出（不做兼容债）', async () => {
-  const dbFile = path.join(mk('old-src'), 'x.db')
-  fs.writeFileSync(dbFile, '假库内容')
-  const zipPath = path.join(tmp, 'old-v4.zip')
+test('包比程序旧（这里用 v0）：提示重新导出，不冒充「请升级软件」', async () => {
+  const zipPath = path.join(tmp, 'old-v0.zip')
+  const ws = fs.createWriteStream(zipPath)
+  await writeBundle({ meta: { version: 0, slug: '@abc', encrypted: false, key: null } }, ws)
+  ws.end()
+  await new Promise((r) => ws.on('close', r))
+  await assert.rejects(() => extractAndVerify(zipPath, mk('old-out')), /备份包格式过旧（包 v0，最低支持 v1）/)
+})
+
+test('包比程序新（这里用 v4）：提示升级程序，方向不能反', async () => {
+  const zipPath = path.join(tmp, 'new-v4.zip')
   const ws = fs.createWriteStream(zipPath)
   await writeBundle({ meta: { version: 4, slug: '@abc', encrypted: false, key: null } }, ws)
   ws.end()
   await new Promise((r) => ws.on('close', r))
-  await assert.rejects(() => extractAndVerify(zipPath, mk('old-out')), /备份包格式不兼容（包 v4，当前支持 v1）/)
+  await assert.rejects(() => extractAndVerify(zipPath, mk('new-out')), /备份包版本高于当前程序（包 v4，当前支持 v1）/)
 })
 
 const manifestOf = (dest) => JSON.parse(fs.readFileSync(path.join(dest, 'manifest.json'), 'utf8'))

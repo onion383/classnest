@@ -33,7 +33,7 @@ const securityTransition = require('../services/securityTransition');
 const { rollback: rollbackSecurityTransition } = require('../services/securityRollback');
 const { renameUsernameWithCompensation } = require('../services/accountRename');
 // 账号备份包（ZIP，格式版本见 backupArchive.BUNDLE_VERSION）：库 + 用户文件 + 清单，流式写 / 解包校验
-const { writeBundle, ZIP64_LIMITS, BUNDLE_VERSION } = require('../services/backupArchive');
+const { writeBundle, ZIP64_LIMITS, BUNDLE_VERSION, APP_VERSION } = require('../services/backupArchive');
 const { createFilesContainer, createBundleContainer } = require('../services/filesContainer');
 // 导出转正闸：写完的临时包按恢复端同一套判据回读，过了才推给浏览器
 const { verifyExportedBundle } = require('../services/exportVerify');
@@ -254,6 +254,8 @@ router.post('/export-zip', auth(), async (req, res) => {
   const meta = {
     // 包格式版本：写包与读包共用 backupArchive.BUNDLE_VERSION 这一个数，别在这里另写一份
     version: BUNDLE_VERSION,
+    // 排查用：这个包是哪个版本的程序导出的。旧程序读到多一个键会忽略，恢复不看它。
+    appVersion: APP_VERSION,
     filesMode,
     packageEncrypted: !!packagePwd,
     exportedAt: new Date().toISOString(),

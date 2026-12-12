@@ -43,6 +43,28 @@ const MANIFEST_ENTRY = 'manifest.json'
 // 发布之后**只能往上加，不能再改这个数**：那时已经有用户手里的包，改了等于全部作废。
 const BUNDLE_VERSION = 1
 
+// 读包时的上下界。CURRENT_VERSION 跟随写包格式（写出去的就是当前格式）；
+// MIN_VERSION 是仍允许恢复的最老格式 —— 0.2.0 改格式时若不做兼容，把它一起抬到新值。
+// 为什么大小判断成立：首发前用过 v2..v5 内部编号，但**没有任何一个流到用户手里**
+// （只在本机与测试里），所以对外真实存在的包只有 v1 及以后，编号从 v1 起重新累加。
+const CURRENT_VERSION = BUNDLE_VERSION
+const MIN_VERSION = 1
+
+// 导出包的程序版本，写进 bundle.json 的 appVersion。
+// 只用于排查「这个包是哪个版本导的」，**不参与任何读写判断** —— 判断只看 MIN_VERSION / CURRENT_VERSION。
+// 真源是应用根的 package.json（打包后在 asar 内仍在同一相对位置）；读不到就写空串，
+// 不能因为取版本失败让整条导出挂掉。
+// 用 fs 读而不是 require：后端会被 esbuild 合成单文件，动态路径的 require 在 bundle 里
+// 走的是打包器自己的解析，读文件在所有形态下行为一致。
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, '..', 'package.json'), 'utf8'))
+    return pkg.version || ''
+  } catch (_) {
+    return ''
+  }
+})()
+
 // 派生数据：可由原图重建，不入包（写进 manifest.omitted 让用户知道）
 const RECONSTRUCTIBLE = ['album-thumbs']
 
@@ -260,14 +282,15 @@ async function extractAndVerify(zipPath, destDir) {
     return JSON.parse(fs.readFileSync(abs, 'utf8'))
   }
   const meta = readJson(META_ENTRY)
-  // 包版本只认这一个数，**且不能靠「数字大小」判新旧**：
-  // 编号在首发前归过零（v2..v5 是历史内部编号，现已复用为从 1 起算），
-  // 所以老的 v4/v5 包和未来的 v2 包都只是「不等于 1」，大小关系没有意义 ——
-  // 按大小写提示会把「该重新导出的旧包」说成「请升级软件」，反而误导。
+  // 包版本两个方向分开报：低于下限 = 拿旧包来恢复（该重新导出）；
+  // 高于上限 = 包比程序新（该升级程序）。两者处置相反，不能合成一句「不兼容」。
   // 提示里带两个数字，排查时一眼能对上是哪个包。
   const pkgVersion = Number(meta.version) || 0
-  if (pkgVersion !== BUNDLE_VERSION) {
-    throw new Error(`备份包格式不兼容（包 v${pkgVersion}，当前支持 v${BUNDLE_VERSION}），请用当前版本的程序重新导出账号备份`)
+  if (pkgVersion < MIN_VERSION) {
+    throw new Error(`备份包格式过旧（包 v${pkgVersion}，最低支持 v${MIN_VERSION}），请用当前版本的程序重新导出账号备份`)
+  }
+  if (pkgVersion > CURRENT_VERSION) {
+    throw new Error(`备份包版本高于当前程序（包 v${pkgVersion}，当前支持 v${CURRENT_VERSION}），请更新到最新版本后再恢复`)
   }
   const manifest = readJson(MANIFEST_ENTRY)
   const problems = await verifyManifest(destDir, manifest)
@@ -379,4 +402,4 @@ function mergeDir(srcDir, destDir) {
   return count
 }
 
-module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, restoreDirFromBackup, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS, BUNDLE_VERSION }
+module.exports = { writeBundle, listFiles, RECONSTRUCTIBLE, extractZip, extractAndVerify, verifyManifest, replaceDir, restoreDirFromBackup, mergeDir, isUnsafeName, META_ENTRY, MANIFEST_ENTRY, ZIP64_LIMITS, BUNDLE_VERSION, CURRENT_VERSION, MIN_VERSION, APP_VERSION }

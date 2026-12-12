@@ -226,6 +226,9 @@ function loadDimWriters(appSrc = read(GROUP_MANAGE)) {
     buildGroupSnapshot: () => ({}),
     recordGroupUndo: noop, recordUndoSpec: noop, recordGroupStructure: noop,
     selectDim: async () => true, applyAddDimNames: async () => {},
+    // 撤销文案的中文字段映射（GroupManageView 内的同文件辅助函数）：
+    // 抽出 doSaveSettings 单独编译时它属于外部依赖，不注入就会 ReferenceError → 一次请求都发不出
+    undoCellLabel: (field, old, val) => `${field}：「${old}」→「${val}」`,
   }
   const load = (name, args, extra) => {
     const deps = { ...shared, ...extra }

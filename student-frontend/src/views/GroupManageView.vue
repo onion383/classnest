@@ -519,6 +519,24 @@ const api = (path, options = {}) =>
     return data;
   });
 
+// 撤销面板直接展示 label，字段名不能是英文列名（否则出现 member_name：「张三」→「张四」）。
+// label 会落进 undo_history，但只有本应用读它：旧记录保留旧文案，新记录用中文，零迁移。
+const UNDO_FIELD_LABEL = Object.freeze({
+  name: '名称',
+  leader_title: '称呼',
+  members_per_group: '每组人数',
+  group_count: '小组数量',
+  male_group_count: '男生组数',
+  female_group_count: '女生组数',
+  member_name: '成员',
+  remark: '备注',
+  gender: '性别',
+});
+function undoCellLabel(field, old, val) {
+  const name = UNDO_FIELD_LABEL[field] ?? field;
+  return `${name}：「${old == null ? '' : old}」→「${val == null ? '' : val}」`;
+}
+
 // 记录分组管理页的单元格撤销：key 统一为 group_manage（便于 Ctrl+Z 连续撤销跨表操作），
 // table 为实际数据表名（group_members / groups / group_dimensions），需在 undo.js ALLOWED_TABLES 内。
 function recordGroupUndo(table, rowId, field, old, val, refs, registeredUndoId) {
@@ -531,7 +549,7 @@ function recordGroupUndo(table, rowId, field, old, val, refs, registeredUndoId) 
   return recordUndoSpec({
     key: 'group_manage',
     type: 'cell_update',
-    label: `${field}：「${old == null ? '' : old}」→「${val == null ? '' : val}」`,
+    label: undoCellLabel(field, old, val),
     payload
   }, registeredUndoId)
 }
@@ -933,7 +951,7 @@ async function doSaveSettings(form, names) {
     if (dim && String(oldLeaderTitle ?? '') !== String(form.leader_title ?? '')) changedFields.push(['leader_title', oldLeaderTitle ?? '', form.leader_title ?? ''])
     const undoSpecs = changedFields.map(([field, old, val]) => ({
       key: 'group_manage', type: 'cell_update',
-      label: `${field}：「${old}」→「${val}」`,
+      label: undoCellLabel(field, old, val),
       payload: { table: 'group_dimensions', rowId: dim.id, field, oldValue: old, newValue: val },
       origin: undefined,
     }))

@@ -5,7 +5,8 @@
       <h3 class="text-lg font-bold mb-3">导出聊天记录</h3>
 
       <!-- 选择对话：只在调用方给了会话清单时出现（数据导出面板的「AI 对话」、数据管理的会话列表）。
-           「全部对话」= 把所有会话的消息按时间顺序拼成一张表，列里多一列「对话」。 -->
+           「全部对话」= 按会话分批拉取消息后拼成一张表，每行多一列「对话」用于区分；
+           顺序是调用方给的会话顺序 + 会话内原有顺序，不按时间重排（也不带时间列）。 -->
       <div v-if="convOptions.length" class="mb-4">
         <p class="font-semibold mb-2">选择对话：</p>
         <AppSelect v-model="pickedConv" aria-label="选择对话" class="w-full" :options="convOptions" />
@@ -169,10 +170,13 @@ const allSelected = computed(() => {
   return !!vis.length && vis.every((m) => selectedIds.value.includes(m.id))
 })
 
-// 打开时初始化；切换对话时重拉消息（onOpen 自己会拉一次，用 suppress 避免重复请求）。
-// ⚠️ 必须在下面那个 immediate 的 watch 之前声明：immediate 会立刻执行 onOpen，
-// 而 onOpen 里要读写这个标志 —— 声明晚了就是 TDZ「Cannot access before initialization」。
-let suppressReload = false
+// 打开时初始化（onOpen 里自己拉一次）。切换对话时也重拉，但**不能**再拉一次已经拉过的那个：
+// 原先用 suppressReload 布尔挡重复，可 Vue 的 watcher 回调走 pre 队列（异步），
+// onOpen 里「置 true → 改 pickedConv → 立刻复位 false」三步都在回调执行之前跑完，
+// 回调醒来时标志已是 false → 打开弹窗会请求两遍消息。
+// 改成比对「上次已加载的选择」：onOpen 与 watcher 两个入口都先写这个值，
+// 晚到的回调发现值没变就直接返回，不依赖任何时序。
+let lastLoadedConv = null
 watch(() => props.visible, (v) => { if (v) onOpen() }, { immediate: true })
 
 function isSelected(id) { return selectedIds.value.includes(id) }
@@ -202,9 +206,10 @@ function reasoningOf(m) {
   const steps = Array.isArray(m.steps) ? m.steps : []
   return steps.filter((s) => s.kind === 'reason' && s.text).map((s) => s.text).join('\n\n').trim()
 }
-// 打开时初始化；切换对话时重拉消息（onOpen 自己会拉一次，用 suppress 避免重复请求）
+// 切换对话时重拉消息：只在「弹窗开着且确实换了选择」时触发
 watch(pickedConv, () => {
-  if (suppressReload || !props.visible) return
+  if (!props.visible || pickedConv.value === lastLoadedConv) return
+  lastLoadedConv = pickedConv.value
   filename.value = defaultName()
   loadMessages()
 })
@@ -221,12 +226,12 @@ function onOpen() {
   expandedIds.value = []
   selectedIds.value = []
   exporting.value = false
-  suppressReload = true
   // 从数据管理的会话列表进来：默认选中的就是点的那一条；从数据导出面板进来（没传 id）：默认全部
   pickedConv.value = props.conversations.length
     ? (props.conversationId != null ? props.conversationId : 'all')
     : 'all'
-  suppressReload = false
+  // 先记账再拉：pickedConv 的变化会把 watcher 排进 pre 队列，它醒来看到值相同就跳过
+  lastLoadedConv = pickedConv.value
   filename.value = defaultName()
   loadMessages()
 }

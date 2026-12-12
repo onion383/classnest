@@ -256,6 +256,53 @@ test('路由层：zip-to-file 真打出 zip，包内文件名还原原名', asyn
   fs.rmSync(r.json.path, { force: true })
 })
 
+// 2026-12-11 审查 DS-02：永久删除相册归档后，指向它的 photo_trash 撤销记录必须一起清掉。
+// 不清的后果不是「多一条失败记录」：撤销接口取该 key 最新的一条，每次 Ctrl+Z 都命中它、
+// 必然 400，且前端这类失败不写 skip，于是该 key 更早的记录全都退不回去（封栈）。
+test('路由层：永久删除相册归档时同步清掉对应的撤销记录（DS-02）', async () => {
+  currentSlug = A
+  const albumDir = dbm.trashDirFor(A)
+  const archived = '42_照片.jpg'
+  fs.writeFileSync(path.join(albumDir, archived), 'img')
+  const undoStore = require('../../../student-backend/services/undoStore')
+  // 与真实删除同形：type=photo_trash、dir=1、payload.photo 带 id/file_name
+  const recordId = undoStore.push({
+    key: 'photos',
+    type: 'photo_trash',
+    label: '删除照片',
+    payload: { photo: { id: 42, file_name: '照片.jpg', file_path: '/origin/照片.jpg' } },
+  })
+  assert.ok(undoStore.findById(recordId), '夹具没造出撤销记录')
+  // 记录没被清掉时，它确实是 /restore-album-file 会选中的那一条
+  assert.equal(undoStore.findPendingPhotoTrash(42, '照片.jpg'), recordId)
+
+  const r = await fx.call('POST', '/delete-trash-file', { kind: 'albumTrash', key: `${A}/${archived}` })
+  assert.equal(r.status, 200, `删除应成功，实际 ${r.status} ${r.text}`)
+  assert.equal(fs.existsSync(path.join(albumDir, archived)), false, '归档文件应已删除')
+  assert.equal(undoStore.findById(recordId), undefined,
+    '归档已不可恢复，指向它的撤销记录必须清掉，否则该 key 的撤销栈被堵死')
+})
+
+// 「删除全部」走同一条清理：清空后剩余归档为 0，所有待撤销的 photo_trash 记录
+// 都不可能再恢复，必须一起清掉（与单文件删除同一理由，见 DS-02）。
+test('服务层：清空相册回收站时同步清掉这批照片的撤销记录（DS-02）', () => {
+  currentSlug = A
+  const albumDir = dbm.trashDirFor(A)
+  const undoStore = require('../../../student-backend/services/undoStore')
+  for (let i = 0; i < 2; i++) fs.writeFileSync(path.join(albumDir, `${50 + i}_照片${i}.jpg`), 'x')
+  const ids = [0, 1].map((i) => undoStore.push({
+    key: 'photos',
+    type: 'photo_trash',
+    label: '删除照片',
+    payload: { photo: { id: 50 + i, file_name: `照片${i}.jpg`, file_path: `/origin/照片${i}.jpg` } },
+  }))
+  const r = retention.deleteAll('albumTrash', A)
+  assert.equal(r.failed, 0)
+  for (const id of ids) {
+    assert.equal(undoStore.findById(id), undefined, '归档已删，对应撤销记录必须清掉')
+  }
+})
+
 test('路由层：delete-trash-file 本班成功、跨班 403、空 key 400', async () => {
   seed()
   currentSlug = A

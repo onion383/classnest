@@ -143,6 +143,7 @@ router.post('/clear', (req, res) => {
 })
 
 // 永久删除回收站里的单个文件：{ kind: albumTrash|receiptTrash, key }。前端必须二次确认。
+// 相册归档删除时，指向它的撤销记录由存储层一并清掉（否则该 key 的撤销栈被封死，见 DS-02）。
 router.post('/delete-trash-file', (req, res) => {
   const body = req.body || {}
   const kind = String(body.kind || '')

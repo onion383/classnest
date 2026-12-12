@@ -109,6 +109,23 @@ function findPendingPhotoTrash(photoId, fileName) {
   return null
 }
 
+// 这些批次（origin）各自的最新方向：1 = 改动仍在、可撤销；0 = 已回退、可重做。
+// 没有记录的批次不出现在结果里。界面用它判断「这批改动是否已被回退」——只靠前端
+// 会话标记的话，重开窗口后已回退的批次会重新显示成「已执行」，与库里的真实状态相反
+// （2026-12-11 审查 MCP-001）。
+// 批量查询而非按条调用：已处理列表一次最多 200 条，逐条查就是 200 次全表扫。
+// 同批次整批翻面，按 id 升序遍历、后者覆盖前者，留下的是最新方向。
+function dirsOfOrigins(origins) {
+  const list = [...new Set((origins || []).map((x) => String(x || '')).filter(Boolean))]
+  const out = new Map()
+  if (!list.length) return out
+  const rows = db.prepare(
+    `SELECT origin, dir FROM undo_history WHERE origin IN (${list.map(() => '?').join(',')}) ORDER BY id ASC`
+  ).all(...list)
+  for (const r of rows) out.set(r.origin, Number(r.dir))
+  return out
+}
+
 // 新增记录：**清空全部 redo → 插入**，两步必须同事务。
 // 只清本 key 会在跨 key 批次里留下「另一半还能重做」的残尾。
 // 保留策略（老的每 key 50 条 + 30 天自动删）已移除：撤销记录改由 retentionStore 统一管理，
@@ -214,6 +231,16 @@ function findRowById(table, id) {
 function clear(key) {
   if (key == null) return db.prepare('DELETE FROM undo_history').run()
   return db.prepare('DELETE FROM undo_history WHERE key = ?').run(key)
+}
+
+// 按主键删一条记录。
+// 使用场景：记录指向的资源已经不存在，且不可能再恢复（如回收站归档被永久删除）——
+// 留着它会让每次撤销都命中这条、必然失败，而撤销接口取的是「该 key 最新的一条」，
+// 于是更早的记录全部退不回去（2026-12-11 审查 DS-02）。
+// 撤销记录默认永久保留是产品口径，所以这里只允许「资源已不可恢复」这一种理由调用，
+// 不要拿它当清理容量的手段。
+function drop(id) {
+  return db.prepare('DELETE FROM undo_history WHERE id = ?').run(Number(id))
 }
 
 // ============================ 网格 / 文档列 ============================
@@ -637,6 +664,7 @@ module.exports = {
   listForAccess,
   findById,
   latestByKey,
+  dirsOfOrigins,
   findPendingPhotoTrash,
   push,
   claimDir,
@@ -653,6 +681,7 @@ module.exports = {
   sourceOfOrigin,
   findRowById,
   clear,
+  drop,
   // 网格 / 文档列
   readDocColumn,
   readSeatGeometry,

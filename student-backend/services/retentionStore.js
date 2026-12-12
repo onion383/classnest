@@ -14,7 +14,8 @@
 // ai_conversations，若按会话删掉有消息的会话，会把用户想留的消息一起带走
 // （messages 档位可能是 forever）。空壳来自消息被清后遗留的会话行。
 // 回收站是撤销删除的还原源，所以**不接写入路径自动清理**——只按用户在弹窗点
-// 「确定 / 删除全部」时清。清空后旧撤销会失败（undo.executors 已有兜底）。
+// 「确定 / 删除全部」时清。相册归档一旦被删掉，指向它的待撤销记录也一并清掉，
+// 否则该记录永远不可能成功，还会把同 key 更早的撤销全都堵在它后面（见 dropPhotoUndoRecords）。
 // =========================================================================
 const fs = require('fs')
 const path = require('path')
@@ -164,11 +165,12 @@ function cutoffFor(days) {
 function removeFiles(files) {
   let deleted = 0
   let failed = 0
+  const removed = []
   for (const f of files) {
-    try { fs.unlinkSync(f.path); deleted++ }
+    try { fs.unlinkSync(f.path); deleted++; removed.push(f.name) }
     catch (_) { failed++ /* best-effort: 单文件占用不影响其它文件，但失败数要回传，不能假装全清成功 */ }
   }
-  return { deleted, failed }
+  return { deleted, failed, removed }
 }
 
 function readPolicy() {
@@ -267,6 +269,23 @@ function list(kind, limit = 50, slug = DEFAULT_SLUG) {
   return []
 }
 
+// 归档删掉以后，指向它的 photo_trash 撤销记录永远不可能成功；而撤销接口取的是
+// 「该 key 最新的一条」，留着它会让这个 key 的每一次 Ctrl+Z 都命中它、必然失败，
+// 更早的记录全都退不回去（2026-12-11 审查 DS-02）。
+// 所以凡是删掉相册归档的路径（单文件删除 / 删除全部 / 按策略清理）都要顺手清掉记录。
+// 收据不走撤销记录（恢复只搬文件），不在此列。
+// 延迟 require：两个 store 都不需要在加载期依赖对方。
+function dropPhotoUndoRecords(names) {
+  if (!Array.isArray(names) || !names.length) return
+  const undo = require('./undoStore')
+  for (const name of names) {
+    const info = albumArchiveInfo(name)
+    if (!info) continue
+    const id = undo.findPendingPhotoTrash(info.photoId, info.name)
+    if (id) undo.drop(id)
+  }
+}
+
 // 删除某类全部记录。只由「删除全部」按钮触发，调用方必须二次确认。
 function deleteAll(kind, slug = DEFAULT_SLUG) {
   if (Object.prototype.hasOwnProperty.call(SQL_TABLES, kind)) {
@@ -274,7 +293,9 @@ function deleteAll(kind, slug = DEFAULT_SLUG) {
     return { deleted: db.prepare(`DELETE FROM ${SQL_TABLES[kind]} WHERE 1 = 1 ${sqlWhere(kind)}`).run().changes }
   }
   if (FILE_KINDS.includes(kind)) {
-    const r = removeFiles(collectFiles(kind, null, slug))
+    const files = collectFiles(kind, null, slug)
+    const r = removeFiles(files)
+    if (kind === 'albumTrash') dropPhotoUndoRecords(r.removed)
     return { deleted: r.deleted, failed: r.failed }
   }
   return { deleted: 0, failed: 0 }
@@ -324,6 +345,7 @@ function applyNow(patch, slug = DEFAULT_SLUG) {
     const r = removeFiles(collectFiles(w.k, w.cutoff, slug))
     out[w.k] = r.deleted
     out.failed += r.failed
+    if (w.k === 'albumTrash') dropPhotoUndoRecords(r.removed)
   }
   return out
 }
@@ -426,6 +448,8 @@ function deleteTrashFile(kind, key, slug = DEFAULT_SLUG) {
   if (!found) return { ok: false, error: '文件不存在或路径无效' }
   try {
     fs.unlinkSync(found.path)
+    // 归档已经不可恢复：指向它的待撤销记录必须同时清掉，否则会把该 key 的撤销栈堵死
+    if (kind === 'albumTrash') dropPhotoUndoRecords([found.name])
     return { ok: true, name: found.name }
   } catch (err) {
     return { ok: false, error: '删除失败：' + ((err && err.message) || '未知错误') }

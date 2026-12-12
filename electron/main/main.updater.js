@@ -90,6 +90,9 @@ let updateState = {
   status: 'idle', // idle | checking | available | downloading | downloaded | opened | not-available | error
   currentVersion: app.getVersion(),
   latestVersion: null,
+  // 本次检查到的新版本更新说明（GitHub Release 正文）。内置 CHANGELOG 是编译期快照，
+  // 装旧版的用户永远读不到「未来版本」的条目，所以说明必须由主进程从远端带过来。
+  releaseNotes: '',
   percent: 0,
   error: null,
   digestSource: null, // manifest | asset-only | size-only | conflict
@@ -332,10 +335,13 @@ async function checkForUpdate(endpoints = resolveUpdateEndpoints()) {
   try {
     const release = await fetchLatestRelease(endpoints)
     const latest = String((release && release.tag_name) || '').replace(/^v/i, '')
+    // 更新说明取 Release 正文；截断上限只是防止异常超长正文把 IPC 消息撑大，
+    // 正常段落远小于这个数。这段正文由发版流程写入（见发版清单 1.1e 第 3 步）。
+    const releaseNotes = String((release && release.body) || '').slice(0, 8000)
     const current = app.getVersion()
     if (!latest || compareVersions(latest, current) <= 0) {
       pendingRelease = null
-      setUpdateState({ status: 'not-available', latestVersion: latest || current, percent: 0, error: null })
+      setUpdateState({ status: 'not-available', latestVersion: latest || current, releaseNotes: '', percent: 0, error: null })
       return { ...updateState }
     }
     // 留住本次检查结果，供用户点「下载」时直接使用
@@ -346,8 +352,8 @@ async function checkForUpdate(endpoints = resolveUpdateEndpoints()) {
       && downloadedInstallerPath
       && fs.existsSync(downloadedInstallerPath)
     setUpdateState(alreadyDownloaded
-      ? { status: 'downloaded', latestVersion: latest, percent: 100, error: null }
-      : { status: 'available', latestVersion: latest, error: null, percent: 0 })
+      ? { status: 'downloaded', latestVersion: latest, releaseNotes, percent: 100, error: null }
+      : { status: 'available', latestVersion: latest, releaseNotes, error: null, percent: 0 })
   } catch (err) {
     pendingRelease = null
     setUpdateState({ status: 'error', error: friendlyUpdateError(err) })

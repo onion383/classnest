@@ -598,13 +598,24 @@ const statusClass = computed(() => {
 // 检查/下载进行中：禁用「检查更新」按钮，避免重复触发
 const updateBusy = computed(() => ['checking', 'downloading'].includes(updateStatus.value))
 
-// 更新历史：唯一来源是仓库根 CHANGELOG.md，发版时只改那一份文件。
+// 更新历史：内置快照的唯一来源是仓库根 CHANGELOG.md，发版时只改那一份文件。
 // 解析器按日期倒序输出，写文件时无需手动保证顺序。
 const changelog = parseChangelog(changelogSource)
 
-// 二级弹窗只展示「本次检查到的新版本」的更新日志；
-// 版本号比较前统一去 v，避免 CHANGELOG 写成 v0.1.0 时匹配不上。
+// 主进程随「有新版本」下发的远端说明（GitHub Release 正文）。内置 CHANGELOG 是编译期快照，
+// 装 0.1.0 的用户检查到 0.2.0 时不可能在里面找到 0.2.0 的条目 —— 那一刻必须用远端。
+const updateReleaseNotes = ref('')
+
+// 二级弹窗只展示「本次检查到的新版本」的更新日志：优先远端，回退到内置 CHANGELOG；
+// 两者都为空才显示「暂无更新日志」。版本号比较前统一去 v，避免写成 v0.1.0 时匹配不上。
 const updateNotes = computed(() => {
+  const remote = String(updateReleaseNotes.value || '').trim()
+  if (remote) {
+    return remote
+      .split('\n')
+      .map((s) => s.replace(/^[-*+]\s*/, '').trim())
+      .filter(Boolean)
+  }
   const target = String(latestVersion.value || '').replace(/^v/i, '')
   if (!target) return []
   const entry = changelog.find((c) => String(c.version).replace(/^v/i, '') === target)
@@ -620,6 +631,7 @@ function applyUpdateState(s) {
   updatePercent.value = typeof s.percent === 'number' ? s.percent : 0
   updateError.value = s.error || ''
   updateDigestSource.value = s.digestSource || ''
+  updateReleaseNotes.value = typeof s.releaseNotes === 'string' ? s.releaseNotes : ''
   // 只有用户主动触发检查（打开版本弹窗 / 点「检查更新」）才自动弹二级窗口；
   // 启动期后台检查只更新状态，不会突然顶出一个窗口。
   if (userCheckPending && ['available', 'downloaded'].includes(updateStatus.value) && prevStatus !== updateStatus.value) {

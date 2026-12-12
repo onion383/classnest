@@ -163,6 +163,10 @@ const done = ref([])
 const prefs = ref({ proposal_keep: 0 })
 const busy = ref(false)
 const loading = ref(false)
+// 已回退批次：刷新时以后端下发的 undone 为准（见 syncFlippedFromDone），
+// 会话内再叠加本次点击的结果，保证重开窗口后界面与库里方向一致。
+const flippedIds = ref(new Set())
+const undoingId = ref('')
 
 // 已处理列表的虚拟滚动在 TimelineList 里（定高行 + 垫片），这里不再自己算窗口：
 // 行高只在模板上写一次（:row-height="56"），不再有第二个常量需要跟着改。
@@ -290,6 +294,15 @@ async function loadDone() {
     params: { status: 'done', limit: prefs.value.proposal_keep || 200 },
   })
   done.value = r.data.proposals || []
+  syncFlippedFromDone()
+}
+// 方向以后端为准：p.undone 是后端按撤销记录方向算出来的。只信会话内 Set 的话，
+// 重开窗口 / 刷新后已回退的批次会重新显示成「已执行」，再点撤销实际 0 处改动
+// （2026-12-11 审查 MCP-001）。
+function syncFlippedFromDone() {
+  const next = new Set()
+  for (const p of done.value) if (p.undone === true) next.add(p.proposal_id)
+  flippedIds.value = next
 }
 async function loadPrefs() {
   const r = await axios.get('/api/mcp/prefs')
@@ -347,12 +360,8 @@ async function decide(id, decision) {
 // 已执行提案的撤销 / 重做。走「更改审查」同一套按 origin 整批回退的接口，
 // origin 就是 proposal_id（mcpProposalExec 登记撤销时传的就是它），所以后端零改动。
 //
-// flippedIds 只记「本次会话内撤过哪几条」用于切换按钮文案：提案自身的状态仍是 confirmed
-// （它确实执行过），撤销没有回写提案表。刷新后这个标记会丢，按钮回到「撤销」，
-// 此时点击由后端按 dir 取不到记录而返回 400 —— 那才是真实状态，不是界面出错。
-const flippedIds = ref(new Set())
-const undoingId = ref('')
-
+// 方向以「后端下发的 undone + 本次会话内点击过什么」为准：提案自身的状态仍是 confirmed
+// （它确实执行过），撤销只翻撤销记录的方向，不回写提案表。
 async function toggleUndo(p) {
   const id = p.proposal_id
   if (!id || undoingId.value) return
@@ -362,12 +371,20 @@ async function toggleUndo(p) {
     const r = await axios.post(
       `/api/undo/origin/${encodeURIComponent(id)}/${wasFlipped ? 'redo' : 'undo'}`,
     )
+    const n = Number(r.data.batch) || 0
+    if (n === 0) {
+      // 后端没有该方向的记录：这批改动已经不在可撤销/可重做状态（记录已被重做，
+      // 或被之后的写入清空了 dir=0）。不能报「已撤销 0 处改动」——那是把空转说成成功。
+      notify.info(wasFlipped ? '这批改动已经不在可重做状态' : '这批改动已经不在可撤销状态')
+      // 刷新回后端真实方向：界面不再停留在与库相反的状态
+      await loadDone().catch(() => {}) // best-effort: 刷新失败不改变「本次操作未生效」的结论
+      return
+    }
     // 换新 Set 而不是原地 add/delete：模板里用 .has() 判断，原地改不会触发重渲染
     const next = new Set(flippedIds.value)
     if (wasFlipped) next.delete(id)
     else next.add(id)
     flippedIds.value = next
-    const n = Number(r.data.batch) || 0
     notify.success(wasFlipped ? `已重做 ${n} 处改动` : `已撤销 ${n} 处改动`)
     // 数据真的变了：通知外层刷新（设置页的提案摘要、以及各页面按域刷新）
     emit('changed')

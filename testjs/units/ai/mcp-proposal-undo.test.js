@@ -19,22 +19,30 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { createBackendDb, backendRequire } = require('#testjs/units/_db-express-fixture.cjs')
+const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
 
 const BACKEND = abs('student-backend')
 const DIALOG = abs('student-frontend/src/components/data-manage/McpProposalsDialog.vue')
+const DIALOG_SRC = fs.readFileSync(DIALOG, 'utf8')
 
 process.env.DB_MASTER_KEY = process.env.DB_MASTER_KEY || 'mcp-proposal-undo-test-key'
 
 const fx = createBackendDb({ label: 'mcp-proposal-undo' })
 let dbManager, origWithDb, proposals, exec, batch
 
-test.before(() => {
+test.before(async () => {
   dbManager = backendRequire(path.join(BACKEND, 'dbManager/dbManager.js'))
   origWithDb = dbManager.withDb
   dbManager.withDb = (_slug, fn) => fn()
   proposals = backendRequire(path.join(BACKEND, 'services/mcpProposalStore.js'))
   exec = backendRequire(path.join(BACKEND, 'services/mcpProposalExec.js'))
   batch = backendRequire(path.join(BACKEND, 'routes/undo/undo.records.js'))
+  // 挂真路由：MCP-001 的修复点是「列表要不要下发撤销方向」，只测服务层抓不到
+  const express = backendRequire('express')
+  const wrapped = express.Router()
+  wrapped.use((req, _res, next) => { req.user = { dbSlug: 'class-a' }; next() })
+  wrapped.use(backendRequire(path.join(BACKEND, 'routes/ai/mcp/mcp.routes.js')))
+  await fx.mount('/api/mcp', wrapped)
 })
 
 test.after(() => {
@@ -133,8 +141,83 @@ test('已撤销后再撤一次：count 0，且不重复改动数据', async () =
   assert.equal(nameOf(conn), '王五', '重复撤销不能把数据改成不确定状态')
 })
 
+// 2026-12-11 审查 MCP-001：撤销方向必须由后端下发。
+// 只存在前端会话 Set 里的话，重开窗口后已回退的批次重新显示「已执行」，
+// 再点撤销后端返回 count=0，前端却提示「已撤销 0 处改动」。
+test('后端下发撤销方向：撤销后 undone=true，重做后 false（MCP-001）', async () => {
+  freshRow('赵六')
+  const pid = proposals.create({
+    kind: 'row_write', label: '改名', table: 'students', operation: 'update',
+    payload: { id: 1, data: { 姓名: '赵六改' } }, requestedBy: 'mcp',
+  })
+  exec.confirm(pid, 'confirm')
+  const rowOf = async () => {
+    const r = await fx.call('GET', '/proposals?status=done')
+    assert.equal(r.status, 200, r.text)
+    const hit = (r.json.proposals || []).find((x) => x.proposal_id === pid)
+    assert.ok(hit, '已处理列表里应当有这条提案')
+    return hit
+  }
+
+  assert.equal((await rowOf()).undone, false, '刚执行完应是「可撤销」')
+  await batch.undoOriginBatch(pid)
+  assert.equal((await rowOf()).undone, true,
+    '已回退的批次必须带 undone=true —— 否则重开窗口后界面显示成「已执行」，与库里方向相反')
+  await batch.redoOriginBatch(pid)
+  assert.equal((await rowOf()).undone, false, '重做后应回到「可撤销」')
+})
+
+// ---------- 前端真函数体：方向同步与「0 处改动」不报成功 ----------
+function buildToggle({ flipped = [], batchCount = 0, postError = null } = {}) {
+  const notices = []
+  const calls = { loadDone: 0, changed: 0 }
+  const flippedIds = { value: new Set(flipped) }
+  const fn = new Function('flippedIds', 'undoingId', 'axios', 'notify', 'loadDone', 'emit',
+    `${extractFunctionDecl(DIALOG_SRC, 'toggleUndo')}\nreturn toggleUndo;`)(
+    flippedIds,
+    { value: '' },
+    { post: async () => { if (postError) throw postError; return { data: { ok: true, batch: batchCount } } } },
+    {
+      success: (m) => notices.push(['ok', m]),
+      error: (m) => notices.push(['err', m]),
+      info: (m) => notices.push(['info', m]),
+    },
+    async () => { calls.loadDone += 1 },
+    () => { calls.changed += 1 },
+  )
+  return { fn, notices, calls, flippedIds }
+}
+
+test('前端：后端没有该方向的记录时提示「不在可撤销状态」，不报成功（MCP-001）', async () => {
+  const t = buildToggle({ batchCount: 0 })
+  await t.fn({ proposal_id: 'p1' })
+  assert.deepEqual(t.notices, [['info', '这批改动已经不在可撤销状态']],
+    'count=0 是空转，不能报「已撤销 0 处改动」')
+  assert.equal(t.calls.loadDone, 1, '要重拉列表，把界面拉回后端真实方向')
+  assert.equal(t.calls.changed, 0, '数据没有变化，不该通知外层刷新')
+  assert.equal(t.flippedIds.value.has('p1'), false, '空转不能翻转本地标记')
+})
+
+test('前端：正常撤销报条数并翻转标记', async () => {
+  const t = buildToggle({ batchCount: 3 })
+  await t.fn({ proposal_id: 'p1' })
+  assert.deepEqual(t.notices, [['ok', '已撤销 3 处改动']])
+  assert.equal(t.flippedIds.value.has('p1'), true)
+  assert.equal(t.calls.changed, 1, '数据真的变了，要通知外层刷新')
+  assert.equal(t.calls.loadDone, 0, '成功路径不必重拉列表')
+})
+
+test('前端：刷新列表时以后端 undone 重建方向（清掉会话内的旧标记）', () => {
+  const flippedIds = { value: new Set(['stale']) }
+  const done = { value: [{ proposal_id: 'a', undone: true }, { proposal_id: 'b' }, { proposal_id: 'c', undone: false }] }
+  new Function('flippedIds', 'done', `${extractFunctionDecl(DIALOG_SRC, 'syncFlippedFromDone')}\nreturn syncFlippedFromDone;`)(
+    flippedIds, done)()
+  assert.deepEqual([...flippedIds.value], ['a'],
+    '方向要与后端一致：会话里的旧标记不能留下，未回退的也不能被误标')
+})
+
 test('接线旁证：撤销入口只给 confirmed，走 origin 接口且撤销/重做两分支', () => {
-  const src = fs.readFileSync(DIALOG, 'utf8')
+  const src = DIALOG_SRC
   // @pin student-frontend/src/components/data-manage/McpProposalsDialog.vue#toggleUndo
   assert.match(src, /v-if="p\.status === 'confirmed'"[^>]*@click="toggleUndo\(p\)"/s,
     '撤销按钮必须只在已执行行出现（失败已回滚、拒绝与过期没动数据，给了会误导）')

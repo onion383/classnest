@@ -15,6 +15,7 @@ const proposals = require('../../../services/mcpProposalStore');
 const proposalView = require('../../../services/mcpProposalView');
 const mcpProposalExec = require('../../../services/mcpProposalExec');
 const aiConfigStore = require('../../../services/aiConfigStore');
+const undoStore = require('../../../services/undoStore');
 const { privacy } = require('../../../services/aiPrivacy');
 const { normalizePrivacyPatch, privacyTables, setTableLevel } = require('../privacy.shared');
 
@@ -56,6 +57,14 @@ router.put('/privacy', (req, res) => {
   } catch (e) { sendError(res, e); }
 });
 
+// 给「已处理」行补 undone：true = 这批改动已经回退（撤销记录在 redo 侧）。
+// 只有 confirmed 需要（其余状态没有留下真实改动）；读的是撤销记录的方向，不写提案表
+// —— 提案确实执行过，它的执行事实不能因为一次撤销被改写。
+function withUndoState(view, dirs) {
+  if (!view || view.status !== 'confirmed') return view
+  return { ...view, undone: dirs.get(view.proposal_id) === 0 }
+}
+
 // ---- 提案 ----
 // 列表带「人读视图」：中文表名 + 每条操作改哪个字段、改前改后。
 // 不带之前界面只能显示 students · update_row，老师没法判断该不该确认。
@@ -71,7 +80,13 @@ router.get('/proposals', (req, res) => {
       withPayload: true,
     }));
     const view = isDone ? proposalView.describeDone : proposalView.describe;
-    res.json({ proposals: rows.map((p) => view(p)) });
+    // 已执行提案的撤销方向由后端下发（undone）。只记在前端会话里的话，重开窗口后
+    // 已回退的提案会重新显示成「已执行」，再点撤销实际 0 处改动却提示成功
+    // —— 界面与库里的真实状态相反（2026-12-11 审查 MCP-001）。
+    const dirs = isDone
+      ? undoStore.dirsOfOrigins(rows.filter((p) => p.status === 'confirmed').map((p) => p.proposal_id))
+      : new Map();
+    res.json({ proposals: rows.map((p) => withUndoState(view(p), dirs)) });
   } catch (e) { sendError(res, e); }
 });
 

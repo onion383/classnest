@@ -383,7 +383,7 @@ flowchart TD
 | GET | `/tokens/:id/plain` | 取回令牌明文（仅本机教师可用） |
 | POST | `/tokens/:id/revoke` | 失效令牌 |
 | POST | `/tokens/:id/remove` | 去除已失效令牌的记录 |
-| GET | `/proposals` | 待处理 / 已处理写提案列表 |
+| GET | `/proposals` | 待处理 / 已处理写提案列表；已处理行带 `undone`（该批改动是否已回退） |
 | GET | `/proposals/:id` | 单条提案的人读视图（改哪一行、改成哪个值） |
 | POST | `/proposals/:id/decide` | 确认或拒绝提案；确认后走既有写入链路 |
 

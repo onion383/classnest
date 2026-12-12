@@ -196,10 +196,10 @@ function metaText(row) {
   return row.detail || ''
 }
 
-// 第二行压成一行（行高固定 44）：异常原因优先，其次来源。完整文本由 title 兜住，
+// 第二行压成一行（行高固定 56）：来源在前、异常原因在后。完整文本由 title 兜住，
 // 不再为「来源」和「原因」各占一行 —— 那样行高不定，就没法走行虚拟滚动。
 function sourceLine(row) {
-  return [row.reason || '', row.actor ? actorText(row.actor) : ''].filter(Boolean).join(' · ')
+  return [row.actor ? actorText(row.actor) : '', row.reason || ''].filter(Boolean).join(' · ')
 }
 
 function actorText(actor) {

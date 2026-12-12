@@ -79,6 +79,13 @@ test('每条表名真实存在，写权限标注与全局白名单一致', () =>
   }
 })
 
+test('每一页都要写 tips（漏一条等于该页特有的坑没人告诉模型）', () => {
+  for (const [key, spec] of Object.entries(PAGE_HINTS)) {
+    // @pin student-backend/routes/ai/ai.pages.js#PAGE_HINTS
+    assert.ok(Array.isArray(spec.tips) && spec.tips.length, `${key} 缺 tips`)
+  }
+})
+
 test('页面键都出现在前端 router 的 name 里（路由改名不会静默失效）', () => {
   const src = fs.readFileSync(path.join(ROOT, 'student-frontend/src/router/index.js'), 'utf8')
   const names = new Set([...src.matchAll(/\bname:\s*'([^']+)'/g)].map((m) => m[1]))

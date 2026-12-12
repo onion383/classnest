@@ -135,6 +135,9 @@ const PAGE_HINTS = {
       { name: 'activities', kind: 'row' },
       { name: 'countdowns', kind: 'row' },
     ],
+    tips: [
+      '活动记录在 activities、日期倒计时在 countdowns，两张表别混写：新增活动不要顺手往倒计时里插一行。',
+    ],
   },
 
   album: {

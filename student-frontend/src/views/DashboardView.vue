@@ -320,6 +320,14 @@
       @confirm="switchBlockedMessage = ''"
       @overlay="switchBlockedMessage = ''"
     />
+    <!-- 切到隐私班要密码：首次需要时才挂载，关闭只切 visible，离场动画跑得完。 -->
+    <ClassUnlockDialog
+      v-if="unlockDialogEverOpened"
+      ref="unlockDialogRef"
+      :visible="unlockDialogOpen"
+      @unlock="onUnlockSubmit"
+      @cancel="closeUnlockDialog"
+    />
   </div>
 </template>
 
@@ -340,6 +348,7 @@ import { useDisposables } from '../utils/disposables.js'
 import { prefetch } from '../utils/dialogPrefetch'
 import IconGlyph from '../components/base/IconGlyph.vue'
 import ConfirmDialog from '../components/base/ConfirmDialog.vue'
+import ClassUnlockDialog from '../components/dialogs/ClassUnlockDialog.vue'
 import AnimatedClock from '../components/AnimatedClock.vue'
 import ClippedText from '../components/ClippedText.vue'
 // 班级信息弹窗不在首屏显示：首次点开时再加载，避免入口包多背约 6KB。
@@ -360,6 +369,11 @@ const router = useRouter()
 const { success: notifySuccess, error: notifyError } = useNotification()
 // 切班被拦下的原因（MIGRATION_FAILED）。空串 = 不显示弹窗。
 const switchBlockedMessage = ref('')
+// 隐私班切班解锁：pendingSlug 记住要切去哪个班，密码提交后带 password 重发 switch-class。
+const unlockDialogEverOpened = ref(false)
+const unlockDialogOpen = ref(false)
+const unlockDialogRef = ref(null)
+let pendingUnlockSlug = ''
 
 // ========== 数据 ==========
 
@@ -482,26 +496,71 @@ async function createClass(className) {
   }
 }
 
-// 切班 = 换一个库，学生/座位/班费/相册全都是另一套。
-// 不整页重载：token 换掉之后靠 applyClassSwitch 作废缓存的视图实例，
+// 切班核心：发请求，返回 { ok, className }，不自己弹 UI ——
+// 普通切班和隐私班解锁后重发共用这一份，错误分流交给调用方，避免两条链路各写一遍。
+// 切班不整页重载：token 换掉后靠 applyClassSwitch 作废缓存的视图实例，
 // 当前页重新挂载就能读到新班，滚动位置与路由都保留。
+async function requestClassSwitch(slug, password) {
+  const body = password ? { slug, password } : { slug }
+  // 带密码重发 = 隐私班就地解锁：输错密码后端回 401 BAD_CLASS_PASSWORD，
+  // 这是「密码错误」不是「登录过期」。打 __skipAuth 让全局 401 处理跳过，
+  // 错误留给 onUnlockSubmit 的 catch 显示在解锁弹窗里就地重试。
+  // 不带密码的普通切班不打标记 —— 那种 401 才是真的会话失效，该走全局踢出。
+  const config = password ? { __skipAuth: true } : undefined
+  const res = await axios.post('/api/account/switch-class', body, config)
+  const target = (res.data?.classes || []).find((c) => c.slug === slug)
+  return { ok: true, className: target?.className }
+}
+
+function classifySwitchError(e) {
+  const data = (e && e.response && e.response.data) || {}
+  return { code: data.code || '', error: data.error || '切换班级失败，请重试' }
+}
+
 async function switchClass(slug) {
   if (!slug || slug === currentSlug.value || switchingClass.value) return
   switchingClass.value = true
   try {
-    const res = await axios.post('/api/account/switch-class', { slug })
-    const target = (res.data?.classes || []).find((c) => c.slug === slug)
-    applyClassSwitch(target?.className)
+    const r = await requestClassSwitch(slug)
+    applyClassSwitch(r.className)
   } catch (e) {
-    switchingClass.value = false
-    const data = (e && e.response && e.response.data) || {}
-    // 迁移失败不重试也没用（库的版本就是比程序新，或库本身有问题），必须停下来把话说清。
-    if (data.code === 'MIGRATION_FAILED') {
-      switchBlockedMessage.value = data.error || '该班级数据升级失败，暂时无法进入'
+    const { code, error } = classifySwitchError(e)
+    // 隐私班要密码：打开解锁弹窗让用户就地输，不做一闪而过的 toast。
+    if (code === 'CLASS_NEEDS_PASSWORD') {
+      pendingUnlockSlug = slug
+      unlockDialogEverOpened.value = true
+      unlockDialogOpen.value = true
       return
     }
-    notifyError(data.error || '切换班级失败，请重试')
+    // 迁移失败不重试也没用（库的版本就是比程序新，或库本身有问题），必须停下来把话说清。
+    if (code === 'MIGRATION_FAILED') {
+      switchBlockedMessage.value = error
+      return
+    }
+    notifyError(error)
+  } finally {
+    switchingClass.value = false
   }
+}
+
+// 解锁弹窗提交：带密码重发切换。密码错/节流 429 都留在框内报错可重试，成功才关弹窗。
+async function onUnlockSubmit({ password }) {
+  const slug = pendingUnlockSlug
+  if (!slug || !unlockDialogRef.value) return
+  try {
+    const r = await requestClassSwitch(slug, password)
+    closeUnlockDialog()
+    applyClassSwitch(r.className)
+    unlockDialogRef.value.finish('')
+  } catch (e) {
+    const { error } = classifySwitchError(e)
+    unlockDialogRef.value.finish(error)
+  }
+}
+
+function closeUnlockDialog() {
+  unlockDialogOpen.value = false
+  pendingUnlockSlug = ''
 }
 async function loadClassInfo() {
   try {

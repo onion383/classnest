@@ -822,20 +822,59 @@ export function useSettingsData(ctx) {
     // 设置页里切班。与首页的 applyClassSwitch 是同一条收尾，顺序不能反：
     // 先清模块级缓存并让在途响应作废，再作废 KeepAlive 里的视图实例。
     // 新 token 由后端随 X-Renewed-Token 下发，响应拦截器自动落盘。
+    // 切班核心：带可选 password 发请求。普通切班与隐私班解锁重发共用，
+    // 错误交给调用方分流（data 层不弹 UI）。
+    async requestClassSwitchFromSettings(slug, password) {
+      const body = password ? { slug, password } : { slug }
+      // 与首页 requestClassSwitch 同口径：带密码重发时输错密码的 401 是「密码错误」，
+      // 打 __skipAuth 跳过全局踢出，留给 submitClassUnlock 的 catch 在弹窗内报错重试。
+      const config = password ? { __skipAuth: true } : undefined
+      await axios.post('/api/account/switch-class', body, config)
+    },
     async switchClassFromSettings(slug) {
       if (!slug || slug === ctx.currentSlug.value || ctx.switchingClass.value) return
       ctx.switchingClass.value = true
       try {
-        await axios.post('/api/account/switch-class', { slug })
+        await ctx.requestClassSwitchFromSettings(slug)
         // 这里刻意**不关**弹窗：切班要重建整个视图（见 classScope.js），
         // 关掉会写回 settingsClassDialogOpen=false，重建后就不再恢复，
         // 用户每切一个班就被弹出一次。留着开，新实例挂载时原地恢复。
         resetUserScopedCaches()
         bumpClassScope()
       } catch (err) {
+        const data = (err && err.response && err.response.data) || {}
+        // 隐私班要密码：打开解锁弹窗就地输（与首页同款），不做一闪而过的 toast。
+        if (data.code === 'CLASS_NEEDS_PASSWORD') {
+          ctx.pendingUnlockSlug = slug
+          ctx.unlockDialogEverOpened.value = true
+          ctx.unlockDialogOpen.value = true
+          return
+        }
+        ctx.showAlert(data.error || '切换班级失败，请重试')
+      } finally {
         ctx.switchingClass.value = false
-        ctx.showAlert(err.response?.data?.error || '切换班级失败，请重试')
       }
+    },
+    // 解锁弹窗提交：带密码重发切班。密码错/节流留在框内，成功走与首页一致的收尾。
+    async submitClassUnlock(password) {
+      const slug = ctx.pendingUnlockSlug
+      if (!slug || !ctx.unlockDialogRef.value) return
+      try {
+        await ctx.requestClassSwitchFromSettings(slug, password)
+        ctx.unlockDialogOpen.value = false
+        ctx.pendingUnlockSlug = ''
+        ctx.unlockDialogRef.value.finish('')
+        // 与 switchClassFromSettings 成功分支同一收尾（不关班级弹窗，重建原地恢复）。
+        resetUserScopedCaches()
+        bumpClassScope()
+      } catch (err) {
+        const data = (err && err.response && err.response.data) || {}
+        ctx.unlockDialogRef.value.finish(data.error || '密码错误，请重试')
+      }
+    },
+    closeClassUnlock() {
+      ctx.unlockDialogOpen.value = false
+      ctx.pendingUnlockSlug = ''
     },
     // 打开「删除该班级」警告弹窗：与删账号同一套 10 秒倒计时（删除不可恢复，
     // 倒计时挡的是手滑连点）。先拉一次班级列表，因为「只有一个班」必须当场拦住 ——

@@ -166,6 +166,10 @@ const state = {
   protected: false,
   user: { username: 'teacher', userId: 1, dbSlug: '@a', sid: 'sid-1', role: 'teacher' },
   log: [], // 按发生顺序记：delete:slug / setSlug:sid>slug / revoke:userId>slug / rotate:slugs
+  // 隐私切班：resolveClass 按传入 password 决定抛不抛；throttle 记调用，隔离真实计数。
+  privacyTarget: '',          // 设为 slug 则该班需要密码
+  acceptedPassword: '',       // 只有这个密码能解开
+  throttle: { checked: 0, failed: 0, reset: 0, locked: false },
 }
 
 function resetState(over = {}) {
@@ -174,6 +178,9 @@ function resetState(over = {}) {
   state.protected = false
   state.user = { username: 'teacher', userId: 1, dbSlug: '@a', sid: 'sid-1', role: 'teacher' }
   state.log = []
+  state.privacyTarget = ''
+  state.acceptedPassword = ''
+  state.throttle = { checked: 0, failed: 0, reset: 0, locked: false }
   Object.assign(state, over)
 }
 
@@ -185,7 +192,17 @@ function loadAccountRouter() {
     registryFindBySlug: (slug) => state.registryBySlug[slug] || null,
     registryFindAllByUsername: () => [],
     listClasses: (username) => state.classesByName[username] || [],
-    resolveClass: () => {},
+    resolveClass: (username, slug, opts) => {
+      // 隐私目标班且未解过：没带密码或与期望不符 → 抛 PRIVACY_UNLOCK（与 openRec 同语义）。
+      if (slug === state.privacyTarget) {
+        if (!opts || !opts.password || opts.password !== state.acceptedPassword) {
+          const err = new Error('账号或密码错误')
+          err.code = 'PRIVACY_UNLOCK'
+          throw err
+        }
+        state.log.push('unlocked:' + slug)
+      }
+    },
     deleteTeacher: (slug) => { state.log.push('delete:' + slug) },
     isProtected: () => state.protected,
     getUnlockSource: () => '',
@@ -224,6 +241,16 @@ function loadAccountRouter() {
       if (req === '../services/bcryptAsync') return bcrypt
       if (req === '../services/authPolicy') return { signOptsFor: () => ({}), daysFor: () => 30 }
       if (req === '../services/secureChannel') return { bindAuth: () => {} }
+      if (req === '../services/loginThrottle') return {
+        checkLogin: () => {
+          state.throttle.checked += 1
+          return state.throttle.locked
+            ? { ok: false, retryAfter: 9, error: '登录尝试过于频繁，请 9 秒后再试' }
+            : { ok: true }
+        },
+        failLogin: () => { state.throttle.failed += 1 },
+        resetLogin: () => { state.throttle.reset += 1 },
+      }
     }
     return orig.call(this, req, parent, isMain)
   }
@@ -280,4 +307,151 @@ test('真跑：唯一班级拒绝删除，不碰库也不动会话', async () =>
   assert.equal(r.status, 400, JSON.stringify(r.json))
   assert.match(r.json.error, /唯一的班级/)
   assert.deepEqual(state.log, [], '被拒时不该删库，也不该动会话')
+})
+
+// ---- 隐私班切班要密码（CLASS_NEEDS_PASSWORD → 带 password 重发）----
+test('真跑：隐私班不带密码 → 403 CLASS_NEEDS_PASSWORD，不解锁、不动会话', async () => {
+  resetState({
+    registryBySlug: { '@privacy': { slug: '@privacy', username: 'teacher' } },
+    privacyTarget: '@privacy',
+    acceptedPassword: 'correct-horse',
+  })
+  const r = await fx.call('POST', '/switch-class', { slug: '@privacy' })
+  assert.equal(r.status, 403, JSON.stringify(r.json))
+  assert.equal(r.json.code, 'CLASS_NEEDS_PASSWORD', '前端靠这个 code 弹解锁框，不能只给文案')
+  assert.deepEqual(state.log, [], '不给密码不能解锁、也不能切会话')
+  assert.equal(state.throttle.checked, 0, '没带密码不是凭证校验，不该走节流')
+})
+
+test('真跑：隐私班带错密码 → 401 BAD_CLASS_PASSWORD，计入节流、不切会话', async () => {
+  resetState({
+    registryBySlug: { '@privacy': { slug: '@privacy', username: 'teacher' } },
+    privacyTarget: '@privacy',
+    acceptedPassword: 'correct-horse',
+  })
+  const r = await fx.call('POST', '/switch-class', { slug: '@privacy', password: 'wrong' })
+  assert.equal(r.status, 401, JSON.stringify(r.json))
+  assert.equal(r.json.code, 'BAD_CLASS_PASSWORD', '密码错与「需要密码」要不同 code，前端才能留在框内重试')
+  assert.equal(state.throttle.checked, 1, '带密码 = 一次凭证校验，先过节流闸门')
+  assert.equal(state.throttle.failed, 1, '密码错必须计入节流，防这里成为绕开登录的爆破旁路')
+  assert.deepEqual(state.log, [], '密码错不能切会话')
+})
+
+test('真跑：隐私班带对密码 → 就地解锁、切会话、清零节流计数', async () => {
+  resetState({
+    registryBySlug: { '@privacy': { slug: '@privacy', username: 'teacher' } },
+    privacyTarget: '@privacy',
+    acceptedPassword: 'correct-horse',
+  })
+  const r = await fx.call('POST', '/switch-class', { slug: '@privacy', password: 'correct-horse' })
+  assert.equal(r.status, 200, JSON.stringify(r.json))
+  assert.equal(r.json.user.dbSlug, '@privacy')
+  assert.ok(state.log.includes('unlocked:@privacy'), '必须把密码交给 resolveClass 就地解包')
+  assert.ok(state.log.includes('setSlug:sid-1>@privacy'), '解锁后照常切会话')
+  assert.equal(state.throttle.reset, 1, '密码解包成功 = 一次成功凭证校验，清零节流')
+})
+
+test('真跑：节流锁定期内带密码 → 429，根本不尝试解包', async () => {
+  resetState({
+    registryBySlug: { '@privacy': { slug: '@privacy', username: 'teacher' } },
+    privacyTarget: '@privacy',
+    acceptedPassword: 'correct-horse',
+    throttle: { checked: 0, failed: 0, reset: 0, locked: true },
+  })
+  const r = await fx.call('POST', '/switch-class', { slug: '@privacy', password: 'correct-horse' })
+  assert.equal(r.status, 429, JSON.stringify(r.json))
+  assert.ok(r.json.retry_after > 0, '要告诉前端还要等多久')
+  assert.deepEqual(state.log, [], '锁定期内连解包都不该尝试')
+})
+
+// ---- 前端接线：CLASS_NEEDS_PASSWORD 必须被三个切班入口接住，弹窗不能收恢复词 ----
+// 与后端 4 条真跑配套：后端给出 code，前端漏接就是原始 bug（"要密码但没入口"）。
+test('前端接线：首页与设置页切班都处理 CLASS_NEEDS_PASSWORD（摘掉即红）', () => {
+  const dash = read('student-frontend/src/views/DashboardView.vue')
+  const setData = read('student-frontend/src/views/SettingsView/SettingsView.data.js')
+  for (const [name, src, marker] of [
+    ['首页', dash, 'async function switchClass('],
+    ['设置页', setData, 'switchClassFromSettings(slug)'],
+  ]) {
+    const start = src.indexOf(marker)
+    assert.ok(start > 0, `${name}找不到切班函数`)
+    const seg = src.slice(start, start + 1800)
+    assert.match(seg, /CLASS_NEEDS_PASSWORD/, `${name}切班没接 CLASS_NEEDS_PASSWORD`)
+    assert.match(seg, /unlockDialogOpen\.value = true/, `${name}没打开解锁弹窗`)
+  }
+  // 变异反证：摘掉首页的分支守卫必须失效
+  const broken = dash.replace("if (code === 'CLASS_NEEDS_PASSWORD') {", 'if (false) {')
+  assert.notEqual(broken, dash, '变异没命中')
+  const bs = broken.indexOf('async function switchClass(')
+  assert.doesNotMatch(broken.slice(bs, bs + 1800), /CLASS_NEEDS_PASSWORD/, '摘掉分支仍算通过 = 假绿')
+})
+
+test('解锁弹窗只收密码不收恢复词，且挂载与显隐分离（离场动画）', () => {
+  const dialog = read('student-frontend/src/components/dialogs/ClassUnlockDialog.vue')
+  // @pin student-frontend/src/components/dialogs/ClassUnlockDialog.vue#submit
+  assert.match(dialog, /type="password"/, '必须有密码框')
+  // 只看模板里的 input，不把"忘记密码去登录页找回"那句提示误判成收恢复词
+  const tpl = dialog.slice(0, dialog.indexOf('</template>'))
+  assert.ok(!/v-model="mnemonic"|v-model="phrase"/.test(tpl), '弹窗模板不许收恢复词')
+  // @pin student-frontend/src/components/dialogs/ClassUnlockDialog.vue#visible
+  assert.match(dialog, /忘记密码.*登录页/, '要给恢复路径方向，但不在本弹窗收凭证')
+  for (const f of ['student-frontend/src/views/DashboardView.vue', 'student-frontend/src/views/SettingsView/SettingsView.vue']) {
+    const seg = read(f).slice(read(f).indexOf('<ClassUnlockDialog'), read(f).indexOf('<ClassUnlockDialog') + 400)
+    // @pin student-frontend/src/components/dialogs/ClassUnlockDialog.vue#visible
+    assert.match(seg, /v-if="unlockDialogEverOpened"/, `${f}: v-if 跟 everOpened，别直接绑 visible`)
+    // @pin student-frontend/src/components/dialogs/ClassUnlockDialog.vue#visible
+    assert.match(seg, /:visible="unlockDialogOpen"/, `${f}: 显隐走 visible prop`)
+  }
+})
+
+test('后端 switch-class 只读 password、不接 mnemonic，且区分两个 code', () => {
+  const src = read('student-backend/routes/account.js')
+  const start = src.indexOf("router.post('/switch-class'")
+  // 只取 handler：从路由起到「会话同步」注释之前，不跨到下一个路由
+  const seg = src.slice(start, src.indexOf('// 会话里的 dbSlug 同步改掉', start))
+  // @pin student-backend/routes/account.js#*
+  assert.match(seg, /typeof req\.body\.password === 'string'/, '只读 password')
+  const codeOnly = seg.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  // @pin student-backend/routes/account.js#*
+  assert.ok(!/req\.body\.mnemonic|mnemonic:/.test(codeOnly), '切班不许接恢复词')
+  // @pin student-backend/routes/account.js#*
+  assert.match(seg, /BAD_CLASS_PASSWORD/, '密码错要独立 code，前端才能留在框内重试')
+  // @pin student-backend/routes/account.js#*
+  assert.match(seg, /CLASS_NEEDS_PASSWORD/, '无密码保留原 code')
+  const broken = seg.replace("typeof req.body.password === 'string'", "typeof req.body.mnemonic === 'string'")
+  assert.notEqual(broken, seg, '变异没命中')
+})
+
+// 隐私班切班输错密码被踢回登录页（2026-12-13）：后端密码错回 401 BAD_CLASS_PASSWORD，
+// 全局 onAuthExpired 见 401 就 clearAuth + 跳 /login，把「密码错误」误判成「登录过期」。
+// 前端两处切班入口在带密码重发时打 __skipAuth，让 401 留给本地 catch 在解锁弹窗内报错。
+test('前端两处切班：带密码重发打 __skipAuth，普通切班不打', () => {
+  for (const file of [
+    'student-frontend/src/views/DashboardView.vue',
+    'student-frontend/src/views/SettingsView/SettingsView.data.js',
+  ]) {
+    const src = read(file)
+    // 带密码时走 skipAuth 分支（正则容忍两处换行/空格差异）
+    assert.match(src, /const config = password \? \{ __skipAuth: true \} : undefined/,
+      `${file}: 带密码切班必须打 __skipAuth`)
+    // axios.post 要真的把 config 传出去，不能只定义不用
+    assert.match(src, /switch-class['"], body, config\)/,
+      `${file}: switch-class 请求必须把 config 作为第三个参数传出`)
+  }
+})
+
+test('全局 401 处理确实认 __skipAuth 豁免（否则前端打了标记也没用）', () => {
+  const src = read('student-frontend/src/main.js')
+  assert.match(src, /config\?\.__skipAuth/, 'onAuthExpired 必须检查 __skipAuth 才能豁免')
+})
+
+test('[变异反证] 摘掉任一处 __skipAuth 后 guard 必须红', () => {
+  const src = read('student-frontend/src/views/DashboardView.vue')
+  const broken = src.replace('const config = password ? { __skipAuth: true } : undefined', 'const config = undefined')
+  assert.notEqual(broken, src, '变异没命中')
+  assert.throws(
+    () => assert.match(broken, /const config = password \? \{ __skipAuth: true \} : undefined/),
+    undefined,
+    '摘掉 __skipAuth 后判据仍绿 = 假绿'
+  )
 })

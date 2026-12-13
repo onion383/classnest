@@ -672,9 +672,12 @@ test('按需升级：登录/切班/恢复传 migrate，探测入口与 withDb �
   // @pin student-backend/routes/auth.js#*
   assert.match(srcOf('student-backend/routes/auth.js'),
     /resolveClass\(String\(username\), classSlug, \{ password, mnemonic, migrate: true \}\)/, '登录没按需升级')
+  // 切班带密码时走 { password, migrate: true }、不带时走 { migrate: true } ——
+  // 两个分支都必须有 migrate（隐私班就地解锁也要先校验升级）。
+  const switchSrc = srcOf('student-backend/routes/account.js')
   // @pin student-backend/routes/account.js#*
-  assert.match(srcOf('student-backend/routes/account.js'),
-    /resolveClass\(u\.username, target, \{ migrate: true \}\)/, '切班没按需升级')
+  assert.match(switchSrc, /resolveClass\(u\.username, target, password \? \{ password, migrate: true \} : \{ migrate: true \}\)/,
+    '切班两条分支都要传 migrate；写成不带密码那条漏传会让隐私班跳过版本校验')
   // @pin student-backend/dbManager/dbManager.account.js#resolveByDbFile
   assert.match(srcOf('student-backend/dbManager/dbManager.account.js'),
     /getConn\(slug, passphrase, encrypted, \{ migrate: true \}\)/, '本机恢复没按需升级')

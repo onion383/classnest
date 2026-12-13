@@ -31,6 +31,7 @@ classnest/
                 ├── AlbumPhotoPickerDialog.vue  # 选照片
                 ├── AlbumTaskDialog.vue  # 扫描任务管理
                 ├── ClassInfoDialog.vue  # 班级信息
+                ├── ClassUnlockDialog.vue  # 切隐私班输密码解锁
                 ├── CreateTokenDialog.vue  # 令牌选项
                 ├── DeduplicateDialog.vue  # 去重
                 ├── DuplicateNameDialog.vue  # 导入同名选人
@@ -114,6 +115,11 @@ classnest/
 #### [ClassInfoDialog.vue](../../../../student-frontend/src/components/dialogs/ClassInfoDialog.vue) · 班级信息
 - **对外接口**：`props`（组件属性）：`visible`（显隐）/ `classData`（班级信息对象）；`emits`（组件事件）：`confirm`（确认保存）/ `cancel`（取消）。
 - **使用方**：`DashboardView`。
+
+#### [ClassUnlockDialog.vue](../../../../student-frontend/src/components/dialogs/ClassUnlockDialog.vue) · 切隐私班解锁
+- **对外接口**：`props`：`visible`（显隐）；`emits`：`unlock`（提交密码 `{ password }`）/ `cancel`；`defineExpose.finish(errMsg)` 由父级在请求返回后收口（清空 busy / 填错误）。
+- **内部实现**：只收账号密码，不收恢复词（长期凭证只在登录页「忘记密码 → 恢复词恢复」一处使用）；只给恢复路径的文字提示。挂载/显隐分离：父级 `v-if="unlockDialogEverOpened"` 首次打开才挂、之后 `:visible` 控显隐，离场动画才跑得完。
+- **使用方**：`DashboardView`、`SettingsView`。
 
 #### [DeduplicateDialog.vue](../../../../student-frontend/src/components/dialogs/DeduplicateDialog.vue) · 去重
 - **对外接口**：`props`（组件属性）：`visible`（显隐）/ `rows`（行数据）/ `fields`（字段定义）；`emits`（组件事件）：`delete-rows`（删除选中的重复行）/ `cancel`（取消）。

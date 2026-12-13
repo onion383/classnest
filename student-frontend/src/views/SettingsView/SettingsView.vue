@@ -1118,6 +1118,14 @@
       @create-class="createClassFromSettings"
       @rename-class="renameClassFromSettings"
     />
+    <!-- 切到隐私班要密码：复用首页同一个解锁弹窗，挂过常驻、只切 visible 保留离场动画。 -->
+    <ClassUnlockDialog
+      v-if="unlockDialogEverOpened"
+      ref="unlockDialogRef"
+      :visible="unlockDialogOpen"
+      @unlock="submitClassUnlock"
+      @cancel="closeClassUnlock"
+    />
   </div>
 </template>
 
@@ -1133,6 +1141,7 @@ import AppSelect from '../../components/base/AppSelect.vue'
 // 悬停入口按钮时用 dialogPrefetch 预热一次，真正点击时几乎即时。
 const loadClassInfoDialog = () => import('../../components/dialogs/ClassInfoDialog.vue')
 const ClassInfoDialog = defineAsyncComponent(loadClassInfoDialog)
+import ClassUnlockDialog from '../../components/dialogs/ClassUnlockDialog.vue'
 import AppSwitch from '../../components/base/AppSwitch.vue'
 import { readCloseAction, writeCloseAction, clearCloseAction } from '../../utils/closeBehavior.js'
 import ViewSwitch from '../../components/base/ViewSwitch.vue'
@@ -1310,6 +1319,11 @@ const deleteTimer = ref(null)
 const classList = ref([])
 const currentSlug = ref('')
 const switchingClass = ref(false)
+// 隐私班切班解锁：与首页同款，挂过常驻 + visible 控显隐，密码提交后带 password 重发。
+const unlockDialogEverOpened = ref(false)
+const unlockDialogOpen = ref(false)
+const unlockDialogRef = ref(null)
+// pendingUnlockSlug 存在 ctx 上（data.js 与模板共用同一份），声明见下方 ctx 袋。
 const currentClassName = computed(
   () => classList.value.find((c) => c.slug === currentSlug.value)?.className || ''
 )
@@ -1846,6 +1860,8 @@ const ctx = {
   semesters, semesterId, semesterNameDraft, showRenameSemester, newSemesterName, showAddSemester,
   showDeleteSemester, busySemester, busySemesterDate, semesterStart, semesterEnd, semesterDateErrorText,
   dialog, dialogMounted, dialogCallback, deleteTimer, classList, currentSlug, currentClassName, switchingClass, classDialogVisible, classInfo, toolboxEnabled, rollcallExcludeAbsent, rollcallIncludeProvisional, noteSavePath, screenshotSavePath,
+  unlockDialogEverOpened, unlockDialogOpen, unlockDialogRef,
+  pendingUnlockSlug: '',
   screenshotDir, usbAutoOpen, desktopWidgetEnabled, loaded, _fromMainHandler, dataDir, logsDir,
   busyDataDir, securityLevel, securityLevelLoading, busySecurityLevel,
   securityDialog, privacyPhrase, undoGroups, undoRecords, undoTableLabels, undoPaging, undoPageSize, undoPage, undoPendingFile, undoSourceFilter, filteredUndoGroups, undoActiveKey, busyUndo, undoLoading, undoError, undoRetention, selectedThemeId, mergeNotifications,
@@ -1892,6 +1908,7 @@ const {
   recycleAll, redoEntry, requestDeleteSemester, restartAll, restartBackend, restartFrontend,
   restartWidget, renameClassFromSettings, saveClassInfoFromSettings, saveSemesterName, saveSemesterSettings, selectDiskSegment, selectFolder, showDiskTip,
   sourceBadgeClass, sourceLabel, switchClassFromSettings, createClassFromSettings, undoableCount, undoMember, undoRow, undoActionLabel, retryPendingFile,
+  submitClassUnlock, closeClassUnlock,
   loadUndo,
 } = ctx
 

@@ -23,6 +23,7 @@ const { pickPhrase, formatPhrase, deriveRestoreHash, normalizePhrase, verifyRest
 // 恢复隐私班时的新恢复词草稿：与注册同一套 TTL/容量治理，抄写确认后一次性取用（INCR-10）
 const pendingRegs = require('../services/pendingRegs');
 const { sendError, userError } = require('../utils/sendError');
+const loginThrottle = require('../services/loginThrottle');
 const { normalizeUsername, usernameError } = require('../services/usernameRules');
 const sessions = require('../services/sessions');
 // 凭证变更（改密 / 删账号）后「全账号会话失效」的唯一动作层，规则不在路由里各写一遍
@@ -757,6 +758,9 @@ router.post('/switch-class', auth(), (req, res) => {
   const target = req.body && typeof req.body.slug === 'string' ? req.body.slug.trim() : '';
   if (!target) return res.status(400).json({ error: '缺少班级标识' });
   const u = req.user;
+  // 隐私班要就地解锁时前端会带来密码。只认 string，绝不接 mnemonic ——
+  // 恢复词是长期凭证，只走登录页的 /recover-password，不散到切班这条链上。
+  const password = req.body && typeof req.body.password === 'string' ? req.body.password : null;
 
   const rec = dbManager.registryFindBySlug(target);
   // 不区分「不存在」与「不是你的」：否则可以拿这个接口探测别人的 slug 是否存在
@@ -764,14 +768,33 @@ router.post('/switch-class', auth(), (req, res) => {
     return res.status(404).json({ error: '班级不存在' });
   }
 
+  // 带密码 = 一次凭证校验，与登录同口径节流（按 账号+IP 合并计数，防止这里成为农机旁路）。
+  // 不带密码 = 普通切班（明文班或未锁的隐私班），不进节流。
+  if (password) {
+    const gate = loginThrottle.checkLogin(u.username, req.ip);
+    if (!gate.ok) {
+      res.set('Retry-After', String(gate.retryAfter));
+      return res.status(429).json({ error: gate.error, retry_after: gate.retryAfter });
+    }
+  }
+
   // 目标库必须真的能打开才换 token，否则切过去之后每个请求都会 500。
   // 隐私模式的班若本次会话还没解锁过库钥匙，这里会抛 PRIVACY_UNLOCK → 让前端要密码。
+  let unlockedWithPassword = false;
   try {
     // migrate:true：切班就是「要从这个班读写」，先校验再升级；失败走下面的 MIGRATION_FAILED 分支。
     // 切班是原子的（resolveClass 失败 → 不换 token），所以不会出现「进了一个半升级的库」。
-    dbManager.resolveClass(u.username, target, { migrate: true });
+    // 带 password 时交给 resolveClass 就地解包（unlockPrivacy → setUnlockedKey，
+    // 钥匙只进内存）；不带时行为与原来完全一致。
+    dbManager.resolveClass(u.username, target, password ? { password, migrate: true } : { migrate: true });
+    unlockedWithPassword = !!password;
   } catch (err) {
     if (err.code === 'PRIVACY_UNLOCK') {
+      // 同一个 code 两种语义：带了密码还解不开 = 密码错；没带 = 本就需要密码。
+      if (password) {
+        loginThrottle.failLogin(u.username, req.ip);
+        return res.status(401).json({ error: '密码错误', code: 'BAD_CLASS_PASSWORD' });
+      }
       return res.status(403).json({
         error: '该班级已开启超级隐私模式，请重新输入密码后切换',
         code: 'CLASS_NEEDS_PASSWORD',
@@ -797,6 +820,9 @@ router.post('/switch-class', auth(), (req, res) => {
   if (!sessions.setSlug(u.sid, target)) {
     return res.status(401).json({ error: '登录状态已失效，请重新登录' });
   }
+  // 密码解包成功 = 一次成功凭证校验，清零节流计数（与登录成功同一口径）。
+  // 只在真带了密码且解包成功时清零，不因普通切班把别人的失败计数洗掉。
+  if (unlockedWithPassword) loginThrottle.resetLogin(u.username, req.ip);
 
   const payload = { userId: u.userId, username: u.username, role: u.role, dbSlug: target, sid: u.sid };
   const token = useJwt().sign(payload, SECRET, authPolicy.signOptsFor(u.username));

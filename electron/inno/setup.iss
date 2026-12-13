@@ -60,10 +60,12 @@
 #endif
 
 ; ---- Vue 3.6 预览通道开关 ------------------------------------------------
-; 由 compile.mjs 的 --vue36 传 /DVue36 打开（CI 的 package-vue36 任务走这条）。
-; 打开后：安装包文件名加 -Vue36 后缀（避免与正式版同名互相覆盖）、安装页标题与
-; 提示语都标明「测试版」。AppId / 安装目录刻意不变 —— 两个通道是同一个应用的
-; 两个构建，装哪个就是哪个，不需要并存两份。
+; 由 compile.mjs 的 --vue36 传 /DVue36 打开（CI 的 package 任务第二条通道走这条）。
+; 打开后：安装包文件名加 -Vue36 后缀、安装页标题与提示语都标明「测试版」。
+; 产物现在挂在独立的 pre-release（v<版本>-vue36）下，不与正式版混排，所以这个后缀
+; 只是为了「用户本地留了两个包时能分清」，不再是防同名覆盖的唯一手段。
+; AppId / 安装目录刻意不变 —— 两个通道是同一个应用的两个构建，
+; 装哪个就是哪个，不需要并存两份（数据也共用同一份）。
 #ifdef Vue36
   #define SetupSuffix "-Vue36"
 #else
@@ -92,10 +94,13 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 
-; 输出：固定文件名「ClassNest-Setup-x.y.z.exe」，便于更新逻辑按资产名匹配（*-Setup-*.exe）。
-; Vue 3.6 预览通道多一段 -Vue36，两个包挂在同一个 Release 下也不会撞名。
+; 输出：固定文件名「ClassNest-Setup-x.y.z-win-x64.exe」，便于更新逻辑按资产名匹配（*-Setup-*.exe）。
+; 带 -win-x64 与免安装包（ClassNest-Portable-x.y.z-win-x64.zip）对齐：用户一眼看出这是
+; Windows 64 位包，不会拿 ARM / 其他平台的东西去装。架构事实由上面的
+; ArchitecturesInstallIn64BitMode=x64compatible 保证，不是随手贴的标签。
+; Vue 3.6 预览通道多一段 -Vue36，且现在挂在自己的 pre-release 下（不再与正式版混排）。
 OutputDir=..\..\{#AppDir}
-OutputBaseFilename=ClassNest{#SetupSuffix}-Setup-{#MyAppVersion}
+OutputBaseFilename=ClassNest{#SetupSuffix}-Setup-{#MyAppVersion}-win-x64
 Compression=lzma2/max
 SolidCompression=yes
 SetupLogging=yes

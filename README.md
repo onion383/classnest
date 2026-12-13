@@ -209,7 +209,7 @@ npm run electron:build     # 构建 + electron-builder（--dir）+ Inno 安装�
 npm run build:win:inno     # 仅生成安装包（需先完成 electron-builder 打包）
 ```
 
-- 安装包输出 `release/ClassNest-Setup-x.y.z.exe`；3.6 通道输出到 `release36/`，文件名带 `-Vue36`（如 `ClassNest-Vue36-Setup-x.y.z.exe`），且安装页与引导页会多一行「仅供体验、不建议作为主力版本」的提示。
+- 安装包输出 `release/ClassNest-Setup-x.y.z-win-x64.exe`（免安装包同为 `-win-x64`，源码包不带架构）；3.6 通道输出到 `release36/`，文件名带 `-Vue36`（如 `ClassNest-Vue36-Setup-x.y.z-win-x64.exe`），发布时挂在自己的 `v<版本>-vue36` pre-release 下，安装页与引导页会多一行「仅供体验、不建议作为主力版本」的提示。
 - 两个通道共用同一个 `AppId` 与安装目录：装了其中一个再装另一个会直接覆盖，不会并存两份。
 
 - 打包前建议清理编译缓存（`node_modules/.cache`）后再执行。

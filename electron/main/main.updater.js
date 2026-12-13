@@ -259,7 +259,9 @@ async function downloadInstaller(asset, version, endpoints = resolveUpdateEndpoi
   const { pipeline } = require('stream/promises')
   const dir = path.join(app.getPath('userData'), 'update-cache')
   fs.mkdirSync(dir, { recursive: true })
-  const fileName = normalizeAssetFileName((asset && asset.name) || '', `ClassNest-Setup-${version}.exe`)
+  // 兜底名只在「资产名不可用」时生效（已含 `-win-x64`，与发布产物命名保持一致，
+  // 免得缓存目录里出现两种命名风格、排查时对不上）
+  const fileName = normalizeAssetFileName((asset && asset.name) || '', `ClassNest-Setup-${version}-win-x64.exe`)
   const target = path.join(dir, fileName)
   // 兜底再确认一次：归一化后的路径必须仍在缓存目录内（纵深防御，双保险）
   const cacheRoot = path.resolve(dir) + path.sep

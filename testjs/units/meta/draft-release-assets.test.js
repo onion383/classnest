@@ -36,6 +36,29 @@ test('ci.yml：草稿发布不再用根层 glob，改为递归收集且空产物
   assert.ok(uploadAt > 0 && draft.slice(uploadAt, uploadAt + 100).includes('${ASSETS[@]}'), 'upload 必须用收集到的资产')
 })
 
+test('ci.yml：正式与预览分两个 Release，正式资产不许混入 release36', () => {
+  const ci = fs.readFileSync(CI, 'utf8')
+  const draft = ci.slice(ci.indexOf('创建或更新草稿发布'))
+  // 通道隔离的真值在 /releases/latest 上：它跳过 pre-release。所以预览必须独立发布，
+  // 一旦混进正式 Release，正式版用户的「最新版」就会带上写着「仅供体验」的安装包。
+  assert.match(draft, /PTAG="v\$\{VERSION\}-vue36"/, '预览通道要有独立 tag')
+  assert.ok(
+    draft.includes("-not -path '*/release36/*'"),
+    '正式资产必须用 -not -path 排除 release36，否则预览包会漏进正式 Release',
+  )
+  assert.ok(
+    draft.includes("-path '*/release36/*'"),
+    '预览资产必须用 -path 只收 release36',
+  )
+  assert.match(draft, /--prerelease/, '预览 Release 必须带 --prerelease，否则会被 /releases/latest 选中')
+  assert.match(draft, /mapfile -t PREVIEW_ASSETS/, '预览资产要独立成数组')
+  // 两侧都不许退化成「一个数组全挂上去」
+  assert.ok(
+    !/mapfile -t ASSETS < <\(find artifacts -type f [^)]*\) -print\)/.test(draft),
+    '正式数组不许不带路径过滤（否则两个通道又合并了）',
+  )
+})
+
 // 与 ci.yml 的 find 同款递归收集，但用 Node 实现（V9-U03-04）：
 // 原来无 bash 就 `return` 静默跳过，测试假绿；这里跨平台真跑，永远执行。
 function collectAssets(root, dir = 'artifacts', out = []) {
@@ -66,6 +89,55 @@ test('真跑递归收集：子目录里的 exe/zip/sha256 全被收集，无关�
     const got = collectAssets(tmp).sort()
     assert.deepEqual(got, expected.map((e) => 'artifacts/' + e).sort(), '子目录产物必须全被收集')
     assert.ok(!got.some((p) => p.includes('notes.txt')), '非产物文件不能混入')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+// 同一套「按通道分拣」的语义，用 Node 复刻 ci.yml 的两条 find 过滤：
+// 正式 = 除 release36 目录外全部；预览 = 仅 release36 目录。
+// 归一成 / 再判断，因为 Windows 下 path.join 产出反斜杠，直接 includes('*/release36/*')
+// 会假阴性 —— 这正是照抄 find 写法时最容易踩的坑。
+function collectByChannel(root, channel) {
+  return collectAssets(root)
+    .map((p) => [p, p.split(path.sep).join('/')])
+    .filter(([, posix]) => (channel === 'preview') === posix.includes('/release36/'))
+    .map(([p]) => p)
+}
+
+test('按通道分拣：正式不含 release36 目录，预览只含它，前缀同名文件不算', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'draft-split-'))
+  const files = [
+    'release/ClassNest-Setup-1.0.0-win-x64.exe',
+    'release/ClassNest-Portable-1.0.0-win-x64.zip',
+    'release/ClassNest-Source-1.0.0.zip',
+    'release36/ClassNest-Vue36-Setup-1.0.0-win-x64.exe',
+    'release36/ClassNest-Vue36-Portable-1.0.0-win-x64.zip',
+    // 根层「前缀相同但不是目录」的干扰项：必须留在正式通道
+    'release36-notes.zip',
+  ]
+  try {
+    for (const rel of files) {
+      const p = path.join(tmp, 'artifacts', rel)
+      fs.mkdirSync(path.dirname(p), { recursive: true })
+      fs.writeFileSync(p, 'x')
+    }
+    const stable = collectByChannel(tmp, 'stable')
+      .map((p) => p.split(path.sep).join('/').replace(/^artifacts\//, ''))
+      .sort()
+    const preview = collectByChannel(tmp, 'preview')
+      .map((p) => p.split(path.sep).join('/').replace(/^artifacts\//, ''))
+      .sort()
+    assert.deepEqual(stable, [
+      'release/ClassNest-Portable-1.0.0-win-x64.zip',
+      'release/ClassNest-Setup-1.0.0-win-x64.exe',
+      'release/ClassNest-Source-1.0.0.zip',
+      'release36-notes.zip',
+    ], '正式通道 = 除 release36 目录外的全部产物')
+    assert.deepEqual(preview, [
+      'release36/ClassNest-Vue36-Portable-1.0.0-win-x64.zip',
+      'release36/ClassNest-Vue36-Setup-1.0.0-win-x64.exe',
+    ], '预览通道只收 release36 目录里的产物')
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

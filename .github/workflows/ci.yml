@@ -200,9 +200,13 @@ jobs:
           foreach ($dir in @('release', 'release36')) {
             $exe = Get-ChildItem $dir -Filter '*-Setup-*.exe' -File | Select-Object -First 1
             if (-not $exe) { throw "未生成安装包（$dir/*-Setup-*.exe）" }
-            # 两个包要挂在同一个 Release 下：预览版少了后缀就会和正式版同名互相覆盖
+            # 文件名要能自证身份：预览版必须带 -Vue36，两份安装包都必须带 -win-x64
+            # （与免安装包 ClassNest-Portable-*-win-x64.zip 对齐，用户不会把别架构的包拿去装）。
             if ($dir -eq 'release36' -and $exe.Name -notmatch 'Vue36') {
-              throw "预览版安装包名缺少 -Vue36：$($exe.Name)（会与正式版撞名）"
+              throw "预览版安装包名缺少 -Vue36：$($exe.Name)"
+            }
+            if ($exe.Name -notmatch 'win-x64') {
+              throw "安装包名缺少 -win-x64：$($exe.Name)（与免安装包命名不对齐）"
             }
             $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($exe.Name)" | Out-File -FilePath "$($exe.FullName).sha256" -Encoding utf8
@@ -284,16 +288,16 @@ jobs:
       contents: write
     steps:
       - name: 检出代码（读取版本号）
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 下载发布产物（安装包 / 免安装版 / 源码）
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: classnest-release-assets
           path: artifacts
 
       # 只创建/更新草稿：已存在的正式发布不碰，避免「流水线自动发布」
-      - name: 创建或更新草稿发布
+      - name: 创建或更新草稿发布（正式 + 预览两个 Release）
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -301,17 +305,26 @@ jobs:
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
           TAG="v${VERSION}"
-          echo "版本：${VERSION}，标签：${TAG}"
+          PTAG="v${VERSION}-vue36"
+          echo "正式通道：${TAG}；预览通道：${PTAG}"
           ls -lhR artifacts
 
           # 产物来自 release/ 与 release36/ 两个子目录，下载到 artifacts/ 后保留层级。
           # 不写死某一层子目录：按扩展名递归收集，打包布局以后再变也不会漏匹配。
-          mapfile -t ASSETS < <(find artifacts -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.sha256' \) -print)
+          #
+          # 两条通道分开发布，不是为了「好看」：更新器取的是 /releases/latest，而该接口
+          # 按定义会跳过 draft 与 pre-release。混在同一个正式 Release 里，用户点「检查更新」
+          # 看到的「最新版」就带着一个写着「仅供体验」的安装包，选错就是被换掉前端框架。
+          mapfile -t ASSETS < <(find artifacts -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.sha256' \) -not -path '*/release36/*' -print)
+          mapfile -t PREVIEW_ASSETS < <(find artifacts -type f \( -name '*.exe' -o -name '*.zip' -o -name '*.sha256' \) -path '*/release36/*' -print)
           if [ ${#ASSETS[@]} -eq 0 ]; then
-            echo "::error::artifacts 下未找到任何可发布产物（exe/zip/sha256）"
+            echo "::error::artifacts 下未找到正式通道的可发布产物（exe/zip/sha256）"
             exit 1
           fi
-          printf '待挂资产：\n'; printf '  %s\n' "${ASSETS[@]}"
+          printf '正式待挂资产：\n'; printf '  %s\n' "${ASSETS[@]}"
+          if [ ${#PREVIEW_ASSETS[@]} -gt 0 ]; then
+            printf '预览待挂资产：\n'; printf '  %s\n' "${PREVIEW_ASSETS[@]}"
+          fi
 
           # 空字符串 = 该标签还没有任何发布
           EXISTS=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo "")
@@ -326,8 +339,8 @@ jobs:
           - 版本：v${VERSION}
           - 提交：${GITHUB_SHA}
           - 流水线：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
-          - 资产：安装包（ClassNest-Setup-*.exe）、免安装版（ClassNest-Portable-*.zip）、源码（ClassNest-Source-*.zip），各附 SHA-256
-          - Vue 3.6 预览版：ClassNest-Vue36-Setup-*.exe / ClassNest-Vue36-Portable-*.zip（同一套源码，仅前端框架换成 Vue 3.6 + Vapor；安装页与引导页会标注「仅供体验」，不建议作为主力版本）
+          - 资产：安装包（ClassNest-Setup-*-win-x64.exe）、免安装版（ClassNest-Portable-*-win-x64.zip）、源码（ClassNest-Source-*.zip），各附 SHA-256
+          - Vue 3.6 预览通道不在这里：它挂在自己的 pre-release（${PTAG}），更新器不会把预览版推给正式版用户
           - 已通过：版本号一致性、ESLint、单元 + 行为快测、冒烟测试
 
           人工核对安装包与更新说明后，再在 GitHub 上手动发布。"
@@ -337,4 +350,34 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
           else
             echo "::warning::$TAG 已存在且已正式发布，按「不自动发布」原则跳过资产更新"
+          fi
+
+          # Vue 3.6 预览通道：独立草稿 + prerelease 标记。生成后仍留在 draft，
+          # 什么时候公开由人决定；即使公开，/releases/latest 也不会选中它。
+          if [ ${#PREVIEW_ASSETS[@]} -eq 0 ]; then
+            echo "::warning::未找到 release36 产物，跳过 Vue 3.6 预览草稿（不影响正式通道）"
+          else
+            PEXISTS=$(gh release view "$PTAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo "")
+            if [ -z "$PEXISTS" ]; then
+              gh release create "$PTAG" \
+                "${PREVIEW_ASSETS[@]}" \
+                --draft \
+                --prerelease \
+                --title "班集 v${VERSION} Vue 3.6 预览（草稿）" \
+                --target "${GITHUB_SHA}" \
+                --notes "Vue 3.6 + Vapor 预览通道，**仅供体验，不建议作为主力版本**。
+
+          - 版本：v${VERSION}（与正式版同一套源码，只把前端框架换成 Vue 3.6 + Vapor）
+          - 提交：${GITHUB_SHA}
+          - 流水线：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+          - 资产：ClassNest-Vue36-Setup-*-win-x64.exe / ClassNest-Vue36-Portable-*-win-x64.zip，各附 SHA-256
+          - 与正式版共用同一个 AppId、安装目录与数据目录：装它会覆盖正式版（不是并存）；想退回就重装正式包，数据不动
+          - 更新器不会推送预览版（/releases/latest 跳过 pre-release）"
+              echo "已创建预览草稿：$PTAG"
+            elif [ "$PEXISTS" = "true" ]; then
+              echo "预览草稿 $PTAG 已存在，覆盖更新资产"
+              gh release upload "$PTAG" "${PREVIEW_ASSETS[@]}" --clobber
+            else
+              echo "::warning::$PTAG 已发布，按「不自动发布」原则跳过资产更新"
+            fi
           fi

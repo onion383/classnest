@@ -50,7 +50,7 @@ flowchart TD
   E --> F["release/win-unpacked（解包目录，不含安装包）"]
   F --> G["npm run build:win:inno（编译安装包）"]
   G --> H["electron/inno/compile.mjs 调 ISCC（Inno Setup 编译器）"]
-  H --> I["release/ClassNest-Setup-x.y.z.exe（安装包）"]
+  H --> I["release/ClassNest-Setup-x.y.z-win-x64.exe（安装包）"]
 ```
 
 | 命令 | 作用 | 产物目录 |
@@ -62,7 +62,9 @@ flowchart TD
 | `npm run build:win:inno` | 只编译安装包（需先有 unpacked 产物）；跟 `-- release36 --vue36` 出预览包 | 同上 |
 | `npm run setup:vue36` | 安装 Vue 3.6 预览依赖到 `student-frontend/vue36/` | — |
 
-两个通道的产物目录刻意分离（`release/` 与 `release36/`），互不覆盖。安装包文件名：正式版 `ClassNest-Setup-x.y.z.exe`，3.6 预览版 `ClassNest-Vue36-Setup-x.y.z.exe`（`setup.iss` 里 `#ifdef Vue36` 加后缀）——两个包会挂在同一个 Release 下，同名会互相覆盖。
+两个通道的产物目录刻意分离（`release/` 与 `release36/`），互不覆盖。安装包文件名：正式版 `ClassNest-Setup-x.y.z-win-x64.exe`，3.6 预览版 `ClassNest-Vue36-Setup-x.y.z-win-x64.exe`（`setup.iss` 里 `#ifdef Vue36` 加前缀，`-win-x64` 与免安装包对齐）。
+
+两条通道**各自独立的 Release**：正式版进 `v<版本>` 草稿，预览版进 `v<版本>-vue36` 草稿并带 `prerelease` 标记。这样更新器读 `/releases/latest` 时天然跳过预览包，不需要只靠文件名过滤兜底。
 
 **更新器必须避开预览包**：两者都命中 `/setup.*\.exe$/`，所以 [`main.update-integrity.js`](../../../electron/main/main.update-integrity.js) 的 `pickSetupAssetName` 会跳过名字含 `vue36` 的资产，只剩预览包时宁可返回 `null`（不更新），也不能把正式版用户升到写着「仅供体验」的版本。
 
@@ -109,7 +111,7 @@ flowchart TD
 
 - [`inno/compile.mjs`](../../../electron/inno/compile.mjs)：按「`INNO_SETUP_ISCC` 环境变量 → PATH 中 `iscc` → 常见安装目录（Inno 6/7）→ 注册表 `InstallLocation`」定位 `ISCC.exe`；找不到时打印中文提示与下载地址并以退出码 1 结束；`spawnSync(iscc, [setup.iss], { stdio:'inherit' })` 编译。
 - [`inno/setup.iss`](../../../electron/inno/setup.iss)：固定 AppId GUID（升级/卸载识别）、`PrivilegesRequired=admin`（机器级安装，触发 UAC）、`WizardStyle=modern`、`CloseApplications/RestartApplications=yes`（静默升级自动关旧进程）、`#define MyAppVersion` 必须与 `package.json` 一致；界面由 `[Code]` 段自绘（logo/路径/协议勾选/协议弹窗）。
-- 资源：`installer.ico` / `uninstaller.ico` / `license.txt`（UTF-8 BOM）/ `field-bg.png` / `wizard-large.bmp` / `wizard-small.bmp` / `app-icon.png`。
+- 资源：`installer.ico` / `license.txt`（UTF-8 BOM）/ `field-bg.png` / `wizard-large.png` / `wizard-small.png` / `app-icon.png`（大图单张 220x432 不透明、按 DPI 拉伸铺满图片区；小图与图标必须带 alpha，见 `setup.iss` 里的说明）。
 - `AppDir` 默认 `release`，3.6 通道传 `release36`；`compile.mjs` 的 `--vue36` 额外给 ISCC 传 `/DVue36`，打开 `setup.iss` 的预览分支：安装包名加 `-Vue36`、安装页标题写成「安装 班集 Vue 3.6 预览版」并在标题下多两行「仅供体验、不建议作为主力版本」的提示（非该通道时 HintH/HintGap 为 0，布局与原来逐像素一致）。
 
 #### 6. Vue 3.6 与 3.5 双分支
@@ -135,16 +137,16 @@ flowchart TD
 | --- | --- | --- |
 | 测试 | `test`（`windows-latest`） | 版本号一致性、ESLint 检查、错误边界检查、单元 + 行为快测、构建前端、冒烟测试 |
 | 打包 | `package`（`windows-latest`） | `npm ci` → 安装 Inno Setup 7 → `electron-builder --dir --publish never` → Inno 编译安装包 → 生成免安装 ZIP 与源码 ZIP → 上传 Actions 产物 |
-| 草稿 | `draft`（`ubuntu-latest`） | 下载产物，用 `gh release create --draft` 创建或更新 Draft Release（草稿，不发布） |
+| 草稿 | `draft`（`ubuntu-latest`） | 下载产物，按通道分两次 `gh release create --draft`：正式版进 `v<版本>`，Vue 3.6 预览进 `v<版本>-vue36`（带 `--prerelease`）。两者都只是草稿，不发布 |
 
 **触发条件**：push 到 `main`、向 `main` 开 PR、手动 `workflow_dispatch`。PR 只跑测试；打包与草稿只在非 PR 且测试通过后执行；同一分支的重复触发会自动取消旧运行。
 
 ### 2.打包结果
-Draft Release 固定挂三类资产，每类都附 `.sha256`（SHA-256 校验值）：
+正式草稿（`v<版本>`）固定挂三类资产，每类都附 `.sha256`（SHA-256 校验值）。预览通道另有自己的草稿（`v<版本>-vue36`），只挂 Vue36 的安装包与免安装包，不混进正式草稿：
 
 | 资产   | 文件名                        | 生成方式                                                            |
 | ---- | -------------------------- | --------------------------------------------------------------- |
-| 安装包  | `ClassNest-Setup-x.y.z.exe`       | Inno Setup 编译 `release/win-unpacked`                            |
+| 安装包  | `ClassNest-Setup-x.y.z-win-x64.exe` | Inno Setup 编译 `release/win-unpacked`                          |
 | 免安装版 | `ClassNest-Portable-x.y.z-win-x64.zip` | 复制 `release/win-unpacked` 到临时目录后压缩，解压得到 `ClassNest/ClassNest.exe`             |
 | 源码   | `ClassNest-Source-x.y.z.zip`          | `git archive`（Git 的归档命令）只打包被跟踪文件，排除 `node_modules`、`.env` 与构建产物 |
 ### 3.注意事项

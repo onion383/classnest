@@ -64,6 +64,6 @@ classnest/
 - **`preload.js` 与 `ipc-channels.json` 必须同步**：新增通道不同步这两个文件，渲染层调用会被直接拒绝；通道清单的完整断言由 `docs:verify` 覆盖。
 - **`ipc-policy.json` 是生成物**：要改授权就改生成器 `testjs/probe/ipc-policy-gen.mjs`（含 `OVERRIDE` 的人工覆盖），手改 JSON 会被下次重跑覆盖。
 - **图标类文件被多处引用**：`app-icon.png` 同时是窗口图标、exe 图标与安装器素材；替换时要同步 `inno/setup.iss` 和打包配置，否则安装后图标不一致。
-- **安装器素材改名要全局搜索**：`installer.ico`、`uninstaller.ico`、`license.txt`、`field-bg.png` 都被 `setup.iss` 的 `[Files]` / `[Code]` 段按文件名引用。
+- **安装器素材改名要全局搜索**：`installer.ico`、`license.txt`、`field-bg.png`、`wizard-large.png`、`wizard-small.png` 都被 `setup.iss` 的 `[Files]` / `[Code]` / `WizardImageFile` 段按文件名引用。
 
 ---

@@ -1003,6 +1003,12 @@ async function ensureLoaded(fromIdx) {
     // 期间换了相册或重载过：这批属于上一批分组，写进去就是张冠李戴
     if (epoch !== loadEpoch || albumAtStart !== activeAlbumId.value) return
     if (mergePhotoGroups(groups.value, res.data && res.data.data)) {
+      /* 首屏照片是异步填进占位分组的：这一刻 DOM 里才第一次出现 [data-cell-id]。
+       * 不能只 refresh —— viewportPhotoIds 还停在空数组，批量请求要等下一次滚动 /
+       * 扫描刷新才发出，用户看到的就是「进来等好久全是占位图，然后一下全出」。
+       * 等 DOM 落位后先量视口，再立刻拉批量（不等 120ms 防抖）。 */
+      await nextTick()
+      measureViewportIds()
       refreshThumbBatch()
       /* 合并完必须主动再查一次「视口里还有没有没加载的组」。
          不能指望 watch(visibleGroups) 再触发一次：合并只改 photos，

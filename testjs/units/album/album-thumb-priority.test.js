@@ -63,6 +63,19 @@ test('滚动会重新测量，且节流定时器有清理', () => {
   assert.match(code, /thumbD\.add\(\(\) => \{ if \(viewportTimer\)/, '节流定时器必须登记清理（否则卸载后仍在跑）')
 })
 
+test('首屏照片合并进 DOM 后先重测视口再发批量预取（不然要等下次滚动才出图）', () => {
+  const body = fnBody(read(VIEW), 'ensureLoaded')
+  // @pin student-frontend/src/views/AlbumView.vue#ensureLoaded
+  const at = (s) => { const i = body.indexOf(s); assert.ok(i > 0, `ensureLoaded 里找不到 ${s}`); return i }
+  const merge = at('mergePhotoGroups(')
+  const tick = at('await nextTick()')
+  const measure = at('measureViewportIds()')
+  const refresh = at('refreshThumbBatch()')
+  assert.ok(merge < tick && tick < measure && measure < refresh,
+    '必须是「合并 → DOM 落位 → 量视口 → 发批量」：只 refresh 的话 viewportPhotoIds 还是空的，'
+    + '进相册会先卡在占位图，等下一次滚动/扫描刷新才整屏一起出图')
+})
+
 /* ================= 视口内优先（「15 张先渲染，剩下 25 张后面再说」） =================
  * 链路是：测量时视口内的排前面 → 请求按这个顺序发 → 后端 missing 按请求序 push
  * → GEN_BATCH 分批生成 → 生成一张 write 一张 → 前端收到一张渲染一张。

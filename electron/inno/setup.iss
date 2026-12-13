@@ -244,11 +244,21 @@ const
   UNINSTALL_REG_KEY = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{C3F1A9B2-4D5E-4F60-8A7B-1C2D3E4F5A6B}_is1';
   { 提示文字：中性灰 / 警示红（沿用低版本提示页的柔和红） }
   UNINSTALL_HINT_GRAY = $5A5A5A;
+  { 取消勾选「保留用户数据」后的二次确认：「不保留」按钮的冷静期秒数。
+    倒计时期间按钮禁用，防止用户在看清「数据会丢」之前顺手点掉。 }
+  DATA_LOSS_CONFIRM_SECONDS = 10;
 
 { 卸载端没有 WizardForm，不能用 FlipAndCenterIfNeeded 相对向导居中，
   直接按屏幕尺寸摆到中间。 }
 function GetSystemMetrics(nIndex: Integer): Integer;
   external 'GetSystemMetrics@user32.dll stdcall';
+
+{ Pascal Script 全版本都没有 TTimer 类；定时走 user32.SetTimer + CreateCallback
+  （Inno 官方 Examples\CodeDll.iss 同款）。回调签名固定四参，见 DataLossTimerProc。 }
+function WinSetTimer(hWnd: HWND; nIDEvent: UINT_PTR; uElapse: UINT; lpTimerFunc: NativeInt): UINT_PTR;
+  external 'SetTimer@user32.dll stdcall';
+function WinKillTimer(hWnd: HWND; nIDEvent: UINT_PTR): BOOL;
+  external 'KillTimer@user32.dll stdcall';
 
 function GetWindowLong(hWnd: HWND; nIndex: Integer): Longint;
   external 'GetWindowLongW@user32.dll stdcall';
@@ -300,6 +310,14 @@ var
   UninstallHint: TNewStaticText;
   { 用户是否取消了「保留用户数据」：在 ShowModal 之后、Form.Free 之前取出 }
   RemoveUserData: Boolean;
+  { 二次确认弹窗：程序化改 Checked 会再次触发 OnClick，用守卫避免递归弹窗 }
+  ReconfirmingDataLoss: Boolean;
+  { 倒计时状态：SetTimer 回调要改按钮文字/可用性，Pascal Script 无闭包只能放全局。
+    DataLossDialogOpen 守卫确保窗体释放后回调不再碰已销毁的控件。 }
+  DataLossTimerID: UINT_PTR;
+  DataLossDialogOpen: Boolean;
+  DataLossBtnNoKeep: TNewButton;
+  DataLossSecondsLeft: Integer;
 
 { ---- 覆盖安装前的旧文件清理守卫 -------------------------------------------
   给 InstallDelete 的每条都挂这个 Check。Inno 的 Files 段只复制、不做目录镜像同步，
@@ -1001,7 +1019,122 @@ begin
             FileExists(Dir + '\setup-incomplete');
 end;
 
-{ 勾选框状态变化时更新提示文字 }
+{ 取消勾选「保留用户数据」后的二次确认倒计时：每秒更新「不保留」按钮文字，
+  倒数到 0 才允许点击。用 Windows SetTimer 回调（Pascal Script 无 TTimer），
+  ShowModal 期间消息循环照常跑，按钮重绘和倒计时都不卡。
+  四参签名是 SetTimer 回调契约（见 CodeDll.iss）；DataLossDialogOpen 守卫确保
+  ShowModal 返回、控件释放后迟到的 tick 不再触碰已销毁的按钮。 }
+procedure DataLossTimerProc(Arg1: HWND; Arg2: UINT; Arg3: UINT_PTR; Arg4: DWORD);
+begin
+  if (not DataLossDialogOpen) or (DataLossBtnNoKeep = nil) then
+    Exit;
+  Dec(DataLossSecondsLeft);
+  if DataLossSecondsLeft <= 0 then
+  begin
+    if DataLossTimerID <> 0 then
+      WinKillTimer(0, DataLossTimerID);
+    DataLossTimerID := 0;
+    DataLossBtnNoKeep.Caption := '不保留';
+    DataLossBtnNoKeep.Enabled := True;
+  end
+  else
+    DataLossBtnNoKeep.Caption := '不保留（' + IntToStr(DataLossSecondsLeft) + ' 秒）';
+end;
+
+{ 用户取消勾选时弹的重要提醒：默认焦点在「保留」，「不保留」要等 10 秒冷静期。
+  返回 True = 用户确认不保留数据（真正删）；False = 用户改主意保留数据。 }
+function ConfirmDataLoss(): Boolean;
+var
+  Form: TSetupForm;
+  Title, Body: TNewStaticText;
+  BtnKeep, BtnNoKeep: TNewButton;
+  TitleH, BodyH, BtnH, BtnW, Gap, BlockH, Top0: Integer;
+begin
+  Result := False;
+  { 与主卸载器 CreateCustomForm(460, 360) 完全同尺寸：卸载端没有 WizardForm 可对齐，
+    照抄卸载器的裸像素尺寸即可；不要 ScaleX/ScaleY —— 那会随 DPI 放大成比卸载器还大的窗。 }
+  Form := CreateCustomForm(460, 360, False, False);
+  try
+    Form.Caption := '重要提醒';
+    Form.Left := (GetSystemMetrics(0) - Form.Width) div 2;
+    Form.Top := (GetSystemMetrics(1) - Form.Height) div 2;
+
+    TitleH := ScaleY(32);
+    BodyH := ScaleY(92);
+    BtnH := ScaleY(30);
+    Gap := ScaleY(12);
+    { 内容整体垂直居中，算法与主卸载器 Top0 一致 }
+    BlockH := TitleH + Gap + BodyH + Gap + BtnH;
+    Top0 := (Form.ClientHeight - BlockH) div 2;
+    if Top0 < ScaleY(10) then
+      Top0 := ScaleY(10);
+
+    Title := TNewStaticText.Create(Form);
+    Title.Parent := Form;
+    Title.AutoSize := False;
+    Title.WordWrap := False;
+    Title.Alignment := taCenter;
+    Title.Left := 0;
+    Title.Width := Form.ClientWidth;
+    Title.Top := Top0;
+    Title.Height := TitleH;
+    Title.Font.Size := 14;
+    Title.Font.Style := [fsBold];
+    Title.Caption := '重要提醒';
+
+    Body := TNewStaticText.Create(Form);
+    Body.Parent := Form;
+    Body.AutoSize := False;
+    Body.WordWrap := True;
+    Body.Left := ScaleX(20);
+    Body.Width := Form.ClientWidth - ScaleX(40);
+    Body.Top := Title.Top + TitleH + Gap;
+    Body.Height := BodyH;
+    Body.Font.Size := 10;
+    Body.Font.Color := OS_WARN_TEXT_COLOR;
+    Body.Caption := '您选择了不保存数据，意味着您在本地电脑上的班级数据和账号都会丢失，请做好数据备份（如导出备份包）后再不勾选保留数据的选项。请再次确认是否保留数据';
+
+    BtnW := Form.CalculateButtonWidth(['不保留（10 秒）', '保留']);
+    BtnKeep := TNewButton.Create(Form);
+    BtnKeep.Parent := Form;
+    BtnKeep.Caption := '保留';
+    BtnKeep.ModalResult := mrNo;
+    BtnKeep.Width := BtnW;
+    BtnKeep.Height := BtnH;
+    BtnKeep.Top := Body.Top + BodyH + Gap;
+
+    { 两按钮整体居中：先算左缘，再分别摆位（避免依赖尚未赋值的 BtnKeep.Left） }
+    BtnKeep.Left := (Form.ClientWidth - (BtnW * 2 + ScaleX(12))) div 2;
+
+    BtnNoKeep := TNewButton.Create(Form);
+    BtnNoKeep.Parent := Form;
+    BtnNoKeep.Caption := '不保留（' + IntToStr(DATA_LOSS_CONFIRM_SECONDS) + ' 秒）';
+    BtnNoKeep.ModalResult := mrYes;
+    BtnNoKeep.Enabled := False;
+    BtnNoKeep.Width := BtnW;
+    BtnNoKeep.Height := BtnH;
+    BtnNoKeep.Left := BtnKeep.Left + BtnW + ScaleX(12);
+    BtnNoKeep.Top := BtnKeep.Top;
+
+    { SetTimer 回调写全局按钮引用；DataLossDialogOpen 让回调只在 ShowModal 期间生效 }
+    DataLossBtnNoKeep := BtnNoKeep;
+    DataLossSecondsLeft := DATA_LOSS_CONFIRM_SECONDS;
+    DataLossDialogOpen := True;
+    DataLossTimerID := WinSetTimer(0, 0, 1000, CreateCallback(@DataLossTimerProc));
+
+    Form.ActiveControl := BtnKeep; { 安全默认：焦点在「保留」 }
+    Result := Form.ShowModal() = mrYes;
+  finally
+    DataLossDialogOpen := False;
+    if DataLossTimerID <> 0 then
+      WinKillTimer(0, DataLossTimerID);
+    DataLossTimerID := 0;
+    DataLossBtnNoKeep := nil;
+    Form.Free();
+  end;
+end;
+
+{ 勾选框状态变化时更新提示文字；用户主动取消勾选时弹重要提醒 }
 procedure KeepDataCheckClick(Sender: TObject);
 begin
   if UninstallKeepCheck.Checked then
@@ -1013,6 +1146,17 @@ begin
   begin
     UninstallHint.Caption := '将删除账号库、上传文件与相册，不可恢复；请先退出班集';
     UninstallHint.Font.Color := OS_WARN_TEXT_COLOR;
+    { 程序化改 Checked 会再次进这里，守卫避免递归弹窗；每次用户主动取消都弹 }
+    if not ReconfirmingDataLoss then
+    begin
+      ReconfirmingDataLoss := True;
+      try
+        if not ConfirmDataLoss() then
+          UninstallKeepCheck.Checked := True; { 点「保留」→ 勾回去，关窗回卸载页 }
+      finally
+        ReconfirmingDataLoss := False;
+      end;
+    end;
   end;
 end;
 

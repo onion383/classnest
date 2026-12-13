@@ -326,6 +326,7 @@ classnest/
         │   ├── secure-retry.test.js  # 安全信道 401 重试的分支判定（N1-02）：凭据降级 / auth-required /…
         │   ├── secure-session-gen.test.js  # 会话过期重置不得推进「代次」：过期走 resetSession、登出才 clearSession（真跑两个重置函数 + 接线 + 变异反证）
         │   ├── secure-strict-no-plaintext.test.js  # 严格模式：安全通道建不起来就拦下请求，凭据/请求体/流式三处都不降级明文（真跑错误构造 + 接线 + 变异反证）
+        │   ├── export-password-rule.test.js  # 导出密码规则前后端同源：≥12 位 + 字母/数字/特殊符号，旧 8 位短口令通道已取消（同一组样例喂两侧）
         │   ├── key-pair-prewarm.test.js  # 握手临时密钥对「预生成 + 用后补齐」回归
         │   ├── owned-electron-child.test.js  # 性能探针退出时必须关掉自己启动的 Electron
         │   ├── secure-write-proof.test.js  # 安全信道写请求强制一次性凭据（1-10 / #2）
@@ -593,6 +594,8 @@ classnest/
 | [`secure-retry.test.js`](../../../testjs/units/security/secure-retry.test.js) | 安全信道 401 重试的分支判定（N1-02）：凭据降级 / `auth-required` / `session-expired` 三个分支抽成纯函数后可单测，不再只靠需要 Vite + Electron 的冒烟脚本 | 纯函数 + 前端 ESM；4 条用例 |
 | [`secure-session-gen.test.js`](../../../testjs/units/security/secure-session-gen.test.js) | 会话过期重置**不得**推进「代次」：`sessionGen` 只表达「用户换了」，拿它兼职标记「会话过期」会让后端一重启就出现「各请求并发清会话 → 互相把在途握手判成旧用户 → 降级明文 → 必然 401」。过期走 `resetSession()`、登出/换号走 `clearSession()`；两个函数从源码抽出真跑，含接线与变异反证 | 前端 ESM；5 条用例 |
 | [`secure-strict-no-plaintext.test.js`](../../../testjs/units/security/secure-strict-no-plaintext.test.js) | 严格模式：安全通道建不起来就「不发」。安全模式下后端只认 `X-Auth-Proof`（`resolveAuth` 在 `hasMaster()` 为真时把明文 `Authorization` 丢成 `token: null`），降级明文的收益是 0，代价是登录 token 与整份请求体（成绩 / 学生名单 / 请假记录）裸放在回环上。守三条：凭据失败抛、请求体加密失败抛、流式请求失败抛；请求层认出 `code` 后不套「不可达探测 + 重试」 | 前端 ESM；6 条用例 |
+| [`export-password-rule.test.js`](../../../testjs/units/security/export-password-rule.test.js) | 「独立导出密码」强度规则前后端同源：至少 12 位且同时含字母/数字/特殊符号，旧的「8 位含三类字符」短口令通道已取消（8 位样例专门锁这一点）。规则实现成两份（后端 CJS + 前端 ESM 不能共享文件），任一侧单独改动都会造成「前端放行、后端拒绝后清空输入框」，所以用同一组样例同时喂两边逐条比对，并锁 `account.js` 不再内联旧规则 | 纯函数 + 前端 ESM；3 条用例 |
+| [`undo-table-labels.test.js`](../../../testjs/units/backend/undo-table-labels.test.js) | 撤销面板「更改审查」的分组标题不能把内部 key 甩给用户：撤销 key 有两套命名空间（数据表 key + 页面级 key），漏映射时前端原样显示「group_manage 11」。守四条：页面级 key 必须有中文名、任何标题都不能是纯英文、前端所有 `useUndoShortcut` 的 key 都在映射里、`系统设置` 不得回流成独立 key（已统一到 `widget_settings`）；另有一条静态断言锁 `undo.js` 真的把 `utils/undoLabels.js` 合并进 `TABLE_LABELS`（否则内容判据是假绿） | 纯常量拼接 + 源码断言；4 条用例 |
 | [`sequenced-cache.test.js`](../../../testjs/units/backend/sequenced-cache.test.js) | 带账号代次的进程内缓存（P0-6）：TTL 复用 + 写入前核对代次 + 失败不缓存；`invalidate()` 同时清值并作废在途，`clear()` 只清值 | 前端 ESM；4 条用例 |
 | [`session-revocation.test.js`](../../../testjs/units/account/session-revocation.test.js) | 凭证变更 → 全账号会话失效（A1-16）：账号维度必须是 `(userId, dbSlug)` 双键（各库 `users.id` 都可能是 1）；改密后走响应头换发新凭据，图片不裂 | 真 `sessions` + 隔离 `dataDir`；4 条用例 |
 | [`mcp-revoke-failure.test.js`](../../../testjs/units/account/mcp-revoke-failure.test.js) | V12-01：改密 / 恢复词 / 删号时 MCP 令牌吊销失败不再静默 —— 抽 `revokeAccountSessions` 函数体真跑（注入 sessions / require / console），断言 core 索引写失败时逐班留日志并收集 slug、成功时不收集；两条变异反证（摘日志 / 摘收集）必红。六条凭证变更响应带 partial 警告，文案与 `credentialChange.mcpRevokeWarning` 权威口径一致；原始错误只进日志不回前端 | 函数体真跑 + 接线守卫；4 条用例 |

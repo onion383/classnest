@@ -1046,14 +1046,14 @@
             <label class="flex items-center gap-2 text-sm text-text mb-2 cursor-pointer select-none">
               <input type="checkbox" v-model="exportEncrypt" class="w-4 h-4 accent-warning" />
               加密导出备份包
-              <AppHelp text="已加密库：加密库钥匙与照片、收据、快照、技能、AI 记忆；明文库：整包加密（普通解压打不开）。&#10;&#10;导出密码至少 12 位（或 8 位含三类字符），不能与登录密码相同；请勿外发。" aria-label="加密导出说明" :z-index="10002" />
+              <AppHelp text="已加密库：加密库钥匙与照片、收据、快照、技能、AI 记忆；明文库：整包加密（普通解压打不开）。&#10;&#10;导出密码至少 12 位，且需包含字母、数字和特殊符号，不能与登录密码相同；请勿外发。" aria-label="加密导出说明" :z-index="10002" />
             </label>
             <!-- 勾选后两个密码框是「长出来」的：内层 max-height 过渡带动弹窗高度连续变化。
                  不能把过渡加在弹窗根上 —— 那里高度是 auto，CSS 过渡对 auto 无效。 -->
             <Transition name="export-pwd">
               <div v-if="exportEncrypt">
                 <!-- 独立导出密码是换机恢复的唯一凭证：打错一次，备份包就废了。强制输两遍。 -->
-                <input v-pwd v-model="exportDbPwd" type="password" placeholder="独立导出密码（至少 12 位）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" aria-label="独立导出密码（至少 12 位）"/>
+                <input v-pwd v-model="exportDbPwd" type="password" placeholder="独立导出密码（≥12 位，含字母、数字、符号）" autocomplete="new-password" class="border border-border bg-surface text-text p-2 w-full rounded" aria-label="独立导出密码（至少 12 位，含字母、数字和特殊符号）"/>
                 <input v-pwd v-model="exportDbPwdConfirm" type="password" placeholder="再输一次导出密码" autocomplete="new-password" class="border border-border bg-surface text-text mt-2 p-2 w-full rounded" aria-label="再输一次导出密码"/>
                 <!-- 导出密码是换机恢复的**唯一凭证**；包里不存它，丢了就打不开 -->
                 <p class="text-xs text-text-muted mt-2">导出密码不会存进备份包，换机恢复时要用它解开 —— 请记牢。</p>
@@ -1088,8 +1088,8 @@
          代价是留下需要回滚的热日志，暂不做；所以按钮文案是「取消」而非「停止」。
          关掉后 busyVacuum 仍为 true，整理按钮保持禁用，避免再排一次整理。 -->
     <ConfirmDialog
-      v-if="vacuumDialog"
-      :visible="true"
+      v-if="vacuumMounted"
+      :visible="vacuumDialog"
       title="正在整理数据库"
       :message="vacuumProgressText"
       :showCancel="true"

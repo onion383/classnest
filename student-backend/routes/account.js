@@ -60,23 +60,9 @@ function backupUploadMw() {
   return _backupUpload.single('file');
 }
 
-// 导出密码强度（X-04）：与登录密码无关的一道口令。长句口令按码点计长度，
-// 短口令必须混用至少三类字符；中文标点等非字母数字算一类。
-const EXPORT_PWD_MIN = 12;
-const EXPORT_PWD_SHORT_MIN = 8;
-function exportPasswordError(pwd) {
-  const chars = typeof pwd === 'string' ? [...pwd] : [];
-  if (!chars.length) return '请设置独立导出密码';
-  if (chars.length >= EXPORT_PWD_MIN) return null;
-  if (chars.length < EXPORT_PWD_SHORT_MIN) return '导出密码至少 12 位，或至少 8 位且包含三类字符';
-  const s = String(pwd);
-  let classes = 0;
-  if (/[a-z]/.test(s)) classes++;
-  if (/[A-Z]/.test(s)) classes++;
-  if (/[0-9]/.test(s)) classes++;
-  if (/[^A-Za-z0-9]/.test(s)) classes++;
-  return classes >= 3 ? null : '导出密码至少 12 位，或至少 8 位且包含三类字符';
-}
+// 导出密码强度（X-04）：与登录密码无关的一道口令。规则抽到 utils/exportPassword.js ——
+// 前端有一份镜像（先拦一次，弱口令不发请求），两侧由 export-password-rule.test.js 锁一致。
+const { exportPasswordError } = require('../utils/exportPassword');
 
 // 导出密码校验 + 「库钥匙怎么随包带回」的唯一实现（旧 JSON 包与现在的 ZIP 包共用）。
 // 安全相关的东西不能有两个版本：任何一处放宽，另一处就是漏洞。

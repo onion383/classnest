@@ -7,16 +7,17 @@
 // =========================================================================
 const test = require('node:test')
 const assert = require('node:assert')
-const { read } = require('#testjs/paths')
+const { read, abs } = require('#testjs/paths')
 const { extractFunctionInner } = require('#testjs/units/_mechanism.cjs')
 
 const ACCOUNT = 'student-backend/routes/account.js'
 const src = () => read(ACCOUNT).replace(/\r\n/g, '\n')
 
-function loadStrength(source) {
-  const body = extractFunctionInner(source, 'exportPasswordError')
-  return new Function('EXPORT_PWD_MIN', 'EXPORT_PWD_SHORT_MIN',
-    `return function exportPasswordError(pwd) {${body}};`)(12, 8)
+// 强度规则已抽到 utils/exportPassword.js（前后端各一份镜像，由
+// security/export-password-rule.test.js 逐样例锁一致）。这里直接 require 真实现，
+// 不再从 account.js 里抽函数体 —— 规则搬走后再抽就是「抽不到 → 假绿」。
+function loadStrength() {
+  return require(abs('student-backend/utils/exportPassword.js')).exportPasswordError
 }
 
 function loadKeying(source, compare = async (pwd, hash) => pwd === hash) {
@@ -31,21 +32,21 @@ function loadKeying(source, compare = async (pwd, hash) => pwd === hash) {
   const body = extractFunctionInner(source, 'resolveExportKeying')
   const run = new Function('dbManager', 'bcryptCompare', 'exportPasswordError',
     `return async function resolveExportKeying({ slug, user, password, encrypt, dbPassword }) {\n${body}\n};`)(
-    dbManager, compare, loadStrength(source))
+    dbManager, compare, loadStrength())
   return { run, wrapped }
 }
 
 const LOGIN = 'LoginPass123!'
 const arg = (dbPassword) => ({ slug: 's', user: { password: LOGIN }, password: LOGIN, encrypt: '1', dbPassword })
 
-test('① 强度：长句口令按码点计；短口令须含三类字符', () => {
-  const check = loadStrength(src())
-  assert.equal(check('这是一句十二字以上的口令'), null, '中文长句口令应放行')
-  assert.equal(check('abcdefghijkl'), null, '12 位纯小写应放行')
-  assert.equal(check('Abcdef1!'), null, '8 位四类字符应放行')
+test('① 强度：至少 12 位，且必须同时含字母/数字/特殊符号', () => {
+  const check = loadStrength()
+  assert.equal(check('Abc1!xyzabcd'), null, '12 位含字母/数字/符号应放行')
+  assert.equal(check('中文密码中文Abc12!'), null, '中文算特殊符号，配字母数字可放行')
   assert.match(check(''), /请设置独立导出密码/)
-  assert.match(check('abcdefg'), /至少 12 位|至少 8 位/, '不足 8 位必须拒')
-  assert.match(check('abcdefgh'), /至少 12 位|至少 8 位/, '8 位只有一类字符必须拒')
+  assert.match(check('Abcdef1!'), /至少 12 位/, '8 位即使四类字符也必须拒（短口令通道已取消）')
+  assert.match(check('abcdefghijkl'), /字母、数字和特殊符号/, '12 位纯字母必须拒')
+  assert.match(check('abc123456789'), /字母、数字和特殊符号/, '12 位缺特殊符号必须拒')
 })
 
 test('② 有登录密码账号：不传导出密码 / 弱口令 / 与登录密码相同一律拒', async () => {
@@ -58,20 +59,20 @@ test('② 有登录密码账号：不传导出密码 / 弱口令 / 与登录密�
 
 test('③ 独立密码通过校验：用它包裹库钥匙，不复用登录密码', async () => {
   const { run, wrapped } = loadKeying(src())
-  const out = await run(arg('独立口令ABC123!'))
+  const out = await run(arg('独立口令ABC1234!'))
   assert.equal(out.error, undefined)
   assert.equal(out.wantEncrypt, true)
-  assert.equal(out.keyFields.wrappedByPassword, 'wrapped:独立口令ABC123!')
-  assert.deepEqual(wrapped, ['独立口令ABC123!'])
+  assert.equal(out.keyFields.wrappedByPassword, 'wrapped:独立口令ABC1234!')
+  assert.deepEqual(wrapped, ['独立口令ABC1234!'])
 })
 
 test('④ 无登录密码账号同样必须单独设置导出密码', async () => {
   const { run, wrapped } = loadKeying(src())
   const base = { slug: 's', user: { password: '' }, password: '', encrypt: '1' }
   assert.match((await run({ ...base, dbPassword: '' })).error, /请设置独立导出密码/)
-  const out = await run({ ...base, dbPassword: '独立口令ABC123!' })
+  const out = await run({ ...base, dbPassword: '独立口令ABC1234!' })
   assert.equal(out.error, undefined)
-  assert.deepEqual(wrapped, ['独立口令ABC123!'])
+  assert.deepEqual(wrapped, ['独立口令ABC1234!'])
 })
 
 test('[变异反证] 摘掉强度守卫：弱口令会被用来包裹库钥匙', async () => {
@@ -127,7 +128,7 @@ function packageRes() {
 test('⑤ 明文库整包加密：复用同一套导出密码规则，弱口令/与登录密码相同都拒', async () => {
   const source = src()
   const { block, build } = loadPackagePwd(source)
-  const check = loadStrength(source)
+  const check = loadStrength()
   const compare = async (pwd, hash) => pwd === hash
   const user = { password: LOGIN }
   const { errors, res } = packageRes()
@@ -137,7 +138,7 @@ test('⑤ 明文库整包加密：复用同一套导出密码规则，弱口令/
   assert.match(errors.at(-1) || '', /至少 12 位/, '弱口令要被拒')
   await run(true, '1', LOGIN, user, res, check, compare)
   assert.match(errors.at(-1) || '', /不能与登录密码相同/, '不能复用登录密码')
-  assert.equal(await run(true, '1', '独立口令ABC123!', user, res, check, compare), '独立口令ABC123!',
+  assert.equal(await run(true, '1', '独立口令ABC1234!', user, res, check, compare), '独立口令ABC1234!',
     '合法口令用于整包加密')
   assert.equal(await run(false, '1', 'bad', user, res, check, compare), null, '加密库仍走 files.bin 分支')
   // 真输出必须走容器（而不是普通 zip），且容器头带档位供前端只读判断
@@ -333,7 +334,7 @@ test('[变异反证] 摘掉明文库整包加密守卫：弱口令直接被收�
   assert.notEqual(mutant, block, '变异没匹配到强度守卫，需同步改测试')
   const { errors, res } = packageRes()
   const got = await build(mutant)(true, '1', 'bad', { password: LOGIN }, res,
-    loadStrength(source), async (pwd, hash) => pwd === hash)
+    loadStrength(), async (pwd, hash) => pwd === hash)
   assert.equal(got, 'bad', '摘掉守卫后弱口令会被收下 —— 判据必须抓到')
   assert.deepEqual(errors, [])
 })

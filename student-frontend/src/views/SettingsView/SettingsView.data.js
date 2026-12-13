@@ -11,6 +11,7 @@ import { AUTH_API } from '../../utils/apiPaths.js'
 import { collectAccountPrefs } from '../../utils/accountPrefs.js'
 import { friendlyError } from '../../utils/blobError.js'
 import { clearRefs } from '../../utils/clearSensitive.js'
+import { exportPasswordError } from '../../utils/exportPassword.js'
 import { setCloseGuard } from '../../utils/closeGuard.js'
 // 删班 = 换库，与切班走同一条收尾：清模块级缓存 + 作废 KeepAlive 里的视图实例。
 import { resetUserScopedCaches } from '../../utils/userScopedCache.js'
@@ -913,6 +914,18 @@ export function useSettingsData(ctx) {
       if (ctx.exportEncrypt.value) {
         if (!ctx.exportDbPwd.value) {
           useNotification().warning('请设置独立导出密码以加密备份')
+          return
+        }
+        // 弱口令就地拦下：发出去只会走 catch 把三个输入框全清空（连登录密码一起），
+        // 用户得从头再输两遍。规则与后端 utils/exportPassword.js 同源，判据锁两侧一致。
+        const pwdErr = exportPasswordError(ctx.exportDbPwd.value)
+        if (pwdErr) {
+          useNotification().warning(pwdErr)
+          return
+        }
+        // 与登录密码相同是后端 400 的一种，同样会清空输入框 —— 这里先判，给的是同一条文案
+        if (needsPassword && ctx.exportDbPwd.value === loginPwd) {
+          useNotification().warning('导出密码不能与登录密码相同')
           return
         }
         // 包里不存导出密码，打错就没有第二次机会 —— 必须两遍一致才放行。

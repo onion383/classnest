@@ -21,7 +21,7 @@
 - 使用位置：[`services/bcryptAsync.js`](../../../student-backend/services/bcryptAsync.js)（唯一入口）、`routes/auth.js`（登录注册路由）、`routes/account.js`（账号路由）。
 - **备注**：必须走异步封装，同步版会阻塞事件循环 56~65ms。
 
-### [`better-sqlite3-multiple-ciphers`](../../../student-backend/node_modules/better-sqlite3-multiple-ciphers) 13.0.3 · MIT · 加密 SQLite 驱动
+### [`better-sqlite3-multiple-ciphers`](../../../student-backend/node_modules/better-sqlite3-multiple-ciphers) 13.2.0 · MIT · 加密 SQLite 驱动
 - 用途：加密 SQLite（SQLCipher 兼容，支持 `PRAGMA key`）。
 - 使用位置：[`dbManager/dbManager.conn.js`](../../../student-backend/dbManager/dbManager.conn.js)（懒加载）。
 - 打包：原生 `.node` 走 `asarUnpack`；`electron-builder.json` 剔除源码目录与其它平台预编译产物。
@@ -38,7 +38,7 @@
 - 打包：剔除 web/esm/worker/node/bin 等无用产物。
 - **备注**：用 `PDFParse` 类，用完 `destroy()`。
 
-### [`mammoth`](../../../student-backend/node_modules/mammoth) 1.13.0 · BSD-2-Clause · Word 解析库
+### [`mammoth`](../../../student-backend/node_modules/mammoth) 1.13.1 · BSD-2-Clause · Word 解析库
 - 用途：Word（.docx/.doc）文本提取。
 - 使用位置：[`routes/ai/ai.upload.js`](../../../student-backend/routes/ai/ai.upload.js)。
 - 打包：剔除浏览器版与测试目录。
@@ -48,7 +48,7 @@
 - 使用位置：[`routes/ai/ai.upload.js`](../../../student-backend/routes/ai/ai.upload.js)。
 - **备注**：与前端同一来源 tarball（`cdn.sheetjs.com`）。
 
-### [`sharp`](../../../student-backend/node_modules/sharp) 0.35.5 · Apache-2.0 · 图像处理库
+### [`sharp`](../../../student-backend/node_modules/sharp) 0.35.6 · Apache-2.0 · 图像处理库
 - 用途：图片解码/缩放/旋转（缩略图、EXIF 方向）。
 - 使用位置：[`albumThumbs.js`](../../../student-backend/albumThumbs.js)（缩略图缓存）、[`albumScan.js`](../../../student-backend/albumScan.js)（扫描引擎）、[`albumExif.js`](../../../student-backend/albumExif.js)（拍摄时间读取）、[`routes/album.js`](../../../student-backend/routes/album.js)（相册路由）。
 - **备注**：libuv 线程池是进程级，扫描因此放独立子进程；缩略图并发上限 4。

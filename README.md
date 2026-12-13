@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Electron-45.2.3-47848F" alt="Electron 45.2.3" />
+  <img src="https://img.shields.io/badge/Electron-45.7.0-47848F" alt="Electron 45.7.0" />
   <img src="https://img.shields.io/badge/Vue-3.5-4FC08D" alt="Vue 3.5" />
   <img src="https://img.shields.io/badge/Vue-3.6%20RC-4FC08D" alt="Vue 3.6 RC 预览通道" />
   <img src="https://img.shields.io/badge/Vite-8-646CFF" alt="Vite 8" />

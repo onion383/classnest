@@ -17,16 +17,6 @@
 
 const q = (name) => `"${String(name).replace(/"/g, '""')}"`
 
-function hasTable(db, table) {
-  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ?").get(String(table))
-}
-function hasView(db, name) {
-  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = ?").get(String(name))
-}
-function hasIndex(db, name) {
-  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?").get(String(name))
-}
-
 // 列定义能不能用 ADD COLUMN 加进去？SQLite 的限制（违反任一条会直接报错，
 // 与其让它抛一句 SQL 语法错，不如提前给出人能读的理由）：
 //   · NOT NULL 必须带 DEFAULT（老行无法填值）；
@@ -64,7 +54,7 @@ function diffSchema(db, expected) {
   // sqlite_master 无索引，原写法每查一次全表扫一遍，是 O(n²)（32 表时约 1000 次比较，
   // 表数一多就放大）。Map 快照只在本次 diff 内用：converge 先算完 missing 再逐条执行、
   // 执行阶段不重新检测，assertConverged 会再调一次重新构建，故不会过时。
-  // hasTable / hasView / hasIndex 三个原函数保留不删（外部引用不受影响）。
+  // 旧的 hasTable / hasView / hasIndex 已删：改造后无人调用，留着只会让读者以为还有第二条判定路径。
   const meta = new Map(
     db.prepare('SELECT name, type FROM sqlite_master').all().map((r) => [r.name, r.type]),
   )

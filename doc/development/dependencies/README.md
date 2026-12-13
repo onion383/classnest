@@ -12,20 +12,20 @@
 
 | 依赖                  | 版本     | 许可证                   | 用途（简述）                | 打包去向                  |
 | ------------------- | ------ | --------------------- | ---------------------- | --------------------- |
-| `@lucide/vue`       | 1.58.0 | ISC                   | 线性图标集（`IconGlyph`）     | renderer bundle       |
+| `@lucide/vue`       | 1.91.0 | ISC                   | 线性图标集（`IconGlyph`）     | renderer bundle       |
 | `@vue/devtools-api` | 8.2.1  | MIT                   | 开发者工具集成（源码无直接引用）       | 随依赖，不单独使用             |
-| `axios`             | 1.20.0 | MIT                   | HTTP 客户端（含安全通道拦截器）     | renderer bundle       |
-| `dompurify`         | 3.4.17 | MPL-2.0 OR Apache-2.0 | Markdown 渲染后 XSS 清洗    | renderer bundle       |
+| `axios`             | 1.22.0 | MIT                   | HTTP 客户端（含安全通道拦截器）     | renderer bundle       |
+| `dompurify`         | 3.5.1  | MPL-2.0 OR Apache-2.0 | Markdown 渲染后 XSS 清洗    | renderer bundle       |
 | `exceljs`           | 4.4.0  | MIT                   | Excel 导出（样式/列宽）        | renderer bundle（按需分包） |
 | `html2canvas`       | 1.4.1  | MIT                   | 表格/页面转图片（PDF/PNG 导出）   | renderer bundle（按需分包） |
 | `jspdf`             | 4.2.1  | MIT                   | PDF 生成                 | renderer bundle（按需分包） |
 | `jspdf-autotable`   | 5.0.9  | MIT                   | PDF 表格排版               | renderer bundle（按需分包） |
-| `marked`            | 18.1.1 | MIT                   | Markdown → HTML（AI 消息） | renderer bundle       |
+| `marked`            | 18.4.1 | MIT                   | Markdown → HTML（AI 消息） | renderer bundle       |
 | `pinia`             | 4.1.0  | MIT                   | 状态管理（`theme.js`）       | renderer bundle       |
 | `pinyin-match`      | 1.2.10 | MIT                   | 中文拼音模糊匹配（搜索/候选）        | renderer bundle       |
 | `sortablejs`        | 1.15.7 | MIT                   | 相册管理等拖拽排序              | renderer bundle       |
 | `vue`               | 3.5.47 | MIT                   | 框架（3.6 预览走 `vue36/`）   | renderer bundle       |
-| `vue-router`        | 5.4.0  | MIT                   | 路由                     | renderer bundle       |
+| `vue-router`        | 5.7.1  | MIT                   | 路由                     | renderer bundle       |
 | `xlsx`              | 0.20.3 | Apache-2.0            | Excel/CSV 解析与导出        | renderer bundle（按需分包） |
 
 前端开发期（4 个，不进产物）：`vite`、`@vitejs/plugin-vue`、`tailwindcss`、`@tailwindcss/vite`（均 MIT）。
@@ -38,17 +38,17 @@
 
 | 依赖                  | 版本      | 类型                    | 许可证 | 用途                                               |
 | ------------------- | ------- | --------------------- | --- | ------------------------------------------------ |
-| `koffi`             | 3.3.3   | 运行时（原生 `FFI`（外部函数接口）） | MIT | 调 `pdh.dll`/`user32`（专用工作集、窗口置底）                 |
-| `electron`          | 45.2.3  | 开发期                   | MIT | 桌面运行时                                            |
-| `electron-builder`  | 26.17.0 | 开发期                   | MIT | 打包（`--dir`）                                      |
+| `koffi`             | 3.5.0   | 运行时（原生 `FFI`（外部函数接口）） | MIT | 调 `pdh.dll`/`user32`（专用工作集、窗口置底）                 |
+| `electron`          | 45.7.0  | 开发期                   | MIT | 桌面运行时                                            |
+| `electron-builder`  | 26.18.1 | 开发期                   | MIT | 打包（`--dir`）                                      |
 | `@electron/rebuild` | 4.2.1   | 开发期                   | MIT | 原生模块按 Electron ABI 重编译                           |
-| `concurrently`      | 10.0.6  | 开发期                   | MIT | 并行跑 Vite + Electron                              |
+| `concurrently`      | 10.1.0  | 开发期                   | MIT | 并行跑 Vite + Electron                              |
 | `wait-on`           | 9.5.1   | 开发期                   | MIT | 等待端口就绪                                           |
 | `esbuild`           | 0.28.2  | 开发期                   | MIT | 后端单 bundle 打包（`build.bundle.mjs`）                |
-| `eslint`            | 10.13.0 | 开发期                   | MIT | 代码检查                                             |
+| `eslint`            | 10.17.0 | 开发期                   | MIT | 代码检查                                             |
 | `@eslint/js`        | 10.0.1  | 开发期                   | MIT | ESLint 官方配置包                                     |
-| `eslint-plugin-vue` | 10.11.1 | 开发期                   | MIT | Vue 规则                                           |
-| `globals`           | 17.13.0 | 开发期                   | MIT | 全局变量定义                                           |
+| `eslint-plugin-vue` | 10.13.0 | 开发期                   | MIT | Vue 规则                                           |
+| `globals`           | 17.15.0 | 开发期                   | MIT | 全局变量定义                                           |
 | `ui-ux-pro-max-cli` | 2.15.0  | 开发期（开发辅助）             | MIT | 安装 UI/UX Pro Max 技能给 AI 编码助手（`uipro` 命令），应用源码不引用 |
 
 ###  随包资源（非npm 依赖的其他资源）

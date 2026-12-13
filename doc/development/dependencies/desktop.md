@@ -4,7 +4,7 @@
 
 ### 运行时
 
-#### [`koffi`](../../../node_modules/koffi) 3.3.3 · MIT · FFI 库
+#### [`koffi`](../../../node_modules/koffi) 3.5.0 · MIT · FFI 库
 - 用途：纯 N-API 的 FFI 绑定（免 node-gyp / electron-rebuild），调 Windows 原生 API。
 - 使用位置：
   - [`electron/main/main.privateWorkingSet.js`](../../../electron/main/main.privateWorkingSet.js)：`pdh.dll` 读「专用工作集」。
@@ -16,16 +16,16 @@
 
 | 依赖 | 版本 | 用途 | 使用位置 |
 | --- | --- | --- | --- |
-| [`electron`](../../../node_modules/electron) | 45.2.3 | 桌面运行时 | `main: electron/main/main.js` |
-| [`electron-builder`](../../../node_modules/electron-builder) | 26.17.0（声明 `^26.15.3`） | 打包（`--dir`） | `npm run electron:build` |
+| [`electron`](../../../node_modules/electron) | 45.7.0 | 桌面运行时 | `main: electron/main/main.js` |
+| [`electron-builder`](../../../node_modules/electron-builder) | 26.18.1（声明 `^26.18.1`） | 打包（`--dir`） | `npm run electron:build` |
 | [`esbuild`](../../../node_modules/esbuild) | 0.28.2 | 把后端合成单文件 `app.bundle.js`（v6 · 2-17 启动优化） | `npm run build:backend` |
 | [`@electron/rebuild`](../../../node_modules/@electron/rebuild) | 4.2.1 | 原生模块按 Electron ABI 重编译 | `postinstall` / 手动 |
-| [`concurrently`](../../../node_modules/concurrently) | 10.0.6 | 并行跑 Vite + Electron | `electron:dev` / `electron:dev36` |
+| [`concurrently`](../../../node_modules/concurrently) | 10.1.0 | 并行跑 Vite + Electron | `electron:dev` / `electron:dev36` |
 | [`wait-on`](../../../node_modules/wait-on) | 9.5.1 | 等待端口就绪 | 开发脚本 |
 | [`eslint`](../../../node_modules/eslint) | 10.13.0 | 代码检查 | `npm run lint` |
 | [`@eslint/js`](../../../node_modules/@eslint/js) | 10.0.1 | ESLint 官方配置 | [`eslint.config.mjs`](../../../eslint.config.mjs) |
-| [`eslint-plugin-vue`](../../../node_modules/eslint-plugin-vue) | 10.11.1 | Vue 规则 | 同上 |
-| [`globals`](../../../node_modules/globals) | 17.13.0 | 全局变量定义 | 同上 |
+| [`eslint-plugin-vue`](../../../node_modules/eslint-plugin-vue) | 10.13.0 | Vue 规则 | 同上 |
+| [`globals`](../../../node_modules/globals) | 17.15.0 | 全局变量定义 | 同上 |
 | [`ui-ux-pro-max-cli`](../../../node_modules/ui-ux-pro-max-cli) | 2.15.0 | 给 AI 编码助手安装 UI/UX Pro Max 技能的 CLI（bin `uipro`），开发辅助 | 应用源码与构建脚本未引用 |
 
 ---

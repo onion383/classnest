@@ -24,7 +24,7 @@
 
 | 包 | 版本 | 许可证 | 版权行 |
 | --- | --- | --- | --- |
-| `@lucide/vue` | 1.58.0 | ISC | Copyright (c) 2026 Lucide Icons and Contributors |
+| `@lucide/vue` | 1.91.0 | ISC | Copyright (c) 2026 Lucide Icons and Contributors |
 | `@vue/devtools-api` | 8.2.1 | MIT | Copyright (c) 2023 webfansplz |
 | `axios` | 1.20.0 | MIT | Copyright (c) 2014-present Matt Zabriskie & Collaborators |
 | `dompurify` | 3.4.17 | MPL-2.0 OR Apache-2.0 | 采用 Apache-2.0 分支；版权归 Cure53 / DOMPurify contributors |
@@ -32,17 +32,17 @@
 | `html2canvas` | 1.4.1 | MIT | Copyright (c) 2012 Niklas von Hertzen |
 | `jspdf` | 4.2.1 | MIT | 版权归 James Hall 及贡献者（LICENSE 原文含 Copyright 声明） |
 | `jspdf-autotable` | 5.0.9 | MIT | Copyright (c) 2014 Simon Bengtsson |
-| `marked` | 18.1.1 | MIT | Copyright (c) 2018+, MarkedJS |
+| `marked` | 18.4.1 | MIT | Copyright (c) 2018+, MarkedJS |
 | `pinia` | 4.1.0 | MIT | Copyright (c) 2019-present Eduardo San Martin Morote |
 | `pinyin-match` | 1.2.10 | MIT | Copyright (c) 2020 All contributors to pinyin-match |
 | `sortablejs` | 1.15.7 | MIT | Copyright (c) 2019 All contributors to Sortable |
 | `vue` | 3.5.47 | MIT | Copyright (c) 2018-present, Yuxi (Evan) You |
-| `vue-router` | 5.4.0 | MIT | Copyright (c) 2019-present Eduardo San Martin Morote |
+| `vue-router` | 5.7.1 | MIT | Copyright (c) 2019-present Eduardo San Martin Morote |
 | `xlsx` | 0.20.3 | Apache-2.0 | SheetJS Community Edition；版权归 SheetJS LLC |
-| `vite` | 8.3.4 | MIT | 版权归 Vite contributors |
-| `@vitejs/plugin-vue` | 6.0.10 | MIT | 版权归 Vite contributors |
-| `tailwindcss` | 4.3.3 | MIT | 版权归 Tailwind Labs, Inc. |
-| `@tailwindcss/vite` | 4.3.3 | MIT | 版权归 Tailwind Labs, Inc. |
+| `vite` | 8.4.2 | MIT | 版权归 Vite contributors |
+| `@vitejs/plugin-vue` | 6.1.1 | MIT | 版权归 Vite contributors |
+| `tailwindcss` | 4.3.5 | MIT | 版权归 Tailwind Labs, Inc. |
+| `@tailwindcss/vite` | 4.3.5 | MIT | 版权归 Tailwind Labs, Inc. |
 
 ### 2. 后端依赖
 
@@ -52,12 +52,12 @@
 | `cors` | 2.8.6 | MIT | Copyright (c) 2013 Troy Goode |
 | `jsonwebtoken` | 9.0.3 | MIT | Copyright (c) 2015 Auth0, Inc. |
 | `bcryptjs` | 3.0.3 | BSD-3-Clause | Copyright (c) 2012 Nevins Bartolomeo |
-| `better-sqlite3-multiple-ciphers` | 13.0.3 | MIT | Copyright (c) 2021 Mahesh Bandara Wijerathna |
+| `better-sqlite3-multiple-ciphers` | 13.2.0 | MIT | Copyright (c) 2021 Mahesh Bandara Wijerathna |
 | `multer` | 2.5.0 | MIT | Copyright (c) 2014 Hage Yaapa |
 | `pdf-parse` | 2.4.5 | Apache-2.0 | 版权归 pdf-parse contributors |
-| `mammoth` | 1.13.0 | BSD-2-Clause | Copyright (c) 2013, Michael Williamson |
+| `mammoth` | 1.13.1 | BSD-2-Clause | Copyright (c) 2013, Michael Williamson |
 | `xlsx` | 0.20.3 | Apache-2.0 | 同前端（SheetJS LLC） |
-| `sharp` | 0.35.5 | Apache-2.0 | 版权归 Lovell Fuller 及贡献者 |
+| `sharp` | 0.35.6 | Apache-2.0 | 版权归 Lovell Fuller 及贡献者 |
 | `yauzl` | 3.4.0 | MIT | Copyright (c) 2014 Josh Wolfe |
 | `pinyin-match` | 1.2.10 | MIT | 同前端 |
 | `@modelcontextprotocol/server` | 2.4.0 | Apache-2.0 | 版权归 Model Context Protocol 项目贡献者（包内 `LICENSE` 为 MIT → Apache-2.0 过渡说明） |
@@ -69,18 +69,18 @@
 
 | 包 / 资源 | 版本 | 许可证 | 版权行 / 说明 |
 | --- | --- | --- | --- |
-| `koffi` | 3.3.3 | MIT | Copyright (C) 2026 Niels Martignène |
+| `koffi` | 3.5.0 | MIT | Copyright (C) 2026 Niels Martignène |
 | `ui-ux-pro-max-cli` | 2.15.0 | MIT（`package.json` 声明） | 包内未附 LICENSE 文件 |
-| `electron` | 45.2.3 | MIT | Copyright (c) Electron contributors |
-| `electron-builder` | 26.17.0 | MIT | Copyright (c) 2015 Loopline Systems |
+| `electron` | 45.7.0 | MIT | Copyright (c) Electron contributors |
+| `electron-builder` | 26.18.1 | MIT | Copyright (c) 2015 Loopline Systems |
 | `esbuild` | 0.28.2 | MIT | Copyright (c) 2020 Evan Wallace |
 | `@electron/rebuild` | 4.2.1 | MIT | Copyright (c) Contributors to the Electron project |
-| `concurrently` | 10.0.6 | MIT | Copyright (c) 2015 Kimmo Brunfeldt |
+| `concurrently` | 10.1.0 | MIT | Copyright (c) 2015 Kimmo Brunfeldt |
 | `wait-on` | 9.5.1 | MIT | Copyright (c) 2015 Jeff Barczewski |
 | `eslint` | 10.13.0 | MIT | Copyright OpenJS Foundation and other contributors |
 | `@eslint/js` | 10.0.1 | MIT | Copyright OpenJS Foundation and other contributors |
-| `eslint-plugin-vue` | 10.11.1 | MIT | Copyright (c) 2017 Toru Nagashima |
-| `globals` | 17.13.0 | MIT | Copyright (c) Sindre Sorhus |
+| `eslint-plugin-vue` | 10.13.0 | MIT | Copyright (c) 2017 Toru Nagashima |
+| `globals` | 17.15.0 | MIT | Copyright (c) Sindre Sorhus |
 | FFmpeg | LGPL 版 | LGPL-2.1 | 全文在 [`licenses/LGPL-2.1.txt`](./licenses/LGPL-2.1.txt)（源 `resources/ffmpeg/COPYING.LGPLv2.1`） |
 | Noto Sans SC | — | SIL OFL 1.1 | 全文在 [`licenses/SIL-OFL-1.1.txt`](./licenses/SIL-OFL-1.1.txt)（源 SIL 官网 `OFL.txt`）。分发字体时须随附该许可与版权声明，不得单独以字体名售卖 |
 | harfbuzzjs | 1.6.4 | MIT | 不是 npm 依赖：`hb-subset.wasm` 直接随包（[`student-frontend/src/wasm/`](../../../student-frontend/src/wasm/)），用于 PDF 中文字体子集化；版权归 HarfBuzz contributors（https://github.com/harfbuzz/harfbuzzjs） |

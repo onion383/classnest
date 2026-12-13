@@ -3,7 +3,7 @@
 
 ## 运行时依赖（15）
 
-### [`@lucide/vue`](../../../student-frontend/node_modules/@lucide/vue) 1.58.0 · ISC · 线性图标库
+### [`@lucide/vue`](../../../student-frontend/node_modules/@lucide/vue) 1.91.0 · ISC · 线性图标库
 - 用途：线性图标源。
 - 使用位置：[`components/base/IconGlyph.vue`](../../../student-frontend/src/components/base/IconGlyph.vue)（统一图标组件）+ [`IconGlyph.shapes.js`](../../../student-frontend/src/components/base/IconGlyph.shapes.js)（图标形状数据）、[`views/AboutView.vue`](../../../student-frontend/src/views/AboutView.vue)（关于页）。
 - 打包：renderer bundle（按图标名静态引用，利于 tree-shaking）。
@@ -15,13 +15,13 @@
 - 打包：依赖链进入 bundle；无直接调用。
 - **备注**：属传递性依赖，删除前先确认 `pinia` 是否需要。
 
-### [`axios`](../../../student-frontend/node_modules/axios) 1.20.0 · MIT · HTTP 客户端
+### [`axios`](../../../student-frontend/node_modules/axios) 1.22.0 · MIT · HTTP 客户端
 - 用途：HTTP 客户端。
 - 使用位置：[`src/main.js`](../../../student-frontend/src/main.js)（应用入口，全局配置 + 拦截器）、[`composables/secureAxios.js`](../../../student-frontend/src/composables/secureAxios.js)（安全通道装配）、[`utils/httpClient.js`](../../../student-frontend/src/utils/httpClient.js)（axios 装配）、各页面。
 - 打包：renderer bundle。
 - **备注**：网络错误重试逻辑在 `main.js` 响应拦截器；写请求不自动重发。
 
-### [`dompurify`](../../../student-frontend/node_modules/dompurify) 3.4.17 · MPL-2.0 OR Apache-2.0 · HTML 清洗库
+### [`dompurify`](../../../student-frontend/node_modules/dompurify) 3.5.1 · MPL-2.0 OR Apache-2.0 · HTML 清洗库
 - 用途：HTML 清洗，防 XSS。
 - 使用位置：[`composables/ai/aiMarkdown.js`](../../../student-frontend/src/composables/ai/aiMarkdown.js)（异步懒加载，`afterSanitizeAttributes` 钩子）。
 - 打包：renderer bundle（按需动态导入）。
@@ -48,7 +48,7 @@
 - 用途：PDF 表格排版。
 - 使用位置：[`ExportExcel.exporters.js`](../../../student-frontend/src/components/import-export/ExportExcel/ExportExcel.exporters.js)（导出格式实现）、[`exportFormats.js`](../../../student-frontend/src/composables/exportFormats.js)（导出格式注册表）。
 
-### [`marked`](../../../student-frontend/node_modules/marked) 18.1.1 · MIT · Markdown 解析库
+### [`marked`](../../../student-frontend/node_modules/marked) 18.4.1 · MIT · Markdown 解析库
 - 用途：Markdown → HTML。
 - 使用位置：[`composables/ai/aiMarkdown.js`](../../../student-frontend/src/composables/ai/aiMarkdown.js)（`import('marked')` 懒加载，供 AI 消息渲染）。
 
@@ -73,7 +73,7 @@
 - 打包：renderer bundle。
 - **备注**：3.6 预览版单独装在 [`vue36/`](../../../student-frontend/vue36/package.json)，不影响主线；见 [build-and-branches.md](../topics/build-and-branches.md)。
 
-### [`vue-router`](../../../student-frontend/node_modules/vue-router) 5.4.0 · MIT · 路由库
+### [`vue-router`](../../../student-frontend/node_modules/vue-router) 5.7.1 · MIT · 路由库
 - 用途：路由。
 - 使用位置：[`router/index.js`](../../../student-frontend/src/router/index.js)（路由表）、`App.vue`（根组件）、`Sidebar.vue`（侧边栏）。
 
@@ -89,10 +89,10 @@
 
 | 依赖 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| [`vite`](../../../student-frontend/node_modules/vite) | 8.3.4 | MIT | 开发服务器与构建 |
-| [`@vitejs/plugin-vue`](../../../student-frontend/node_modules/@vitejs/plugin-vue) | 6.0.10 | MIT | SFC 编译 |
-| [`tailwindcss`](../../../student-frontend/node_modules/tailwindcss) | 4.3.3 | MIT | 原子化 CSS |
-| [`@tailwindcss/vite`](../../../student-frontend/node_modules/@tailwindcss/vite) | 4.3.3 | MIT | Tailwind 的 Vite 插件 |
+| [`vite`](../../../student-frontend/node_modules/vite) | 8.4.2 | MIT | 开发服务器与构建 |
+| [`@vitejs/plugin-vue`](../../../student-frontend/node_modules/@vitejs/plugin-vue) | 6.1.1 | MIT | SFC 编译 |
+| [`tailwindcss`](../../../student-frontend/node_modules/tailwindcss) | 4.3.5 | MIT | 原子化 CSS |
+| [`@tailwindcss/vite`](../../../student-frontend/node_modules/@tailwindcss/vite) | 4.3.5 | MIT | Tailwind 的 Vite 插件 |
 
 许可证原文见 [licenses.md](./licenses.md)。
 

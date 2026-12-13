@@ -177,10 +177,16 @@ Type: files; Name: "{commonappdata}\班集\SkipOsVersionWarning.flag"
 ; runhidden —— 不弹窗口；waituntilterminated —— 必须等它退出，否则用户装完立刻双击
 ; 会和预热进程抢单实例锁（后到者直接退出，表现为「点了没反应」）。
 ; 应用侧对应 electron/main/main.js 的 --warmup 分支，20 秒超时后自行退出。
+; 覆盖安装时先跑一遍 --clear-cache（下一条 [Run]）清掉累积的 Chromium 缓存
+; （与设置页同一套白名单，只删可再生缓存目录、不碰 Cookie/登录态），再跑本条预热 ——
+; 拆分两个进程是为了让进度条显示「清理」→「预热」两个独立任务，各带自己的 StatusMsg。
 ; runasoriginaluser —— 用「发起安装的那个用户」的普通令牌运行，不要继承安装器的管理员令牌：
 ;   预热只是把 {app} 里的文件读进缓存，普通用户对 Program Files 本来就有读/执行权限，
 ;   提权跑没有额外收益，却让整套 Electron + 本地后端在管理员上下文里过一遍（攻击面放大）。
-Filename: "{app}\{#MyAppExeName}"; Parameters: "--warmup"; StatusMsg: "正在预热程序组件（让首次启动更快）..."; Flags: runasoriginaluser runhidden waituntilterminated
+; 任务一：清累积缓存（覆盖安装才有意义；首次安装是空目录，秒过）
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--clear-cache"; StatusMsg: "正在清理旧版缓存，以提升启动性能..."; Flags: runasoriginaluser runhidden waituntilterminated
+; 任务二：预热文件/模块缓存，让首次双击更快
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--warmup"; StatusMsg: "正在预热组件，以提升首次打开速度..."; Flags: runasoriginaluser runhidden waituntilterminated
 
 ; 安装完成后可选启动（静默安装时跳过）
 ; runasoriginaluser —— 否则这里启动的班集继承安装器的管理员令牌并整场运行；

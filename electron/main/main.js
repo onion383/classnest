@@ -582,6 +582,26 @@ app.whenReady().then(() => {
   // 真正的 fork 会复用同一个 rejected Promise，由 startBackend 的 catch 落到启动失败态提示用户。
   void getDbMasterKey().catch(() => {}) // best-effort: 预热阶段吞掉，真正 fork 复用同一 rejected Promise 由启动失败态提示
 
+  // ========== 安装后清缓存（--clear-cache）==========
+  // 由安装器 [Run] 段单独调用一次，只清累积的 Chromium 缓存后立即退出（不建窗口、不 fork 后端）。
+  // 与 --warmup 拆成两个进程，是为了让安装器进度条显示「清理」→「预热」两个独立任务。
+  // 清单与设置页「清理 Electron 缓存」共用同一套白名单，只多排除 node-compile-cache：
+  // 主进程编译缓存在本文件顶部 enableCompileCache 时就写好了，清了白丢。
+  if (process.argv.includes('--clear-cache')) {
+    ;(async () => {
+      try {
+        const { cacheDirPaths, clearCacheDirs } = require('./main.disk-usage')
+        const dirs = (await cacheDirPaths(app.getPath('userData')))
+          .filter((d) => path.basename(d) !== 'node-compile-cache')
+        const { clearedBytes, dirs: clearedDirs } = await clearCacheDirs(dirs)
+        console.log(`[clear-cache] 已清理 ${clearedDirs} 个缓存目录（${(clearedBytes / 1048576).toFixed(1)}MB）`)
+      } catch (_) { /* best-effort: 清理失败不影响安装结果 */ }
+      setTimeout(() => app.exit(0), 3000)
+      app.quit()
+    })()
+    return
+  }
+
   // ========== 安装后预热（--warmup）==========
   // 由安装器在装完文件之后调用一次（见 inno/setup.iss 的 [Run] 段），随后立即退出。
   //

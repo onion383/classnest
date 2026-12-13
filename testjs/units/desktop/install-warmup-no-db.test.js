@@ -90,6 +90,45 @@ test('真跑 openIndexBeforeListen：三种情况的行为（这才是 #47 与�
   assert.ok(errors[0].includes('高于当前程序支持'), '原始原因要带出去，否则失败页只剩一句通用文案')
 })
 
+test('--clear-cache 独立分支：排除 node-compile-cache、复用设置页白名单、不含后端预热', () => {
+  const main = fs.readFileSync(MAIN, 'utf8')
+  // 只取 --clear-cache 分支内部（到它的 app.quit 为止），避免误匹配 warmup 分支
+  const start = main.indexOf("process.argv.includes('--clear-cache')")
+  const branch = main.slice(start, main.indexOf('app.quit()', start))
+
+  // 复用同一对函数：与设置页 PERF_CACHE_CLEAR 口径一致，不另起一套清单
+  assert.match(branch, /require\('\.\/main\.disk-usage'\)/, '必须复用 disk-usage 模块')
+  assert.match(branch, /cacheDirPaths\(app\.getPath\('userData'\)\)/, '清缓存清单来自 cacheDirPaths(userData)')
+  assert.match(branch, /clearCacheDirs\(dirs\)/, '清理走 clearCacheDirs')
+  // 主进程编译缓存早于本分支写好，不能清
+  assert.match(branch, /path\.basename\(d\) !== 'node-compile-cache'/, '必须排除 node-compile-cache')
+  // 职责单一：清缓存分支不 fork 后端（预热在 --warmup 分支做）
+  assert.ok(!branch.includes('backend.startBackend()'), '清缓存分支不许 fork 后端')
+  // best-effort：失败不能让安装器卡住
+  assert.match(branch, /catch \(_\)/, '清理块要有 best-effort catch')
+})
+
+test('安装器两个独立任务：先清缓存后预热，各带自己的 StatusMsg', () => {
+  const iss = fs.readFileSync(ISS, 'utf8')
+  const clearAt = iss.indexOf('Parameters: "--clear-cache"')
+  const warmAt = iss.indexOf('Parameters: "--warmup"')
+  assert.ok(clearAt > -1 && warmAt > clearAt, `--clear-cache 必须排在 --warmup 之前（clear=${clearAt}, warm=${warmAt}）`)
+
+  // 两条都是 runasoriginaluser + runhidden + waituntilterminated：
+  // 前者防止拿管理员令牌、后者串行执行（清完才预热）且安装器会等它退出
+  for (const at of [clearAt, warmAt]) {
+    const line = iss.slice(at, iss.indexOf('\n', at))
+    for (const flag of ['runasoriginaluser', 'runhidden', 'waituntilterminated']) {
+      assert.ok(line.includes(flag), `任务行缺 flag ${flag}：${line}`)
+    }
+  }
+  // 各自带进度文案（只钉关键词，文案措辞可自由调整）
+  const clearLine = iss.slice(clearAt, iss.indexOf('\n', clearAt))
+  const warmLine = iss.slice(warmAt, iss.indexOf('\n', warmAt))
+  assert.match(clearLine, /StatusMsg: "[^"]*清理[^"]*"/, '清缓存任务要有 StatusMsg 且提到清理')
+  assert.match(warmLine, /StatusMsg: "[^"]*预热[^"]*"/, '预热任务要有 StatusMsg 且提到预热')
+})
+
 test('静态接线：主进程设标志、后端读标志、安装器跑 warmup、首启仍看 index.db', () => {
   const main = fs.readFileSync(MAIN, 'utf8')
   assert.match(main, /process\.argv\.includes\('--warmup'\)/, '主进程要有 warmup 分支')

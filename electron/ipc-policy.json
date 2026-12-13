@@ -160,8 +160,7 @@
   ],
   "open-folder": [
     "main",
-    "migration",
-    "setup"
+    "migration"
   ],
   "get-session-widget-visible": [
     "widget"

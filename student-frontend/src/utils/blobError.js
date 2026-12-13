@@ -108,6 +108,19 @@ export function friendlyError(error, fallback = '操作失败，请重试') {
   return error?.friendlyMessage || backend || error?.message || fallback || '操作失败，请重试'
 }
 
+// Electron ipcMain.handle 跨进程 reject 时，渲染层拿到的 err.message 会被包装成
+//   Error invoking remote method 'set-initial-data-dir': Error: 目标目录非空，请选择空目录
+// 真实原因在最后一个 ": " 之后。主进程 contract.safeReject 只对「非 Error 异常」换 message，
+// 已经是 Error 的抛值原样透出，Electron 仍会套前缀 —— 所以渲染层自己剥，只展示可读原因。
+// 与 friendlyError 同源（都是「把错误变成可展示文案」），只剥这一层固定前缀，正常 Error 原样返回。
+const IPC_PREFIX = /^Error invoking remote method\s+'[^']+':\s*(?:Error:\s*)?/
+export function ipcErrorMessage(err, fallback = '操作失败，请重试') {
+  const raw = typeof err === 'string' ? err : (err && err.message)
+  if (!raw || typeof raw !== 'string') return fallback
+  const clean = raw.replace(IPC_PREFIX, '').trim()
+  return clean || fallback
+}
+
 /**
  * 把归一化拦截器装到 axios 上。单独成一个函数是为了能被单测**真跑一遍**
  * （传一个假的 axios 记录拦截器 → 直接调用返回的 onRejected），

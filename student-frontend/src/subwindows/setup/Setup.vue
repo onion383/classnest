@@ -366,7 +366,7 @@
 
               <!-- 恢复密钥（仅超级隐私模式出现） -->
               <div v-else class="pane">
-                <p class="f-hint">这是超级隐私模式的恢复词，也是忘记密码时的唯一凭证；请抄写保存，随后输入前 3 个词完成注册。</p>
+                <p class="f-hint f-hint-flush">这是超级隐私模式的恢复词，也是忘记密码时的唯一凭证；请抄写保存，随后输入前 3 个词完成注册。</p>
                 <div class="phrase-box subpanel-glass">{{ recovery.phrase }}</div>
                 <div class="btn-row">
                   <button type="button" class="btn-ghost" @click="downloadPhrase">下载文本</button>
@@ -458,7 +458,7 @@
                 <button type="button" class="btn-info" :disabled="busyDataDir" @click="changeDataDir">
                   {{ busyDataDir ? '处理中…' : '修改' }}
                 </button>
-                <button type="button" class="btn-ghost" :disabled="busyDataDir" @click="openDir(dirs.dataDir)">打开</button>
+                <button type="button" class="btn-ghost" :disabled="busyDataDir" @click="resetDataDir">重置为默认目录</button>
               </div>
               <p class="f-hint ind">全部本机数据的唯一根目录；修改会整体搬迁，内部目录无需单独设置。</p>
 
@@ -574,6 +574,7 @@ import { useThemeStore } from '../../stores/theme'
 import { waitForBackendReady } from '../../utils/backendReady'
 import { SEND, INVOKE, RECEIVE } from '../../electronChannels.js'
 import { storeMediaToken, clearMediaToken } from '../../utils/apiUrl'
+import { ipcErrorMessage } from '../../utils/blobError.js'
 import AppSelect from '../../components/base/AppSelect.vue'
 import AppSwitch from '../../components/base/AppSwitch.vue'
 import ViewSwitch from '../../components/base/ViewSwitch.vue'
@@ -704,8 +705,11 @@ const modeSwitchOptions = [
   { value: 'day', label: '日间', icon: 'sun' },
   { value: 'night', label: '夜间', icon: 'moon' },
 ]
-const dirs = ref({ dataDir: '' })
+const dirs = ref({ dataDir: '', defaultDataDir: '' })
 const busyDataDir = ref(false)
+// 数据目录修改失败必须挡住「下一步」：失败时 dirs 没变（仍是默认目录），若放行会
+// 让用户以为目录改成功了、结果建库落到默认目录。独立于 errorMsg —— next() 开头会清 errorMsg。
+const dataDirError = ref('')
 const warmup = ref({ phase: '', detail: '', percent: 0, done: false })
 // 预热没跑完就点「完成」时的温馨提示（见 tryFinish）。只提示一次：学期保存失败留在
 // 同一屏再点「完成」时不该再弹一遍，否则成了「每次都要点知道了」的拦路虎。
@@ -853,7 +857,7 @@ async function loadWarmup() {
 async function loadDirs() {
   try {
     const res = await window.electron?.invoke(INVOKE.GET_DATA_DIRECTORIES)
-    if (res) dirs.value = { dataDir: res.dataDir || '' }
+    if (res) dirs.value = { dataDir: res.dataDir || '', defaultDataDir: res.defaultDataDir || '' }
   } catch (_) {} // best-effort: 目录读不到时保持默认，不阻断引导
 }
 async function pickDir() {
@@ -863,26 +867,36 @@ async function pickDir() {
   } catch (_) {} // best-effort: 选目录取消/失败时返回空串
   return ''
 }
-function openDir(p) {
-  if (p) window.electron?.invoke(INVOKE.OPEN_FOLDER, p)
-}
-async function changeDataDir() {
-  const picked = await pickDir()
-  if (!picked) return
+// 修改 / 重置共用同一条落盘路径：校验、错误文案、失败标志、门控完全一致。
+// 重置走这里即可（默认目录由 GET_DATA_DIRECTORIES 给出）；不用 RESET_DATA_DIR ——
+// 那条会清内存主密钥，是恢复流程专用。
+async function applyDataDir(target, failLabel) {
+  if (!target) return
   errorMsg.value = ''
   storageHint.value = ''
+  dataDirError.value = ''
   busyDataDir.value = true
   try {
-    const res = await window.electron.invoke(INVOKE.SET_INITIAL_DATA_DIR, { dataDir: picked })
+    const res = await window.electron.invoke(INVOKE.SET_INITIAL_DATA_DIR, { dataDir: target })
     if (res && res.ok) {
-      dirs.value = { dataDir: res.dataDir }
+      dirs.value = { ...dirs.value, dataDir: res.dataDir }
       storageHint.value = res.changed ? '数据目录已更新' : '目录未变化'
     }
   } catch (err) {
-    errorMsg.value = err?.message || '数据目录修改失败'
+    // Electron 把主进程抛的 Error 包成 "Error invoking remote method ...: Error: <原因>"，
+    // 直接显示会带英文前缀；只取真实原因。并记下失败，挡住「下一步」。
+    errorMsg.value = ipcErrorMessage(err, failLabel)
+    dataDirError.value = errorMsg.value
   } finally {
     busyDataDir.value = false
   }
+}
+async function changeDataDir() {
+  const picked = await pickDir()
+  if (picked) await applyDataDir(picked, '数据目录修改失败')
+}
+async function resetDataDir() {
+  await applyDataDir(dirs.value.defaultDataDir, '重置默认目录失败')
 }
 // ---------- 学期 ----------
 // 预填推荐日期：日期口径由后端 autoSemester() 唯一决定（设置页「增加学期」用的也是它），
@@ -985,7 +999,13 @@ function next() {
     return
   }
   if (current.value === 'theme') { step.value += 1; return }
-  if (current.value === 'storage') { step.value += 1; return }
+  if (current.value === 'storage') {
+    // 目录修改失败时 dirs 仍是旧值（默认目录），放行会让人以为改成功了；
+    // 把原因留在页上、不许过，必须改成有效目录。
+    if (dataDirError.value) { errorMsg.value = dataDirError.value; return }
+    step.value += 1
+    return
+  }
   // features（完整模式最后一步）直接收尾：「性能优化」不是一步，也不在这一步里，
   // 它是常驻右上角的胶囊（.perf-chip）。
   return tryFinish()
@@ -1899,6 +1919,9 @@ onBeforeUnmount(() => {
   color: var(--color-text-muted);
 }
 .f-hint.ind { margin: -6px 0 12px 104px; }
+/* 恢复词这段提示下面直接跟 .phrase-box（没有 label 行），不该吃 .f-hint 的 104px 标签缩进，
+   否则文字会比下面的恢复词框/按钮右移一截；去掉左边距与框左缘对齐。 */
+.f-hint.f-hint-flush { margin-left: 0; }
 .f-error {
   margin: 0 0 0 104px;
   font-size: 13px;

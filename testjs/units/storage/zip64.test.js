@@ -22,6 +22,36 @@ const yauzl = backendRequire('yauzl')
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zip64-'))
 const BIG = 4 * 1024 * 1024 * 1024 + 4096
 
+// 历史残留清理：下面的 test.after 只在进程正常退出时执行，中断（Ctrl+C / 任务被杀 / 跑全量时
+// 打断）会整个目录留下。ftruncate 造的不是稀疏文件（fsutil 实测 on-disk = 4GB），
+// 一个残留目录就是 8GB —— 2026-12-04 起累积过 30 个、136GB。
+// 每次开跑先扫 os.tmpdir() 下同前缀的旧目录，超过 1 小时的直接删；不碰刚建的（本进程/并发）。
+const STALE_MS = 60 * 60 * 1000
+
+function sweepStaleZip64Dirs(maxAgeMs = STALE_MS) {
+  const removed = []
+  let names = []
+  try { names = fs.readdirSync(os.tmpdir()) } catch (_) { return removed }
+  for (const name of names) {
+    if (!name.startsWith('zip64-')) continue
+    const full = path.join(os.tmpdir(), name)
+    try {
+      const st = fs.statSync(full)
+      if (!st.isDirectory()) continue
+      if (Date.now() - st.mtimeMs < maxAgeMs) continue
+      fs.rmSync(full, { recursive: true, force: true })
+      removed.push(name)
+    } catch (_) {
+      // 被别的进程占用 / 已删：跳过，下次再试
+    }
+  }
+  return removed
+}
+
+const swept = sweepStaleZip64Dirs()
+// 写到 stderr：stdout 是 TAP 输出，混进去会干扰解析
+if (swept.length) process.stderr.write(`[zip64] 清理历史残留临时目录 ${swept.length} 个\n`)
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
 // 丢弃型 sink：小 chunk 全留（结构字节），大 chunk（数据体 / central+tail）只留头部和尾部。
@@ -147,6 +177,24 @@ test('统一 ZIP64：小包也写 ZIP64 结构，且 yauzl 能原样读回（回
   assert.equal(byName.get('a.txt').size, 3)
   assert.equal(byName.get('b.txt').data.toString('utf8'), 'def')
   assert.equal(byName.get('b.txt').size, 3)
+})
+
+test('历史残留清理：只删超过 1 小时的 zip64- 目录，刚建的不动', () => {
+  const oldDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip64-sweep-old-'))
+  const newDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zip64-sweep-new-'))
+  fs.writeFileSync(path.join(oldDir, 'big1.bin'), 'x')
+  fs.writeFileSync(path.join(newDir, 'big1.bin'), 'x')
+  // sweep 的判断依据是目录 mtime，把它推到 2 小时前
+  const past = new Date(Date.now() - 2 * 60 * 60 * 1000)
+  fs.utimesSync(oldDir, past, past)
+
+  const removed = sweepStaleZip64Dirs()
+
+  assert.ok(removed.includes(path.basename(oldDir)), '超过 1 小时的目录必须被清掉')
+  assert.equal(fs.existsSync(oldDir), false, '旧目录必须真的从磁盘消失')
+  assert.ok(!removed.includes(path.basename(newDir)), '刚建的目录不能被删')
+  assert.equal(fs.existsSync(newDir), true, '刚建的目录必须还在')
+  fs.rmSync(newDir, { recursive: true, force: true })
 })
 
 test('ZIP64 上限同源：写侧不再限 4GB，读侧闸与上传上限统一派生', () => {

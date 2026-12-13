@@ -95,6 +95,7 @@ test('多班级：登录 token 的 username 取自 accounts，不取库内 users
     '缺少 authName：直接用 user.username 会把库内的旧名签进 token')
   assert.match(body, /issueSession\(req, \{\s*userId: user\.id,\s*username: authName/,
     'issueSession 必须用 authName 签发，否则改名后切班 404')
+  // @pin student-backend/routes/auth.js#*
   assert.match(body, /username: authName, role: user\.role, dbSlug/,
     '响应体里的 user.username 也要用 authName，否则前端显示旧名')
 })
@@ -121,6 +122,7 @@ test('设置页：删除该班级入口常显，唯一班级点按时先拦下�
   const start = js.indexOf('async openDeleteClass()')
   assert.ok(start > 0, '没找到 openDeleteClass')
   const seg = js.slice(start, js.indexOf('async performDeleteClass()'))
+  // @pin student-frontend/src/views/SettingsView/SettingsView.data.js#*
   assert.match(seg, /confirmText: '确定\(10\)'/, '倒计时初始文案丢了（应显示 确定(10)）')
   assert.match(seg, /confirmDisabled: true/, '确定按钮初始必须置灰，否则倒计时形同虚设')
   assert.match(seg, /ctx\.deleteTimer = setInterval/, '没有倒计时定时器')
@@ -432,17 +434,19 @@ test('前端两处切班：带密码重发打 __skipAuth，普通切班不打', 
   ]) {
     const src = read(file)
     // 带密码时走 skipAuth 分支（正则容忍两处换行/空格差异）
+    // @pin student-frontend/src/views/DashboardView.vue#*
     assert.match(src, /const config = password \? \{ __skipAuth: true \} : undefined/,
       `${file}: 带密码切班必须打 __skipAuth`)
     // axios.post 要真的把 config 传出去，不能只定义不用
+    // @pin student-frontend/src/views/DashboardView.vue#*
     assert.match(src, /switch-class['"], body, config\)/,
       `${file}: switch-class 请求必须把 config 作为第三个参数传出`)
   }
-})
-
-test('全局 401 处理确实认 __skipAuth 豁免（否则前端打了标记也没用）', () => {
-  const src = read('student-frontend/src/main.js')
-  assert.match(src, /config\?\.__skipAuth/, 'onAuthExpired 必须检查 __skipAuth 才能豁免')
+  // 前端打了标记还不够，全局 401 处理必须真的认它 —— 否则到 onAuthExpired 还是会被踢回登录页。
+  // 与上面两条并进同一用例（同族：__skipAuth 从打标记到被豁免的整条链），避免拆成单条散点守卫。
+  // @pin student-frontend/src/main.js#*
+  assert.match(read('student-frontend/src/main.js'), /config\?\.__skipAuth/,
+    'onAuthExpired 必须检查 __skipAuth 才能豁免')
 })
 
 test('[变异反证] 摘掉任一处 __skipAuth 后 guard 必须红', () => {

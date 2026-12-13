@@ -7,6 +7,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const path = require('node:path')
 const { abs } = require('#testjs/paths')
 const { check, checkCi } = require(abs('testjs/tools/inno-guard-check.cjs'))
 
@@ -87,4 +88,63 @@ test('变异反证 M8：先验哈希再执行被写反必须红', () => {
   const bad = ciSrc.replace(rejectBlock, '').replace(exitLine, exitLine + '\n' + rejectBlock)
   assert.notEqual(bad, ciSrc, 'M8 必须命中源码')
   assert.equal(checkCi(bad).ok, false)
+})
+
+// 向导图不是「好看与否」的问题：
+//   · 大图必须**只有一张**、且尺寸 = Inno 7 modern 图片区的逻辑尺寸 220x432 —— 2026-12-13
+//     用 Inno 7.1.1 在 125% 屏实测：WizardImageFile 写逗号列表时图片只覆盖上半截、下方露黑块，
+//     给大于图片区的图同样出黑块；单张等尺寸 + Stretch=yes 才完整铺满；
+//   · 220x432 而不是 Inno 6 的 164x314：7.x 的图片区逻辑尺寸大了 1.34 倍，沿用旧尺寸会被放大，
+//     logo 和字跟着变大（历史「字太大」反馈即此）；
+//   · 小图必须带 alpha —— 它贴在窗体背景上，留底色就是一个方块；
+//   · TBitmapImage.BackColor 默认 clBtnFace（灰），凡是加载透明 PNG 的控件都要显式 clNone，
+//     否则 Stretch 时透明区域会补出一整块灰方块（自定义页中央 logo 就是这么露灰的）。
+test('向导图：大图单张且等于图片区逻辑尺寸，小图带 alpha，控件背景置空', () => {
+  const valueOf = (key) => {
+    const m = src.match(new RegExp(`^${key}=(.+)$`, 'm'))
+    assert.ok(m, `setup.iss 缺少 ${key}`)
+    return m[1].trim()
+  }
+  const dir = path.dirname(ISS)
+  const largeRaw = valueOf('WizardImageFile')
+  // @pin electron/inno/setup.iss#*
+  assert.ok(
+    !largeRaw.includes(','),
+    `WizardImageFile 只能给一张（Inno 7.1.1 多图列表会渲染成半截 + 黑块）：${largeRaw}`,
+  )
+  const largeFile = path.join(dir, largeRaw)
+  // @pin electron/inno/setup.iss#*
+  assert.ok(fs.existsSync(largeFile), `WizardImageFile 指向的文件不存在：${largeRaw}`)
+  const b = fs.readFileSync(largeFile)
+  assert.equal(b.slice(0, 8).toString('hex'), '89504e470d0a1a0a', `${largeRaw} 必须是 PNG`)
+  const w = b.readUInt32BE(16)
+  const h = b.readUInt32BE(20)
+  assert.equal(b[24], 8, `${largeRaw} 必须是 8bit 色深`)
+  assert.equal(b[25], 2, `${largeRaw} 必须是不透明 RGB（colorType 2），否则卡片底下又露白`)
+  // 逻辑图片区 220x432：Stretch 在 125%/150% 下按 1.25/1.5 放大，尺寸不符就会缩放内容
+  assert.equal(`${w}x${h}`, '220x432', `大图必须是 220x432（Inno 7 modern 图片区逻辑尺寸）：现有 ${w}x${h}`)
+
+  const smallName = valueOf('WizardSmallImageFile')
+  const smallFile = path.join(dir, smallName)
+  assert.ok(fs.existsSync(smallFile), `WizardSmallImageFile 指向的文件不存在：${smallName}`)
+  const sb = fs.readFileSync(smallFile)
+  assert.equal(sb.slice(0, 8).toString('hex'), '89504e470d0a1a0a', `${smallName} 必须是 PNG`)
+  assert.equal(sb[24], 8, `${smallName} 必须是 8bit 色深`)
+  assert.equal(sb[25], 6, `${smallName} 必须是 RGBA（colorType 6），否则透明底不生效`)
+  assert.ok(
+    sb.readUInt32BE(16) >= 55 && sb.readUInt32BE(20) >= 55,
+    `${smallName} 至少要 55x55（100% DPI 的图片区）`,
+  )
+
+  // @pin electron/inno/setup.iss#*
+  assert.match(src, /^WizardImageStretch=yes$/m, '必须拉伸填满图片区，否则高 DPI 下留半截白')
+
+  // 每个加载 PNG 的 TBitmapImage 都必须把 BackColor 设成 clNone（默认 clBtnFace 会露灰）
+  const pngLoads = (src.match(/PngImage\.LoadFromFile/g) || []).length
+  const noBack = (src.match(/BackColor := clNone/g) || []).length
+  assert.ok(pngLoads > 0, 'setup.iss 里应当有 PNG 图片加载')
+  assert.ok(
+    noBack >= pngLoads,
+    `有 ${pngLoads} 处 PngImage.LoadFromFile，但只有 ${noBack} 处 BackColor := clNone：未设的控件会露出灰方块`,
+  )
 })

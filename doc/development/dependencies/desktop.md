@@ -37,7 +37,7 @@
 | FFmpeg（LGPL 版） | [`resources/ffmpeg/`](../../../resources/ffmpeg/) | LGPL-2.1（`COPYING.LGPLv2.1` 随目录） | 视频封面抓帧；`asarUnpack`，随安装包 |
 | Noto Sans SC | [`student-frontend/public/NotoSansSC-6.ttf(.gz)`](../../../student-frontend/public/) | SIL OFL 1.1 | PDF 中文字体；`.ttf` 不进包，`.gz` 随包（8.0MB） |
 | 安装器图标/素材 | [`electron/installer-assets/`](../../../electron/installer-assets/) | 自有 | 安装/卸载图标、协议文本、输入框背景 |
-| 向导图片 | [`electron/inno/wizard-large.bmp`](../../../electron/inno/)、`wizard-small.bmp` | 自有 | Inno 安装向导 |
+| 向导图片 | [`electron/inno/wizard-large.png`](../../../electron/inno/)、`wizard-small.png` | 自有 | Inno 安装向导（大图单张 220x432 不透明、按 DPI 拉伸铺满，小图带 alpha 透明底） |
 | 应用图标 | [`electron/app-icon.png`](../../../electron/app-icon.png)、`student-frontend/public/logo-icon.png` | 自有 | 窗口/任务栏/安装器 |
 | 托盘图标 | [`electron/tray-icon.png`](../../../electron/tray-icon.png) | 自有 | 系统托盘 |
 | 第三方许可 | 安装包内 `third-party-licenses.zip` | Chromium 各组件 | `afterPack.js` 由 `LICENSES.chromium.html` 压缩生成 |

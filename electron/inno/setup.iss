@@ -38,7 +38,7 @@
 ;   - 低版本系统提示页预览：给安装包加命令行参数 /OSWARN=1 可无条件展示该页
 ;     （应用内对应环境变量 OS_WARN_FORCE=1）。
 ;   - 相对路径均以本 .iss 文件所在目录（electron\inno）为基准：..\ 即 electron 目录，..\.. 即工程根目录；
-;   - 图像（wizard-large.bmp / wizard-small.bmp）已刻意不含发布者署名文字；
+;   - 图像（wizard-large.png / wizard-small.png）已刻意不含发布者署名文字；
 ;   - 用户协议全文沿用 electron\installer-assets\license.txt（含 UTF-8 BOM）；
 ;   - 简体中文安装界面译文随仓库分发（ChineseSimplified.isl，Inno 6.5.0+ 译文，
 ;     来源与维护者见文件头）。官方 Inno 安装包**不自带**中文，故不能再用
@@ -112,11 +112,25 @@ DisableWelcomePage=yes
 DisableReadyPage=yes
 
 ; ---- modern 观感向导 --------------------------------------------------------
-; WizardStyle=modern 使用左侧大图（164x314）与右上角小图（55x55），界面更现代清爽。
+; WizardStyle=modern 使用左侧大图与右上角小图。
+; 大图只给 **一张**，尺寸是图片区的「96 DPI 逻辑尺寸」220x432；Stretch=yes 让 Inno 按当前
+; DPI 等比放大（125% → 275x540，150% → 330x648），所以各缩放档下的视觉大小一致。
+;
+; 为什么不是「每个 DPI 一张」：2026-12-13 用 Inno 7.1.1 实测（125% 屏，modern 风格），
+; WizardImageFile 写成逗号列表时渲染异常 —— 图片只覆盖上半截、下方露出未绘制的黑块；
+; 图片尺寸大于图片区时（如只给 150% 那张、在 125% 屏上）同样出黑块。单张且尺寸 = 逻辑
+; 图片区时完全正常（截图比对见开发日志 2026-12-13）。故固定为一张 220x432。
+;
+; 另注：Inno 7 的 modern 图片区逻辑尺寸是 220x432，比 Inno 6 时代的 164x314 大 1.34 倍；
+; 沿用旧尺寸只会被放大，字跟着变大（历史「字太大」反馈即此）。内容按旧版 164x314 的
+; 0.78 倍绘制、垂直位置 0.58（居中偏下），125% 屏上实测内容约 160px 宽 —— 用户按真机截图
+; 逐档调过（0.68 → 0.72 → 0.78，前两档偏小）；
+; 小图 55x55（RGBA）：只把淡蓝底抠成透明；它贴在窗体背景上，留底色就是个方块。
+; 换图时：大图保持 220:432 比例、不透明、单张；小图必须带 alpha，别退回 BMP。
 WizardStyle=modern
-WizardImageFile=wizard-large.bmp
-WizardSmallImageFile=wizard-small.bmp
-WizardImageStretch=no
+WizardImageFile=wizard-large.png
+WizardSmallImageFile=wizard-small.png
+WizardImageStretch=yes
 
 ; ---- 升级必备：静默安装时自动关闭旧进程、装完自动重启 ----------------------
 CloseApplications=yes
@@ -514,6 +528,9 @@ begin
   OsWarnLogo.Height := LogoSize;
   OsWarnLogo.Left := (SW - LogoSize) div 2;
   OsWarnLogo.Top := Top0;
+  { TBitmapImage.BackColor 默认是 clBtnFace（灰）：Stretch 时透明区域会露出一整块灰方块。
+    图标本身是全透明的，必须显式设成 clNone。 }
+  OsWarnLogo.BackColor := clNone;
   OsWarnLogo.PngImage.LoadFromFile(ExpandConstant('{tmp}\app-icon.png'));
 
   { 2) 标题「班集」（水平居中） }
@@ -635,6 +652,8 @@ begin
   LogoImage.Height := LogoSize;
   LogoImage.Left := (SW - LogoSize) div 2;
   LogoImage.Top := Top0;
+  { 同 OsWarnLogo：不设 clNone 就会在白色页面上出现一块灰方块（BackColor 默认 clBtnFace） }
+  LogoImage.BackColor := clNone;
   LogoImage.PngImage.LoadFromFile(ExpandConstant('{tmp}\app-icon.png'));
 
   { 2) 标题（水平居中） }
@@ -709,6 +728,8 @@ begin
   FieldBg.Top := RowTop;
   FieldBg.Width := FieldW;
   FieldBg.Height := RowH;
+  { 输入框底图四角是透明的（圆角），同样要 clNone，否则圆角外补灰 }
+  FieldBg.BackColor := clNone;
   FieldBg.PngImage.LoadFromFile(ExpandConstant('{tmp}\field-bg.png'));
 
   PathEdit := TNewEdit.Create(CustomPage);
@@ -1037,6 +1058,8 @@ begin
     Logo.Height := LogoSize;
     Logo.Left := (SW - LogoSize) div 2;
     Logo.Top := Top0;
+    { 卸载窗体背景是 clBtnFace，图标必须透明叠加，不能带自己的底色 }
+    Logo.BackColor := clNone;
     LogoPath := ExpandConstant('{app}\uninstall-logo.png');
     if FileExists(LogoPath) then
       Logo.PngImage.LoadFromFile(LogoPath);

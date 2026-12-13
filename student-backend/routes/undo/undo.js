@@ -21,6 +21,12 @@ const { READ_TABLE_LABELS } = require('../ai/ai.constants')
 const TABLE_LABELS = Object.fromEntries(
   Object.entries(READ_TABLE_LABELS).map(([key, spec]) => [key, spec.label])
 )
+// 撤销 key 与「数据表 key」不是同一套命名空间：分组管理、班级相册这类整块操作按**页面**登记
+// （group_manage / album），历史记录里还留着更早直接用中文当 key 的。READ_TABLE_SPECS 是
+// 数据表清单，收这些 key 会污染 AI/MCP 权限面板，所以补充映射单独放在 utils/undoLabels.js，
+// 只影响撤销面板的分组标题，不改变撤销执行逻辑。
+const { EXTRA_UNDO_LABELS } = require('../../utils/undoLabels')
+Object.assign(TABLE_LABELS, EXTRA_UNDO_LABELS)
 
 const router = express.Router()
 
@@ -342,3 +348,5 @@ router.listAiChanges = listAiChanges
 router.listVisibleChanges = listVisibleChanges
 
 module.exports = router
+// 供判据使用：撤销分组标题的唯一映射（表名 + 页面级 key）
+module.exports.TABLE_LABELS = TABLE_LABELS

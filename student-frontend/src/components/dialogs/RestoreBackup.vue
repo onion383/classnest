@@ -49,8 +49,8 @@
 
     <!-- 隐私档：新恢复词只在这里出现一次，抄写确认后才随恢复请求落盘 -->
     <RecoveryKeyDialog
-      v-if="phraseDialogVisible && recovery"
-      :visible="true"
+      v-if="phraseDialogMounted && recovery"
+      :visible="phraseDialogVisible"
       :phrase="recovery.formatted || recovery.phrase"
       :username="accountName"
       description="恢复后旧恢复词已失效，这是新机唯一的恢复词。请下载文本并抄写前 3 个词，确认后才会覆盖数据。"
@@ -123,6 +123,10 @@ const mnemonic = ref('')
 const recovery = ref(null)           // 隐私档预检返回的新恢复词草稿
 const phraseConfirmed = ref(false)
 const phraseDialogVisible = ref(false)
+// 挂载与显隐分开：恢复词弹窗以前是 v-if 跟着 phraseDialogVisible 走，
+// 「返回」那一瞬整块被卸载，DialogShell 的离场动画跑不出来（与导出弹窗同一根因）。
+const phraseDialogMounted = ref(false)
+watch(phraseDialogVisible, (v) => { if (v) phraseDialogMounted.value = true })
 const newPassword = ref('')
 const newConfirm = ref('')
 const error = ref('')

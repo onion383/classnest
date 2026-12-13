@@ -75,9 +75,9 @@
 
   <!-- 图片/视频：与管理收据同一个 MediaViewer。
        查看器默认层级 10004，比本弹窗的 10014 低 —— 不抬高就会被弹窗整个盖住，
-       点「直接预览」看起来毫无反应（2026-12-11 用户报「预览在最下面，看不到」）。 -->
+       点「直接预览」看起来毫无反应（2026-12-11 用户报「预览在最下面，看不到」）。
+       同样不写 v-if="mediaOpen"：卸载会把查看器自己的 preview 离场动画掐掉。 -->
   <MediaViewer
-    v-if="mediaOpen"
     :visible="mediaOpen"
     :items="mediaItems"
     :index="mediaIndex"

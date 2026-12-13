@@ -15,10 +15,15 @@
       :nodes="ctx.activityTimelineNodes"
       :node-types="ctx.activityNodeTypes"
       :title="'活动时间轴'"
-      :max-height="640"
+      :max-height="480"
+      empty-text="还没有活动"
+      empty-action-text="＋ 新增活动"
+      empty-secondary-action-text="从表格批量导入"
       search-placeholder="搜索活动"
       fixed-height
       align-right
+      @empty-action="ctx.openAddActivity()"
+      @empty-secondary-action="ctx.importDialogVisible = true"
     >
       <template #content="{ node }">
         <div class="text-sm text-text">

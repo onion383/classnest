@@ -16,6 +16,7 @@ const { abs } = require('#testjs/paths')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 
 const scan = require('#testjs/source-scan')
 const VIEW_DIR = abs('student-frontend/src/views/SettingsView')
@@ -155,10 +156,13 @@ test('[行为] 两次导出密码不一致时拦截导出：真跑 exportDb 前�
   const data = fs.readFileSync(path.join(VIEW_DIR, 'SettingsView.data.js'), 'utf8').replace(/\r\n/g, '\n')
   const body = extractFunctionInner(data, 'exportDb')
   const events = []
+  // 强度规则用前端真实现（弱口令会先被它拦下，走不到「两次不一致」这条）——
+  // 所以样例口令必须是合法口令。规则本身的判据在 security/export-password-rule.test.js。
+  const { exportPasswordError } = await import(pathToFileURL(abs('student-frontend/src/utils/exportPassword.js')).href)
   const ctx = {
     hasLoginPassword: { value: false }, exportPassword: { value: '' },
     dbEncrypted: { value: true }, exportEncrypt: { value: true },
-    exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
+    exportDbPwd: { value: 'a-long-passw0rd' }, exportDbPwdConfirm: { value: 'typo-passw0rd' },
     exportProgress: { value: 0 }, busyExport: { value: false },
   }
   const deps = {
@@ -166,6 +170,7 @@ test('[行为] 两次导出密码不一致时拦截导出：真跑 exportDb 前�
     ctx, collectAccountPrefs: () => ({}), setCloseGuard: () => {},
     useNotification: () => ({ warning: (m) => events.push({ warning: m }) }),
     axios: { post: async () => { throw new Error('不该发出导出请求') } },
+    exportPasswordError,
   }
   const run = new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))
   await run()
@@ -183,10 +188,11 @@ test('[变异反证] 抹掉二次确认校验：错密码也会导出 —— 判
   const body = extractFunctionInner(mutant, 'exportDb')
   const events = []
   let sent = false
+  const { exportPasswordError } = await import(pathToFileURL(abs('student-frontend/src/utils/exportPassword.js')).href)
   const ctx = {
     hasLoginPassword: { value: false }, exportPassword: { value: '' },
     dbEncrypted: { value: true }, exportEncrypt: { value: true },
-    exportDbPwd: { value: 'a-long-password' }, exportDbPwdConfirm: { value: 'typo-password' },
+    exportDbPwd: { value: 'a-long-passw0rd' }, exportDbPwdConfirm: { value: 'typo-passw0rd' },
     exportProgress: { value: 0 }, busyExport: { value: false },
   }
   const deps = {
@@ -195,6 +201,7 @@ test('[变异反证] 抹掉二次确认校验：错密码也会导出 —— 判
     useNotification: () => ({ success: () => {}, warning: (m) => events.push({ warning: m }), error: () => {} }),
     friendlyError: (err) => String(err && err.message || err),
     axios: { post: async () => { sent = true; return { data: new Blob() } } },
+    exportPasswordError,
   }
   await new Function(...Object.keys(deps), `return async function exportDb() {\n${body}\n};`)(...Object.values(deps))()
   assert.equal(sent, true, '守卫摘掉后错密码也照样导出 —— 判据必须抓到')

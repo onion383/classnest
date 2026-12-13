@@ -179,7 +179,8 @@ test('数据导出搜索无结果：放大镜 + 结果文案 + 清除搜索，�
   const block = dmEmptyBlock(src)
   assert.match(block, /class="dm-empty-icon"/, '空态要有放大镜')
   assert.match(block, /没有匹配「\{\{ keyword\.trim\(\) \}\}」的表/, '结果要带上搜索词')
-  assert.match(block, /class="empty-action-btn"[\s\S]{0,40}@click="keyword = ''"/, '按钮走统一空态样式并真清关键字')
+  // @pin student-frontend/src/components/data-manage/DataExportPanel.vue#*
+  assert.match(block, /class="bg-info text-text-inverse[^"]*"[\s\S]{0,40}@click="keyword = ''"/, '按钮走统一空态样式并真清关键字')
   assert.match(block, />清除搜索</)
   assert.doesNotMatch(block, /openZipDialog|exportBtn/, '搜不到时不该引导导出')
 

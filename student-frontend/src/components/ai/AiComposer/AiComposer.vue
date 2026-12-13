@@ -444,7 +444,7 @@
         </Teleport>
         <!-- 图片：相册同款媒体查看器（懒加载，只有真要预览时才拉这个 chunk） -->
         <PreviewMedia
-          v-if="mediaOpen"
+          v-if="mediaViewerMounted"
           :visible="mediaOpen"
           :items="mediaItems"
           :index="mediaIndex"
@@ -929,6 +929,10 @@ function attachTitle(f) {
 // · Office（docx/xlsx/pptx）：应用里渲染不了 → 提示条「无法预览，请下载后查看」
 const PreviewMedia = defineAsyncComponent(() => import('../../base/MediaViewer.vue'))
 const mediaOpen = ref(false)
+// 懒加载保活：首次预览才挂载（chunk 仍按需拉），之后一直挂着，关闭只降 visible ——
+// 查看器的 <Transition name="preview"> 才播得出离场动画；跟着 visible 用 v-if 会把它掐掉。
+const mediaViewerMounted = ref(false)
+watch(mediaOpen, (v) => { if (v) mediaViewerMounted.value = true })
 const mediaIndex = ref(0)
 // 媒体查看器一次拿到全部图片：点第三张时左右翻页才有上下文，而不是只看单张
 const mediaItems = computed(() => props.attachedFiles

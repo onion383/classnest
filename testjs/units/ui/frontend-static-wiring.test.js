@@ -4,6 +4,7 @@
 // 由 4 个纯静态单测合并而来，事故面说明与断言原样保留：
 //   import-template-save-toast.test.js —— 下载标准导入表保存成功后弹提示条
 //   classinfo-dialog-animation.test.js —— 班级设置弹窗必须走通用 dialog 动画
+//   export-dialog-animation.test.js     —— 数据导出弹窗必须保活挂载，离场动画才跑得完
 //   splash-ring-shadow.test.js         —— 占位页圈圈不能被 Tailwind .ring 套黑框
 //   media-viewer-video-error.test.js   —— 视频加载失败不能停在骨架无限等
 //   about-libs-no-smooth-scroll        —— 关于页依赖列表不得挂 scroll-smooth（拖动滑块会脱节）
@@ -15,6 +16,19 @@
 const { test } = require('node:test')
 const { read } = require('#testjs/paths')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const SRC = 'student-frontend/src'
+// 按目录收 .vue：遍历顺序稳定（readdirSync 按文件名序），报错信息里的路径统一用正斜杠
+function vueFiles(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) vueFiles(p, out)
+    else if (e.name.endsWith('.vue')) out.push(p.split(path.sep).join('/'))
+  }
+  return out
+}
 
 
 // ---------- import-template-save-toast ----------
@@ -61,6 +75,94 @@ test('不再用 scoped 动画覆盖通用动画', () => {
 test('仍引入通用动画样式并提供通用卡片动画所需的类', () => {
   assert.match(classInfoDialog, /import '\.\.\/\.\.\/styles\/dialog-transition\.css'/, '必须引入通用动画样式')
   assert.match(classInfoDialog, /<DialogShell[\s\S]*?visible="visible"/, '外层仍由 DialogShell 的 Transition 统一驱动')
+})
+
+// ---------- export-dialog-animation ----------
+// 事故面：数据导出面板把两个弹窗都写成 v-if="…visible"，关弹窗那一瞬父级就把子组件卸了，
+// DialogShell 里的 <Transition name="dialog"> 没机会播离场 —— 遮罩与卡片「啪」地消失，
+// 没有公共的淡出 + 缩落（2026-12-13 用户报「导出按钮弹窗没有用公共的关闭动画」；
+// 与 2026-12-11 回收站两个窗口同一个根因，见 account/account-data-dialog.test.js ⑭）。
+// 正确形态：首次打开才挂（懒加载不变），之后一直挂着，关闭只把 visible 降成 false。
+const exportPanel = read('student-frontend/src/components/data-manage/DataExportPanel.vue')
+
+test('数据导出弹窗的挂载与显隐分开，离场动画跑得完', () => {
+  const excel = (exportPanel.match(/<ExportExcel[^>]*>/) || [])[0] || ''
+  assert.ok(excel, '面板里必须仍挂 ExportExcel')
+  assert.match(excel, /v-if="dlgMounted"/, '首次打开才挂载（异步组件仍懒加载），关闭时不能被卸载')
+  assert.match(excel, /:is-visible="dlg\.visible"/, '显隐交给 :is-visible，关闭动画才跑得出来')
+  assert.doesNotMatch(excel, /v-if="dlg\.visible"/, 'v-if 跟着 visible 走会连 DialogShell 一起卸掉，动画无从谈起')
+})
+
+test('对话导出弹窗同样保活挂载', () => {
+  const chat = (exportPanel.match(/<ExportChatDialog[^>]*>/) || [])[0] || ''
+  assert.ok(chat, '面板里必须仍挂 ExportChatDialog')
+  assert.match(chat, /v-if="chatDlgMounted"/, '同样要「首次打开才挂、之后只降 visible」')
+  assert.doesNotMatch(chat, /v-if="chatDlg\.visible"/, '不能再用 visible 直接当 v-if')
+})
+
+test('DialogShell 的 Transition 带 appear：懒挂载弹窗首次打开也有进入动画', () => {
+  // 懒挂载是「visible 已为 true 时挂上来」的，Transition 默认不对初始渲染跑 enter，
+  // 遮罩会直接跳出来（只有卡片的 dialogCardIn 在动）。
+  const shell = read('student-frontend/src/components/base/DialogShell.vue')
+  assert.match(shell, /<Transition name="dialog" appear>/, '必须带 appear，否则首次打开没有遮罩淡入')
+})
+
+test('全库扫一遍：没有弹窗把 v-if 和显隐 prop 绑到同一个表达式上', () => {
+  // 同一个根因的通用形态：v-if="X" 与 :visible="X" 同源时，关闭那一瞬 v-if 先变 false，
+  // 整块被卸载 —— DialogShell 的 dialog 过渡、MediaViewer / 灯箱的 preview 过渡都来不及播。
+  // 这个 bug 已经踩过三次（2026-12-11 回收站两窗、2026-12-11 收据预览、2026-12-13 导出弹窗），
+  // 所以这里按目录扫，而不是再写第 N 个定点断言。
+  // 正确形态：首次打开才挂（懒加载照旧），之后一直挂着，关闭只把 visible 降成 false。
+  const offenders = []
+  for (const file of vueFiles(SRC)) {
+    // 注释里举例写的标签不算数（本文件自己也写着这种反例）
+    const src = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '')
+    const tagRe = /<([A-Z][A-Za-z0-9]*)((?:[^>"']|"[^"]*"|'[^']*')*)\/?>/g
+    let m
+    while ((m = tagRe.exec(src))) {
+      const attrs = m[2]
+      const cond = attrs.match(/\bv-if="([^"]*)"/)
+      if (!cond) continue
+      for (const prop of ['visible', 'show', 'is-visible', 'isVisible', 'open']) {
+        const bound = attrs.match(new RegExp(`:${prop}="([^"]*)"`))
+        if (bound && bound[1].trim() === cond[1].trim()) {
+          const line = src.slice(0, m.index).split('\n').length
+          offenders.push(`${file}:${line} <${m[1]}> v-if 与 :${prop} 同为「${cond[1]}」`)
+        }
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], '这些弹窗关闭时会被整块卸载，离场动画播不出来')
+})
+
+// ---------- empty-action-button-unify ----------
+// 事故面：分组管理空态按钮是 bg-info text-text-inverse（颜色随主题走），
+// 但表格/搜索/设置页各自存了 #d9e5f8 硬编码 + 主题单独覆盖，glass 下被压成深灰 ——
+// 同是空态引导按钮，各页颜色不一致。2026-12-13 统一：全库照抄 EmptySnapshot 那串 class，
+// 颜色交给各主题的 button.bg-info.text-text-inverse 规则（主题间本就不同，这是设计）。
+const EMPTY_BTN_CLASS = 'bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5'
+const emptyBtnSources = [
+  'components/base/EmptySnapshot.vue',
+  'components/base/LeaveTimeline.vue',
+  'components/base/SearchDialog.vue',
+  'components/data-manage/DataExportPanel.vue',
+  'components/tables/DynamicTable/DynamicTable.vue',
+  'components/tables/GridView/GridView.vue',
+  'views/SettingsView/SettingsView.vue',
+]
+
+test('空态主按钮全库同款：统一 class + 旧私有类清除', () => {
+  const dead = /dt-empty-btn|grid-empty-btn|sd-empty-btn|settings-search-empty-btn|empty-action-btn/
+  for (const rel of emptyBtnSources) {
+    // @pin student-frontend/src/components/base/EmptySnapshot.vue#*
+    assert.ok(read(`${SRC}/${rel}`).includes(EMPTY_BTN_CLASS), `${rel} 缺统一空态按钮 class`)
+    // @pin student-frontend/src/components/base/EmptySnapshot.vue#*
+    assert.doesNotMatch(read(`${SRC}/${rel}`), dead, `${rel} 不应再留私有空态按钮类`)
+  }
+  for (const css of ['utilities.css', 'theme-base.css', 'theme-base-accent.css', 'theme-base-night.css', 'theme-glass.css', 'theme-glass2.css']) {
+    // @pin student-frontend/src/components/base/EmptySnapshot.vue#*
+    assert.doesNotMatch(read(`${SRC}/styles/${css}`), dead, `${css} 不应再留旧空态按钮配色`)
+  }
 })
 
 // ---------- splash-ring-shadow ----------

@@ -58,7 +58,7 @@
               </svg>
               <p class="settings-search-empty-text">无匹配的设置项</p>
               <!-- mousedown.prevent：避免按钮按下瞬间输入框先失焦、弹窗被收起，点击就落空了 -->
-              <button type="button" class="settings-search-empty-btn" @mousedown.prevent @click="clearSettingsSearch">清除搜索</button>
+              <button type="button" class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5" @mousedown.prevent @click="clearSettingsSearch">清除搜索</button>
             </div>
           </div>
         </Transition>
@@ -990,9 +990,11 @@
     <!-- 四层：管理 10012 → 选择/数据管理 10014 → 具体快照管理 10016 → 内部确认 10017 -->
     <DataManageDialog v-if="dataManageOpened" v-model:visible="dataManageOpen" :z-index="10014" />
     <SnapshotPickerDialog v-if="snapshotPickerOpened" :visible="snapshotPickerOpen" :z-index="10014" @close="snapshotPickerOpen = false" @pick="openSnapshotDialog" />
-    <SeatRecordSettingsDialog v-if="snapshotDialog === 'seat'" :visible="true" :z-index="10016" @close="snapshotDialog = ''" />
-    <DutyRecordSettingsDialog v-if="snapshotDialog === 'duty'" :visible="true" :z-index="10016" @close="snapshotDialog = ''" />
-    <ScheduleRecordDialog v-if="snapshotDialog === 'schedule'" :visible="true" :z-index="10016" @close="snapshotDialog = ''" />
+    <!-- 三域的记录管理：同样「首次打开才挂载、之后用 :visible 控制」——
+         原来写 v-if="snapshotDialog === 'x'" + :visible="true"，关闭即卸载，无离场动画。 -->
+    <SeatRecordSettingsDialog v-if="snapshotDialogMounted.seat" :visible="snapshotDialog === 'seat'" :z-index="10016" @close="snapshotDialog = ''" />
+    <DutyRecordSettingsDialog v-if="snapshotDialogMounted.duty" :visible="snapshotDialog === 'duty'" :z-index="10016" @close="snapshotDialog = ''" />
+    <ScheduleRecordDialog v-if="snapshotDialogMounted.schedule" :visible="snapshotDialog === 'schedule'" :z-index="10016" @close="snapshotDialog = ''" />
 
     <!-- 内嵌弹窗：修改用户名 -->
     <DialogShell :visible="modalType === 'username'" :z-index="10001" @overlay="closeModal">
@@ -1349,9 +1351,13 @@ function openTrashPreview(kind) {
   trashPreviewOpen.value = true
 }
 const snapshotDialog = ref('')
+// 每个域单独记「挂过没有」：首次打开才挂载（异步组件仍懒加载），之后一直挂着，
+// 关闭只把 snapshotDialog 清空 → :visible 变 false，离场动画才跑得完。
+const snapshotDialogMounted = ref({ seat: false, duty: false, schedule: false })
 function openSnapshotDialog(domain) {
   if (!['seat', 'duty', 'schedule'].includes(domain)) return
   snapshotPickerOpen.value = false
+  snapshotDialogMounted.value[domain] = true
   snapshotDialog.value = domain
 }
 const classInfo = ref({ name: '', motto: '', mottoStyle: '', xuefeng: '' })
@@ -1591,6 +1597,10 @@ const busySweepThumbs = ref(false)
 const busyVacuum = ref(false)
 // 进度框是否可见：点「取消」只关它，busyVacuum 继续为 true（后台还在整理）
 const vacuumDialog = ref(false)
+// 挂载与显隐分开：v-if 跟着 vacuumDialog 走的话，点「取消」那一瞬整块被卸载，
+// DialogShell 的离场动画跑不出来（与回收站预览、数据导出弹窗同一根因）。
+const vacuumMounted = ref(false)
+watch(vacuumDialog, (v) => { if (v) vacuumMounted.value = true })
 // 「清理日志」进行中：四个日志文件逐个截断，期间按钮禁用避免重复点
 const busyLogs = ref(false)
 const busyCache = ref(false)
@@ -2390,30 +2400,8 @@ onBeforeUnmount(() => {
   letter-spacing: 0.5px;
   color: var(--color-text-muted, #94a3b8);
 }
-/* 按钮配色与全局搜索空态 .sd-empty-btn / 表格空态 .dt-empty-btn 一致 */
-.settings-search-empty-btn {
-  min-width: 100px;
-  padding: 7px 18px;
-  font-size: 14px;
-  font-family: inherit;
-  line-height: 1.4;
-  color: #1e3a6b;
-  background: #d9e5f8;
-  border: 1px solid #c3d6f2;
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(30, 58, 107, 0.10);
-  transition: transform 0.15s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-}
-.settings-search-empty-btn:hover {
-  background: #c9d9f2;
-  border-color: #a9c3ea;
-}
-.settings-search-empty-btn:active { transform: scale(0.98); }
-.settings-search-empty-btn:focus-visible {
-  outline: 2px solid rgba(30, 58, 107, 0.55);
-  outline-offset: 2px;
-}
+/* 空态按钮走组件上的 bg-info text-text-inverse class（与 EmptySnapshot 同款），
+   配色由各主题的 button.bg-info.text-text-inverse 规则决定。 */
 
 /* 搜索跳转后：目标毛玻璃块做一次柔和的蓝色荧光呼吸（2 次）。
    关键帧只改颜色的透明度、不改阴影的模糊/扩散尺寸，再配 ease-in-out，

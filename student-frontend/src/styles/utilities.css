@@ -288,35 +288,11 @@ main h3.text-xl {
 }
 
 /* ==================== 空态的引导按钮 ====================
-   空态（没有数据）里那个「去添加 / 去设置」按钮的统一外观：淡蓝底 + 深蓝字。
-   为什么不用 bg-info：bg-info 是实心高饱和蓝，在空态里会抢走「这里没有东西」的视觉主体，
-   淡蓝底更安静。可见性也没问题 —— #1e3a6b 在 #d9e5f8 上是 8.3:1。
-   ⚠️ 这份色值目前还有 3 处 scoped 副本（DynamicTable 的 .dt-empty-btn、
-   GridView 的 .grid-empty-btn、SearchDialog 里的一段），改颜色要四边一起改；
-   新写的空态一律用这个类，别再复制第五份。 */
-.empty-action-btn {
-  min-width: 108px;
-  padding: 8px 20px;
-  font-size: 14px;
-  font-family: inherit;
-  line-height: 1.4;
-  color: #1e3a6b;
-  background: #d9e5f8;
-  border: 1px solid #c3d6f2;
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(30, 58, 107, 0.10);
-  transition: transform 0.15s ease;
-}
-/* 悬停不做任何变化：这是空态的引导按钮，不是可反复试探的操作项，
-   上浮 / 换色 / 加阴影反而让空态显得「活」得过分。按下时留一个轻微缩放作为手感反馈。 */
-.empty-action-btn:active {
-  transform: scale(0.98);
-}
-.empty-action-btn:focus-visible {
-  outline: 2px solid rgba(30, 58, 107, 0.55);
-  outline-offset: 2px;
-}
+   全库空态主按钮统一走组件上的 bg-info text-text-inverse class（与 EmptySnapshot
+   一字不差），配色由各主题的 button.bg-info.text-text-inverse 规则决定 ——
+   每个主题颜色本就不同（glass 半透明蓝底深蓝字、base 实心蓝白字等），这是主题设计，
+   不要再写死淡蓝底或另建类，否则 glass 下会被单独覆盖成深灰、与各页不一致。
+   新写的空态按钮一律照抄那串 class，别再复制私有样式。 */
 
 /* 空态操作区：主操作 + 「从 Excel 表格批量导入」两条出路竖排。
    间距比空态自身内容的 12px 更大一些，避免两个按钮挨得太近、看起来像同一个控件。 */
@@ -328,7 +304,7 @@ main h3.text-xl {
 }
 
 /* ==================== 空态的「从 Excel 表格批量导入」按钮 ====================
-   与 .empty-action-btn（淡蓝「添加」）并列，但走暖色毛玻璃：
+   与空态主按钮（bg-info 主题蓝「添加」）并列，但走暖色毛玻璃：
    「添加」是在空表里手写一条，「批量导入」是把已有表格搬进来 —— 用暖色把两条路分开，
    同时保持次级权重（半透明底 + 细描边，不抢空态文案的视觉主体）。
    glass 主题下按钮本身还会叠一层主题的玻璃描边，与工具栏导出按钮观感一致；
@@ -359,7 +335,7 @@ main h3.text-xl {
   color: #78350f;
   background: rgba(245, 158, 11, 0.26);
 }
-/* 与 .empty-action-btn 一致：按下轻微缩放，不做上浮/换色以外的夸张反馈 */
+/* 空态按钮按下轻微缩放，不做上浮/换色以外的夸张反馈 */
 .empty-import-btn:active {
   transform: scale(0.98);
 }

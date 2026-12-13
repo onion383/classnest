@@ -83,7 +83,7 @@
                 <p class="sd-empty-text">暂无搜索结果</p>
                 <!-- 搜不到时最该告诉用户「还能怎么写」：字段限定是最容易被忽略的用法 -->
                 <p class="sd-empty-hint">可用 姓名:张三 限定搜索字段</p>
-                <button type="button" class="sd-empty-btn" @click="clearKeyword">清除搜索</button>
+                <button type="button" class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5" @click="clearKeyword">清除搜索</button>
               </div>
               <template v-else>
                 <button
@@ -485,30 +485,8 @@ function goToResult(r) {
   color: var(--color-text-muted, #94a3b8);
   opacity: 0.85;
 }
-/* 按钮配色与 DynamicTable 的 .dt-empty-btn 保持一致（#d9e5f8 底 + #1e3a6b 字） */
-.sd-empty-btn {
-  min-width: 100px;
-  padding: 7px 18px;
-  font-size: 14px;
-  font-family: inherit;
-  line-height: 1.4;
-  color: #1e3a6b;
-  background: #d9e5f8;
-  border: 1px solid #c3d6f2;
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(30, 58, 107, 0.10);
-  transition: transform 0.15s ease, background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
-}
-.sd-empty-btn:hover {
-  background: #c9d9f2;
-  border-color: #a9c3ea;
-}
-.sd-empty-btn:active { transform: scale(0.98); }
-.sd-empty-btn:focus-visible {
-  outline: 2px solid rgba(30, 58, 107, 0.55);
-  outline-offset: 2px;
-}
+/* 空态按钮走组件上的 bg-info text-text-inverse class（与 EmptySnapshot 同款），
+   配色由各主题的 button.bg-info.text-text-inverse 规则决定。 */
 
 /* ===== 分组筛选 chips ===== */
 /* 左边距 18px = 列表容器 p-1(4) + 结果行 px-3(12) + 图标在 w-5(20px) 框内居中的 2px，

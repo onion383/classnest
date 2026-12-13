@@ -220,7 +220,8 @@ function buildEmptyStyle(src = EMPTY_STYLE_SRC) {
 test('搜索无结果的空态：放大镜 + 「暂无匹配的时间轴记录」+「清除搜索」，不引导去新增', () => {
   assert.match(EMPTY_BLOCK, /class="tl-empty-icon"/, '空态要有图标')
   assert.match(EMPTY_BLOCK, /暂无匹配的时间轴记录/)
-  assert.match(EMPTY_BLOCK, /class="empty-action-btn"[\s\S]{0,40}@click="clearFilters"/, '按钮走统一空态样式并真的清筛选')
+  // @pin student-frontend/src/components/base/LeaveTimeline.vue#*
+  assert.match(EMPTY_BLOCK, /class="bg-info text-text-inverse[^"]*"[\s\S]{0,40}@click="clearFilters"/, '按钮走统一空态样式并真的清筛选')
   assert.match(EMPTY_BLOCK, />清除搜索</)
   assert.doesNotMatch(EMPTY_BLOCK, /emit\('emptyAction'\)|emit\('emptySecondaryAction'\)/, '搜不到时不能再引导去新增')
 })

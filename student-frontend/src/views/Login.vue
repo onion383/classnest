@@ -197,7 +197,7 @@
     <!-- 安全等级风险说明：普通密码只有「确定」，超级隐私「确认 / 取消」（取消回退默认档） -->
     <!-- 历史目录校验失败：确认是否从列表移除这条无效记录 -->
     <ConfirmDialog
-      v-if="historyRemoveVisible"
+      v-if="historyRemoveMounted"
       :visible="historyRemoveVisible"
       title="历史目录"
       message="没有找到有效的班级数据库目录，是否移除记录？"
@@ -209,7 +209,7 @@
     />
 
     <ConfirmDialog
-      v-if="levelTipVisible"
+      v-if="levelTipMounted"
       :visible="levelTipVisible"
       title="安全等级说明"
       :message="levelTipMessage"
@@ -304,6 +304,12 @@ const historyDirs = ref([]);
 const selectedHistoryDir = ref('');
 const historyDirError = ref('');
 const historyRemoveVisible = ref(false);
+// 挂载与显隐分开：这两个确认框以前是 v-if 跟着 visible 走，点确定/取消那一瞬整块被卸载，
+// DialogShell 的离场动画根本没机会跑（与回收站预览、数据导出弹窗同一根因）。
+const levelTipMounted = ref(false);
+const historyRemoveMounted = ref(false);
+watch(levelTipVisible, (v) => { if (v) levelTipMounted.value = true; });
+watch(historyRemoveVisible, (v) => { if (v) historyRemoveMounted.value = true; });
 const historyRemoveDir = ref('');
 const recoverPhrase = ref('');
 const recoverAccounts = ref([]);       // 本机已登记且可恢复（非隐私）的账号列表

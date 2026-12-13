@@ -481,20 +481,6 @@
   color: #a7b3ac;
   opacity: 0.9;
 }
-:root[data-theme="base"] .dt-empty-btn,
-:root[data-theme="base"] .grid-empty-btn,
-:root[data-theme="base"] .empty-action-btn {
-  color: #094f3e;
-  background: #e3f2ec;
-  border: 1px solid #bfe0d2;
-  box-shadow: none;
-}
-:root[data-theme="base"] .dt-empty-btn:hover,
-:root[data-theme="base"] .grid-empty-btn:hover,
-:root[data-theme="base"] .empty-action-btn:hover {
-  background: #d7ebe2;
-}
-
 /* ---------- 弹窗遮罩：纯色压暗，不做背景模糊（性能主题不用毛玻璃） ---------- */
 :root[data-theme="base"] [class*="fixed"][class*="inset-0"][class*="bg-black/"]:not([class*="bg-black/9"]):not([class*="bg-black/8"]) {
   background-color: rgba(16, 24, 40, 0.34) !important;

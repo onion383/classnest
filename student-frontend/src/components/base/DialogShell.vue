@@ -5,7 +5,10 @@
     外壳渲染的 DOM 与各弹窗原来手写的一致（同样的 overlay class），故视觉零变化。
   -->
   <Teleport to="body">
-    <Transition name="dialog">
+    <!-- appear：懒挂载的弹窗（v-if="xxxMounted"，首次打开才挂）是在 visible 已为 true
+         的状态下挂上来的，Transition 默认不对「初始渲染」跑进入动画 —— 遮罩会直接
+         跳出来，只有卡片的 dialogCardIn 在动。加上 appear 后首次打开也走同一套淡入。 -->
+    <Transition name="dialog" appear>
       <!-- 遮罩必须显式 no-drag：引导首页 .welcome 是整片 -webkit-app-region:drag，
            覆盖其上、未声明 no-drag 的元素会被 Electron 判定成「拖动窗口」而吞掉点击
            （pointer-events:none 对拖动区判定无效，见 theme-glass.css 的同类注释）。 -->

@@ -67,7 +67,7 @@
             <path d="M30 30l10 10" stroke-linecap="round" opacity="0.85" />
           </svg>
           <p class="dm-empty-text">没有匹配「{{ keyword.trim() }}」的表</p>
-          <button type="button" class="empty-action-btn" @click="keyword = ''">清除搜索</button>
+          <button type="button" class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5" @click="keyword = ''">清除搜索</button>
         </div>
       </template>
     </div>
@@ -77,7 +77,7 @@
          单表模式是「选列 / 选格式 / 改文件名 → 存一个文件」，并隐藏「导出行」——
          这里的表没有行勾选（selectedRowKeys 从不传），「仅选中行 (0)」永远点不动。 -->
     <ExportExcel
-      v-if="dlg.visible"
+      v-if="dlgMounted"
       :rows="dlg.rows"
       :fields="dlg.fields"
       :hide-field-picker="dlg.mode === 'zip'"
@@ -143,7 +143,7 @@
     <!-- 对话导出：「AI 对话」行走这里（与数据管理的会话导出同一个组件），
          默认「全部对话」，可下拉切到单个会话。 -->
     <ExportChatDialog
-      v-if="chatDlg.visible"
+      v-if="chatDlgMounted"
       v-model:visible="chatDlg.visible"
       :conversations="chatDlg.conversations"
       :hide-message-picker="chatDlg.hidePicker"
@@ -214,6 +214,16 @@ watch(keyword, () => {
 const dlg = ref(newDialog())
 // 对话导出（「AI 对话」行专用）：独立一个弹窗，不走上面的表格导出
 const chatDlg = ref({ visible: false, conversations: [], hidePicker: false })
+
+// 懒挂载保活：首次打开后一直挂着，关闭只把 visible 降成 false。
+// 原来两个弹窗都写成 v-if="…visible"，关弹窗瞬间父级就把组件卸载了，
+// DialogShell 里的 <Transition name="dialog"> 根本没机会播离场 ——
+// 遮罩和卡片是「啪」地消失，没有公共的淡出 + 缩落动画（懒加载仍保留：
+// 首次点「导出」才 import 对应的 chunk）。
+const dlgMounted = ref(false)
+const chatDlgMounted = ref(false)
+watch(() => dlg.value.visible, (v) => { if (v) dlgMounted.value = true })
+watch(() => chatDlg.value.visible, (v) => { if (v) chatDlgMounted.value = true })
 
 function newDialog() {
   return {

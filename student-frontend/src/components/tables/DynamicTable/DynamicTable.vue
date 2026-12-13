@@ -23,7 +23,7 @@
         <circle cx="24" cy="36" r="1.6" fill="currentColor" stroke="none" />
       </svg>
       <p class="dt-empty-text">{{ errorText }}</p>
-      <button type="button" class="dt-empty-btn" @click="$emit('retry')">重试</button>
+      <button type="button" class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5" @click="$emit('retry')">重试</button>
     </div>
 
     <div v-else-if="emptyVisible" class="dt-empty">
@@ -44,7 +44,7 @@
       <button
         v-if="searchNoResult"
         type="button"
-        class="dt-empty-btn"
+        class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"
         @click="$emit('clearSearch')"
       >清除搜索</button>
       <!-- 空态操作区：主按钮（添加）在上，批量导入在下 —— 两者是「空表时的两条出路」，
@@ -56,7 +56,7 @@
         <button
           v-if="emptyActionText && !readonly"
           type="button"
-          class="dt-empty-btn"
+          class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"
           @click="onAddRowBarClick"
         >{{ emptyActionText }}</button>
         <button
@@ -1958,31 +1958,9 @@ th.col-header {
   align-items: center;
   gap: 18px;
 }
-/* 空态按钮：淡蓝底 + 深蓝字（#D9E5F8 太浅，配白字只有 1.3:1，读不出来）。
-   这组色值在 GridView 的 .grid-empty-btn 里有一份完全相同的副本，改颜色要两边一起改。 */
-.dt-empty-btn {
-  min-width: 108px;
-  padding: 8px 20px;
-  font-size: 14px;
-  font-family: inherit;
-  line-height: 1.4;
-  color: #1e3a6b;
-  background: #d9e5f8;
-  border: 1px solid #c3d6f2;
-  border-radius: var(--radius-control);
-  cursor: pointer;
-  box-shadow: 0 2px 8px rgba(30, 58, 107, 0.10);
-  transition: transform 0.15s ease;
-}
-/* 悬停不做任何变化：这是空态的引导按钮，不是可反复试探的操作项，
-   上浮 / 换色 / 加阴影反而让空态显得「活」得过分。按下时留一个轻微缩放作为手感反馈。 */
-.dt-empty-btn:active {
-  transform: scale(0.98);
-}
-.dt-empty-btn:focus-visible {
-  outline: 2px solid rgba(30, 58, 107, 0.55);
-  outline-offset: 2px;
-}
+/* 空态按钮走组件上的 bg-info text-text-inverse class（与 EmptySnapshot 同款）：
+   配色由各主题的 button.bg-info.text-text-inverse 规则决定，主题间本就不同，
+   不再在这里写死淡蓝底，避免 glass 主题又单独覆盖成深灰。 */
 /* 虚拟滚动垫片行：只负责把总高度撑出来，不能有边框/内边距/背景，否则会多出横线 */
 .dt-vpad { pointer-events: none; }
 .dt-vpad td {

@@ -16,9 +16,9 @@
             <ClippedText v-if="classInfo.name" :text="classInfo.name" :max="18" title="班级名称" />
             <span v-else class="text-text-muted font-normal">请设置班级名称</span>
           </h1>
-          <button class="class-gear" title="设置班名/口号/班风/学风" @click="openClassModal" @mouseenter="prefetch(loadClassInfoDialog)">
+          <button class="class-gear" title="设置班级信息 / 切换班级" @click="openClassModal" @mouseenter="prefetch(loadClassInfoDialog)">
             <IconGlyph name="settings" :size="18" tint="current" />
-            <span class="gear-text">设置</span>
+            <span class="gear-text">设置和切换班级</span>
           </button>
         </div>
         <!-- 右三个数字随聚合接口更新：未就绪时给等宽灰条，不显示 0（0 会被读成"班里没人"） -->
@@ -912,6 +912,11 @@ onBeforeUnmount(() => {
 /* 第三部分：倒计时（大字排版） */
 .countdown-part {
   gap: 4px;
+  /* 空班级时这一栏只剩一行「暂无倒计时」，比有倒计时时（标题 + 58px 大数字 + 按钮）
+     矮约 63px，整张横幅连同下方 7 张卡片都会跟着跳。这里兜住满态高度：
+     标题 21 + gap 4 + 数字行 58 + gap 4 + 按钮 31 + 按钮上边距 12 = 130px。
+     用 min-height 而不是 height：倒计时名称万一换行，内容仍能撑开，不会被裁掉。 */
+  min-height: 130px;
 }
 .cd-top {
   font-size: 15px;

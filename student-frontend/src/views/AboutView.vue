@@ -79,7 +79,13 @@
               <span class="text-text-secondary shrink-0 w-[7.5rem]">{{ lib.desc }}</span>
               <span class="text-text font-medium min-w-0 truncate" :title="lib.name">{{ lib.name }}</span>
               <span v-if="versionOf(lib)" class="text-[11px] font-mono text-text-muted/70 shrink-0">v{{ versionOf(lib) }}</span>
-              <span class="text-[11px] text-text-muted/50 min-w-0 flex-1 truncate" :title="lib.url">{{ lib.url }}</span>
+              <!-- 仓库地址是辅助信息但要看清：/50 在浅色底图上几乎糊成一片，提到 /75
+                   与版本号 /70 接近，既不抢项目名（text-text + medium）又不至于读不清。
+                   ↗ 紧跟网址文字（不是被 flex-1 推到行尾贴着许可证），整行本来就是可点外链。 -->
+              <span class="flex items-center gap-1 min-w-0 flex-1 text-text-muted/75 group-hover:text-primary">
+                <span class="text-[11px] truncate" :title="lib.url">{{ lib.url }}</span>
+                <IconGlyph name="arrowUpRight" :size="12" tint="current" glyph />
+              </span>
               <span role="button" tabindex="0" :title="'阅读 ' + lib.license + ' 协议全文'"
                 @click="openLicense($event, lib)" @keydown.enter="openLicense($event, lib)" @keydown.space="openLicense($event, lib)"
                 class="text-xs font-mono px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-text-muted shrink-0 cursor-pointer hover:bg-primary/15 hover:text-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary">{{ lib.license }}</span>

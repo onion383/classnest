@@ -58,9 +58,10 @@
         </div>
   </DialogShell>
 
-  <!-- 图片 / 视频：直接用相册那套查看器（同一份样式，见 styles/media-viewer.css） -->
+  <!-- 图片 / 视频：直接用相册那套查看器（同一份样式，见 styles/media-viewer.css）。
+       注意别写 v-if="mediaOpen"：查看器自己的 <Transition name="preview"> 里才有离场动画，
+       父级跟着 visible 卸载会把那 0.2 秒掐掉，关预览变成「啪」一下消失。 -->
   <MediaViewer
-    v-if="mediaOpen"
     :visible="mediaOpen"
     :items="mediaItems"
     :index="mediaIndex"

@@ -78,7 +78,7 @@
           <path d="M30 30l10 10" stroke-linecap="round" opacity="0.85" />
         </svg>
         <p class="tl-empty-text">暂无匹配的时间轴记录</p>
-        <button type="button" class="empty-action-btn" @click="clearFilters">清除搜索</button>
+        <button type="button" class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5" @click="clearFilters">清除搜索</button>
       </template>
       <template v-else>
         <p class="tl-empty-text">{{ emptyText }}</p>
@@ -91,7 +91,7 @@
           <button
             v-if="emptyActionText"
             type="button"
-            class="empty-action-btn"
+            class="bg-info text-text-inverse px-4 py-2 rounded flex items-center gap-1.5"
             @click="emit('emptyAction')"
           >{{ emptyActionText }}</button>
           <button

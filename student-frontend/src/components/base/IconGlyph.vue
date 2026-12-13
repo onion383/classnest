@@ -109,6 +109,9 @@
     // emoji 字段只是兜底：万一将来有人不带 glyph 用它，至少不会渲染成空白。
     arrowDown: { lucide: 'ArrowDown', emoji: '↓', color: '#94a3b8' },
     arrowUp: { lucide: 'ArrowUp', emoji: '↑', color: '#94a3b8' },
+    // 外链标识（如关于页开源清单的仓库地址）：↗ 用 tint="current" + glyph，
+    // 两档图标样式下都保持同一个图形，不会在 emoji 档掉成别的符号。
+    arrowUpRight: { lucide: 'ArrowUpRight', emoji: '↗', color: '#94a3b8' },
     chevronDown: { lucide: 'ChevronDown', emoji: '▾', color: '#94a3b8' },
     plus: { lucide: 'Plus', emoji: '➕', color: '#94a3b8' },
     minus: { lucide: 'Minus', emoji: '➖', color: '#94a3b8' },

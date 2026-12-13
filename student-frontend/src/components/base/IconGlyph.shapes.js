@@ -214,6 +214,9 @@ export const ICON_SHAPES = {
   arrowUp: {
       paths: [{ d: 'm5 12 7-7 7 7' }, { d: 'M12 19V5' }],
   },
+  arrowUpRight: {
+      paths: [{ d: 'M7 7h10v10' }, { d: 'M7 17 17 7' }],
+  },
   chevronDown: {
       paths: [{ d: 'm6 9 6 6 6-6' }],
   },

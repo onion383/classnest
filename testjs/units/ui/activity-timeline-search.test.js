@@ -38,14 +38,41 @@ function assertFixedHeight(src) {
     '固定高度必须用 maxHeight 的数值，并显式关掉 scoped 的 max-height')
 }
 
-test('[行为] 活动页搜索占位改成「搜索活动」，时间轴窗格固定 640px', () => {
+test('[行为] 活动页搜索占位改成「搜索活动」，时间轴窗格固定 480px', () => {
   const daily = read(DAILY)
   assert.match(daily, /search-placeholder="搜索活动"/)
   assert.match(daily, /fixed-height/)
-  assert.match(daily, /:max-height="640"/, '固定高度沿用原来的 640 数据')
+  assert.match(daily, /:max-height="480"/, '固定高度调小到 480，减少记录少时的留白')
   const tl = read(TL)
   assert.match(tl, /searchPlaceholder:\s*\{\s*type:\s*String,\s*default:\s*'按学生姓名筛选'/)
   assertFixedHeight(tl)
+})
+
+test('[行为] 活动页空态对齐今日加分：文案 + 新增 / 导入双入口，且接线到 ctx', () => {
+  const daily = read(DAILY)
+  assert.match(daily, /empty-text="还没有活动"/)
+  assert.match(daily, /empty-action-text="＋ 新增活动"/)
+  assert.match(daily, /empty-secondary-action-text="从表格批量导入"/)
+  assert.match(daily, /@empty-action="ctx\.openAddActivity\(\)"/, '新增须接父级已暴露的 openAddActivity')
+  assert.match(daily, /@empty-secondary-action="ctx\.importDialogVisible = true"/, '导入须打开父级共享的导入弹窗')
+  // ctx 确实暴露了这两个目标，避免模板写了个不存在的字段（假绿）
+  const acts = read(ACTS)
+  assert.match(acts, /reactive\(\{[\s\S]*?openAddActivity,/)
+  assert.match(acts, /reactive\(\{[\s\S]*?importDialogVisible,/)
+})
+
+test('[变异反证] 摘掉空态任一按钮或接线后 guard 必须红', () => {
+  const daily = read(DAILY)
+  for (const [needle, label] of [
+    ['empty-action-text="＋ 新增活动"', '新增按钮'],
+    ['empty-secondary-action-text="从表格批量导入"', '导入按钮'],
+    ['@empty-action="ctx.openAddActivity()"', '新增接线'],
+  ]) {
+    const broken = daily.replace(needle, '')
+    assert.notEqual(broken, daily, `${label}变异没匹配到`)
+    assert.throws(() => assert.match(broken, new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))),
+      undefined, `摘掉${label}仍绿 = 假绿`)
+  }
 })
 
 test('[行为] 搜索行接上设置搜索同款浮入动画与回放', () => {
@@ -168,13 +195,17 @@ test('[变异反证] 日期匹配变成「有索引就算命中」 guard 必须�
 
 test('相册页接上 date query：选中相册、滚到当天并高亮，没命中给提示', () => {
   const src = read(ALBUM)
+  // @pin student-frontend/src/views/AlbumView.vue#applyDateFocus
   assert.match(src, /watch\(\(\) => route\.query\.date, applyDateFocus\)/)
   assert.match(src, /if \(!albumsLoadedOnce \|\| focusingDate === date\) return/,
     '列表没回来时等，回来为空时降级提示')
   assert.match(src, /useNotification\(\)\.info\('暂无匹配相册'\)/)
   assert.match(src, /layout\.value\.items\.find\(v => v\.g\.date === date\)/)
+  // @pin student-frontend/src/views/AlbumView.vue#seekTimeline
   assert.match(src, /seekTimeline\(hit\.offset\)/)
+  // @pin student-frontend/src/views/AlbumView.vue#focusRowWhenReady
   assert.match(src, /focusRowWhenReady\(\(\) => containerRef\.value, date/)
+  // @pin student-frontend/src/views/AlbumView.vue#applyDateFocus
   assert.match(src, /:data-row-id="v\.date"/, '日期分组须带定位锚点')
 })
 
@@ -187,8 +218,10 @@ test('[变异反证] 摘掉无匹配提示后 guard 必须红', () => {
 })
 
 function assertScoreTimelineSharesAnimation(src) {
+  // @pin student-frontend/src/views/ScoreTodayTab.vue#LeaveTimeline
   assert.match(src, /import LeaveTimeline from '\.\.\/components\/base\/LeaveTimeline\.vue'/,
     '今日加分时间轴必须复用共享组件才能拿到浮入动画')
+  // @pin student-frontend/src/views/ScoreTodayTab.vue#LeaveTimeline
   assert.match(src, /<LeaveTimeline[\s\S]*?<\/LeaveTimeline>/)
   const tpl = src.slice(src.indexOf('<template>'), src.indexOf('</template>'))
   assert.doesNotMatch(tpl, /v-for="[^"]* in (?:ctx\.)?timelineNodes"/,

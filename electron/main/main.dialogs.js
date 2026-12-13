@@ -83,6 +83,24 @@ function setDialogDir(dir) { lastDialogDir = dir }
 // 窗口引用出口：由 registerDialogsIpc 注入
 let getMainWindow = () => null
 let getWidgetWindow = () => null
+
+/**
+ * 系统对话框的父窗口：优先用发起调用的窗口，退回主窗口。
+ *
+ * 首次安装 / 忘记密码恢复都在 setup 窗口里跑，此时主窗口还没创建（恢复成功才建主窗）。
+ * 写死 getMainWindow() 会让引导期的「保存恢复密钥 / 导出」拿到「主窗口不可用」，
+ * 对话框根本弹不出来，用户点了没反应 —— select-folder 早踩过这个坑（见其 handler 注释）。
+ * 抽成共用函数，避免三个保存入口各写一份、下次又漏改。
+ *
+ * @param {Electron.IpcMainInvokeEvent} event IPC 事件，取 sender 所在窗口
+ * @returns {Electron.BrowserWindow|null} 存活的父窗口；都没有时返回 null（调用方降级为无父窗口）
+ */
+function dialogParent(event) {
+  const senderWin = event && event.sender ? BrowserWindow.fromWebContents(event.sender) : null
+  if (senderWin && !senderWin.isDestroyed()) return senderWin
+  const mainWindow = getMainWindow()
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+}
 // widget 的「点击穿透」态只能记在 widget 模块里（Electron 无 getter），这里注入读取器：
 // 截屏会把 widget 临时隐藏，结束后必须还原成进入前的状态，而不是一律恢复成可点击。
 let isWidgetIgnoreMouse = () => false
@@ -209,8 +227,8 @@ function registerDialogsIpc(opts = {}) {
   // 包 contract.safe：dialog.showSaveDialog 本身也可能抛（窗口在弹出瞬间被销毁），
   // 原先这类异常直接 reject，渲染层拿到的真实原因全丢。
   IPC.handle(CH.SAVE_FILE, contract.safe(async (event, { defaultName, data } = {}) => {
-    const mainWindow = getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) return contract.fail('主窗口不可用')
+    // 父窗口取调用方：引导期恢复备份时还没有主窗口，写死主窗口会让保存对话框弹不出来。
+    const parent = dialogParent(event)
     // 数据体积先判：字符串按 UTF-8 字节数，ArrayBuffer/TypedArray 按 byteLength。
     // Buffer.from 会在主进程再持有一份等量内存，不设上限等于把 IPC 当内存放大器。
     const dataBytes = typeof data === 'string'
@@ -224,7 +242,7 @@ function registerDialogsIpc(opts = {}) {
     if (ext && !ALLOWED_SAVE_EXTS.has(ext)) {
       return contract.fail('不支持保存为该文件类型')
     }
-    const result = await dialog.showSaveDialog(mainWindow, {
+    const result = await dialog.showSaveDialog(parent, {
       title: '保存文件',
       defaultPath: lastDialogDir ? path.join(lastDialogDir, name) : name,
       filters: ext ? [{ name: '文件', extensions: [ext.replace('.', '')] }] : undefined
@@ -258,8 +276,8 @@ function registerDialogsIpc(opts = {}) {
   // 不走 save-file 的 50MB 通道，因此几十上百张收据的大包也能保存。
   const EXPORT_TMP_DIR = path.join(require('os').tmpdir(), 'classnest-export')
   IPC.handle(CH.SAVE_FILE_FROM_PATH, contract.safe(async (event, { defaultName, srcPath } = {}) => {
-    const mainWindow = getMainWindow()
-    if (!mainWindow || mainWindow.isDestroyed()) return contract.fail('主窗口不可用')
+    // 与 save-file 同口径：引导期也可能触发导出，父窗口取调用方而非写死主窗口。
+    const parent = dialogParent(event)
     if (typeof srcPath !== 'string' || !srcPath) return contract.fail('缺少源文件路径')
     const src = path.resolve(srcPath)
     const tmpRoot = path.resolve(EXPORT_TMP_DIR)
@@ -267,7 +285,7 @@ function registerDialogsIpc(opts = {}) {
     if (!src.startsWith(tmpRoot + path.sep)) return contract.fail('源文件不在导出临时目录')
     const name = sanitizeSuggestedName(defaultName)
     if (path.extname(name).toLowerCase() !== '.zip') return contract.fail('不支持保存为该文件类型')
-    const result = await dialog.showSaveDialog(mainWindow, {
+    const result = await dialog.showSaveDialog(parent, {
       title: '保存文件',
       defaultPath: lastDialogDir ? path.join(lastDialogDir, name) : name,
       filters: [{ name: '压缩包', extensions: ['zip'] }],

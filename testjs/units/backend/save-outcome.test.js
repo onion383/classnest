@@ -46,6 +46,50 @@ test('脏输入一律按失败：不能静默放行', async () => {
   }
 })
 
+// 引导页恢复备份的「保存恢复密钥」卡死（2026-12-13）：save-file 写死 getMainWindow()，
+// 而恢复成功前主窗口还没创建 → handler 直接返回 fail('主窗口不可用')，保存对话框根本弹不出来，
+// RecoveryKeyDialog 的 downloaded 永远是 false，用户被反复挡在「请先保存到本地」。
+// 修法与 select-folder 同款：父窗口取调用方（dialogParent(event)），没有主窗口也能弹。
+const DIALOGS = abs('electron/main/main.dialogs.js')
+function saveFileHandlerBlock(src, channel) {
+  const re = new RegExp(`IPC\\.handle\\(CH\\.${channel}[\\s\\S]*?\\n  \\}\\)\\)`)
+  const m = src.match(re)
+  assert.ok(m, `找不到 ${channel} 的 handler 块`)
+  return m[0]
+}
+
+test('save-file / save-file-from-path 父窗口取调用方，不写死主窗口', () => {
+  const src = fs.readFileSync(DIALOGS, 'utf8')
+  // 共用的 dialogParent(event)：sender 优先、主窗口兜底
+  // @pin electron/main/main.dialogs.js#dialogParent
+  assert.match(src, /function dialogParent\(event\)/, '缺少共用的父窗口解析函数')
+  // @pin electron/main/main.dialogs.js#dialogParent
+  assert.match(src, /BrowserWindow\.fromWebContents\(event\.sender\)/, 'dialogParent 必须从 sender 取窗口')
+
+  for (const ch of ['SAVE_FILE', 'SAVE_FILE_FROM_PATH']) {
+    const block = saveFileHandlerBlock(src, ch)
+    assert.match(block, /dialogParent\(event\)/, `${ch} 必须用调用方窗口作父窗口`)
+    assert.doesNotMatch(block, /主窗口不可用/, `${ch} 不许再因主窗口缺失提前失败`)
+    assert.doesNotMatch(block, /showSaveDialog\(mainWindow/, `${ch} 不许写死主窗口作对话框父窗口`)
+  }
+})
+
+test('[变异反证] save-file 退回写死主窗口后 guard 必须红', () => {
+  const norm = fs.readFileSync(DIALOGS, 'utf8')
+  // 模拟回归：把 save-file handler 里的父窗口换回写死的主窗口 + 提前失败
+  const broken = norm.replace(
+    /IPC\.handle\(CH\.SAVE_FILE,[\s\S]*?const parent = dialogParent\(event\)/,
+    (m) => m.replace('const parent = dialogParent(event)', "const mainWindow = getMainWindow()\n    if (!mainWindow || mainWindow.isDestroyed()) return contract.fail('主窗口不可用')\n    const parent = mainWindow")
+  )
+  assert.notEqual(broken, norm, '变异没匹配到 save-file 的父窗口行')
+  const block = saveFileHandlerBlock(broken, 'SAVE_FILE')
+  assert.throws(
+    () => assert.doesNotMatch(block, /主窗口不可用/),
+    undefined,
+    '退回写死主窗口后判据仍绿 = 假绿'
+  )
+})
+
 test('消费点复用统一判定，不允许只判 canceled', async () => {
   const aiChart = fs.readFileSync(abs('student-frontend/src/components/AiChart.vue'), 'utf8')
   assert.ok(/classifySaveResult/.test(aiChart), 'AiChart 必须复用统一判定')

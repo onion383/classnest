@@ -343,6 +343,7 @@ import { bumpClassScope, classDialogOpen } from '../utils/classScope.js'
 import { ensureDashboardData } from '../composables/useDashboardData'
 import { mark, perfNow, perfSince } from '../utils/perfMark.js'
 import { reportError } from '../utils/reportError.js'
+import { isLoggingOut } from '../utils/authStorage.js'
 import { createLatest } from '../utils/latestOnly.js'
 import { useDisposables } from '../utils/disposables.js'
 import { prefetch } from '../utils/dialogPrefetch'
@@ -852,9 +853,17 @@ async function loadData(force = false) {
       nextTick().then(() => mark(`首页 patch 渲染 ${perfSince(renderAt)}ms`)).catch(() => {}) // best-effort: 首屏打点失败不产生未处理 rejection
     }
   } catch (err) {
-    // 后端不可达（没有 response）时，App 的「后端启动失败」遮罩会统一提示，这里不重复打扰；
-    // 后端可达但返回错误才该让用户知道 —— 否则首屏看着「全是 0」像是数据没了。
-    reportError(err, { action: '加载首页数据', level: err && err.response ? 'user' : 'log' })
+    // 超级隐私账号冷启动：全局 401 处理已识别 DB_LOCKED，清登录态并提示
+    // 「已自动退出登录，请重新登录」；这里再弹就是第二条看着像报错的通知，静默。
+    // 两种情形都要静默：
+    //   ① 原发错误本身就是 DB_LOCKED；
+    //   ② 清登录态后在途请求重发/失败，回来的已不是 DB_LOCKED 形状（无 token 的 401 等），
+    //      此时自动登出的静默窗口已经打开，用它兜住这些次生错误。
+    // 其余错误照旧：后端不可达由 App 的「后端启动失败」遮罩处理，这里只报真错误。
+    const dbLocked = err && err.response && err.response.data && err.response.data.code === 'DB_LOCKED'
+    if (!dbLocked && !isLoggingOut()) {
+      reportError(err, { action: '加载首页数据', level: err && err.response ? 'user' : 'log' })
+    }
   } finally {
     initialLoading.value = false
   }

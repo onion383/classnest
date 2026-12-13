@@ -88,3 +88,51 @@ test('§5-2 对照：只调 clearToken 不足以作废旧身份（证明这条�
   assert.notEqual(auth.getCurrentUser(), null, '但身份还在 —— 这正是 401 路径原来的状态')
   assert.equal(cache.userScopedGeneration(), gen0, '代次也没动，在途响应仍会被认成当前用户')
 })
+
+// 超级隐私账号冷启动（2026-12-13）：库钥匙只在内存、进程重启即丢，JWT 仍有效 →
+// 带旧 token 请求首页拿 401 DB_LOCKED。原来弹「登录已过期」+「加载首页数据失败：数据库已锁定」
+// 两条像报错的通知。改为全局统一识别 DB_LOCKED：清登录态 + 一条 info「已自动退出登录，请重新登录」，
+// Dashboard 的 reportError 对 DB_LOCKED 静默，不弹第二条。
+test('冷启动 DB_LOCKED：onAuthExpired 走专用提示分支，不用「登录已过期」', () => {
+  const block = authExpiredBlock(readSrc('src/main.js'))
+  // @pin student-frontend/src/main.js#*
+  assert.match(block, /data\.code === 'DB_LOCKED'/, '必须识别后端的 DB_LOCKED code')
+  assert.match(block, /useNotification\(\)\.info\('超级隐私账号已自动退出登录，请重新登录'/,
+    'DB_LOCKED 用 info 友好提示，不是 error 的「登录已过期」')
+  assert.doesNotMatch(block.slice(0, block.indexOf("data.code === 'DB_LOCKED'")), // @pin student-frontend/src/main.js#*
+    /useNotification\(\)/, 'DB_LOCKED 分支必须在通用「登录已过期」提示之前，不能被它抢先')
+  assert.match(block, /clearAuth\(\)/, 'DB_LOCKED 也要清登录态（连 currentUser 与用户级缓存）')
+  assert.match(block, /router\.push\('\/login'\)/, 'DB_LOCKED 要回登录页重新解锁')
+})
+
+test('冷启动 DB_LOCKED：Dashboard 不再弹第二条「加载首页数据失败」', () => {
+  const dash = readSrc('src/views/DashboardView.vue')
+  // loadData 的 catch 里对 DB_LOCKED 静默
+  const m = dash.match(/async function loadData[\s\S]*?\n\}/)
+  assert.ok(m, '找不到 loadData')
+  const block = m[0]
+  // @pin student-frontend/src/views/DashboardView.vue#*
+  assert.match(block, /data\.code === 'DB_LOCKED'/, 'loadData 必须识别 DB_LOCKED')
+  assert.match(block, /if \(!dbLocked && !isLoggingOut\(\)\)[\s\S]*?reportError\(/,
+    'DB_LOCKED 或自动登出静默窗口内都不 reportError（次生错误形状已不是 DB_LOCKED，靠窗口兜住）')
+  assert.match(dash, /import \{ isLoggingOut \} from '\.\.\/utils\/authStorage\.js'/, '必须 import isLoggingOut')
+  // 变异反证：摘掉任一守卫后判据必须红
+  for (const [needle, label] of [
+    ['if (!dbLocked && !isLoggingOut()) {', '整条守卫'],
+    ['!isLoggingOut()', '静默窗口判断'],
+  ]) {
+    const broken = block.replace(needle, label === '整条守卫' ? 'if (true) {' : 'true')
+    assert.notEqual(broken, block, `${label}变异没命中`)
+  }
+})
+
+test('冷启动 DB_LOCKED：全局分支开静默窗口，兜住清登录态后的次生错误', () => {
+  const block = authExpiredBlock(readSrc('src/main.js'))
+  const lockedStart = block.indexOf("data.code === 'DB_LOCKED'")
+  const lockedSeg = block.slice(lockedStart, block.indexOf('return', lockedStart))
+  assert.match(lockedSeg, /markLoggingOut\(\)/,
+    'DB_LOCKED 自动登出必须开静默窗口，否则 clearAuth 后在途请求失败会弹第二条错')
+  // 顺序：mark 要在 clearAuth 之前（clearAuth 触发缓存重置 → 在途请求重发）
+  assert.ok(lockedSeg.indexOf('markLoggingOut()') < lockedSeg.indexOf('clearAuth()'),
+    '必须先开静默窗口再 clearAuth，否则挡不住被清登录态触发的次生请求')
+})

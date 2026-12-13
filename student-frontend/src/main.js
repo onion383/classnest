@@ -1,4 +1,4 @@
-import { getToken, clearAuth, isLoggingOut } from './utils/authStorage.js'
+import { getToken, clearAuth, isLoggingOut, markLoggingOut } from './utils/authStorage.js'
 // 跨窗口登录态同步：别的窗口登出/换号时，本窗口的登录代次与用户级缓存要一起作废
 import { installAuthSync } from './utils/authSync.js'
 import { createApp } from 'vue'
@@ -61,6 +61,22 @@ setupApiClient({
     // 刚点了「退出登录」：在途请求的 token 是我们自己吊销的，401 是预期结果，
     // 不能再弹「登录已过期」——那会把用户主动的动作说成出错，也会把「已退出登录」盖掉。
     if (isLoggingOut()) return
+    // 超级隐私账号冷启动：库钥匙只在内存、进程重启即丢，但 JWT 还有效，
+    // 于是带旧 token 请求首页拿到 401 DB_LOCKED。这不是「登录过期」或故障，
+    // 是该安全档位的正常表现 —— 安静清登录态、回登录页重新解锁，给一条明确提示，
+    // 不再弹「登录已过期」+「数据库已锁定」两条看着像出错的通知。
+    const data = error?.response?.data
+    if (data && data.code === 'DB_LOCKED' && Date.now() - lastAuthPrompt > 2000) {
+      lastAuthPrompt = Date.now()
+      // 这是自动登出，开一下静默窗口：clearAuth 会让在途的首屏请求重发/失败，
+      // 它们回来时已不是 DB_LOCKED 形状（可能是无 token 的 401），别再弹第二条错。
+      markLoggingOut()
+      clearAuth()
+      clearMediaToken()
+      useNotification().info('超级隐私账号已自动退出登录，请重新登录', 5000)
+      if (router.currentRoute.value.path !== '/login') router.push('/login')
+      return
+    }
     const url = (config?.url || '')
     // 恢复流程自身的入口（login/register/restore/recover）都要豁免；
     // 已删除的 set-initial-password 不能再留白名单，否则掩盖过期引用。

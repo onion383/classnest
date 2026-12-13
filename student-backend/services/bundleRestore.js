@@ -369,7 +369,7 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
 
       done.push({
         slug: p.slug, className: p.registryRow.class_name, protect: !!p.protect,
-        dbResult, dirs: replaced, memoryWritten, prevMemory: p.prevMemory,
+        dbKey: p.dbKey, dbResult, dirs: replaced, memoryWritten, prevMemory: p.prevMemory,
       })
     }
     current = null
@@ -389,6 +389,10 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
       const days = Number(rawDays)
       try { authPolicy.setDays(username, days); prefs.days = days } catch (_) { /* best-effort: 偏好失败不影响数据恢复 */ }
     }
+    // 全部落位成功后才装钥匙：隐私班库已换成新库、新恢复词也已重包，这里把明钥匙
+    // 注入内存，紧随其后的 restore-zip-offline 签发 token → 首页第一个请求就能打开库，
+    // 不会再 DB_LOCKED 把用户踢回登录页重新登录。
+    unlockRestoredPrivacyClasses(done, { setUnlockedKey: dbManager.setUnlockedKey })
     return {
       username,
       classes: done.map((d) => ({ slug: d.slug, className: d.className, protect: d.protect, dirs: d.dirs.length })),
@@ -443,6 +447,28 @@ async function applyVerifiedAccountBundle({ tmpDir, meta, manifest, body = {}, n
   }
 }
 
+// 恢复成功后把隐私班的库钥匙装进内存解锁表。
+//
+// 为什么要单独做：隐私档（protect=1）的 wrapped_key 是空的，主密钥解不开，
+// withDb() 只能靠本次登录解锁留在内存的 getUnlockedKey(slug)。恢复流程新建了库、
+// 直接签发新 token 让用户进首页，却没有往内存表塞钥匙 → 首页第一个请求就 DB_LOCKED
+// → 401「登录已过期」被踢回登录页，用户只能重新登录（重新输密码解锁）才能用。
+// 这就是「恢复成功却不直接登录、要再登录一遍」的根因。
+//
+// dbKey 在 prepare 阶段已从包里解出（明文，仅本次内存），newMnemonic 也由路由核对通过。
+// 只在整批 commit 全部成功后调用：中途失败走回滚，库回到 .bak、根本不该留新钥匙在内存。
+// 只装钥匙不开连接：N 个班就是 N 次登记，不额外占 sqlite 连接。
+function unlockRestoredPrivacyClasses(done, deps) {
+  const { setUnlockedKey } = deps
+  const slugs = []
+  for (const d of done || []) {
+    if (!d.protect || !d.dbKey) continue
+    setUnlockedKey(d.slug, d.dbKey, 'restore')
+    slugs.push(d.slug)
+  }
+  return slugs
+}
+
 // 恢复后签发登录态用哪个账号 id（V11-INCR-09）：以落库后的账户行为准，
 // 恢复前的快照只在「账号本来就存在」时有意义；都拿不到返回 0，让调用方报错。
 // 绝不能用字面量 1 兜底 —— 本机已有别的账号时，恢复出来的行不是 1，会话就绑到别人身上。
@@ -453,5 +479,5 @@ function pickRestoreUserId(accAfter, accBefore) {
 module.exports = {
   receiveAndVerify, applyVerifiedAccountBundle, dropTmp, dirPlanOf, rollbackDbAfterFailedRestore,
   buildRegistryRow, checkRestoreOwnership, cleanClassName, normalizeRestoreRole, pickRestoreUserId,
-  rewrapMnemonicForRestore,
+  rewrapMnemonicForRestore, unlockRestoredPrivacyClasses,
 }

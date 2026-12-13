@@ -71,6 +71,8 @@ const fakeDbManager = {
   newPrivacySalt: () => 'test-salt',
   SCRYPT_PARAMS: { N: 1024, r: 8, p: 1 },
   registryImportRow: (row) => { calls.push({ fn: 'registryImportRow', row }) },
+  // 恢复成功后的隐私班钥匙注入（2026-12-13）：假实现记录调用，供接线判据核对。
+  setUnlockedKey: (slug, key, source) => { calls.push({ fn: 'setUnlockedKey', slug, key, source }) },
   // accounts 表也真存：账号行是最后一步写，它自己失败时要能验证「原行被写回 / 新行被删」。
   accountImportRow: (row) => {
     calls.push({ fn: 'accountImportRow', row })
@@ -110,7 +112,7 @@ backupArchive.replaceDir = (...args) => {
   return realReplaceDir(...args)
 }
 const { writeBundle } = backupArchive
-const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, buildRegistryRow, cleanClassName, normalizeRestoreRole } = require('../../../student-backend/services/bundleRestore')
+const { receiveAndVerify, applyVerifiedAccountBundle, dropTmp, buildRegistryRow, cleanClassName, normalizeRestoreRole, unlockRestoredPrivacyClasses } = require('../../../student-backend/services/bundleRestore')
 const { createFilesContainer, createBundleContainer } = require('../../../student-backend/services/filesContainer')
 
 // 恢复现在必须同时给新登录密码：统一通过这里注入，避免 14 个调用点各自补参数。
@@ -1414,4 +1416,57 @@ test('V11.2-24 变异反证：真正恢复那趟不带 verifyKeysOnly（判据�
     assert.equal(calls.apply.length, 1, '恢复必须调一次共享 service')
     assert.equal(calls.apply[0].verifyKeysOnly, undefined, '真正恢复不能带预检标记（否则不落盘）')
   } finally { fx.close(); restoreMulter() }
+})
+
+// =========================================================================
+// 恢复后立刻 DB_LOCKED（2026-12-13）：隐私档 wrapped_key 为空，withDb 只能靠内存钥匙。
+// 恢复新建了库却没往内存表注入 → 签 token 后首页第一个请求 401，被踢回登录页重新登录。
+// 下面真跑钥匙注入函数：隐私班注入、普通班不碰、缺钥匙不注入。
+// =========================================================================
+test('[行为] 恢复成功后隐私班钥匙注入内存表，普通班不动', () => {
+  const setCalls = []
+  const done = [
+    { slug: '@privacy000001', protect: true, dbKey: Buffer.from('key-a') },
+    { slug: '@normal0000002', protect: false, dbKey: Buffer.from('key-b') },
+    { slug: '@privacy000003', protect: true, dbKey: null }, // 隐私但没钥匙（异常数据）→ 不注入
+  ]
+  const slugs = unlockRestoredPrivacyClasses(done, {
+    setUnlockedKey: (slug, key, source) => setCalls.push({ slug, key, source }),
+  })
+  assert.deepEqual(slugs, ['@privacy000001'], '只有带钥匙的隐私班被解锁')
+  assert.equal(setCalls.length, 1, '普通班 / 缺钥匙的隐私班都不许写内存钥匙')
+  assert.equal(setCalls[0].slug, '@privacy000001')
+  assert.equal(setCalls[0].source, 'restore', '来源标记为恢复，便于审计解锁路径')
+})
+
+test('[行为] 空 done 不抛异常', () => {
+  assert.deepEqual(unlockRestoredPrivacyClasses([], { setUnlockedKey: () => { throw new Error('不该调用') } }), [])
+})
+
+test('[变异反证] 钥匙注入改成注入所有班后 guard 必须红', () => {
+  // 真跑一份"忘了判断 protect"的变异实现，确认判据能抓到「误给普通班注入」。
+  const brokenDone = [
+    { slug: '@privacy000001', protect: true, dbKey: Buffer.from('k') },
+    { slug: '@normal0000002', protect: false, dbKey: Buffer.from('k') },
+  ]
+  const brokenCalls = []
+  // 变异：不判 protect，凡有 dbKey 就注入
+  for (const d of brokenDone) if (d.dbKey) brokenCalls.push(d.slug)
+  assert.equal(brokenCalls.length, 2, '变异实现确实会误注入普通班')
+  assert.throws(
+    () => assert.deepEqual(brokenCalls, ['@privacy000001']),
+    undefined,
+    '误注入普通班后判据仍绿 = 假绿'
+  )
+})
+
+test('[接线] applyVerifiedAccountBundle 全部落位后才注入钥匙（不在循环里、不在回滚路径）', () => {
+  const svc = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
+  assert.match(svc, /unlockRestoredPrivacyClasses\(done, \{ setUnlockedKey: dbManager\.setUnlockedKey \}\)/,
+    '必须在 commit 成功后调用钥匙注入')
+  // 注入必须出现在 catch（回滚）之前——即只在成功路径执行，中途失败根本不到这一行
+  const commit = svc.indexOf('unlockRestoredPrivacyClasses(done,')
+  const catchPos = svc.indexOf('} catch (err) {', svc.indexOf('async function applyVerifiedAccountBundle'))
+  assert.ok(commit > 0 && catchPos > 0 && commit < catchPos,
+    '钥匙注入必须在成功路径、回滚 catch 之前，失败时不能留新钥匙在内存')
 })

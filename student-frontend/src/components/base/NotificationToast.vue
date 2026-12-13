@@ -274,8 +274,14 @@ function onAction(item) {
 }
 /* 退出用 0.25s ease-in（第一版）：与进入共用 ease-out 曲线时，opacity 在头 100ms
    就掉到 0.18、150ms 剩 0.07，视觉上像「唰一下没了」，尽管名义时长有 0.35s。
-   ease-in 前段慢、后段快，淡出过程反而更平缓。进入/补位仍保持 0.35s 平滑曲线。 */
-.nt-leave-active {
+   ease-in 前段慢、后段快，淡出过程反而更平缓。进入/补位仍保持 0.35s 平滑曲线。
+
+   **选择器必须写两遍**：TransitionGroup 给离场项同时挂 nt-leave-active 与 nt-move，
+   而 .nt-move 的 transition 简写定义在后面、特异性同为 0,1,0 —— 单类写法会被它盖掉，
+   实际 transition-property 只剩 transform，opacity 第一帧直接跳到 0（看着就是没有淡出动画）。
+   doubled 类把特异性提到 0,2,0，离场的 opacity/transform 才真正走 0.25s；
+   全局 .no-animations 用 !important，仍能把时长压到 0，不受这里影响。 */
+.nt-leave-active.nt-leave-active {
   transition: opacity 0.25s ease-in,
               transform 0.25s ease-in;
 }

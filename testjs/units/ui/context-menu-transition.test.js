@@ -64,14 +64,21 @@ test('时序：measured 只在「再次打开」时重置，关闭分支不能�
 // 提示条（NotificationToast）三段动画参数统一
 // 退出原本 0.25s ease-in（收尾突然消失），进入 0.35s、补位 0.32s 用平滑曲线；
 // 单条提示没有补位衬托时看起来像「唰一下没了」。三段统一时长 + 同一缓动曲线。
+//
+// 2026-12-13 浏览器真跑复现：TransitionGroup 给离场项同时挂 nt-leave-active + nt-move，
+// 后定义的 .nt-move（同为单类特异性）用 transition 简写盖掉了离场的 opacity 过渡，
+// 浏览器算出的 transition-property 只剩 transform → opacity 首帧直接为 0，淡出看不见。
+// 修法是离场规则用 doubled 类提权；下面判据钉住这条，并带变异反证。
 // =========================================================================
 const TOAST = abs('student-frontend/src/components/base/NotificationToast.vue')
 
-function toastBlock(name) {
-  const s = fs.readFileSync(TOAST, 'utf8')
-  const m = s.match(new RegExp(`\\.nt-${name}\\s*\\{([\\s\\S]*?)\\}`))
-  assert.ok(m, `找不到 .nt-${name} 规则`)
-  return m[1]
+// 同一选择器可能有多条规则（.nt-leave-active 既有 transition 又有 position:absolute），
+// 取含 transition 的那条，别误取到定位规则导致假绿。
+function toastBlock(name, src = fs.readFileSync(TOAST, 'utf8')) {
+  const re = new RegExp(`\\.nt-${name}(?:\\.nt-${name})?\\s*\\{([\\s\\S]*?)\\}`, 'g')
+  const blocks = [...src.matchAll(re)].map(m => m[1])
+  assert.ok(blocks.length, `找不到 .nt-${name} 规则`)
+  return blocks.find(b => /transition/.test(b)) || blocks[0]
 }
 
 test('提示条进入/补位 0.35s，退出回到第一版 0.25s ease-in', () => {
@@ -90,5 +97,35 @@ test('提示条退出用 ease-in 平缓淡出，进入仍用平滑曲线', () =>
   assert.match(leave, /ease-in\b/, '退出须用 ease-in（前段慢、后段快，淡出更平缓）')
   assert.doesNotMatch(leave, /cubic-bezier/, '退出不该再用 ease-out 曲线')
   assert.match(toastBlock('enter-active'), /cubic-bezier\(0\.22, 1, 0\.36, 1\)/, '进入保持平滑曲线')
+})
+
+// 真跑一遍 CSS 级联：同特异性时后定义的 .nt-move 胜出，doubled 类则压过它。
+// 浏览器里量到的正是这个差异（单类 → transition-property 只剩 transform、opacity 首帧为 0；
+// doubled → opacity 30ms 仍 0.97、180ms 0.31）。
+function winningToastTransition(src) {
+  const rules = []
+  const re = /(\.nt-(?:leave-active|move)(?:\.nt-(?:leave-active|move))?)\s*\{([^}]*)\}/g
+  for (const m of src.matchAll(re)) {
+    const decl = (m[2].match(/transition:\s*([^;]+);/) || [])[1]
+    if (!decl) continue
+    rules.push({ sel: m[1], decl, weight: (m[1].match(/\.nt-/g) || []).length, order: rules.length })
+  }
+  rules.sort((a, b) => a.weight - b.weight || a.order - b.order)
+  return rules.at(-1)
+}
+
+test('提示条离场规则用 doubled 类提权，nt-move 不能抢掉 opacity 过渡', () => {
+  const src = fs.readFileSync(TOAST, 'utf8')
+  const winner = winningToastTransition(src)
+  assert.ok(winner, '没找到离场/补位的 transition 规则')
+  // @pin student-frontend/src/components/base/NotificationToast.vue#onBeforeLeave
+  assert.match(winner.decl, /opacity 0\.25s ease-in/, '离场 transition 必须包含 opacity，淡出才看得见')
+
+  const mutated = src.replace('.nt-leave-active.nt-leave-active', '.nt-leave-active')
+  assert.notEqual(mutated, src, '变异锚点没命中')
+  const broken = winningToastTransition(mutated)
+  assert.equal(broken.sel, '.nt-move', '退化为单类时应由后定义的 .nt-move 胜出（变异反证）')
+  // @pin student-frontend/src/components/base/NotificationToast.vue#onBeforeLeave
+  assert.doesNotMatch(broken.decl, /opacity/, '被 .nt-move 盖掉后 opacity 直接跳到 0，看不见关闭动画')
 })
 

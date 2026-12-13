@@ -367,6 +367,8 @@ sequenceDiagram
 | 启动占位 | 圆环旋转 | 1.4s linear 无限 | [`splash.css`](../../../student-frontend/splash/splash.css) |
 | 引导页步骤 | 旧内容淡出、新内容淡入 | `wfade`（引导页淡入淡出过渡名）80ms，`mode="out-in"`（旧内容先出、新内容再进） | [`Setup.vue`](../../../student-frontend/src/subwindows/setup/Setup.vue) |
 
+通知吐司离场时，`TransitionGroup` 会同时挂 `nt-leave-active` 与 `nt-move`。两者若同为单类选择器，后定义的 `.nt-move` 简写会盖掉离场的 `opacity` 过渡（只剩 transform，看着像没有关闭动画）；因此 `.nt-leave-active` 的 transition 规则写成 doubled 类提权。全局 `.no-animations` 仍用 `!important` 压掉时长，不受影响。
+
 #### 5.5 总开关与「减少动效」
 
 - **应用内总开关**：设置页「动画效果」、主题弹窗、引导页共用 `AppSwitch`（开关组件）。关闭后根元素打 `.no-animations`（关闭动画类），全局把 `animation-duration`（动画时长）/ `transition-duration`（过渡时长）压到 `0.001ms`、`iteration-count`（播放次数）设为 1、`scroll-behavior`（滚动行为）设为 `auto`（即时滚动）；日夜切换的 JS 也直接走瞬时分支。

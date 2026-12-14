@@ -231,3 +231,78 @@ test('变异反证：摘掉 reset 通道里的「清钥匙缓存」→ 判据必
   await runReset(handlers)
   assert.equal(calls.reset, 0, '摘掉清钥匙后 reset 没发生 = 判据确实在守这一步')
 })
+
+// ---------------------------------------------------------------------------
+// onSwitched 窗口回调（main.js）：切历史目录成功后不能造出第二个主窗口。
+// 从登录页/找回密码页切目录时主窗还开着 → 必须 reload 复用；
+// 从引导页切时主窗没开 → 才 createMainWindow。提示条由渲染层主动取，与建窗无关。
+// ---------------------------------------------------------------------------
+const MAIN_JS = abs('electron/main/main.js')
+
+function loadOnSwitched(source) {
+  const anchor = 'onSwitched: () => {'
+  const start = source.indexOf(anchor)
+  assert.ok(start > 0, '找不到 onSwitched 锚点')
+  let depth = 0, end = -1
+  for (let i = source.indexOf('{', start); i < source.length; i++) {
+    if (source[i] === '{') depth++
+    else if (source[i] === '}' && --depth === 0) { end = i + 1; break }
+  }
+  assert.ok(end > start, 'onSwitched 函数边界解析失败')
+  const body = source.slice(source.indexOf('{', start) + 1, end - 1)
+  // 真跑回调体：注入假的全局（mainWindow / createMainWindow / setupWindow / pendingMainNotification）
+  return (state) => new Function('state', `
+    const mainWindow = state.mainWindow
+    const setupWindow = state.setupWindow
+    const createMainWindow = () => { state.created++ }
+    let pendingMainNotification = null
+    ${body}
+    state.pendingMainNotification = pendingMainNotification
+  `)(state)
+}
+
+test('onSwitched：主窗还开着 → reload 复用，不新建（不会冒出两个窗口）', () => {
+  let reloaded = 0
+  const state = {
+    mainWindow: { isDestroyed: () => false, webContents: { reload: () => { reloaded++ } } },
+    setupWindow: null,
+    created: 0,
+  }
+  loadOnSwitched(require('node:fs').readFileSync(MAIN_JS, 'utf8'))(state)
+  assert.equal(reloaded, 1, '旧主窗必须 reload')
+  assert.equal(state.created, 0, '绝不能再建一个新主窗')
+  assert.match(state.pendingMainNotification.message, /历史目录恢复成功/, '提示条仍要挂上')
+})
+
+test('onSwitched：主窗不存在（引导页切换）→ 才新建', () => {
+  const state = { mainWindow: null, setupWindow: null, created: 0 }
+  loadOnSwitched(require('node:fs').readFileSync(MAIN_JS, 'utf8'))(state)
+  assert.equal(state.created, 1, '没有旧主窗时才需要新建')
+})
+
+test('onSwitched：引导窗还开着 → 一并关掉（放行 close 拦截后）', () => {
+  let closed = 0
+  const state = {
+    mainWindow: { isDestroyed: () => false, webContents: { reload: () => {} } },
+    setupWindow: { isDestroyed: () => false, close: () => { closed++ } },
+    created: 0,
+  }
+  loadOnSwitched(require('node:fs').readFileSync(MAIN_JS, 'utf8'))(state)
+  assert.equal(closed, 1, '切换成功后引导窗要关掉')
+})
+
+test('[变异反证] 摘掉「复用判断」→ 无条件新建 → 两个窗口 bug 回来，判据必须红', () => {
+  const src = require('node:fs').readFileSync(MAIN_JS, 'utf8')
+  // main.js 是 CRLF，锚点按行匹配避免行尾坑
+  const reuseRe = /if \(mainWindow && !mainWindow\.isDestroyed\(\)\) mainWindow\.webContents\.reload\(\)\s*else createMainWindow\(\)/
+  assert.match(src, reuseRe, '复用判断锚点没命中，需同步改测试') // @pin electron/main/main.js#onSwitched
+  let reloaded = 0
+  const state = {
+    mainWindow: { isDestroyed: () => false, webContents: { reload: () => { reloaded++ } } },
+    setupWindow: null,
+    created: 0,
+  }
+  loadOnSwitched(src.replace(reuseRe, 'createMainWindow()'))(state)
+  assert.equal(state.created, 1, '变异后无条件新建 = 第二个窗口 bug 回来')
+  assert.equal(reloaded, 0, '变异后旧窗没被 reload')
+})

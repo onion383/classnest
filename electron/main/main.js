@@ -236,11 +236,16 @@ backend.registerBackendIpc({
 // 不搬任何文件。后端生命周期方法以依赖注入传入，避免 handler 模块顶层 require electron。
 require('./main.history-ipc').registerHistoryIpc({
   backend,
-  // 指向成功后：主窗口重建 + 关掉引导窗 + 成功提示条（提示条由主窗口挂载后读取）
+  // 指向成功后：让主窗回到新目录的登录页 + 关掉引导窗 + 成功提示条（提示条由主窗口挂载后读取）。
+  // 从登录页/找回密码页切目录时主窗还开着：必须 reload 复用它，不能再 createMainWindow()
+  // ——那会造出第二个主窗（旧窗停在旧页面拿旧 token 撞新后端 → 满屏 401）。
+  // 从引导页切时主窗还没开，才需要新建。提示条是渲染层主动来取（GET_PENDING_NOTIFICATION），
+  // 与「建窗」无关，reload 后照样弹。
   onSwitched: () => {
     pendingMainNotification = { type: 'success', message: '历史目录恢复成功，请使用之前的账号和密码登录' }
     setupRunning = false // 必须先放行 close 拦截（win.on('close') 见 setupRunning），否则引导窗关不掉
-    createMainWindow()
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload()
+    else createMainWindow()
     if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close()
   },
 })

@@ -10,7 +10,7 @@
 #   · push 到 main / PR → 跑测试；只有非 PR 才继续打包与草稿（PR 省 CI 时长）
 #   · workflow_dispatch → 手动全量跑一遍（同样只存草稿，不会发布）
 #
-# 打包总开关（2026-11-05 起默认关闭）：
+# 打包总开关（2026-11-05 起暂时关闭）：
 #   · 仓库变量 PACKAGING_ENABLED —— 唯一开关，只有值等于 true 才跑 package / draft。
 #   · 未设置该变量 = 关闭（当前状态）：push 只跑测试，打包与草稿两个 job 直接 skipped。
 #   · 需要出安装包时再开（二选一）：
@@ -19,6 +19,14 @@
 #       或命令行：gh variable set PACKAGING_ENABLED --body true
 #     用完想再关：把该变量删掉（删掉即回到关闭，别填 false 也算关闭，但删掉更干净）
 #   · 测试段（test）不受影响，任何时候都会跑。
+#
+# 预览通道开关（Vue 3.6 + Vapor，2026-12-14 起默认关闭）：
+#   · 仓库变量 PREVIEW_CHANNEL_ENABLED —— 只控制预览通道，不影响正式版。
+#   · 未设置该变量 = 关闭（当前状态）：package 只出正式版（release/），
+#     draft 只挂正式草稿，v*-vue36 预览草稿不生成；相关步骤/代码全部保留。
+#   · 需要恢复预览通道时：gh variable set PREVIEW_CHANNEL_ENABLED --body true
+#     用完再关：gh variable delete PREVIEW_CHANNEL_ENABLED（删掉即回到关闭）。
+#   · 与 PACKAGING_ENABLED 独立：前者管"出不出包"，这个管"出几条通道"。
 #
 # 说明：
 #   · 只支持 Windows：electron-builder 目标是 dir，安装包由 Inno Setup 编译。
@@ -93,6 +101,9 @@ jobs:
     if: github.event_name != 'pull_request' && vars.PACKAGING_ENABLED == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # 预览通道是否开启（未设置变量 = 关闭）：脚本内据此过滤 release36 产物
+      PREVIEW_ENABLED: ${{ vars.PREVIEW_CHANNEL_ENABLED == 'true' && 'true' || 'false' }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v5
@@ -130,6 +141,7 @@ jobs:
       #（见 student-frontend/.gitignore），版本由 vue36/package.json 精确锁定 3.6.0-rc.15，
       # 所以这里用 npm install 而不是 npm ci。
       - name: 安装依赖（Vue 3.6 预览通道）
+        if: env.PREVIEW_ENABLED == 'true'
         run: npm install --prefix student-frontend/vue36 --no-audit --no-fund
 
       - name: 安装 Inno Setup 7 并定位 ISCC
@@ -187,6 +199,7 @@ jobs:
       # 而正式版的产物此时已经复制进 release/win-unpacked 了。
       # --vue36 让 Inno 走预览通道分支：安装包名带 -Vue36、安装页多两行测试版提示。
       - name: 打包 Vue 3.6 预览版（同一套源码，Vue 3.6 + Vapor）
+        if: env.PREVIEW_ENABLED == 'true'
         run: |
           npm run build:new
           # 后端 bundle 与 Vue 通道无关，但这里也重建以自包含（单独重跑本步骤不会用旧 bundle）
@@ -197,7 +210,10 @@ jobs:
       - name: 校验安装包并生成 SHA-256
         shell: pwsh
         run: |
-          foreach ($dir in @('release', 'release36')) {
+          # 预览通道关闭时只校验 release，避免去找不存在的 release36 安装包而失败
+          $dirs = @('release')
+          if ($env:PREVIEW_ENABLED -eq 'true') { $dirs += 'release36' }
+          foreach ($dir in $dirs) {
             $exe = Get-ChildItem $dir -Filter '*-Setup-*.exe' -File | Select-Object -First 1
             if (-not $exe) { throw "未生成安装包（$dir/*-Setup-*.exe）" }
             # 文件名要能自证身份：预览版必须带 -Vue36，两份安装包都必须带 -win-x64
@@ -221,9 +237,12 @@ jobs:
           $sevenZip = @('C:\Program Files\7-Zip\7z.exe', 'C:\Program Files (x86)\7-Zip\7z.exe') |
             Where-Object { Test-Path $_ } | Select-Object -First 1
           $channels = @(
-            @{ Dir = 'release/win-unpacked';   Zip = "release/ClassNest-Portable-$version-win-x64.zip" },
-            @{ Dir = 'release36/win-unpacked'; Zip = "release36/ClassNest-Vue36-Portable-$version-win-x64.zip" }
+            @{ Dir = 'release/win-unpacked';   Zip = "release/ClassNest-Portable-$version-win-x64.zip" }
           )
+          # 预览通道关闭时不做 release36 免安装包
+          if ($env:PREVIEW_ENABLED -eq 'true') {
+            $channels += @{ Dir = 'release36/win-unpacked'; Zip = "release36/ClassNest-Vue36-Portable-$version-win-x64.zip" }
+          }
           foreach ($ch in $channels) {
             if (-not (Test-Path $ch.Dir)) { throw "未找到解包目录 $($ch.Dir)（electron-builder --dir 未成功？）" }
             # 归档根目录用英文应用名，解压后直接得到「ClassNest/ClassNest.exe」
@@ -286,6 +305,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      PREVIEW_ENABLED: ${{ vars.PREVIEW_CHANNEL_ENABLED == 'true' && 'true' || 'false' }}
     steps:
       - name: 检出代码（读取版本号）
         uses: actions/checkout@v5
@@ -326,6 +347,13 @@ jobs:
             printf '预览待挂资产：\n'; printf '  %s\n' "${PREVIEW_ASSETS[@]}"
           fi
 
+          # 预览通道关闭时，正式草稿说明里不再提「另挂在预览 Release」（那样会误导去找不存在的草稿）
+          if [ "$PREVIEW_ENABLED" = "true" ]; then
+            PREVIEW_NOTE="- Vue 3.6 预览通道不在这里：它挂在自己的 pre-release（${PTAG}），更新器不会把预览版推给正式版用户"
+          else
+            PREVIEW_NOTE="- 本次构建未生成 Vue 3.6 预览通道（已关闭）"
+          fi
+
           # 空字符串 = 该标签还没有任何发布
           EXISTS=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo "")
           if [ -z "$EXISTS" ]; then
@@ -340,7 +368,7 @@ jobs:
           - 提交：${GITHUB_SHA}
           - 流水线：${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
           - 资产：安装包（ClassNest-Setup-*-win-x64.exe）、免安装版（ClassNest-Portable-*-win-x64.zip）、源码（ClassNest-Source-*.zip），各附 SHA-256
-          - Vue 3.6 预览通道不在这里：它挂在自己的 pre-release（${PTAG}），更新器不会把预览版推给正式版用户
+          ${PREVIEW_NOTE}
           - 已通过：版本号一致性、ESLint、单元 + 行为快测、冒烟测试
 
           人工核对安装包与更新说明后，再在 GitHub 上手动发布。"
@@ -354,8 +382,11 @@ jobs:
 
           # Vue 3.6 预览通道：独立草稿 + prerelease 标记。生成后仍留在 draft，
           # 什么时候公开由人决定；即使公开，/releases/latest 也不会选中它。
-          if [ ${#PREVIEW_ASSETS[@]} -eq 0 ]; then
-            echo "::warning::未找到 release36 产物，跳过 Vue 3.6 预览草稿（不影响正式通道）"
+          # 预览通道关闭时整段跳过（代码保留，恢复只需 gh variable set PREVIEW_CHANNEL_ENABLED true）
+          if [ "$PREVIEW_ENABLED" != "true" ]; then
+            echo "预览通道已关闭（PREVIEW_CHANNEL_ENABLED 未设），跳过 Vue 3.6 预览草稿；正式草稿不受影响"
+          elif [ ${#PREVIEW_ASSETS[@]} -eq 0 ]; then
+            echo "::warning::预览通道已开但未找到 release36 产物，跳过 Vue 3.6 预览草稿（不影响正式通道）"
           else
             PEXISTS=$(gh release view "$PTAG" --json isDraft --jq '.isDraft' 2>/dev/null || echo "")
             if [ -z "$PEXISTS" ]; then

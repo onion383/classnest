@@ -1,4 +1,6 @@
 {
   "schema": 1,
-  "entries": {}
+  "entries": {
+    "0.1.0": "sha256:ad679c4157f2bac2c1d8eda16f55f9ed9d95b64d44301213be97b9ffce4c9cf4"
+  }
 }

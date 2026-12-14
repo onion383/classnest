@@ -195,6 +195,7 @@
             </div>
             <!-- 更新状态紧跟版本号：先给结论，再展示许可与版权信息 -->
             <div class="mt-3 text-xs font-medium" :class="statusClass">{{ statusText }}</div>
+            <div class="mt-2"><button @click="openReleasesPage" class="px-2 py-0.5 text-xs text-primary">查看发布页</button></div>
             <div class="mt-1 text-xs text-text-muted">开源许可：MIT</div>
             <div class="mt-1 text-xs text-text-muted">Copyright &copy; 无聊的小洋葱 2026</div>
 

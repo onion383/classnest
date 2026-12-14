@@ -870,7 +870,8 @@ async function pickDir() {
 // 修改 / 重置共用同一条落盘路径：校验、错误文案、失败标志、门控完全一致。
 // 重置走这里即可（默认目录由 GET_DATA_DIRECTORIES 给出）；不用 RESET_DATA_DIR ——
 // 那条会清内存主密钥，是恢复流程专用。
-async function applyDataDir(target, failLabel) {
+// successHint 只定制成功文案：重置要说「已改回默认目录」，修改维持通用口径。
+async function applyDataDir(target, failLabel, successHint) {
   if (!target) return
   errorMsg.value = ''
   storageHint.value = ''
@@ -880,7 +881,7 @@ async function applyDataDir(target, failLabel) {
     const res = await window.electron.invoke(INVOKE.SET_INITIAL_DATA_DIR, { dataDir: target })
     if (res && res.ok) {
       dirs.value = { ...dirs.value, dataDir: res.dataDir }
-      storageHint.value = res.changed ? '数据目录已更新' : '目录未变化'
+      storageHint.value = successHint || (res.changed ? '数据目录已更新' : '目录未变化')
     }
   } catch (err) {
     // Electron 把主进程抛的 Error 包成 "Error invoking remote method ...: Error: <原因>"，
@@ -896,7 +897,7 @@ async function changeDataDir() {
   if (picked) await applyDataDir(picked, '数据目录修改失败')
 }
 async function resetDataDir() {
-  await applyDataDir(dirs.value.defaultDataDir, '重置默认目录失败')
+  await applyDataDir(dirs.value.defaultDataDir, '重置默认目录失败', '目录已改回默认目录')
 }
 // ---------- 学期 ----------
 // 预填推荐日期：日期口径由后端 autoSemester() 唯一决定（设置页「增加学期」用的也是它），

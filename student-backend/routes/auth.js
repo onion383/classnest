@@ -572,19 +572,27 @@ router.post('/register/confirm', async (req, res) => {
 // ---------------------------------------------------------------------------
 // 按恢复词在本机已登记账号中定位：恢复词本身就是凭证，所以忘记账号时可以只凭恢复词恢复。
 // 隐私库用恢复词直接试解锁（词不对会抛错）；非隐私库打开后比对 users.recovery_hash。
+// registry 一库一行 = 一班一行：同一账号有两个班就有两条记录、username 相同。
+// 恢复词是账号级的，两个班必然同时命中 —— 必须按账号去重，否则单账号多班会被
+// 误判成「多个账号匹配」而要求填账号（找回密码页根本没有账号输入框 → 死胡同）。
+// 与前端 groupLocalAccounts 的按账号分组同口径（本机恢复路径早已处理，这里补上）。
+function pushUniqueAccount(hits, username) {
+  if (username && !hits.includes(username)) hits.push(username);
+}
+
 function findAccountsByPhrase(phrase) {
   const normalized = normalizePhrase(phrase);
   const hits = [];
   for (const rec of dbManager.registryList()) {
     try {
       if (rec.protect === 1) {
-        if (dbManager.resolveByUsername(rec.username, { mnemonic: phrase })) hits.push(rec.username);
+        if (dbManager.resolveByUsername(rec.username, { mnemonic: phrase })) pushUniqueAccount(hits, rec.username);
         continue;
       }
       const resolved = dbManager.resolveByUsername(rec.username);
       if (!resolved) continue;
       const row = userStore.findByUsername(resolved.conn, rec.username);
-      if (row && row.recovery_hash && verifyRestoreHash(normalized, row.recovery_hash)) hits.push(rec.username);
+      if (row && row.recovery_hash && verifyRestoreHash(normalized, row.recovery_hash)) pushUniqueAccount(hits, rec.username);
     } catch (_) { /* best-effort: 打不开 / 词不匹配：跳过 */ }
   }
   return hits;
@@ -691,3 +699,4 @@ router.post('/recover-password', async (req, res) => {
 module.exports = router;
 // 供单测真跑建库后定位逻辑（路由函数本身不好在无 Express 环境下调用）
 module.exports.resolveCreatedAccount = resolveCreatedAccount;
+module.exports.pushUniqueAccount = pushUniqueAccount;

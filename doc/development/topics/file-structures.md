@@ -114,7 +114,7 @@ flowchart LR
 
 图中没有回指的箭头：产品代码不引用 `testjs/`，后端不引用前端源码，渲染层不直接拿 Node 能力。测试可以读产品代码，是因为它要跑真实实现；反过来引用会让打包产物带上测试代码。
 
-### 2. 账号备份包（v5）
+### 2. 账号备份包
 
 一个账号一个包，包内按班级分目录：
 
@@ -140,9 +140,9 @@ flowchart LR
 
 | 字段 | 内容 |
 | --- | --- |
-| `version` | 固定 `5`；不是 5 的包在解包阶段直接拒绝，提示「请用新版导出账号备份」 |
+| `version` | 当前 `1`（发布前归零的基线，见 `backupArchive.BUNDLE_VERSION`）；读包按区间校验：低于 `MIN_VERSION` 提示重新导出，高于 `CURRENT_VERSION` 提示升级程序。**前端判断要不要口令不看这个数**，看的是下面这些结构标记 |
 | `username` / `slug` | 账号名与默认班标识（后者只用于展示，恢复按 `classes[]` 走） |
-| `account` | `username` / `passwordHash`（登录口令哈希）/ `role` |
+| `account` | `username` / `passwordHashOmitted: true`（不把口令哈希带进包）/ `level` / `role` |
 | `classes[]` | 每班一条：`slug`、`className`、`encrypted`、`registry`（整行登记：班名、`protect`、密码与恢复词包裹、KDF 盐与参数、账号归属） |
 | `classes[].key` 或 `classes[].wrappedByPassword` | 库钥匙的两种携带形态，见下表 |
 | `prefs` | 账号偏好白名单 + 登录保持天数 |
@@ -284,7 +284,7 @@ flowchart TD
 ## 验证与注意事项
 
 - 改数据目录布局时只改 [`dbManager.paths.js`](../../../student-backend/dbManager/dbManager.paths.js)，并同步 [security.md](./security.md) 第 5 节的树；运行 `npm run lint`，以及 `storage/` 下与路径相关的单测。
-- 改备份包结构时同步 [`backupArchive.js`](../../../student-backend/services/backupArchive.js)、[`exportVerify.js`](../../../student-backend/services/exportVerify.js)（导出自检）与 [`bundleRestore.js`](../../../student-backend/services/bundleRestore.js) 三侧，并跑 [`zip-bundle`](../../../testjs/units/storage/zip-bundle.test.js)、[`backup-archive`](../../../testjs/units/backend/backup-archive.test.js)、[`export-verify`](../../../testjs/units/backend/export-verify.test.js)、[`bundle-restore`](../../../testjs/units/storage/bundle-restore.test.js)、[`restore-shared-dirs`](../../../testjs/units/backend/restore-shared-dirs.test.js)、[`zip64`](../../../testjs/units/storage/zip64.test.js) 与 `unzip-*` 相关单测；`version` 升号必须让老包在解包阶段被拒，不允许静默兼容。
+- 改备份包结构时同步 [`backupArchive.js`](../../../student-backend/services/backupArchive.js)、[`exportVerify.js`](../../../student-backend/services/exportVerify.js)（导出自检）与 [`bundleRestore.js`](../../../student-backend/services/bundleRestore.js) 三侧，并跑 [`zip-bundle`](../../../testjs/units/storage/zip-bundle.test.js)、[`backup-archive`](../../../testjs/units/backend/backup-archive.test.js)、[`export-verify`](../../../testjs/units/backend/export-verify.test.js)、[`bundle-restore`](../../../testjs/units/storage/bundle-restore.test.js)、[`restore-shared-dirs`](../../../testjs/units/backend/restore-shared-dirs.test.js)、[`zip64`](../../../testjs/units/storage/zip64.test.js) 与 `unzip-*` 相关单测；`version` 变动走 `backupArchive.js` 的 `MIN_VERSION` / `CURRENT_VERSION` 区间校验：低于下限提示重新导出、高于上限提示升级程序，两个方向文案分开，不静默兼容。**前端摆哪些口令框不看这个数**，看 `classes[]` / `packageEncrypted` 这些结构标记。
 - 改导出表清单时同步 `TABLES`（键、显示名、拼音首字母、行数口径）与 [`DataExportPanel.vue`](../../../student-frontend/src/components/data-manage/DataExportPanel.vue) 的默认勾选，跑 [`data-export-tables`](../../../testjs/units/storage/data-export-tables.test.js) 与 [`data-export-zip`](../../../testjs/units/storage/data-export-zip.test.js)。
 - 新增篇首目录树或搬动代码文件后，跑 `node testjs/tools/doc-trees.mjs` 刷新各篇「本篇涉及的文件」，再跑 `npm run docs:verify`。
 - **红线**：`slug` 白名单不得放宽；`.restore-*` 与 `.bak-*` 不得进入任何包；`album-thumbs` 不入包但必须写进 `manifest.omitted`；`bundle.json` 必须是第一个条目且不压缩（前端只读开头 64KB 判断要不要口令）；导出条目名不得携带路径分隔符。

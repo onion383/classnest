@@ -134,7 +134,7 @@ flowchart LR
 
 ### 6. 备份与加密转换
 
-- 备份包 v2：`encrypted` 标记来源是否加密库；`key`（明文库钥匙）/ `wrappedByPassword` / `wrappedByMnemonic` 三选一，`decryptBundleKey` 按「明文 key → 密码 → 助记词」顺序尝试。
+- 账号备份包（v1 基线）：`classes[]` 逐班记 `encrypted` 与该班库钥匙的携带形态——`key`（明文随包）/ `wrappedByPassword` / `wrappedByMnemonic`；`decryptBundleKey` 按「明文 key → 密码 → 助记词」顺序尝试。前端只读开头 64KB 看这些结构标记决定摆哪些口令框，不依赖包版本号。
 - `convertDbEncryption(slug, encrypt, onProgress)` 严格顺序：关连接 → 退 WAL → 完整性预检 → 备份 → rekey → 转换后校验 → 回写登记 → 删备份；任一步失败从备份回滚，不留中间态。接口以 NDJSON 流上报步骤进度。
 - 删除账号不清理共享目录（`uploads/`、缩略图、回收站）。
 

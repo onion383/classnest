@@ -82,9 +82,9 @@
 | [`topics/design-and-interaction.md`](./topics/design-and-interaction.md) | 界面设计与交互：桌面感基线、主题令牌与按需加载、base / glass / glass2 三套主题、日夜模式与切换时序、动画时长/缓动/场景清单、图标体系、界面与弹窗排版、交互规范与红线 |
 | [`topics/security.md`](./topics/security.md) | 安全：架构分层与威胁局限、账号等级（plain/nopass/password/privacy）、回环 HTTP 加密握手、后端鉴权与清洗、网页隔离、AI 权限隔离、本地/账号/缓存文件结构、npm 风险与替换、更新完整性 |
 | [`topics/data-structures-and-algorithms.md`](./topics/data-structures-and-algorithms.md) | 数据结构与算法：多账号与多班级库的绑库、切班、会话时限与跨库补偿、表的语义分层、外键 10 条与 5 条父子链及两处刻意留空、写路径调用链、原子性三层边界、撤销记录与方向 CAS、智能排表的共性骨架与特殊条件、分组装箱 |
-| [`topics/file-structures.md`](./topics/file-structures.md) | 文件结构：源码按运行位置分层与命名规则、账号备份包 v5（`bundle.json` / `manifest.json` / `classes/<slug>/`）、批量导出包（一表一文件 + 收据目录）、本地数据目录四层与按 `slug` 分桶 |
+| [`topics/file-structures.md`](./topics/file-structures.md) | 文件结构：源码按运行位置分层与命名规则、账号备份包（`bundle.json` / `manifest.json` / `classes/<slug>/`）、批量导出包（一表一文件 + 收据目录）、本地数据目录四层与按 `slug` 分桶 |
 | [`topics/complex-flows.md`](./topics/complex-flows.md) | 复杂链路：全局搜索（十个源、分页取代阈值、同步驱动的排序取舍）、相册扫描（两阶段、断点续扫、缩略图缓存与清扫、预览配额）、窗口体系（五个角色、桌面层 z 序、跨窗口扇出）、批量导入（同名选人、单事务、指纹幂等） |
-| [`topics/published-contract.md`](./topics/published-contract.md) | 已发布契约：32 张物理表 / 15 个视图 / 39 个中文业务列 / 7 个 MCP 工具名 / 备份包 bundle v5 与 manifest v3；「允许新增哪些、禁止删除哪些」的判断表，以及改名 / 换类型的唯一路径（新建 + 迁移搬数据 + 旧列留一个大版本） |
+| [`topics/published-contract.md`](./topics/published-contract.md) | 已发布契约：32 张物理表 / 15 个视图 / 39 个中文业务列 / 7 个 MCP 工具名 / 备份包 bundle v1 与 manifest v3；「允许新增哪些、禁止删除哪些」的判断表，以及改名 / 换类型的唯一路径（新建 + 迁移搬数据 + 旧列留一个大版本） |
 
 ### 2.6 依赖
 

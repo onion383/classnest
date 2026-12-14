@@ -12,7 +12,7 @@
 | [performance.md](./performance.md) | 测量 | 启动全链路与计时口径、内存采样、前后端优化、打包体积、测量方法与复测条件 |
 | [build-and-branches.md](./build-and-branches.md) | 流程 | 打包全流程、`afterPack` 剔除规则、Inno Setup 产物、Vue 3.6 / 3.5 双分支、CI/CD 流水线与草稿发布 |
 | [data-structures-and-algorithms.md](./data-structures-and-algorithms.md) | 机制 | 多账号与多班级库的定位、切班与会话时限、跨库补偿、表语义分层与外键 5 条父子链、写路径与原子性三层边界、撤销子系统、三个智能排表算法与装箱 |
-| [file-structures.md](./file-structures.md) | 机制 | 源码按运行位置分层与命名规则、账号备份包 v5 的条目与清单校验、批量导出包的一表一文件与收据目录、本地数据目录四层与备份映射 |
+| [file-structures.md](./file-structures.md) | 机制 | 源码按运行位置分层与命名规则、账号备份包的条目与清单校验、批量导出包的一表一文件与收据目录、本地数据目录四层与备份映射 |
 | [complex-flows.md](./complex-flows.md) | 机制 | 四条跨段链路：全局搜索的分页与多源口径、相册扫描的两阶段与缩略图账本、五个窗口角色与桌面层 z 序、批量导入的认人与幂等 |
 | [published-contract.md](./published-contract.md) | 规范 | 发布后不可动的名字：32 表 / 15 视图 / 39 中文列 / 7 个 MCP 工具 / 备份包版本；允许新增哪些、禁止删除哪些，改名与换类型的唯一路径 |
 

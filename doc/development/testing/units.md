@@ -128,7 +128,7 @@ classnest/
         │   ├── contract.test.js  # 已发布契约冻结（tableRegistry 的 CONTRACT）：32 表 / 15 视图 / 39 中文列 / 7 MCP 工具名只允许新增、不允许删除或重命名，备份包版本与实现一致；另含 JSON_VERSION 登记守卫（ai_settings 的 *_json 列 + 源码 packJson 的字面量键）
         │   ├── diff-schema.test.js  # converge 对账的判定语义真跑：缺表/缺列/缺索引/缺视图 + 同名类型冲突；放宽 hasView 判定的变异反证
         │   ├── batch-delete.test.js  # 批量删除端点（v6 · 1-8）：一次 POST 删 N 条、position 重排、脏 id 整批回滚、minCount 不绕过、单条 DELETE 保留
-        │   ├── backup-archive.test.js  # v5 账号包的写包器「带全了哪些东西」（manifest 不带版本号；N2-02）：库三件套（含 -wal / -shm）+ 长期…
+        │   ├── backup-archive.test.js  # 账号包的写包器「带全了哪些东西」（manifest 不带版本号；N2-02）：库三件套（含 -wal / -shm）+ 长期…
         │   ├── export-verify.test.js  # 导出转正闸：真写包再真回读，清单篡改 / 库截断 / 容器口令错都挡下；摘掉 integrity_check 的变异反证
         │   ├── backup-mutex.test.js  # 导出 / 恢复互斥（v11 · INCR-06 / INCR-13）：第二个人拿不到且知道谁在跑、跨类型也互斥、释放幂等不误删后来者的锁
         │   ├── backup-restore.test.js  # 还原侧的「允许动现有文件的时机」：解包与逐项校验先做完（缺项 / 内容被改 / 名字不安全都…
@@ -144,7 +144,7 @@ classnest/
         │   ├── overview-endpoints.test.js  # 座位/值日首屏概览（P3-15）：overview 与各单端点逐字段一致、名册只含 id/姓名/学号、前端首屏 1 请求且失败回退
         │   ├── receipt-kind.test.js  # 收据 Office 文件打不开（4-1）：校验层按魔数分出 ooxml / ole，落库前必…
         │   ├── restore-bak-wal.test.js  # 恢复失败回滚壳必须含 WAL 尾页（D-027）：evictConn 前留底侧车、回滚按同 basename 落位重放；真跑 + 落位变异反证
-        │   ├── restore-bundle.test.js  # v2 恢复的完整性预检（V4-B05-13）：先写临时文件 → integrity_chec…
+        │   ├── restore-bundle.test.js  # 恢复的完整性预检（V4-B05-13）：先写临时文件 → integrity_chec…
         │   ├── save-outcome.test.js  # save-file 三态判定（V5-002）：ok / fail / canceled 互斥…
         │   ├── schema-foreign-keys.test.js  # 外键声明（N2-03 第一步）：10 处 ON DELETE CASCADE 齐全、3 处（c…
         │   ├── search-limits.test.js  # 全局搜索分页（P3-08）：根因是没有分页而非上限太小 —— LIMIT ? OFFSET …
@@ -333,7 +333,7 @@ classnest/
         │   └── security-level-hash-sync.test.js  # 切换安全等级同步权威凭证（1-12 / #5a）
         ├── storage/
         │   ├── blob-error.test.js  # 二进制下载失败体归一（A4-01）：responseType:'blob' 时 4xx 的 …
-        │   ├── bundle-restore.test.js  # v3 包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时都不许把本机目录清空；替换与…
+        │   ├── bundle-restore.test.js  # 账号包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时都不许把本机目录清空；替换与…
         │   ├── files-container.test.js  # 照片/收据原件导出加密容器（X-07 B）
         │   ├── unzip-actual-total.test.js  # 解压实际流出字节的跨条目总量闸（D-033）：声明体积可伪造，跨条目累计拦合计写爆磁盘
         │   ├── data-export-zip.test.js  # 数据导出 /api/data/zip 的流式打包（v6 · P2-01）：①收据按磁盘路径流…
@@ -520,14 +520,14 @@ classnest/
 | [`arrange-grid-boundary.test.js`](../../../testjs/units/seat/arrange-grid-boundary.test.js) | 智能排表弹窗的「网格 ↔ dense」边界：库里 `seats` 是网格（走廊是真实列），算法按 dense 下标工作，出入两向都必须映射，不能把走廊当座位 | 纯函数；4 条用例 |
 | [`auth-register-resolve.test.js`](../../../testjs/units/account/auth-register-resolve.test.js) | 注册建库后定位新账号的窄窗口（V9-K03-05）：`resolveByUsername` 偶发 null 曾直接解引用 → 500 且留半成品库。真跑抽出的纯函数（可注入 fake manager）：重试一次成功、仍失败回滚建库并抛明确错误；3 条用例含「去掉重试」「不回滚」两条变异反证 | CJS 真跑 + `loadMutated` 变异反证 |
 | [`auth-sync.test.js`](../../../testjs/units/account/auth-sync.test.js) | 跨窗口登录态同步（v6 · 2-3b）：按「账号 + 库 + 会话」判身份，滑动续期不算换人（否则每次续期都误清缓存）；换号/登出先换代次再广播；三个窗口入口都必须走 `installAuthSync` | 前端 ESM 动态 `import()`；8 条用例 |
-| [`backup-archive.test.js`](../../../testjs/units/backend/backup-archive.test.js) | v5 账号包的写包器「带全了哪些东西」（manifest 不带版本号；N2-02）：库三件套（含 `-wal` / `-shm`）+ 长期记忆 + 五个目录 + 清单；缩略图不入包但必须写进 `omitted` | 临时目录 + 真 `writeBundle`；2 条用例 |
+| [`backup-archive.test.js`](../../../testjs/units/backend/backup-archive.test.js) | 账号包的写包器「带全了哪些东西」（manifest 不带版本号；N2-02）：库三件套（含 `-wal` / `-shm`）+ 长期记忆 + 五个目录 + 清单；缩略图不入包但必须写进 `omitted` | 临时目录 + 真 `writeBundle`；2 条用例 |
 | [`export-verify.test.js`](../../../testjs/units/backend/export-verify.test.js) | **导出转正闸**（你拿到的包往往是唯一副本）：真写包再真回读，好包放行；manifest 哈希被改、库被截断但清单一致、加密容器口令错都被挡下；变异反证摘掉逐班 `integrity_check` 后坏库放行 → 判据必须红；路由接线锁「校验 → setHeader → 推流」顺序与 `EXPORT_VERIFY_FAILED` 错误码 | 临时目录 + 真 `writeBundle` + 真 SQLite + `loadMutated`；7 条用例 |
 | [`backup-mutex.test.js`](../../../testjs/units/backend/backup-mutex.test.js) | 导出 / 恢复互斥（v11 · INCR-06 / INCR-13）：占锁期间第二个人拿不到且提示要说出「谁在占用」、导出与恢复跨类型也互斥、`release` 幂等（重复释放不能删掉后来者的锁）；恢复进行中还要真跑写闸中间件 —— 写请求 503、读请求放行、恢复自身两个 POST 入口放行、导出占锁不挡写。缺互斥的后果不是慢，而是「包是拼起来的」——两次导出交错会产出「主库来自 A 次、WAL 来自 B 次」的组合 | 真跑锁状态机 + 真跑中间件 + 变异反证 + 路由接线；9 条用例 |
 | [`backup-restore.test.js`](../../../testjs/units/backend/backup-restore.test.js) | 还原侧的「允许动现有文件的时机」：解包与逐项校验先做完（缺项 / 内容被改 / 名字不安全都在这步失败），校验通过才换目录，旧目录改名 `.bak-<stamp>` 不删。v11 · INCR-07 补：跨卷（`EXDEV`）时退化成复制再删源，且替换中途失败必须把旧目录自还原（调用方的 `done` 里还没有这一项，不自还原就永久少掉这个目录） | 临时目录 + 真 zip + patch `fs.renameSync` 造 EXDEV/EPERM；11 条用例 |
 | [`backup-wal-roundtrip.test.js`](../../../testjs/units/backend/backup-wal-roundtrip.test.js) | 备份一致性真库往返（v8 · 5-1 / N2-01）：连接常开 + WAL 尾页复现「刚编辑就备份」生产常态——① 导出前 `checkpointForBackup` 把尾页并回主库，只拷主库仍能读到最近提交；② checkpoint 失败退回三件套时恢复侧落位并回放 `srcWal`，WAL 里的提交不丢。生产修复已在 fc41e39 落地，本测试是行为守卫（SQLite online backup API 因加密库目标不带 key 被否决，见 snapshot.js 注释） | 真库 + 常驻连接 + WAL 尾页；2 条用例 |
 | [`undo-cascade-same-tx.test.js`](../../../testjs/units/backend/undo-cascade-same-tx.test.js) | 级联删除与撤销登记同事务（v8 · 5-2 / Q2-01）：服务端 `deleteStudentCascade` 把七处清理 + 删学生 + `undoStore.push` 收进一个事务，① 删除后 `undo_history` 立即可见（无第二次请求）、② 让撤销 INSERT 失败则七处一起回滚、③ 前端消费响应 `undoId` 不再二次登记 | 真内存库 + 故障注入 + 接线断言；3 条用例 |
 | [`blob-error.test.js`](../../../testjs/units/storage/blob-error.test.js) | 二进制下载失败体归一（A4-01）：`responseType:'blob'` 时 4xx 的 `data` 也是 Blob，必须还原成对象，既有 `err.response?.data?.error` 才能拿到后端原因 | 前端 ESM 动态 `import()`；4 条用例 |
-| [`bundle-restore.test.js`](../../../testjs/units/storage/bundle-restore.test.js) | v3 包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时**都不许**把本机目录清空；替换与备份目录成对，失败不留一半。另含 v11 · V11-Q-07：加密包的 AI 长期记忆在 `files.bin` 里，恢复端要从容器解出来再写回（读不到 = 加密导出静默丢记忆），容器里没有记忆时不许把本机记忆写成空。v11 再补三条失败语义：磁盘余量不足在动数据之前中止（INCR-11）、记忆文档随库一起回滚（INCR-08）、失败时给出「卡在哪个班 / 哪几个班已撤回」的明细并回滚账号行（Q-06） | 临时目录 + 真包 + 假 dbManager（真存记忆与 accounts 行）；48 条用例 |
+| [`bundle-restore.test.js`](../../../testjs/units/storage/bundle-restore.test.js) | 账号包落盘的四种坏情况：包里缺某目录 / 坏包 / 缺库文件时**都不许**把本机目录清空；替换与备份目录成对，失败不留一半。另含 v11 · V11-Q-07：加密包的 AI 长期记忆在 `files.bin` 里，恢复端要从容器解出来再写回（读不到 = 加密导出静默丢记忆），容器里没有记忆时不许把本机记忆写成空。v11 再补三条失败语义：磁盘余量不足在动数据之前中止（INCR-11）、记忆文档随库一起回滚（INCR-08）、失败时给出「卡在哪个班 / 哪几个班已撤回」的明细并回滚账号行（Q-06） | 临时目录 + 真包 + 假 dbManager（真存记忆与 accounts 行）；48 条用例 |
 | [`files-container.test.js`](../../../testjs/units/storage/files-container.test.js) | 照片/收据加密容器（X-07 B）：外层看不到文件名与明文、口令错误或密文被改一律 GCM 失败、导出加密时照片不进明文目录。v11 · V11-Q-07 补：AI 长期记忆（文本条目）也必须进容器 —— 外面既看不到内容也看不到条目名，正确口令能解回原路径；守卫变异（抹掉加密分支 / 加密支漏掉记忆）各红。v11 · INCR-04 补：认证通过前不落明文 —— patch `fs.createWriteStream` 证明错口令时一个临时文件都没创建 | 真 scrypt + 真 AES-GCM + 变异反证；10 条用例 |
 | [`unzip-actual-total.test.js`](../../../testjs/units/storage/unzip-actual-total.test.js) | **解压实际流出字节的跨条目总量闸**（V9-K05-02 / D-033）：ZIP 头声明体积可伪造、单条目闸每条重置，N 个条目合计写爆磁盘。真跑 `loadMutated` 把总量阈值调到 10 字节并去掉声明闸，三个各 6 字节的条目第三个必被拒；变异反证删掉累计那行 → 三条目全过 → 红 | `loadMutated` 真编译 + 真解压；正常路径与变异反证 |
 | [`context-menu-exclusive.test.js`](../../../testjs/units/ui/context-menu-exclusive.test.js) | 右键菜单互斥：座位页行标签与列头是**两个组件实例**，只能靠模块级登记表让新菜单把旧菜单关掉 | 前端 ESM 动态 `import()`；4 条用例 |
@@ -569,7 +569,7 @@ classnest/
 | [`overview-endpoints.test.js`](../../../testjs/units/backend/overview-endpoints.test.js) | 座位/值日首屏概览（P3-15）：`/seats/overview` 与三个单端点、`/duty/overview` 与四个单端点逐字段一致；名册只含 id/姓名/学号；两个前端首屏只发 1 个请求且失败回退单端点 | 内存库 + 真 router；4 条用例 |
 | [`receipt-kind.test.js`](../../../testjs/units/backend/receipt-kind.test.js) | 收据 Office 文件打不开（4-1）：校验层按魔数分出 `ooxml` / `ole`，落库前必须归一成 `office`，前端 `viewMode` 同时兼容旧值 | 内存库 + 真 router；4 条用例 |
 | [`restore-bak-wal.test.js`](../../../testjs/units/backend/restore-bak-wal.test.js) | **恢复回滚壳的 WAL 尾页**（D-027 / V9-K01-03）：`evictConn(force)` 只 close、不保证 checkpoint，旧库尾页可能只在 `-wal`；修复在 evict 前留底侧车、回滚时按同 basename 落位重放。真跑明文库 + 常驻连接写尾页 → 恢复 → 回滚 → 独立连接读到最近提交；变异去掉落位则侧车不出现 | 真库 + 临时目录；2 条用例（含落位变异反证） |
-| [`restore-bundle.test.js`](../../../testjs/units/backend/restore-bundle.test.js) | v2 恢复的完整性预检（V4-B05-13）：先写临时文件 → `integrity_check` 通过才覆盖，坏包不许毁掉本来能用的旧库 | 临时目录；2 条用例 |
+| [`restore-bundle.test.js`](../../../testjs/units/backend/restore-bundle.test.js) | 恢复的完整性预检（V4-B05-13）：先写临时文件 → `integrity_check` 通过才覆盖，坏包不许毁掉本来能用的旧库 | 临时目录；2 条用例 |
 | [`save-outcome.test.js`](../../../testjs/units/backend/save-outcome.test.js) | `save-file` 三态判定（V5-002）：`ok` / `fail` / `canceled` 互斥，写盘失败不能被当成用户取消；前端对「失败」抛错、对「取消」返回空串 | 纯函数 + 前端 ESM；4 条用例 |
 | [`schema-foreign-keys.test.js`](../../../testjs/units/backend/schema-foreign-keys.test.js) | 外键声明（N2-03 第一步）：10 处 `ON DELETE CASCADE` 齐全、3 处（`cadres.parent_id` / 组员姓名 / 多态 `target_id`）故意不加；新建库立即受约束，旧库不回填也不报错 | 内存库；4 条用例 |
 | [`source-comment-drift.test.js`](../../../testjs/units/backend/source-comment-drift.test.js) | 源码注释与实现漂移（V12-06/07/08/43）：后端包根 `main` 真解析到入口、`foreignKeyProbe` 注释引用 `FK_DECLARATIONS` 单源不再写死条数、`date_src` 注释枚举与 `albumScan` 兜底同源、vite 构建注释的 Electron 主版本与 `package.json` 对齐；四条变异反证 | 真 `require.resolve` + 真模块读数 + 文件 URL 读源码；8 条用例 |

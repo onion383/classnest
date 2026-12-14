@@ -27,7 +27,7 @@ const { slug } = dbManager.createTeacher('restore-test', 'not-a-real-hash', 'tea
 dbManager.withDb(slug, () => { dbManager.current().prepare('SELECT 1').get() })
 
 const dbFile = () => {
-  // v2 布局：账号库都在 core/ 下；测试用的 sample-*.db 源文件仍放根目录，
+  // 当前布局：账号库都在 core/ 下；测试用的 sample-*.db 源文件仍放根目录，
   // 正好不会被这里的扫描误认成业务库。
   const core = path.join(DATA_DIR, 'core')
   const hit = fs.readdirSync(core).find((f) => f.endsWith('.db') && !f.includes('index'))
@@ -100,7 +100,7 @@ test('srcPath 反例：指向非 SQLite 文件同样被完整性校验挡住，�
 })
 
 test('srcPath 正例：直接复制磁盘文件恢复，不经过 base64', async () => {
-  // 2-11：v3 ZIP 解包出来的库就在磁盘上，走 srcPath 免得整库进 JS 堆
+  // 2-11：ZIP 解包出来的库就在磁盘上，走 srcPath 免得整库进 JS 堆
   const Database = require(path.join(BACKEND, 'node_modules', 'better-sqlite3-multiple-ciphers'))
   const sample = path.join(DATA_DIR, 'sample-src.db')
   const c = new Database(sample)

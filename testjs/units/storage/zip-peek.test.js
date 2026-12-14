@@ -15,7 +15,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 
 const { writeBundle } = require('../../../student-backend/services/backupArchive')
-const { peekBundleMeta, bundleNeedsSecret, bundleSecretFields, isEncryptedMeta, bundleNeedsNewPassword } = require('../../../student-frontend/src/utils/zipPeek.js')
+const { peekBundleMeta, bundleNeedsSecret, bundleSecretFields, isEncryptedClass, bundleNeedsNewPassword } = require('../../../student-frontend/src/utils/zipPeek.js')
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'zippeek-'))
 let seq = 0
@@ -40,39 +40,26 @@ async function makeZip(meta, { withBigFile = false } = {}) {
 
 const SLUG = '@a1b2c3d4e5f6'
 
+// 旧 v3 单班包夹具（明文库免密 / 钥匙随包 / wrappedBy*）已随兼容分支一起删除：
+// 后端只收 v1 账号包，那些场景由下面几条 v1 classes[] 用例覆盖。
 test('能读出声明的账号与库标识（不必读整个包）', async () => {
-  const blob = await makeZip({ version: 3, slug: SLUG, username: '张三', encrypted: true, key: 'K' }, { withBigFile: true })
+  const blob = await makeZip({
+    version: 1, slug: SLUG, username: '张三',
+    account: { username: '张三', level: 'password', passwordHashOmitted: true },
+    filesMode: 'plain', classes: [{ slug: SLUG, encrypted: false }],
+  }, { withBigFile: true })
   const meta = await peekBundleMeta(blob)
   assert.equal(meta.slug, SLUG)
   assert.equal(meta.username, '张三')
 })
 
-test('明文库包：不用任何口令', async () => {
-  const blob = await makeZip({ version: 3, slug: SLUG, username: '张三', encrypted: false, key: null })
-  assert.equal(bundleNeedsSecret(await peekBundleMeta(blob)), false)
-})
-
-test('加密库 + 钥匙明文随包：换机免密恢复，也不用口令', async () => {
-  const blob = await makeZip({ version: 3, slug: SLUG, username: '张三', encrypted: true, key: 'plain-key-in-package' })
-  assert.equal(bundleNeedsSecret(await peekBundleMeta(blob)), false)
-})
-
-test('只给了 wrappedByPassword：必须输密码', async () => {
-  const blob = await makeZip({ version: 3, slug: SLUG, username: '张三', encrypted: true, wrappedByPassword: { s: 1, i: 2, c: 'xx' } })
-  assert.equal(bundleNeedsSecret(await peekBundleMeta(blob)), true)
-})
-
-test('只给了 wrappedByMnemonic：也必须输（助记词）', async () => {
-  const blob = await makeZip({ version: 3, slug: SLUG, username: '张三', encrypted: true, wrappedByMnemonic: { s: 1, i: 2, c: 'xx' } })
-  assert.equal(bundleNeedsSecret(await peekBundleMeta(blob)), true)
-})
-
-test('encrypted 写成 0 / "0" 也算明文（与后端口径一致）', async () => {
+// isEncryptedClass 是账号包逐班判断的活代码（后端 bundleRestore.js 同源），口径 0/"0"/false = 明文。
+test('encrypted 写成 0 / "0" / false 也算明文（与后端口径一致）', () => {
   for (const v of [0, '0', false]) {
-    assert.equal(isEncryptedMeta({ encrypted: v }), false, `encrypted=${JSON.stringify(v)} 应判为明文`)
+    assert.equal(isEncryptedClass({ encrypted: v }), false, `encrypted=${JSON.stringify(v)} 应判为明文`)
   }
   for (const v of [1, '1', true, undefined]) {
-    assert.equal(isEncryptedMeta({ encrypted: v }), true, `encrypted=${JSON.stringify(v)} 应判为加密（未标注按加密，兼容旧包）`)
+    assert.equal(isEncryptedClass({ encrypted: v }), true, `encrypted=${JSON.stringify(v)} 应判为加密（未标注按加密，兼容旧包）`)
   }
 })
 
@@ -99,9 +86,11 @@ test('第一个条目不是 bundle.json → null（格式变了就别猜）', as
   assert.equal(await peekBundleMeta(blob), null)
 })
 
-test('v5 账号包：任一班要密码就显示密码框，任一班要助记词就显示助记词框', () => {
+// 账号包认 classes[] 结构、不认 version：真实产出的包版本已归零为 1。
+// 这两条夹具用 v1，正是线上真实形态（曾用 version:5，与后端 BUNDLE_VERSION=1 脱节而漏判）。
+test('v1 账号包：任一班要密码就显示密码框，任一班要助记词就显示助记词框', () => {
   const meta = {
-    version: 5,
+    version: 1,
     username: '张老师',
     classes: [
       { slug: '@aaaaaaaaaaaa', encrypted: true, wrappedByPassword: 'p' },
@@ -112,9 +101,9 @@ test('v5 账号包：任一班要密码就显示密码框，任一班要助记�
   assert.equal(bundleNeedsSecret(meta), true)
 })
 
-test('v5 账号包：全是明文库或钥匙明文随包 → 不用输任何口令', () => {
+test('v1 账号包：全是明文库或钥匙明文随包 → 不用输任何口令', () => {
   const meta = {
-    version: 5,
+    version: 1,
     classes: [
       { slug: '@aaaaaaaaaaaa', encrypted: false },
       { slug: '@bbbbbbbbbbbb', encrypted: true, key: 'plain-key' },
@@ -123,9 +112,61 @@ test('v5 账号包：全是明文库或钥匙明文随包 → 不用输任何口
   assert.deepEqual(bundleSecretFields(meta), { password: false, mnemonic: false })
 })
 
+// 归零前这条是 v5 专属：版本换成 1 后若还用 version===5 判账号包，就会掉进
+// 单班分支、误判成「两个口令框都要」。用 v1 真包形态钉死零口令，正是用户截图那个包。
+test('不加密账号包（v1、每班钥匙明文随包）：零口令框，不再多要密码/助记词', () => {
+  const meta = {
+    version: 1,
+    account: { username: '模拟测试账号', level: 'password' },
+    classes: [
+      { slug: '@aaa', encrypted: true, filesMode: 'plain', key: 'k1' },
+      { slug: '@bbb', encrypted: true, filesMode: 'plain', key: 'k2' },
+    ],
+  }
+  assert.deepEqual(bundleSecretFields(meta), { password: false, mnemonic: false },
+    '钥匙随包的账号包不该再要口令')
+  assert.equal(bundleNeedsSecret(meta), false)
+})
+
+// 真包端到端：上一条喂的是构造 meta，这条用后端 writeBundle（与真实导出同一个写包器）
+// 真写一个 v1 包，再走 peekBundleMeta 读开头。写包侧/读包侧对不上就会红 ——
+// 这次 bug 能溜过 CI，正是缺这条「真包」判据：夹具构造的 meta 和真实产出的包脱节。
+test('真包往返：writeBundle 写出的不加密账号包 → peek 判定零口令框', async () => {
+  const blob = await makeZip({
+    version: 1,
+    appVersion: '',
+    filesMode: 'plain',
+    packageEncrypted: false,
+    username: '模拟测试账号',
+    slug: '@00c3f811dc88',
+    account: { username: '模拟测试账号', passwordHashOmitted: true, level: 'password', role: 'teacher' },
+    classes: [
+      { slug: '@00c3f811dc88', className: '班级1', encrypted: true, filesMode: 'plain', key: 'k1' },
+      { slug: '@44282593f976', className: '班级2', encrypted: true, filesMode: 'plain', key: 'k2' },
+    ],
+    prefs: { days: 180 },
+  })
+  const meta = await peekBundleMeta(blob)
+  assert.ok(meta, '真实写出的包必须能 peek 到 bundle.json')
+  assert.equal(meta.version, 1)
+  assert.equal(meta.classes.length, 2)
+  assert.deepEqual(bundleSecretFields(meta), { password: false, mnemonic: false },
+    '真包往返后不该冒出口令框')
+  assert.equal(bundleNeedsSecret(meta), false)
+})
+
+// 删掉 v3/v4 单班兼容后：顶层 encrypted/key 那套口径不再认，结构不认识就保守要口令。
+// 变异反证见下面「认 classes 结构」用例。
+test('无 classes[] 的包（旧单班口径/结构不认识）：保守要口令，不误判免密', () => {
+  assert.deepEqual(bundleSecretFields({ version: 1, encrypted: true, key: 'legacy' }),
+    { password: true, mnemonic: true })
+  assert.deepEqual(bundleSecretFields({ version: 1, encrypted: false }),
+    { password: true, mnemonic: true })
+})
+
 // 明文/免密档不能被恢复流程偷偷升级成密码模式：
 // 包内档位说「免密」，前端就不能再摆新密码框、后端也不能写哈希。
-test('v5 包档位决定要不要设新登录密码：明文/免密跳过，密码/隐私要设', () => {
+test('账号包档位决定要不要设新登录密码：明文/免密跳过，密码/隐私要设', () => {
   for (const level of ['plain', 'nopass']) {
     assert.equal(bundleNeedsNewPassword({ account: { level } }), false, `${level} 档本来就没有登录密码`)
   }
@@ -153,7 +194,7 @@ function containerBlob(account) {
   return new Blob([Buffer.concat([Buffer.from('CNFC'), len, header, Buffer.alloc(64, 7)])])
 }
 
-test('v5 整包加密容器：peek 读头部档位，只显示导出密码框、明文库仍免密', async () => {
+test('整包加密容器：peek 读头部档位，只显示导出密码框、明文库仍免密', async () => {
   const meta = await peekBundleMeta(containerBlob({ username: '张三', level: 'plain' }))
   assert.equal(meta.packageEncrypted, true)
   assert.deepEqual(meta.account, { username: '张三', level: 'plain' })
@@ -169,11 +210,10 @@ test('[变异反证] 容器不看 packageEncrypted：两个口令框都冒出来
   const load = (code) => {
     const at = code.indexOf('export function bundleSecretFields')
     const body = code.slice(code.indexOf('{', at) + 1, code.indexOf('\n}', at))
-    return new Function('isEncryptedClass', 'isEncryptedMeta', `return function(meta){${body}};`)(
-      (c) => !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0'),
-      (m) => !!(m && m.encrypted !== false && m.encrypted !== 0 && m.encrypted !== '0'))
+    return new Function('isEncryptedClass', `return function(meta){${body}};`)(
+      (c) => !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0'))
   }
-  const meta = { version: 5, packageEncrypted: true, account: { level: 'plain' }, classes: [] }
+  const meta = { version: 1, packageEncrypted: true, account: { level: 'plain' }, classes: [] }
   assert.deepEqual(load(mutant)(meta), { password: true, mnemonic: true },
     '摘掉守卫后两个框都显示 —— 判据必须抓到')
 })

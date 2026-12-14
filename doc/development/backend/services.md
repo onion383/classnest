@@ -25,7 +25,7 @@ classnest/
 │   │   ├── aiWriteScope.js  # 只读 / 读写档的唯一判定点：合并 readonly_tables 与 closed_tab…
 │   │   ├── albumStore.js  # 相册索引 albums / album_photos：列表与封面、照片分页、索引复制与删除、…
 │   │   ├── authPolicy.js  # 登录保持天数
-│   │   ├── backupArchive.js  # 账号备份包 v5 写包器
+│   │   ├── backupArchive.js  # 账号备份包写包器
 │   │   ├── backupMutex.js  # 导出 / 恢复的进程内互斥：拿不到就 409 说清谁在跑，不排队
 │   │   ├── bcryptAsync.js  # 用户名规则
 │   │   ├── bundleRestore.js  # 备份包落盘还原
@@ -321,7 +321,7 @@ classnest/
 - **调用方**：`services/bundleRestore.js`（commit 前按库文件 + 待写目录字节数预检）。
 - **注意事项**：`statfs` 可注入仅用于真跑判据，产品路径一律用 `fs.statfsSync`；固定余量与安全系数是「刚好够也会 ENOSPC」的兜底，不是上限保护。
 
-#### [`services/backupArchive.js`](../../../student-backend/services/backupArchive.js) · 账号备份包 v5 写包器
+#### [`services/backupArchive.js`](../../../student-backend/services/backupArchive.js) · 账号备份包写包器
 - **定位**：整库备份包（ZIP：库 + 用户文件 + 清单）的**写包**实现（v6 · N2-02）。只写包，不碰还原。
 - **导出**：`writeBundle`、`extractAndVerify`、`replaceDir`、`restoreDirFromBackup`、`mergeDir`、`META_ENTRY` / `MANIFEST_ENTRY`、`ZIP64_LIMITS` 等。
 - **ZIP64（>4GB）**：写侧 `services/zipStream.js` 在条目/整包超 32 位时自动切 ZIP64（本地头 extra + 24 字节描述符 + EOCD64）；本模块的 `ZIP64_LIMITS` 统一解包闸（单条目 64GB / 总量 512GB）与上传上限（见 `routes/account.js` 的 multer），三处同源，避免「写得出来、恢复不了」。压缩炸弹防护靠「按实际写入字节算 + 超限中断」机制，不靠具体数字。
@@ -329,7 +329,7 @@ classnest/
 - **注意事项**：条目名一律过 `sanitizeEntryName`；`album-thumbs`（缩略图）是派生数据不入包，但**必须写进 `omitted`**，否则用户会以为备份漏了东西；`bundle.json` 放在第一个条目且 store 不压缩，前端 `zipPeek` 才能只读 64KB 判断要不要口令；`replaceDir` 跨卷（`EXDEV`，uploads 指到别的盘 / 临时目录与数据目录分盘）时退化成递归复制再删源，并且**旧目录改名成 `.bak` 之后任何一步失败都自带还原** —— 它抛了以后调用方的回滚清单里还没有这一项，不自还原就等于用户永久少掉这个目录。
 
 #### [`services/bundleRestore.js`](../../../student-backend/services/bundleRestore.js) · 备份包落盘还原
-- **定位**：把「已校验通过的 v5 账号包」落到磁盘的**唯一实现**，登录页离线恢复走这里（v11 · 两阶段提交）。
+- **定位**：把「已校验通过的账号包」落到磁盘的**唯一实现**，登录页离线恢复走这里（v11 · 两阶段提交）。
 - **导出**：`receiveAndVerify(file, body)`（外层是 CNFC 容器时先用 `body.password` 解出内层 zip，再解到 `.restore-<时间戳>` 并逐项校验，**不碰现有数据**）、`applyVerifiedAccountBundle({ tmpDir, meta, manifest, body, newPassword, newHash, verifyKeysOnly })`（阶段①全在临时目录解钥匙/写密码/解文件容器，阶段②才换库+换目录+写账号）。
 - **预检减负**：`verifyKeysOnly: true` 只解库钥匙验导出密码（几十字节），不解 `files.bin`、不开临时库、不落盘；大库最重的解密只在真正恢复时跑一遍。代价是「包被篡改/库文件损坏」要等恢复时才报，口令错仍当场发现。
 - **注意事项**：不做旧包兼容（只硬拒 `passwordHashOmitted` / `filesMode` 两项，`account.level` 是偏好字段不是兼容标记）；`account.level` 为 `plain` / `nopass` 时不写任何密码，恢复后仍是免密档，不能偷偷升级成密码模式；整库被换掉后必须同步失效列缓存（`ai.helpers` 反向引用是刻意保留的一处）；失败时清理临时目录，不在数据目录留 GB 级残骸。

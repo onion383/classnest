@@ -1,5 +1,5 @@
 // =========================================================================
-// bundle-restore.test.js —— v3 备份包落盘：能测的必须测到，因为它动的是整库 + 全部文件
+// bundle-restore.test.js —— 账号备份包落盘：能测的必须测到，因为它动的是整库 + 全部文件
 //
 // 事故面（这条链路最怕的四种）：
 //   ① 包里没有某个目录 → 把本机那个目录清空（「只含库文件的小包」= 收据全丢）
@@ -413,9 +413,9 @@ test('dropTmp 同时清临时目录与上传文件，且对 null 不抛', () => 
 })
 
 // ---------------------------------------------------------------------------
-// ④-b v5 账号包：两个班一次恢复，班名/隐私标记/账号凭证/偏好一起落位
+// ④-b 账号包：两个班一次恢复，班名/隐私标记/账号凭证/偏好一起落位
 // ---------------------------------------------------------------------------
-test('v5 账号包：两个班一次恢复，registry 整行与账号凭证不再靠首次登录补', async () => {
+test('账号包：两个班一次恢复，registry 整行与账号凭证不再靠首次登录补', async () => {
   calls.length = 0
   const slugs = ['@aaaaaaaaaaaa', '@bbbbbbbbbbbb']
   const src = dir('account-src')
@@ -545,7 +545,7 @@ test('接线：离线入口在动数据之前卡住 slug 格式与覆盖确认',
   // 所以格式校验必须在落盘之前 —— 不能指望下游 restoreBundle 兜底（那是最后一道）。
   assert.match(head, /\^@\[0-9a-f\]\{12\}\$/, '缺少 slug 格式校验：恶意包里可以写 ../../ 之类')
   assert.match(head, /needConfirm/, '缺少覆盖确认：本机已有同账号时不许静默覆盖')
-  // v5 改为整行落位保住 protect / 隐私包裹，不再用主密钥重新包裹而降级。
+  // 账号包走整行落位保住 protect / 隐私包裹，不再用主密钥重新包裹而降级。
   const svc = fs.readFileSync(abs('student-backend/services/bundleRestore.js'), 'utf8')
   assert.match(svc, /buildRegistryRow\(c, username, dbKey, encrypted\)/, '落库必须走整行构造')
   assert.match(svc, /wrapped_key: protect \?/, '隐私班不能落主密钥包裹')

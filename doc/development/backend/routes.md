@@ -147,13 +147,10 @@ flowchart TD
 
 | 方法 | 路径 | 处理要点 |
 | --- | --- | --- |
-| POST | `/export` | 导出备份包（v2：加密库 + 登记信息，整包 base64 一次返回） |
-| POST | `/export-zip` | 导出备份包 v5（ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令/新登录密码，含 `account.level`）。明文库勾选加密时改为整包 CNFC 容器（独立口令、头部带账号/档位），不再逐目录塞 `files.bin`。**转正闸**：先写临时文件，用恢复端同一份 `extractAndVerify` 回读 + 逐班 `integrity_check` + 加密容器 GCM tag 全验过，才设响应头推流；校验失败回 `400 EXPORT_VERIFY_FAILED` JSON（`res.destroy()` 只用于校验已过但推送中断），坏包绝不先落到用户手上。代价：多一遍全量读盘，临时占用约等于包大小 |
-| POST | `/restore` | 从备份包恢复（v2） |
+| POST | `/export-zip` | 导出账号备份包（ZIP：库三件套 + `memory.md` + `uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` + 清单）。`bundle.json` 是第一个条目（前端只读 64KB 判断要不要口令/新登录密码，含 `account.level`）。明文库勾选加密时改为整包 CNFC 容器（独立口令、头部带账号/档位），不再逐目录塞 `files.bin`。**转正闸**：先写临时文件，用恢复端同一份 `extractAndVerify` 回读 + 逐班 `integrity_check` + 加密容器 GCM tag 全验过，才设响应头推流；校验失败回 `400 EXPORT_VERIFY_FAILED` JSON（`res.destroy()` 只用于校验已过但推送中断），坏包绝不先落到用户手上。代价：多一遍全量读盘，临时占用约等于包大小 |
 | POST | `/restore-zip-offline/precheck` | 恢复第一步的口令预检（无鉴权）：`receiveAndVerify` 解外层包后用 `applyVerifiedAccountBundle({ verifyKeysOnly: true })` **只解库钥匙**验口令（与 `files.bin` 同源），不解大文件容器、不开临时库、不落盘不签登录态，临时目录与上传文件当场清理。大库最重的解密只在真正恢复时跑一遍 |
-| POST | `/restore-zip-offline` | 登录页离线恢复 v5 账号包（无鉴权，slug 直接从包内 `bundle.json` 取）。外层是 CNFC 容器时先用导出密码解出内层 zip；按 `account.level` 分流：`plain` / `nopass` 不设新密码、恢复后仍免密；`password` / `privacy` 与恢复一起设新登录密码，全在临时目录验过后才替换旧数据 |
+| POST | `/restore-zip-offline` | 登录页离线恢复账号包（无鉴权，slug 直接从包内 `bundle.json` 取）。外层是 CNFC 容器时先用导出密码解出内层 zip；按 `account.level` 分流：`plain` / `nopass` 不设新密码、恢复后仍免密；`password` / `privacy` 与恢复一起设新登录密码，全在临时目录验过后才替换旧数据 |
 | POST | `/db-encryption` | 切换加密状态，用 NDJSON 流逐步上报进度（GET 查询入口已下线，前端不读；查询走 `/security-level`） |
-| POST | `/restore-offline` | 离线恢复（v2，登录页使用） |
 | PUT | `/username` / `/password` | 改名（同步学生档案引用）/ 改密。`plain` / `nopass` 档 `users.password` 为空：改名**不校验密码**，改密即「设首个密码」；前端在这两档隐藏密码框与「修改密码」按钮，设密码只能走 `/security-level` |
 | GET / POST | `/security-level` | 读取/切换账号安全等级（`plain` / `nopass` / `password` / `privacy`） |
 | GET / POST | `/login-policy` | 读取/设置登录保持天数（按账号，1~365 天，默认 30）。POST 会按新策略**重签当前 token** 并随响应返回（`token` / `mediaToken`），使「改成 1 天」当场生效；不发吊销，其它窗口的旧 token 仍按原 `exp` 走完。存储与派生规则见 [`services/authPolicy.js`](./services.md) |

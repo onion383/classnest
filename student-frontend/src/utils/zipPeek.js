@@ -1,8 +1,10 @@
 // =========================================================================
 // zipPeek.js —— 只读备份包开头的 `bundle.json`，判断「这个包要不要口令」
 //
-// v5 是账号包：meta.classes[] 里每个班各有一把钥匙，只要有一个班需要口令，
-// 登录页就得把对应输入框摆出来。明文库 / 钥匙明文随包都不用输。
+// 账号包的结构标记是 meta.classes[]（每个班一把钥匙），不是包的 version 号 ——
+// 包格式版本随发布归零到 1，而 classes[] 结构没变，所以只认结构、不认数字，
+// 以后版本往上加也不会让这里的判断过期（后端同样按结构标记判定，见 bundleRestore.js）。
+// 只要有一个班需要口令，登录页就得把对应输入框摆出来；明文库 / 钥匙明文随包都不用输。
 //
 // 代价很小：`writeBundle` 把 `bundle.json` 放在**第一个条目**且 store 不压缩，
 // 所以读开头 64KB 就能拿到完整 meta，不必把几百 MB 的包读进来。
@@ -21,20 +23,14 @@ export function isEncryptedClass(c) {
   return !(c.encrypted === false || c.encrypted === 0 || c.encrypted === '0')
 }
 
-// 兼容旧调用：单班 meta 或账号包的「有没有加密班」。
-export function isEncryptedMeta(meta) {
-  if (meta && meta.version === 5 && Array.isArray(meta.classes)) {
-    return meta.classes.some((c) => c && isEncryptedClass(c))
-  }
-  return isEncryptedClass(meta || {})
-}
-
 /** 这个包要显示哪些口令框。解析不出来时两个都显示。 */
 export function bundleSecretFields(meta) {
   if (!meta || typeof meta !== 'object') return { password: true, mnemonic: true }
   // 整包加密的明文库：头部带账号和档位，但只有导出密码，没有库钥匙/助记词。
   if (meta.packageEncrypted) return { password: true, mnemonic: false }
-  if (meta.version === 5 && Array.isArray(meta.classes)) {
+  // 账号包：认 classes[] 结构（不是 version 号）。后端只收 v1 账号包，
+  // 顶层 encrypted/key 那套 v3/v4 单班口径已不存在，识别不了就保守要口令。
+  if (Array.isArray(meta.classes)) {
     const classes = meta.classes.filter(Boolean)
     if (!classes.length) return { password: true, mnemonic: true }
     const encrypted = classes.filter(isEncryptedClass)
@@ -43,11 +39,8 @@ export function bundleSecretFields(meta) {
     const byMnem = encrypted.some((c) => !!c.wrappedByMnemonic)
     return { password: byPwd || !byMnem, mnemonic: byMnem || !byPwd }
   }
-  // v3/v4 单班包：恢复入口已拒绝，这里只保留解析口径，不再影响新界面。
-  if (!isEncryptedMeta(meta) || meta.key) return { password: false, mnemonic: false }
-  const byPwd = !!meta.wrappedByPassword
-  const byMnem = !!meta.wrappedByMnemonic
-  return { password: byPwd || !byMnem, mnemonic: byMnem || !byPwd }
+  // 非账号包 / 结构不认识：降级保守要口令，不猜「免密」（后端也会拒收这种包）。
+  return { password: true, mnemonic: true }
 }
 
 /** 这个包恢复时需不需要用户提供口令。 */
@@ -90,7 +83,9 @@ export async function peekBundleMeta(blob, opts = {}) {
       if (len <= 0 || 8 + len > buf.length) return null
       const header = JSON.parse(new TextDecoder('utf-8').decode(buf.subarray(8, 8 + len)))
       if (header.version !== 1 || header.kind !== 'bundle' || !header.account) return null
-      return { version: 5, packageEncrypted: true, account: header.account, classes: [] }
+      // version 取当前包基线（=1）。这个字段不参与任何判断，只是别再留一个
+      // 跟 BUNDLE_VERSION 对不上的假数字，免得以后有人拿它当口径引发误判。
+      return { version: 1, packageEncrypted: true, account: header.account, classes: [] }
     } catch (_) {
       return null
     }

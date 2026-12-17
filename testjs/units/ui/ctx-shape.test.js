@@ -118,6 +118,30 @@ test('变异反证：偏移改回 this 后守卫必须红', () => {
   assert.throws(() => assertGhostUsesCtx(broken), undefined, '改回 this 后判据仍绿 = 假绿')
 })
 
+// 整段列拖拽链（入口/落点/让位/落位动画）都经 ctx 展开调用，Vapor 打包下 this 不可靠。
+// 只守虚影那一段不够：曾有三处 thOffsetOf(this) 残留，打包版一拖列就在
+// thOffsetOf 里读 vm.readonly → Cannot read properties of undefined (reading 'readonly')，
+// 整段拖列中断；开发版 this 恰好挂着 ctx 所以看不出来。
+function assertNoThisOffset(src) {
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#*
+  assert.doesNotMatch(src, /thOffsetOf\(this\)/,
+    '列拖拽任何一处都不许用 this 取表头偏移（Vapor 打包下 this 可能是 undefined）')
+  const calls = (src.match(/thOffsetOf\(ctx\)/g) || []).length
+  assert.ok(calls >= 4, `表头偏移应全部从 ctx 取（至少 4 处），实际 ${calls}`)
+}
+
+test('整段列拖拽都从 ctx 取表头偏移，不留一处 this', () => {
+  assertNoThisOffset(fs.readFileSync(abs(DRAG), 'utf8'))
+})
+
+test('变异反证：任意一处改回 this，全文件守卫必须红', () => {
+  const src = fs.readFileSync(abs(DRAG), 'utf8')
+  const broken = src.replace('const off = thOffsetOf(ctx);', 'const off = thOffsetOf(this);')
+  // @pin student-frontend/src/components/tables/DynamicTable/DynamicTable.drag.js#*
+  assert.ok(broken !== src, '变异没匹配到偏移取值')
+  assert.throws(() => assertNoThisOffset(broken), undefined, '还有 this 残留时判据仍绿 = 假绿')
+})
+
 // 列拖拽落点蓝框的底边：取最后一个真实数据行，不能取整个 table
 // （table 还含底部「点击添加一行」，用 table bottom 会把那行也框进去）
 function assertDropBoxBottom(src) {

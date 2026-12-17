@@ -70,7 +70,7 @@ export function useDynamicTableDrag(ctx) {
     _cacheColGeom() {
       const ths = ctx.rootEl.value ? ctx.rootEl.value.querySelectorAll('thead th') : [];
       const hasOp = !!ctx.rootEl.value && !!ctx.rootEl.value.querySelector('th.col-op');
-      const off = thOffsetOf(this);
+      const off = thOffsetOf(ctx);
       const arr = [];
       for (let i = off; i < ths.length; i++) {
         const colIndex = i - off;
@@ -723,7 +723,9 @@ export function useDynamicTableDrag(ctx) {
       }
       // 让位：每列 = 表头 th + 各行该列 td（按 data-col 分组，顺序与 fields 一致）
       const ths0 = ctx.rootEl.value.querySelectorAll('thead th');
-      const thOff = thOffsetOf(this);
+      // Vapor 下方法经 ctx 展开、this 指向不稳（打包版 this 为 undefined →
+      // thOffsetOf 读 vm.readonly 抛错，整段列拖动中断）；一律用 ctx。
+      const thOff = thOffsetOf(ctx);
       const colEls = [];
       const tbody0 = ctx.tbodyRef.value;
       if (tbody0) {
@@ -827,7 +829,7 @@ export function useDynamicTableDrag(ctx) {
       const hasOp = !!ctx.rootEl.value && !!ctx.rootEl.value.querySelector('th.col-op');
       let best = null;
       let minDist = Infinity;
-      const off = thOffsetOf(this);
+      const off = thOffsetOf(ctx);
       for (let i = off; i < ths.length; i++) {
         if (i === ths.length - 1 && hasOp) continue; // 跳过操作列
         const r = ths[i].getBoundingClientRect();
@@ -898,7 +900,7 @@ export function useDynamicTableDrag(ctx) {
     _slideInCol(to, rel) {
       if (!rel) return;
       const ths = ctx.rootEl.value.querySelectorAll('thead th');
-      const thOff = thOffsetOf(this);
+      const thOff = thOffsetOf(ctx);
       const th = ths[to + thOff];
       if (!th) return;
       const r = th.getBoundingClientRect();

@@ -272,7 +272,10 @@ test('工具箱四向限位', async (t) => {
     assert.match(dragFn, /const isTool = state\.value === 'tool'/, '拖拽要区分工具态')
     assert.match(dragFn, /const startWinX = window\.screenX/, '工具态起点取窗口左上角')
     assert.match(dragFn, /window\.outerWidth/, '工具态按窗口矩形夹进工作区')
-    assert.match(dragFn, /if \(isTool\) return/, '工具态松手不按图标偏移摆窗口')
+    // 松手收尾收口到 settleDrag(reason)：只有正常 mouseup 才按图标偏移摆窗口；
+    // 工具态与外部打断（截图/blur/pointercancel）都不摆，防止浮窗被挪到错位置。
+    assert.match(dragFn, /function settleDrag\(reason\) \{[\s\S]*?if \(reason !== 'mouseup' \|\| isTool\) return/,
+      '工具态/被打断时松手不按图标偏移摆窗口')
   })
 })
 

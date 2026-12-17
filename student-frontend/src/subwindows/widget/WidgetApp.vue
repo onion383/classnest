@@ -73,6 +73,7 @@ import { useDisposables } from '../../utils/disposables.js'
 import {
   LAYOUT, freeMargin, panelRect, pickDir, clampIcon, clampIconWithPanel, clampIconPanelX, nearestFeasibleIcon,
 } from './widgetLayout.js'
+import { createWidgetDragSession } from './widgetDragSession.js'
 
 // 浮窗里的定时器/拖拽监听全部走统一登记表：窗口销毁即释放，动态排期自动撤上一次
 const d = useDisposables()
@@ -266,7 +267,11 @@ function setIgnoreMouse(ignore) {
 // 拖拽期间冻结穿透切换：拖拽靠 mousemove 跟手、窗口摆位经 IPC 往返有几帧延迟，
 // 若 onHoverMove 此刻按鼠标位置判定，会误判「落在透明区」→ 切穿透 →
 // 穿透态收不到 mousedown/mouseup → mouseup 丢失、下一次 mousedown 穿过去 → 拖不动/点不动。
-let draggingWidget = false
+//
+// 状态收口到 widgetDragSession：收尾幂等 + 多入口兜底。微信截图的全屏置顶窗口
+// 抢走鼠标后 mouseup 不会送达浮窗，原先只挂 document.mouseup 的写法会在这里
+// 永久卡住 dragging=true → 穿透判定冻结 → 点不开也移不动。
+const dragSession = createWidgetDragSession()
 
 // 分区恒定穿透：所有「有内容的可见元素」矩形内不穿透，其余透明区恒定穿透。
 // 用屏幕坐标判定：e.screenX/Y 与 window.screenX/Y 同为 DIP、同坐标系；
@@ -283,7 +288,7 @@ function isOverVisibleContent(sx, sy) {
 }
 
 function onHoverMove(e) {
-  if (draggingWidget) return // 拖拽中保持不穿透，交给拖拽结束后的 hover 重新判定
+  if (dragSession.dragging) return // 拖拽中保持不穿透，交给拖拽结束后的 hover 重新判定
   // 鼠标落在内容矩形内→不穿透（可点），透明区→穿透（不挡桌面）
   setIgnoreMouse(!isOverVisibleContent(e.screenX, e.screenY))
 }
@@ -402,7 +407,6 @@ function closeToIcon() {
 
 function onDragMouseDown(e) {
   e.preventDefault()
-  draggingWidget = true
   setIgnoreMouse(false) // 拖拽期间必须可点，否则 mousedown/mouseup 会被穿透
   const startScreenX = e.screenX
   const startScreenY = e.screenY
@@ -413,40 +417,46 @@ function onDragMouseDown(e) {
   const startWinX = window.screenX
   const startWinY = window.screenY
 
-  const onMouseMove = (e) => {
-    const dx = e.screenX - startScreenX
-    const dy = e.screenY - startScreenY
-    if (isTool) {
-      const wa = workArea()
-      const ww = window.outerWidth
-      const wh = window.outerHeight
-      const nx = Math.max(wa.x, Math.min(startWinX + dx, wa.x + wa.w - ww))
-      const ny = Math.max(wa.y, Math.min(startWinY + dy, wa.y + wa.h - wh))
-      window.electron.send(SEND.WIDGET_MOVE_TO, [Math.round(nx), Math.round(ny)])
-      return
+  // 收尾：正常松手与被打断（截图/blur/pointercancel）都走这里，幂等。
+  // 只有「松手落位」需要摆窗口；被外部打断时窗口可能已不在光标处，摆位会把
+  // 浮窗挪到错地方，所以 supersede/blur/pointercancel 只复位状态、不摆位。
+  function settleDrag(reason) {
+    if (reason !== 'mouseup' || isTool) return
+    clampIconToWorkArea()
+    if (state.value === 'menu') clampExpandedPanel()
+    placeWindowAtIcon()
+  }
+
+  dragSession.begin((finishDrag) => {
+    const onMouseMove = (e) => {
+      const dx = e.screenX - startScreenX
+      const dy = e.screenY - startScreenY
+      if (isTool) {
+        const wa = workArea()
+        const ww = window.outerWidth
+        const wh = window.outerHeight
+        const nx = Math.max(wa.x, Math.min(startWinX + dx, wa.x + wa.w - ww))
+        const ny = Math.max(wa.y, Math.min(startWinY + dy, wa.y + wa.h - wh))
+        window.electron.send(SEND.WIDGET_MOVE_TO, [Math.round(nx), Math.round(ny)])
+        return
+      }
+      // 图标/菜单态：图标跟手，实时夹紧到工作区（保证整个圆形图标始终完整留在屏幕内），
+      // 再由前端按图标屏幕坐标摆窗口。主进程 move 只改位置、保持窗口当前尺寸。
+      iconScreen.value = [startIcon[0] + dx, startIcon[1] + dy]
+      clampIconToWorkArea()
+      // 方向已在展开时定好，拖动只做联合限位，不让面板跳到另一侧
+      if (state.value === 'menu') clampExpandedPanel()
+      placeWindowAtIcon()
     }
-    // 图标/菜单态：图标跟手，实时夹紧到工作区（保证整个圆形图标始终完整留在屏幕内），
-    // 再由前端按图标屏幕坐标摆窗口。主进程 move 只改位置、保持窗口当前尺寸。
-    iconScreen.value = [startIcon[0] + dx, startIcon[1] + dy]
-    clampIconToWorkArea()
-    // 方向已在展开时定好，拖动只做联合限位，不让面板跳到另一侧
-    if (state.value === 'menu') clampExpandedPanel()
-    placeWindowAtIcon()
-  }
 
-  const onMouseUp = () => {
-    cancelMove()
-    cancelUp()
-    draggingWidget = false
-    if (isTool) return // 工具态不碰 iconScreen，也不按图标偏移摆窗口
-    clampIconToWorkArea()
-    if (state.value === 'menu') clampExpandedPanel()
-    placeWindowAtIcon()
-  }
-
-  // 松手即摘：拖拽期间的 document 监听不能等到窗口卸载才收尾
-  const cancelMove = d.listen(document, 'mousemove', onMouseMove)
-  const cancelUp = d.listen(document, 'mouseup', onMouseUp)
+    // 松手即摘：拖拽期间的 document 监听不能等到窗口卸载才收尾。
+    // mouseup 丢了时 pointercancel 往往还会送达，作为鼠标侧的第一道收尾兜底；
+    // 它也不一定到（截图工具可能整个吞掉），所以还有 blur 与下次按下两道兜底。
+    const cancelMove = d.listen(document, 'mousemove', onMouseMove)
+    const cancelUp = d.listen(document, 'mouseup', () => finishDrag('mouseup'))
+    const cancelCancel = d.listen(document, 'pointercancel', () => finishDrag('pointercancel'))
+    return () => { cancelMove(); cancelUp(); cancelCancel() }
+  }, settleDrag)
 }
 
 function onFabMouseDown(e) {
@@ -463,23 +473,11 @@ function onFabMouseDown(e) {
   // 快速连点时手抖几像素就与 openMenu/closeMenu 的 resize 抢窗口位置 → 图标闪一下/平移。
   let dragging = false
 
-  const onMouseMove = (e) => {
-    if (!dragging) {
-      if (Math.abs(e.clientX - startClientX) <= 3 && Math.abs(e.clientY - startClientY) <= 3) return
-      dragging = true
-      draggingWidget = true
-      setIgnoreMouse(false) // 一旦进入拖拽，保持可点，避免 mouseup 被穿透丢失
-    }
-    iconScreen.value = [startIcon[0] + e.screenX - startScreenX, startIcon[1] + e.screenY - startScreenY]
-    clampIconToWorkArea()
-    if (state.value === 'menu') clampExpandedPanel()
-    placeWindowAtIcon()
-  }
-
-  const onMouseUp = () => {
-    cancelMove()
-    cancelUp()
-    draggingWidget = false // 复位：否则拖过一次后穿透判定被永久冻结
+  // 收尾：只有「正常松手且没拖动」才算一次点击、切菜单。
+  // 微信截图抢鼠标后 mouseup 丢失 → 由 pointercancel/blur/下一次按下自愈，
+  // 这些打断走 settleDrag 时绝不能切菜单（否则截图一次就莫名弹出/收起面板）。
+  function settleDrag(reason) {
+    if (reason !== 'mouseup') return
     if (dragging) {
       clampIconToWorkArea()
       if (state.value === 'menu') clampExpandedPanel()
@@ -495,8 +493,25 @@ function onFabMouseDown(e) {
     }
   }
 
-  const cancelMove = d.listen(document, 'mousemove', onMouseMove)
-  const cancelUp = d.listen(document, 'mouseup', onMouseUp)
+  dragSession.begin((finishDrag) => {
+    const onMouseMove = (e) => {
+      if (!dragging) {
+        if (Math.abs(e.clientX - startClientX) <= 3 && Math.abs(e.clientY - startClientY) <= 3) return
+        dragging = true
+        setIgnoreMouse(false) // 一旦进入拖拽，保持可点，避免 mouseup 被穿透丢失
+      }
+      iconScreen.value = [startIcon[0] + e.screenX - startScreenX, startIcon[1] + e.screenY - startScreenY]
+      clampIconToWorkArea()
+      if (state.value === 'menu') clampExpandedPanel()
+      placeWindowAtIcon()
+    }
+
+    // pointercancel：鼠标被外部抢走时的收尾兜底之一（见上，另有 blur / 下次按下）
+    const cancelMove = d.listen(document, 'mousemove', onMouseMove)
+    const cancelUp = d.listen(document, 'mouseup', () => finishDrag('mouseup'))
+    const cancelCancel = d.listen(document, 'pointercancel', () => finishDrag('pointercancel'))
+    return () => { cancelMove(); cancelUp(); cancelCancel() }
+  }, settleDrag)
 }
 
 // 右键浮窗图标：呼出原生右键菜单（当前含「本次退出」）
@@ -543,6 +558,12 @@ onMounted(() => {
   d.listen(document, 'mousedown', onDocMouseDown)
   checkToolboxEnabled()
   blurHandler = window.electron.on(RECEIVE.FROM_MAIN, (data) => {
+    if (data && data.type === 'blur') {
+      // 微信截图等外部窗口抢焦点时 mouseup/pointercancel 都可能送不到，
+      // 但 blur 一定发生：用它强制收尾进行中的拖拽，避免 dragging 永久冻结穿透判定。
+      // settleDrag 只认 mouseup，故这里不会误切菜单/误摆位。
+      dragSession.settle('blur')
+    }
     if (data && data.type === 'blur' && state.value === 'menu') {
       // 失焦也要走完整的 closeMenu：直接改 state 会跳过窗口收缩和面板卸载，
       // 留下「state=icon 但窗口还是展开尺寸」的错位。此时 screenX 还是展开态值，

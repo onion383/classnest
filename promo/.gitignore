@@ -1,0 +1,39 @@
+# ===== 依赖 / 产物 / 本地缓存 =====
+# out/ 成片；tmp/ 测试·抽帧·分镜草稿
+node_modules/
+out/
+tmp/
+output/
+.tmpframes/
+.hyperframes/
+dist/
+dist-*/
+*.log
+
+# ===== 历史试错工程（不入库）=====
+其他东西/
+video-shotcraft/
+shotcraft-trial/
+hyperframes-trial/
+capture-profile/
+grid/
+
+# ===== 素材文件（不入库；清单见 README.md）=====
+# 图片
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.svg
+# 视频 / 音频
+*.mp4
+*.webm
+*.mp3
+*.wav
+# 字体（含思源黑体 otf，33MB）
+*.otf
+*.ttf
+# 原始二进制 / 临时
+*.raw
+*.f32

@@ -1,0 +1,192 @@
+<template>
+<style>
+      :root {
+        --ink: #102644; --muted: #4e638a; --blue: #265fee; --violet: #7357f6;
+        --font: "Microsoft YaHei", "Segoe UI", "PingFang SC", sans-serif;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; margin: 0; overflow: hidden; background: #eef3ff; }
+      #root {
+        position: relative; width: 1920px; height: 1080px; overflow: hidden;
+        font-family: var(--font); color: var(--ink);
+        background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+      }
+      /* 全片统一 1920×1080 / 60fps */
+      .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+      /* 背景：照搬第一个镜头（渐变 + 光晕 blob + 点阵），容器外不再有矩形框 */
+      #sp-backdrop { z-index: 0; }
+      .blob { position: absolute; border-radius: 50%; }
+      .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+      .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+      .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+      .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+      /* 居中矩形容器：只有录屏在容器里铺满，容器本身无边框无投影。
+         1440×810 居中，四周留白 240/135，比原来更满。 */
+      #sp-stage {
+        position: absolute; left: 240px; top: 135px; width: 1440px; height: 810px;
+        z-index: 1; overflow: hidden;
+      }
+      #sp-stage .clip { position: absolute; left: 0; top: 0; width: 1440px; height: 810px; }
+      /* 录像：双击→首屏的真实操作，在矩形容器内 cover 铺满 */
+      #sp-launchFilm { z-index: 1; width: 1440px; height: 810px; object-fit: cover; display: block; }
+      #sp-scrim { z-index: 2; background: linear-gradient(180deg, rgba(16,38,68,0.12) 0%, rgba(16,38,68,0) 26%, rgba(16,38,68,0) 72%, rgba(16,38,68,0.10) 100%); pointer-events: none; }
+
+      /* 中央标题：t=0 在画面中央，停留一会后飞到左上角当角标。
+         字体照搬第一个镜头 ClassNest 字标：蓝紫渐变字，无填充矩形。 */
+      #sp-titleClip { z-index: 6; }
+      #sp-titleBand {
+        position: absolute; left: 50%; top: 50%; white-space: nowrap;
+        display: flex; align-items: center; justify-content: center;
+      }
+      #sp-title {
+        font-size: 112px; font-weight: 700; letter-spacing: 4px; line-height: 1;
+        background: linear-gradient(100deg, var(--blue) 0%, var(--violet) 100%);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+
+      /* 计时器：先在右下角计时，录屏播完后再飞到中央。
+         CSS 定位在右下角，GSAP 用 scale 缩小；飞中央时平移+放大。 */
+      #sp-timerClip { z-index: 4; }
+      #sp-timerCard {
+        position: absolute; left: 1250px; top: 775px; width: 660px; height: 300px;
+        border-radius: 34px; background: rgba(255,255,255,0.96);
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 30px 80px rgba(16,38,68,0.30), 0 8px 24px rgba(38,95,238,0.16);
+        display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 18px 0;
+      }
+      #sp-timerLabel { font-size: 36px; color: var(--muted); letter-spacing: 4px; line-height: 1.2; }
+      #sp-timerRow { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; }
+      #sp-timerValue {
+        font-size: 124px; font-weight: 800; letter-spacing: -2px; line-height: 1;
+        font-variant-numeric: tabular-nums;
+        background: linear-gradient(100deg, var(--blue) 0%, var(--violet) 100%);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+      #sp-timerUnit { font-size: 42px; font-weight: 700; color: var(--blue); }
+      #sp-timerNote { margin-top: 8px; font-size: 28px; color: var(--muted); letter-spacing: 1px; line-height: 1.2; }
+
+      /* 数据卡段 */
+      #sp-dataClip { z-index: 5; background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%); }
+      #sp-dataTitle { position: absolute; left: 0; right: 0; top: 170px; text-align: center; font-size: 72px; font-weight: 800; color: var(--ink); }
+      .stat {
+        position: absolute; top: 355px; width: 420px; height: 320px; border-radius: 36px;
+        background: #ffffffd8; border: 1.5px solid #ffffff;
+        box-shadow: 0 26px 70px rgba(30,58,130,0.16), 0 8px 22px rgba(38,95,238,0.10);
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+      }
+      .stat.hot { background: linear-gradient(150deg, var(--blue) 0%, var(--violet) 100%); }
+      .stat .val { font-size: 88px; font-weight: 800; line-height: 1; color: var(--ink); letter-spacing: -1px; }
+      .stat.hot .val { color: #ffffff; }
+      .stat .cap { margin-top: 16px; font-size: 28px; color: var(--muted); }
+      .stat.hot .cap { color: rgba(255,255,255,0.92); }
+      /* 三卡等距对称：间距约 100px */
+      #sp-stat1 { left: 230px; } #sp-stat2 { left: 750px; } #sp-stat3 { left: 1270px; }
+      #sp-dataFoot { position: absolute; left: 0; right: 0; top: 790px; text-align: center; font-size: 32px; color: var(--blue); }
+      #sp-dataNote { position: absolute; left: 0; right: 0; top: 850px; text-align: center; font-size: 28px; color: var(--muted); }
+
+      #sp-progressWrap { z-index: 8; }
+      #sp-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, var(--blue), var(--violet)); opacity: 0.82; }
+      #sp-flash { z-index: 9; pointer-events: none; opacity: 0; background: #ffffff; }
+    </style>
+
+    <div id="root" data-composition-id="speed" data-width="1920" data-height="1080" data-fps="60">
+      <!-- 背景：与第一个镜头完全一致 -->
+      <div id="sp-backdrop" class="clip" data-start="0" data-duration="11.5" data-track-index="0">
+        <div class="blob blob-b"></div>
+        <div class="blob blob-v"></div>
+        <div class="blob blob-p"></div>
+        <div class="dots"></div>
+      </div>
+
+      <!-- 只有录屏放进居中矩形容器 -->
+      <div id="sp-stage">
+        <video id="sp-launchFilm" class="clip" src="assets/classnest/launch.mp4" muted data-start="1.5" data-media-start="0" data-duration="3.4" data-fps="60" data-track-index="0"></video>
+        <!-- 录屏播到主窗口稳定(源片3.6s)后定格，接住画面到数据卡，避免 clip 到点留白 -->
+        <img id="sp-launchFreeze" class="clip" src="assets/classnest/launch-freeze.png" data-start="4.9" data-duration="2.5" data-track-index="1" style="width:1440px;height:810px;object-fit:cover;display:block" />
+        <div id="sp-scrim" class="clip" data-start="1.5" data-duration="5.9" data-track-index="2"></div>
+      </div>
+
+      <!-- 标题：中央出现 → 飞到左上角当角标，一直保留 -->
+      <div id="sp-titleClip" class="clip" data-start="0" data-duration="11.5" data-track-index="2">
+        <div id="sp-titleBand" data-layout-allow-occlusion>
+          <div id="sp-title">极致优化，轻快启动</div>
+        </div>
+      </div>
+
+      <!-- 计时器：录像出现后起跑，飞到中央定格 350ms -->
+      <div id="sp-timerClip" class="clip" data-start="4.0" data-duration="7.5" data-track-index="3">
+        <div id="sp-timerCard" data-layout-allow-occlusion>
+          <div id="sp-timerLabel">启动耗时</div>
+          <div id="sp-timerRow"><span id="sp-timerValue">0</span><span id="sp-timerUnit">ms</span></div>
+          <div id="sp-timerNote">本机实录 · 双击至首屏</div>
+        </div>
+      </div>
+
+      <!-- 数据卡段 -->
+      <div id="sp-dataClip" class="clip" data-start="7.4" data-duration="4.1" data-track-index="4">
+        <div id="sp-dataTitle">更快，不止一种场景</div>
+        <div class="stat" id="sp-stat1"><div class="val">1 s</div><div class="cap">安装后首次启动</div></div>
+        <div class="stat" id="sp-stat2"><div class="val">0.5 s</div><div class="cap">冷启动</div></div>
+        <div class="stat hot" id="sp-stat3"><div class="val">370 ms</div><div class="cap">热启动</div></div>
+        <div id="sp-dataFoot">开发机实测最快成绩</div>
+        <div id="sp-dataNote">实际启动速度受设备配置、系统环境、数据量及后台负载影响。</div>
+      </div>
+
+      <div id="sp-progressWrap" class="clip" data-start="0" data-duration="11.5" data-track-index="6"><div id="sp-progressBar"></div></div>
+      <div id="sp-flash" class="clip" data-start="0" data-duration="11.5" data-track-index="7"></div>
+
+      <audio id="sp-sfxIn" data-start="0.05" data-duration="0.5" data-track-index="10" data-volume="0.24" src="assets/audio/transition-soft.wav"></audio>
+      <audio id="sp-sfxLand" data-start="3.65" data-duration="0.34" data-track-index="11" data-volume="0.36" src="assets/audio/whoosh-fast.wav"></audio>
+      <audio id="sp-sfxData" data-start="7.4" data-duration="0.9" data-track-index="12" data-volume="0.2" src="assets/audio/sparkle.wav"></audio>
+
+      <script>
+        const tl = gsap.timeline({ paused: true });
+        const out = "power3.out", back = "back.out(1.5)";
+
+        // 标题入场：完全照搬第一个镜头 ClassNest 字标（opacity 0→1、y 28→0、0.58s、power3.out）
+        // → 中央停留一会 → 放慢飞到左上角当角标（留边距），之后一直保留
+        gsap.set("#sp-titleBand", { xPercent: -50, yPercent: -50, transformOrigin: "50% 50%", scale: 1 });
+        tl.fromTo("#sp-titleBand", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.58, ease: out }, 0);
+        // 目标中心 (320,85)：完全落在放大后录屏容器(top=135)上方的留白区，不与画面重叠
+        // 入场(0.58s)后停留 0.7s 即起飞 → 1.28s
+        tl.to("#sp-titleBand", { x: -640, y: -455, scale: 0.42, duration: 0.6, ease: "power3.inOut" }, 0.83);
+
+        // 计时器：先在右下角计时，2.90s 起跑 → 3.45s（首屏）定格 350ms，60fps 确定性逐帧写数字
+        const timerEl = document.getElementById("sp-timerValue");
+        const FPS = 60, RUN = 0.45, END = 350, T0 = 4.00;
+        const lastFrame = Math.round(RUN * FPS);
+        const ease = gsap.parseEase("power2.out");
+        for (let f = 0; f <= lastFrame; f++) {
+          const v = Math.round(END * ease(f / lastFrame));
+          tl.set(timerEl, { textContent: String(v) }, T0 + RUN * (f / lastFrame));
+        }
+        // 计时器卡片：先在右下角（缩小定住），录屏播完(源片3.6s定格，本镜头5.0s)后才飞到画面中央放大
+        tl.fromTo("#sp-timerCard", { opacity: 0, scale: 0.52 }, { opacity: 1, scale: 0.6, duration: 0.5, ease: back }, T0);
+        // 卡片开始中心≈(1580,925)，飞到画面中央(960,540)需位移 (-620,-385)
+        tl.to("#sp-timerCard", { x: -620, y: -385, scale: 1.2, duration: 0.9, ease: "power3.inOut" }, 5.0);
+        tl.to("#sp-timerCard", { scale: 1.14, duration: 0.18, ease: back }, 6.4);
+        // 飞到中央后停留约 1.2s 展示结果，再淡出交给数据卡
+        tl.to("#sp-timerCard", { opacity: 0, duration: 0.3, ease: "power2.in" }, 7.0);
+
+        // 数据卡段（放慢：错峰与时长都加大）
+        tl.fromTo("#sp-dataTitle", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.6, ease: out }, 7.4);
+        ["#sp-stat1", "#sp-stat2", "#sp-stat3"].forEach((s, i) => {
+          tl.fromTo(s, { opacity: 0, y: 44, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: back }, 7.6 + i * 0.24);
+        });
+        tl.fromTo("#sp-dataFoot", { opacity: 0 }, { opacity: 1, duration: 0.55, ease: out }, 8.6);
+        tl.fromTo("#sp-dataNote", { opacity: 0 }, { opacity: 1, duration: 0.55, ease: out }, 8.9);
+
+        // 进度条（本镜头 11.5s / 全片按 22s 计 ≈ 1091px）
+        tl.fromTo("#sp-progressBar", { width: 0 }, { width: 1003, duration: 11.5, ease: "none" }, 0);
+        tl.fromTo("#sp-flash", { opacity: 0 }, { opacity: 0.42, duration: 0.12, ease: "power2.in" }, 7.23);
+        tl.to("#sp-flash", { opacity: 0, duration: 0.16, ease: "power2.out" }, 7.35);
+
+        window.__timelines = window.__timelines || {};
+        window.__timelines["speed"] = tl;
+        tl.seek(0);
+      </script>
+    </div>
+  
+</template>

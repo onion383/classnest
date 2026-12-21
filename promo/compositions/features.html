@@ -1,0 +1,193 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644;
+      --muted: #4e638a;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与第一镜头同款背景：三个光晕 + 点阵 */
+    #fe-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 11 张截图：同位置同尺寸叠放，只切 opacity，侧栏天然对齐 */
+    #fe-appWrap { position: absolute; left: 336px; top: 100px; z-index: 2; }
+    #fe-card {
+      position: relative; width: 1248px; height: 781px;
+      border-radius: 20px; overflow: hidden; background: #fff;
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+    }
+    #fe-card .shot {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; display: block; opacity: 0;
+    }
+
+    /* 标题：蓝紫渐变字，无矩形底衬 */
+    #fe-titleClip { z-index: 9; }
+    #fe-heroBand { position: absolute; left: 50%; top: 50%; white-space: nowrap; transform-origin: 50% 50%; }
+    #fe-hero {
+      font-size: 88px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    /* 窗口下方的功能名标签（滚轮切换） */
+    #fe-labelBox { position: absolute; inset: 0; }
+    .lbl {
+      position: absolute; left: 960px; top: 985px; white-space: nowrap;
+      font-size: 56px; font-weight: 700; letter-spacing: 3px; opacity: 0;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    /* 鼠标指针 + 点击涟漪 */
+    #fe-cursor { position: absolute; left: 0; top: 0; z-index: 8; width: 40px; height: 40px; pointer-events: none; transform-origin: 6px 6px; }
+    #fe-cursor img { display: block; width: 40px; height: 40px; }
+    #fe-ripple { position: absolute; left: 0; top: 0; z-index: 7; width: 72px; height: 72px; margin: -36px 0 0 -36px;
+                 border-radius: 50%; border: 4px solid #3b82f6; opacity: 0; pointer-events: none; }
+
+    #fe-progressWrap { z-index: 10; }
+    #fe-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="features" data-width="1920" data-height="1080" data-fps="60">
+    <div id="fe-bg" class="clip" data-start="0" data-duration="13" data-track-index="0">
+      <div class="blob blob-b" id="fe-blobB"></div>
+      <div class="blob blob-v" id="fe-blobV"></div>
+      <div class="blob blob-p" id="fe-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <div id="fe-appWrap" class="clip" data-start="0" data-duration="13" data-track-index="1">
+      <div id="fe-card">
+        <img class="shot" id="fe-p01" src="assets/classnest/features/功能-01班级概览.png" alt="" />
+        <img class="shot" id="fe-p02" src="assets/classnest/features/功能-02学生管理.png" alt="" />
+        <img class="shot" id="fe-p03" src="assets/classnest/features/功能-03分组管理.png" alt="" />
+        <img class="shot" id="fe-p04" src="assets/classnest/features/功能-04课程表.png" alt="" />
+        <img class="shot" id="fe-p05" src="assets/classnest/features/功能-05班费管理.png" alt="" />
+        <img class="shot" id="fe-p06" src="assets/classnest/features/功能-06座位管理.png" alt="" />
+        <img class="shot" id="fe-p07" src="assets/classnest/features/功能-07卫生值日.png" alt="" />
+        <img class="shot" id="fe-p08" src="assets/classnest/features/功能-08请假管理.png" alt="" />
+        <img class="shot" id="fe-p09" src="assets/classnest/features/功能-09加分管理.png" alt="" />
+        <img class="shot" id="fe-p10" src="assets/classnest/features/功能-10班级相册.png" alt="" />
+        <img class="shot" id="fe-p11" src="assets/classnest/features/功能-11班级活动.png" alt="" />
+      </div>
+    </div>
+
+    <div id="fe-titleClip" class="clip" data-start="0" data-duration="13" data-track-index="2">
+      <div id="fe-heroBand" data-layout-allow-occlusion><div id="fe-hero">丰富功能，满足班级需要</div></div>
+      <div id="fe-labelBox" data-layout-allow-occlusion>
+        <div class="lbl" id="fe-lbl01">班级概览</div>
+        <div class="lbl" id="fe-lbl02">学生管理</div>
+        <div class="lbl" id="fe-lbl03">分组管理</div>
+        <div class="lbl" id="fe-lbl04" data-layout-allow-occlusion>课程表</div>
+        <div class="lbl" id="fe-lbl05">班费管理</div>
+        <div class="lbl" id="fe-lbl06">座位管理</div>
+        <div class="lbl" id="fe-lbl07">卫生值日</div>
+        <div class="lbl" id="fe-lbl08">请假管理</div>
+        <div class="lbl" id="fe-lbl09">加分管理</div>
+        <div class="lbl" id="fe-lbl10">班级相册</div>
+        <div class="lbl" id="fe-lbl11">班级活动</div>
+      </div>
+    </div>
+
+    <div id="fe-cursor" class="clip" data-start="0" data-duration="13" data-track-index="5">
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAFYklEQVR4nM2YW2wUVRjHv3PO7LbbUnZL6WUvdne7W1BAIAUkQIhWjC8khpjUIEYejBobnxqNvNlIfFRMQAgxhEuUGAMC9QETY6nywgMYEykmEiuXYlpB2e4WlsKcOX9zpjO4pXbbwsD2S852duZcfvP//ueb2RJNHMxpMyaY/gjPmzc3nIpvKDjPS4dE4xf3374tGbGjkVTiYCwWCxCRIiIxYwCFEADRP1yITarcON2QblxARJbTl5Uc0LIsDSGUZSlGbKEgcTqaSmx2lMSjTjmf8ApjHIBFoArG+YFwU/xAOByueNQp55NdBwFKKSWE2Mwqyh55yvkU+mgIrixlMcYXjEt528NVc+p+YiS0lONSfogsepqM0gOOQo5LeTQVb6UfSTpzeb6B7mfCMSknxk9E08kOJ+XKazXv/451yqEUFCzO+bZoOvllNB2N2WouI1/pAd3xjIQlLZNxvhHwnbRT/hOZXqXcG88w8ikpJWMs6XXKvTM1YwYAz1PuCSBjzG1cGEIQyDR8vo1cBE7OX7Kwlf/MTACsJIBKKTJNk0wp6Y5pUiaToetD131/X7smM5lM8s+BwROKo0PDt7W1iemCGg8KV1lZSX6/n5Rlkc/vp5XLVxDnXJ8znmt9Vvl8PkWMbYs0hHnL0qUfM8YYAMEYszwF1IvqNFrW6Lz6WEpJNTU19M1Xh6msvIwEF1RVVTVmmFM37xDRRwAWE1E7YywPwGCMyUnXnQqcEIJGRkYom8vaoDoAUCAQoLO9Z6n7hx4KBUMaDlLKwmY5jSuldOnRz/BTANZOBW5KgIZh2L56ctEieq/jHRoeHh4DWRGooE927qB8Pq9PMcMwCpswnOCcuztZq3gSwFYAIQC8mC8nTLF+M/UZBmWzWWpOp+ng3v0UbgjTka4uutR/iQLlgVEPVlTSuV/P0dfHjtKrm17J6rQbhqFroF70FyL6q2DaU0R02RFmNhEFGGNDU904dqd4PB5qSCUy8cebEWyoVS2rV6L/Sj90KKVw4IvPrfI5s1Xj/DQiqQRizU0IhuvM519Yjxu53Ja+vr5gNput0eqQx3EXsHF+OhMM16Fl1UrlwpnShGVZ2k9Ys+4ZVEfqbTgH0qqONmD7zk9/B+C/mwVA71ijSGPT9mAikaDM0BClkk3UdegwxaIxe+cawtBPCC6E6Hv5pY39XHDtArjzKKXkt99/lxrJ51/XJ86cOePTFUVvhiIN01KQM0bBYDC0fM2qTP+VK3ZWtWJaQFtG4CKA2guXL7+2Zl0r5sTCZjSd/E/FSL3asXvXBQCVnZ2dRc0/7dCT6dq2b9++0NVrVzOaRkqpCuD+ANDk9J39xttvXZwTCyOWbrJcL4Yi9eb6FzfgZi7Xrvv19PR4927o3q2z9TN6QwC4UwCX1NePHz9epv92d3e3L35qmaptjNoqNs5LYe5jEcsXnKV27/nMexULAaWUeutb98LdNTZImz/YseXdoWC4TkXTSVVZW40Va1djz/69Zm44p8e1u2O8BqwGcNWB6yuEc/t29nTaoL29vbueaFmCunjMfP/DrcjfugXnxrT8FwYGBionK8T3A1jl+O4SgMS9cM53e/cDiB/pOnbzt/PnXSiYUupy5PrWOxULAOsBnAWQLja5ex7AThvMNE3Ht2NU1F70TEVnwVm6lDjHE/4o14syxmhwcLBJSnm7wLNuuCq+WexGHwR00hcJAMJRp8eBsYumo56G1qFL1lznqTJtFXmRmqgf+JMGG+33gTuUyP4Rr0H0I+8mER10jksTcGwA4ERBem8A2A6guWRg/wP4rJPOMWCODUr/v24APl127vUnzbTATAXT8TDA/gVCEPPTsdfQzgAAAABJRU5ErkJggg==" width="40" height="40" alt="" />
+    </div>
+    <div id="fe-ripple" class="clip" data-start="0" data-duration="13" data-track-index="6"></div>
+
+    <div id="fe-progressWrap" class="clip" data-start="0" data-duration="13" data-track-index="3">
+      <div id="fe-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const pad = (i) => String(i).padStart(2, "0");
+      const LABEL = (i) => `#fe-lbl${pad(i)}`;
+
+      gsap.set("#fe-heroBand", { xPercent: -50, yPercent: -50, transformOrigin: "50% 50%" });
+      for (let i = 1; i <= 11; i++) gsap.set(LABEL(i), { xPercent: -50, yPercent: -50, x: 0, y: 0, opacity: 0 });
+
+      // 光晕轻微漂移
+      tl.fromTo("#fe-blobB", { x: 0 }, { x: 12, duration: 12.5, ease: "sine.inOut" }, 0);
+      tl.fromTo("#fe-blobV", { x: 0 }, { x: -12, duration: 12.5, ease: "sine.inOut" }, 0);
+
+      // 大标题入场 → 停留 → 下移缩小并淡出（移到窗口下方）
+      tl.fromTo("#fe-heroBand", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.58, ease: out }, 0);
+      tl.to("#fe-heroBand", { y: 445, scale: 0.62, opacity: 0, duration: 0.82, ease: "power3.inOut" }, 1.5);
+      // 下移过程中，文字渐变成第一个功能名「班级概览」
+      tl.fromTo(LABEL(1), { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.5, ease: out }, 1.75);
+
+      // 截图窗口在标题下移到位后才淡入，避免大字压在应用界面上
+      tl.fromTo("#fe-appWrap", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.5, ease: out }, 2.3);
+
+      // 11 张截图依次切换；同时功能名标签做滚轮式切换（旧左出消失、新右进居中）
+      gsap.set("#fe-p01", { opacity: 1 });
+      const SHOTS = 11;
+      const FIRST = 2.9;   // 第一次切换时刻
+      const STEP = 0.92;   // 每张间隔（放慢）
+      const FADE = 0.3;    // 图片交叉淡入淡出时长
+      const ROLL = 0.48;   // 标题滚轮时长
+      const back = "back.out(1.5)";
+
+      // 每张图里高亮侧栏项在卡片上的点击坐标（11 张侧栏位置已统一，按拼图刻度换算）
+      const NAV = [
+        [453, 252], [453, 334], [453, 373], [453, 412], [453, 497], [453, 536],
+        [453, 575], [453, 614], [453, 669], [453, 759], [453, 794],
+      ];
+      // 点击动作：鼠标移到目标 → 按下回弹 → 涟漪扩散
+      const clickAt = (p, t) => {
+        tl.to("#fe-cursor", { x: p[0] - 6, y: p[1] - 6, duration: 0.34, ease: "power3.out" }, t - 0.34);
+        tl.to("#fe-cursor", { scale: 0.82, duration: 0.09, ease: "power2.out" }, t);
+        tl.to("#fe-cursor", { scale: 1, duration: 0.16, ease: back }, t + 0.09);
+        tl.set("#fe-ripple", { x: p[0], y: p[1] }, t);
+        tl.fromTo("#fe-ripple", { opacity: 0.9, scale: 0.3 }, { opacity: 0, scale: 1.6, duration: 0.55, ease: "power2.out" }, t);
+      };
+
+      // 鼠标在窗口淡入后出场，停在第一页高亮项上并点一下
+      gsap.set("#fe-cursor", { x: NAV[0][0] - 6, y: NAV[0][1] - 6, opacity: 0, scale: 1 });
+      tl.to("#fe-cursor", { opacity: 1, duration: 0.25, ease: out }, 2.4);
+      clickAt(NAV[0], 2.65);
+
+      for (let i = 1; i < SHOTS; i++) {
+        const t = FIRST + (i - 1) * STEP;
+        // 鼠标点击下一页高亮项，紧接着切图
+        clickAt(NAV[i], t);
+        // 图片切换
+        tl.to(`#fe-p${pad(i)}`, { opacity: 0, duration: FADE, ease: "power2.inOut" }, t + 0.08);
+        tl.to(`#fe-p${pad(i + 1)}`, { opacity: 1, duration: FADE, ease: "power2.inOut" }, t + 0.08);
+        // 标题滚轮：旧标签往左离开并消失
+        tl.to(LABEL(i), { x: -220, opacity: 0, duration: ROLL * 0.62, ease: "power2.in" }, t + 0.08);
+        // 新标签从右边出现并右移到中间
+        tl.fromTo(LABEL(i + 1), { x: 220, opacity: 0 }, { x: 0, opacity: 1, duration: ROLL, ease: out }, t + 0.13);
+      }
+      // 结尾鼠标淡出
+      tl.to("#fe-cursor", { opacity: 0, duration: 0.3 }, 12.0);
+
+      tl.to("#fe-progressBar", { width: 1920, duration: 12.5, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["features"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

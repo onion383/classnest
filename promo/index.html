@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/vendor/gsap.min.js"></script>
+    <style>
+      html, body { width: 1920px; height: 1080px; margin: 0; overflow: hidden; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #eef3ff; }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="149.4" data-width="1920" data-height="1080" data-fps="60">
+      <div id="launch" data-composition-id="launch" data-composition-src="compositions/launch.html" data-start="0" data-duration="2.9" data-track-index="1"></div>
+      <div id="home" data-composition-id="home" data-composition-src="compositions/home.html" data-start="2.9" data-duration="5.5" data-track-index="3"></div>
+      <div id="features" data-composition-id="features" data-composition-src="compositions/features.html" data-start="8.4" data-duration="12.5" data-track-index="4"></div>
+      <div id="ai" data-composition-id="ai" data-composition-src="compositions/ai.html" data-start="20.9" data-duration="31" data-track-index="11"></div>
+      <div id="widget" data-composition-id="widget" data-composition-src="compositions/widget.html" data-start="51.9" data-duration="13" data-track-index="7"></div>
+      <div id="search" data-composition-id="search" data-composition-src="compositions/search.html" data-start="64.9" data-duration="33.5" data-track-index="10"></div>
+      <div id="themes" data-composition-id="themes" data-composition-src="compositions/themes.html" data-start="98.4" data-duration="14" data-track-index="9"></div>
+      <div id="exports" data-composition-id="exports" data-composition-src="compositions/exports.html" data-start="112.4" data-duration="25" data-track-index="5"></div>
+      <div id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html" data-start="137.4" data-duration="12" data-track-index="12"></div>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

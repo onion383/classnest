@@ -1,0 +1,122 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 800; }
+
+    :root {
+      --ink: #102644;
+      --muted: #4e638a;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0;
+      font-family: var(--font); color: var(--ink);
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+      overflow: hidden;
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    #hm-backdrop { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    #hm-s2 { z-index: 1; }
+    .copy { position: absolute; left: 0; top: 0; bottom: 0; width: 1920px; display: flex; flex-direction: column; justify-content: center; text-align: center; }
+    .h1 { font-size: 82px; font-weight: 800; line-height: 1.22; letter-spacing: 1px; }
+    .h1 .dark { color: var(--ink); }
+    .h1 .blue {
+      background: linear-gradient(100deg, var(--blue), var(--violet));
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    .desc { margin-top: 34px; font-size: 34px; line-height: 1.7; color: var(--muted); }
+
+    .stage { position: absolute; perspective: 2100px; }
+    .glow { position: absolute; inset: 30px; border-radius: 42px; background: linear-gradient(135deg, rgba(38,95,238,0.26), rgba(115,87,246,0.2)); transform: translate(34px, 36px); filter: blur(34px); }
+    .card-anim { position: relative; width: 100%; height: 100%; }
+    .card-tilt { width: 100%; height: 100%; border-radius: 28px; overflow: hidden; background: #fff; border: 1.5px solid rgba(255,255,255,0.95); box-shadow: 0 46px 110px rgba(26,52,112,0.26), 0 12px 34px rgba(38,95,238,0.14); }
+    .card-tilt img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sheen { position: absolute; inset: 0; background: linear-gradient(115deg, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 36%, rgba(115,87,246,0.07) 100%); }
+    #hm-stage { left: 670px; top: 168px; width: 1140px; height: 713px; }
+    #hm-tilt { transform: rotateY(-8deg) rotateX(2deg) rotateZ(-1deg); }
+    #hm-img { transform-origin: 55% 45%; }
+
+    /* 悬浮功能胶囊（照搬 9 秒小样 pill） */
+    .pill {
+      position: absolute; padding: 14px 24px; border-radius: 999px;
+      background: rgba(255,255,255,0.86); border: 1px solid rgba(255,255,255,0.98);
+      box-shadow: 0 16px 40px rgba(28,56,128,0.18);
+      display: flex; align-items: center; gap: 12px;
+      font-size: 26px; font-weight: 700; color: var(--ink); white-space: nowrap;
+      z-index: 6;
+    }
+    .pill .pd { width: 12px; height: 12px; border-radius: 6px; }
+    .pill.blue .pd { background: var(--blue); box-shadow: 0 0 0 5px rgba(38,95,238,0.13); }
+    .pill.violet .pd { background: var(--violet); box-shadow: 0 0 0 5px rgba(115,87,246,0.13); }
+    .pill.amber .pd { background: #ef9a4c; box-shadow: 0 0 0 5px rgba(239,154,76,0.14); }
+    #hm-pill1 { left: 636px; top: 188px; }
+    #hm-pill2 { left: 1636px; top: 548px; }
+    #hm-pill3 { left: 668px; top: 846px; }
+  </style>
+
+  <div id="root" data-composition-id="home" data-width="1920" data-height="1080" data-fps="60">
+    <div id="hm-backdrop" class="clip" data-start="0" data-duration="5.5" data-track-index="0">
+      <div class="blob blob-b" id="hm-blobB"></div>
+      <div class="blob blob-v" id="hm-blobV"></div>
+      <div class="blob blob-p" id="hm-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <div id="hm-s2" class="clip" data-start="0" data-duration="5.5" data-track-index="1">
+      <div class="copy" id="hm-copy">
+        <div class="h1" id="hm-title1"><span class="dark">今天的班级</span><br><span class="blue">一目了然</span></div>
+      </div>
+      <div class="stage" id="hm-stage">
+        <div class="card-anim" id="hm-cardAnim">
+          <div class="card-tilt" id="hm-tilt">
+            <img id="hm-img" src="assets/classnest/home.png" alt="" />
+            <div class="sheen"></div>
+          </div>
+        </div>
+      </div>
+      <div class="pill blue" id="hm-pill1"><span class="pd"></span>今日课程</div>
+      <div class="pill violet" id="hm-pill2"><span class="pd"></span>今日值日</div>
+      <div class="pill amber" id="hm-pill3"><span class="pd"></span>请假管理</div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+
+      tl.fromTo("#hm-blobB", { x: 0 }, { x: 12, duration: 5.5, ease: "sine.inOut" }, 0);
+      tl.fromTo("#hm-blobV", { x: 0 }, { x: -12, duration: 5.5, ease: "sine.inOut" }, 0);
+
+      // 刚开始只出主标题（整行块天然居中在 960）
+      tl.fromTo("#hm-title1", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.52, ease: out }, 0.45);
+      // 标题整体往左移（中心 960→约 320），与右图拉开左右间距
+      tl.to("#hm-copy", { x: -640, duration: 0.85, ease: "power3.inOut" }, 1.5);
+
+      // 右侧倾斜首页截图：标题开始左移后才从右侧淡入 + 轻微漂浮 + 图内缓推
+      tl.fromTo("#hm-cardAnim", { opacity: 0, x: 150, y: 42, scale: 0.92 }, { opacity: 1, x: 0, y: 0, scale: 1, duration: 0.8, ease: out }, 1.9);
+      tl.to("#hm-cardAnim", { x: 10, y: -8, duration: 2.2, ease: "sine.inOut" }, 2.8);
+      tl.fromTo("#hm-img", { scale: 1.05, x: -6 }, { scale: 1.005, x: 7, duration: 3.2, ease: "sine.out" }, 1.8);
+
+      // 三个功能胶囊依次弹出（照搬小样 back 缓动）
+      const back = "back.out(1.5)";
+      tl.fromTo("#hm-pill1", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 2.7);
+      tl.fromTo("#hm-pill2", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 3.05);
+      tl.fromTo("#hm-pill3", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 3.4);
+
+      window.__timelines["home"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

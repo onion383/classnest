@@ -1,0 +1,173 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与导出镜同款背景：三个光晕 + 点阵 */
+    #ai-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题层：开场大字 → 子标题同款大字渐变（同一时间只有一个） */
+    #ai-titleClip { z-index: 9; }
+    #ai-hero, .sub {
+      position: absolute; left: 0; top: 120px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      transform-origin: 50% 520px;
+    }
+    .sub { opacity: 0; }
+
+    /* 视频卡片：与导出镜同尺寸同位置 */
+    .film { width: 1200px; height: 750px; object-fit: cover; display: block;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%; }
+    #ai-poster1, #ai-poster2 { z-index: 1; margin-left: 360px; margin-top: 265px; opacity: 0; }
+    #ai-v1, #ai-v2 { z-index: 2; margin-left: 360px; margin-top: 265px; }
+
+    /* 结尾能力卡 */
+    #ai-endClip { z-index: 4; }
+    .tile {
+      position: absolute; width: 500px; height: 300px; border-radius: 28px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.5) 100%);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 22px 54px rgba(30,58,130,0.16), 0 6px 18px rgba(38,95,238,0.08), inset 0 2px 0 rgba(255,255,255,0.9);
+      opacity: 0;
+    }
+    .tile .ico { position: absolute; left: 36px; top: 32px; width: 76px; height: 76px; }
+    .tile .nm { position: absolute; left: 36px; top: 140px; width: 428px; font-size: 34px; font-weight: 700; color: var(--ink); }
+    .tile .ex { position: absolute; left: 36px; top: 196px; width: 428px; font-size: 22px; color: #4e638a; letter-spacing: 0.5px; }
+    .ico svg { display: block; width: 76px; height: 76px; }
+    .c-blue { color: #265fee; }
+    .c-violet { color: #7357f6; }
+
+    #ai-progressWrap { z-index: 10; }
+    #ai-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="ai" data-width="1920" data-height="1080" data-fps="60">
+    <div id="ai-bg" class="clip" data-start="0" data-duration="31" data-track-index="0">
+      <div class="blob blob-b" id="ai-blobB"></div>
+      <div class="blob blob-v" id="ai-blobV"></div>
+      <div class="blob blob-p" id="ai-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <!-- 两段占位图 -->
+    <img id="ai-poster1" class="film clip" src="assets/classnest/ai/AI-占位-设置.jpg" data-start="0" data-duration="31" data-track-index="1" />
+    <img id="ai-poster2" class="film clip" src="assets/classnest/ai/AI-占位-帮助.jpg" data-start="0" data-duration="31" data-track-index="1" />
+    <!-- 2× 倍速录屏 -->
+    <video id="ai-v1" class="film clip" src="assets/classnest/ai/AI-设置-2x.mp4" muted
+           data-start="2.2" data-duration="9.7" data-media-start="0" data-fps="60" data-track-index="1"></video>
+    <video id="ai-v2" class="film clip" src="assets/classnest/ai/AI-随时帮助-2x.mp4" muted
+           data-start="11.7" data-duration="14.3" data-media-start="0" data-fps="60" data-track-index="1"></video>
+
+    <div id="ai-titleClip" class="clip" data-start="0" data-duration="31" data-track-index="2">
+      <div id="ai-hero" data-layout-allow-overlap>AI助手，随时帮忙</div>
+      <div class="sub" id="ai-s1" data-layout-allow-overlap>设置简单，配置方便</div>
+      <div class="sub" id="ai-s2" data-layout-allow-overlap>任何界面，随时帮助</div>
+    </div>
+
+    <!-- 结尾能力屏 -->
+    <div id="ai-endClip" class="clip" data-start="0" data-duration="31" data-track-index="6">
+      <div class="sub" id="ai-endTitle" data-layout-allow-overlap style="top:120px">你的 AI 助手</div>
+      <div class="tile" id="ai-t1" style="left:115px;top:340px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="24" r="5"/><path d="M24 8 V14 M24 34 V40 M8 24 H14 M34 24 H40 M12.7 12.7 L16.9 16.9 M31.1 31.1 L35.3 35.3 M35.3 12.7 L31.1 16.9 M16.9 31.1 L12.7 35.3"/></svg></div>
+        <div class="nm">模型自己配</div><div class="ex">DeepSeek 等服务商，填 Key 即用</div>
+      </div>
+      <div class="tile" id="ai-t2" style="left:710px;top:340px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="10" width="36" height="26" rx="4"/><path d="M18 40 H30 M24 36 V40"/><path d="M15 20 H33 M15 26 H27"/></svg></div>
+        <div class="nm">随处唤出</div><div class="ex">任何页面，随时提问</div>
+      </div>
+      <div class="tile" id="ai-t3" style="left:1305px;top:340px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 38 V22 M20 38 V14 M30 38 V28 M40 38 V18"/><path d="M8 42 H42"/></svg></div>
+        <div class="nm">看懂你的数据</div><div class="ex">成绩、座位、班级情况，一问就懂</div>
+      </div>
+    </div>
+
+    <div id="ai-progressWrap" class="clip" data-start="0" data-duration="31" data-track-index="4">
+      <div id="ai-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 30;
+      const V = (i) => `#ai-v${i}`;
+      const S = (i) => `#ai-s${i}`;
+      const P = (i) => `#ai-poster${i}`;
+
+      tl.fromTo("#ai-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#ai-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 主标题中央 → 停留 → 上移淡出
+      tl.fromTo("#ai-hero", { opacity: 0, y: 375 }, { opacity: 1, y: 375, duration: 0.66, ease: out }, 0.2);
+      tl.to("#ai-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.4);
+      tl.to("#ai-hero", { opacity: 0, duration: 0.3, ease: "power2.in" }, 1.4);
+
+      // 两段（2× 倍速）；段间切换照功能镜滚轮式：标题旧左出、新右进，画面不放大模糊
+      const SEGS = [
+        { t: 2.2,  dur: 8.97, s: 1 },
+        { t: 11.7, dur: 13.58, s: 2 },
+      ];
+      const ROLL = 0.48;   // 标题滚轮时长（同功能镜）
+      SEGS.forEach((seg, i) => {
+        const sub = S(i + 1);
+        const vid = V(i + 1);
+        const poster = P(i + 1);
+        const showAt = i === 0 ? seg.t - 0.5 : SEGS[i - 1].t + SEGS[i - 1].dur;
+        // 占位图：轮到自己才淡入，视频开始时隐藏
+        tl.fromTo(poster, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+        tl.to(poster, { opacity: 0, duration: 0.2, ease: "power2.in" }, seg.t - 0.12);
+        // 视频淡入（无穿越/无缩放）
+        tl.fromTo(vid, { opacity: 0 }, { opacity: 1, duration: 0.35, ease: out }, seg.t);
+        if (i === 0) {
+          // 第一段标题直接淡入
+          tl.fromTo(sub, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+        } else {
+          // 滚轮切换：旧标题往左出、新标题从右进居中（同功能镜）
+          tl.to(S(i), { x: -220, opacity: 0, duration: ROLL * 0.62, ease: "power2.in" }, showAt);
+          tl.fromTo(sub, { x: 220, opacity: 0 }, { x: 0, opacity: 1, duration: ROLL, ease: out }, showAt + 0.05);
+        }
+      });
+
+      // 结尾能力屏：第二段播完后；标题也用滚轮式换出
+      const END = 25.6;
+      tl.to(S(2), { x: -220, opacity: 0, duration: ROLL * 0.62, ease: "power2.in" }, END);
+      tl.to(V(2), { opacity: 0, duration: 0.35, ease: "power2.in" }, END);
+      tl.fromTo("#ai-endTitle", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: out }, END + 0.1);
+      for (let i = 1; i <= 3; i++) {
+        tl.fromTo(`#ai-t${i}`, { opacity: 0, y: 34, scale: 0.9 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "back.out(1.5)" }, END + 0.5 + (i - 1) * 0.16);
+      }
+
+      tl.to("#ai-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["ai"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

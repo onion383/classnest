@@ -1,0 +1,251 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与第一镜头同款背景：三个光晕 + 点阵 */
+    #wg-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题：总标题 → 第一幕两行（右）→ 第二幕两行（中） */
+    #wg-titleClip { z-index: 9; }
+    #wg-total {
+      position: absolute; left: 0; top: 470px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 3px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      transform-origin: 50% 50%; opacity: 0;
+    }
+    #wg-sub1, #wg-sub2 {
+      position: absolute; left: 0; width: 1920px; text-align: center;
+      transform-origin: 50% 50%; opacity: 0;
+    }
+    #wg-sub1 { top: 410px; }
+    #wg-sub2 { top: 150px; }
+    .h-line { font-size: 64px; font-weight: 700; letter-spacing: 3px; line-height: 1.3; }
+    .h-line.dark { color: var(--ink); }
+    .h-line.blue {
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    /* ===== 第一幕：桌面挂件（左侧） + 六标注 ===== */
+    #wg-stage { z-index: 2; }
+    #wg-shot {
+      position: absolute; left: 360px; top: 130px; width: 324px; height: 850px;
+      object-fit: contain; display: block;
+      filter: drop-shadow(0 30px 70px rgba(26,52,112,0.24));
+      transform-origin: 50% 50%;
+    }
+    #wg-arrows { z-index: 3; }
+    #wg-arrows path { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    .ar-blue { stroke: #265fee; } .ar-violet { stroke: #7357f6; }
+    .dot-blue { fill: #265fee; } .dot-violet { fill: #7357f6; }
+    #wg-labels { z-index: 4; }
+    .tag {
+      position: absolute; padding: 12px 22px; border-radius: 999px;
+      font-size: 28px; font-weight: 700; white-space: nowrap;
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 10px 26px rgba(28,56,128,0.14); opacity: 0;
+    }
+    .tag.blue { color: #265fee; background: rgba(255,255,255,0.86); }
+    .tag.violet { color: #7357f6; background: rgba(255,255,255,0.86); }
+
+    /* ===== 第二幕：中间面板+标题，四周四工具（不分屏） ===== */
+    #tb-stage { z-index: 2; }
+    #tb-panel {
+      position: absolute; left: 790px; top: 390px; width: 340px; height: 375px;
+      object-fit: contain; display: block;
+      filter: drop-shadow(0 28px 60px rgba(26,52,112,0.26));
+      transform-origin: 50% 50%;
+    }
+    #tb-panelNote {
+      position: absolute; left: 660px; top: 790px; width: 600px; text-align: center;
+      font-size: 24px; color: #4e638a; opacity: 0;
+    }
+    #tb-arrows { z-index: 3; }
+    #tb-arrows path { fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    #tb-tools { z-index: 4; }
+    .tool { position: absolute; width: 220px; opacity: 0; }
+    /* 无外框：截图自身即圆角浮窗，去掉固定白框避免 contain 留白露出白边 */
+    .tool .frame {
+      width: 220px; height: 180px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .tool .frame img {
+      max-width: 100%; max-height: 100%; object-fit: contain; display: block;
+      filter: drop-shadow(0 14px 30px rgba(28,56,128,0.22));
+    }
+    .tool .nm { margin-top: 12px; text-align: center; font-size: 28px; font-weight: 700; }
+    .tool .ds { margin-top: 5px; text-align: center; font-size: 21px; color: #4e638a; }
+    .tool.blue .nm { color: #265fee; }
+    .tool.violet .nm { color: #7357f6; }
+    #tb-tool1 { left: 180px; top: 330px; }
+    #tb-tool2 { left: 1520px; top: 330px; }
+    #tb-tool3 { left: 180px; top: 660px; }
+    #tb-tool4 { left: 1520px; top: 660px; }
+
+    #wg-progressWrap { z-index: 10; }
+    #wg-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="widget" data-width="1920" data-height="1080" data-fps="60">
+    <div id="wg-bg" class="clip" data-start="0" data-duration="13" data-track-index="0">
+      <div class="blob blob-b" id="wg-blobB"></div>
+      <div class="blob blob-v" id="wg-blobV"></div>
+      <div class="blob blob-p" id="wg-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <div id="wg-titleClip" class="clip" data-start="0" data-duration="13" data-track-index="1">
+      <div id="wg-total" data-layout-allow-overlap>桌面工具，随时取用</div>
+      <div id="wg-sub1" data-layout-allow-overlap>
+        <div class="h-line dark">桌面小挂件</div>
+        <div class="h-line blue">随时了解班级状态</div>
+      </div>
+      <div id="wg-sub2" data-layout-allow-overlap>
+        <div class="h-line dark">悬浮工具箱</div>
+        <div class="h-line blue">一点即用</div>
+      </div>
+    </div>
+
+    <!-- 第一幕：桌面挂件 -->
+    <div id="wg-stage" class="clip" data-start="0" data-duration="13" data-track-index="2">
+      <img id="wg-shot" src="assets/classnest/桌面挂件.png" alt="" />
+    </div>
+    <svg id="wg-arrows" class="clip" data-start="0" data-duration="13" data-track-index="3" viewBox="0 0 1920 1080" width="1920" height="1080">
+      <defs>
+        <marker id="wg-head-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#265fee" /></marker>
+        <marker id="wg-head-violet" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#7357f6" /></marker>
+      </defs>
+      <path id="wg-ar1" class="ar-blue" d="M374 199 L330 199 L266 199" marker-end="url(#wg-head-blue)" />
+      <circle id="wg-dot1" class="dot-blue" cx="374" cy="199" r="5" />
+      <path id="wg-ar3" class="ar-blue" d="M374 496 L330 496 L266 496" marker-end="url(#wg-head-blue)" />
+      <circle id="wg-dot3" class="dot-blue" cx="374" cy="496" r="5" />
+      <path id="wg-ar6" class="ar-blue" d="M374 785 L330 785 L266 785" marker-end="url(#wg-head-blue)" />
+      <circle id="wg-dot6" class="dot-blue" cx="374" cy="785" r="5" />
+      <path id="wg-ar2" class="ar-violet" d="M666 282 L710 282 L750 282" marker-end="url(#wg-head-violet)" />
+      <circle id="wg-dot2" class="dot-violet" cx="666" cy="282" r="5" />
+      <path id="wg-ar4" class="ar-violet" d="M666 420 L710 420 L750 420" marker-end="url(#wg-head-violet)" />
+      <circle id="wg-dot4" class="dot-violet" cx="666" cy="420" r="5" />
+      <path id="wg-ar5" class="ar-violet" d="M666 603 L710 603 L750 603" marker-end="url(#wg-head-violet)" />
+      <circle id="wg-dot5" class="dot-violet" cx="666" cy="603" r="5" />
+    </svg>
+    <div id="wg-labels" class="clip" data-start="0" data-duration="13" data-track-index="4">
+      <div class="tag blue" id="wg-lb1" style="left:100px;top:169px">时间日期</div>
+      <div class="tag violet" id="wg-lb2" style="left:760px;top:252px">倒数提醒</div>
+      <div class="tag blue" id="wg-lb3" style="left:100px;top:466px">今日课程</div>
+      <div class="tag violet" id="wg-lb4" style="left:760px;top:390px">值日安排</div>
+      <div class="tag violet" id="wg-lb5" style="left:760px;top:573px">出勤统计</div>
+      <div class="tag blue" id="wg-lb6" style="left:100px;top:755px">常用软件</div>
+    </div>
+
+    <!-- 第二幕：中间面板+标题，四周四工具 -->
+    <div id="tb-stage" class="clip" data-start="0" data-duration="13" data-track-index="5">
+      <img id="tb-panel" src="assets/classnest/toolbox/工具箱-面板.png" alt="" />
+      <div id="tb-panelNote">悬浮工具箱 · 四个常用教学工具，随手唤出</div>
+    </div>
+    <svg id="tb-arrows" class="clip" data-start="0" data-duration="13" data-track-index="6" viewBox="0 0 1920 1080" width="1920" height="1080">
+      <defs>
+        <marker id="tb-head-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#265fee" /></marker>
+        <marker id="tb-head-violet" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#7357f6" /></marker>
+      </defs>
+      <!-- 线扎进面板内部一点(左830/右1090)再伸出→四周工具，明确连到面板 -->
+      <path id="tb-ar1" class="ar-blue" d="M830 455 L600 455 L412 455" marker-end="url(#tb-head-blue)" />
+      <circle id="tb-dot1" class="dot-blue" cx="830" cy="455" r="5" />
+      <path id="tb-ar2" class="ar-violet" d="M1090 455 L1310 455 L1508 455" marker-end="url(#tb-head-violet)" />
+      <circle id="tb-dot2" class="dot-violet" cx="1090" cy="455" r="5" />
+      <path id="tb-ar3" class="ar-blue" d="M830 710 L600 710 L412 710" marker-end="url(#tb-head-blue)" />
+      <circle id="tb-dot3" class="dot-blue" cx="830" cy="710" r="5" />
+      <path id="tb-ar4" class="ar-violet" d="M1090 710 L1310 710 L1508 710" marker-end="url(#tb-head-violet)" />
+      <circle id="tb-dot4" class="dot-violet" cx="1090" cy="710" r="5" />
+    </svg>
+    <div id="tb-tools" class="clip" data-start="0" data-duration="13" data-track-index="7">
+      <div class="tool blue" id="tb-tool1">
+        <div class="frame"><img src="assets/classnest/toolbox/工具箱-计时器.png" alt="" /></div>
+        <div class="nm">计时器</div><div class="ds">正计时 · 倒计时</div>
+      </div>
+      <div class="tool violet" id="tb-tool2">
+        <div class="frame"><img src="assets/classnest/toolbox/工具箱-点名器.png" alt="" /></div>
+        <div class="nm">点名器</div><div class="ds">随机抽选 · 一键完成</div>
+      </div>
+      <div class="tool blue" id="tb-tool3">
+        <div class="frame"><img src="assets/classnest/toolbox/工具箱-截屏.png" alt="" /></div>
+        <div class="nm">一键截屏</div><div class="ds">截图自动保存</div>
+      </div>
+      <div class="tool violet" id="tb-tool4">
+        <div class="frame"><img src="assets/classnest/toolbox/工具箱-注释.png" alt="" /></div>
+        <div class="nm">屏幕注释</div><div class="ds">画笔 · 橡皮擦 · 保存</div>
+      </div>
+    </div>
+
+    <div id="wg-progressWrap" class="clip" data-start="0" data-duration="13" data-track-index="8">
+      <div id="wg-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 12.5;
+
+      tl.fromTo("#wg-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#wg-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 总标题居中入场 → 开始移动时交叉淡成第一幕两行副标题（右侧）
+      tl.fromTo("#wg-total", { opacity: 0, y: -20 }, { opacity: 1, y: 0, duration: 0.5, ease: out }, 0.2);
+      tl.to("#wg-total", { x: 380, opacity: 0, duration: 0.25, ease: "power2.in" }, 1.0);
+      tl.fromTo("#wg-sub1", { opacity: 0, x: 180, scale: 0.9 }, { opacity: 1, x: 470, scale: 0.75, duration: 0.6, ease: "power3.out" }, 1.25);
+
+      // ===== 第一幕：挂件 + 六标注（交错出现） =====
+      tl.fromTo("#wg-shot", { opacity: 0, y: 30, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: out }, 0.9);
+      const marks = [1, 2, 3, 4, 5, 6];
+      marks.forEach((n, i) => {
+        const t = 2.5 + i * 0.16;
+        tl.fromTo(`#wg-lb${n}`, { opacity: 0, x: n <= 3 ? 16 : -16 }, { opacity: 1, x: 0, duration: 0.7, ease: out }, t);
+        tl.fromTo(`#wg-ar${n}`, { opacity: 0 }, { opacity: 1, duration: 0.6, ease: out }, t + 0.08);
+        tl.fromTo(`#wg-dot${n}`, { opacity: 0, scale: 0 }, { opacity: 1, scale: 1, transformOrigin: "50% 50%", duration: 0.55, ease: "back.out(1.5)" }, t + 0.2);
+      });
+      // 第一幕淡出（含第一幕副标题）
+      const OUT1 = 5.6;
+      tl.to(["#wg-shot", "#wg-labels", "#wg-arrows", "#wg-sub1"], { opacity: 0, duration: 0.45, ease: "power2.in" }, OUT1);
+
+      // ===== 第二幕：标题两行移到中间 + 面板 + 四周四工具 =====
+      tl.fromTo("#wg-sub2", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.5, ease: out }, 6.2);
+      tl.fromTo("#tb-panel", { opacity: 0, y: 26, scale: 0.94 }, { opacity: 1, y: 0, scale: 1, duration: 0.65, ease: out }, 6.4);
+      tl.fromTo("#tb-panelNote", { opacity: 0 }, { opacity: 1, duration: 0.4, ease: out }, 7.0);
+      // 四工具波浪式出现：启动间隔 0.16s、动画时长 1.0s，前一个未完下一个已启动
+      for (let i = 1; i <= 4; i++) {
+        const t = 7.3 + (i - 1) * 0.16;
+        tl.fromTo(`#tb-tool${i}`, { opacity: 0, scale: 0.92 }, { opacity: 1, scale: 1, duration: 1.0, ease: out }, t);
+        tl.fromTo(`#tb-ar${i}`, { opacity: 0 }, { opacity: 1, duration: 0.9, ease: out }, t + 0.1);
+        tl.fromTo(`#tb-dot${i}`, { opacity: 0, scale: 0 }, { opacity: 1, scale: 1, transformOrigin: "50% 50%", duration: 0.8, ease: "back.out(1.5)" }, t + 0.2);
+      }
+
+      tl.to("#wg-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["widget"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

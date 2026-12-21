@@ -1,0 +1,128 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 800; }
+
+    :root {
+      --ink: #102644;
+      --muted: #4e638a;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0;
+      font-family: var(--font); color: var(--ink);
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+      overflow: hidden;
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    #lc-backdrop { z-index: 0; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    #lc-logoClip { z-index: 2; }
+    #lc-logoCol { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    #lc-tile {
+      position: relative;
+      width: 232px; height: 232px; border-radius: 56px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.96) 0%, rgba(255,255,255,0.7) 100%);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 34px 90px rgba(30,58,130,0.24), 0 8px 24px rgba(38,95,238,0.12), inset 0 2px 0 rgba(255,255,255,0.95);
+      display: flex; align-items: center; justify-content: center;
+    }
+    #lc-tile img { width: 182px; height: 182px; display: block; }
+    /* 双击瞬间图标边缘的辉光闪烁 */
+    #lc-edgeGlow {
+      position: absolute; inset: -6px; border-radius: 60px;
+      border: 4px solid rgba(38,95,238,0.9);
+      box-shadow: 0 0 34px 10px rgba(38,95,238,0.55), inset 0 0 26px rgba(115,87,246,0.45);
+      opacity: 0; pointer-events: none;
+    }
+    #lc-word { display: flex; align-items: baseline; gap: 26px; margin-top: 52px; }
+    #lc-word .cn { display: inline-block; font-size: 112px; font-weight: 800; color: var(--ink); letter-spacing: 4px; line-height: 1; }
+    #lc-word .en {
+      display: inline-block; font-size: 90px; font-weight: 700; letter-spacing: 1px; line-height: 1;
+      background: linear-gradient(100deg, var(--blue) 0%, var(--violet) 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    #lc-tag { margin-top: 26px; font-size: 42px; color: var(--muted); letter-spacing: 3px; line-height: 1.2; }
+
+    #lc-cursor { position: absolute; left: 0; top: 0; z-index: 7; width: 48px; height: 48px; pointer-events: none; transform-origin: 8px 8px; }
+    #lc-ripple { position: absolute; left: 0; top: 0; z-index: 6; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 4px solid var(--blue); opacity: 0; pointer-events: none; }
+
+    #lc-flash { z-index: 9; pointer-events: none; opacity: 0; background: radial-gradient(circle at 50% 48%, rgba(255,255,255,0.98) 0%, rgba(237,244,255,0.94) 100%); }
+  </style>
+
+  <div id="root" data-composition-id="launch" data-width="1920" data-height="1080" data-fps="60">
+    <div id="lc-backdrop" class="clip" data-start="0" data-duration="2.9" data-track-index="0">
+      <div class="blob blob-b" id="lc-blobB"></div>
+      <div class="blob blob-v" id="lc-blobV"></div>
+      <div class="blob blob-p" id="lc-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <!-- logo 正常出现 → 光标双击图标 → 放大模糊穿过（本镜头到此结束，标题起是第二个镜头） -->
+    <div id="lc-logoClip" class="clip" data-start="0" data-duration="2.9" data-track-index="1">
+      <div id="lc-logoCol">
+        <div id="lc-tile"><img src="assets/classnest/logo.png" alt="" /><div id="lc-edgeGlow"></div></div>
+        <div id="lc-word"><span class="cn">班集</span><span class="en">ClassNest</span></div>
+        <div id="lc-tag">让班级管理，简单一点。</div>
+      </div>
+    </div>
+
+    <svg id="lc-cursor" class="clip" data-start="0" data-duration="2.9" data-track-index="4" viewBox="0 0 48 48" width="48" height="48">
+      <path d="M8 6 L8 38 L17 30 L23 44 L30 41 L24 27 L36 26 Z" fill="#102644" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" />
+    </svg>
+    <div id="lc-ripple" class="clip" data-start="0" data-duration="2.9" data-track-index="5"></div>
+
+    <div id="lc-flash" class="clip" data-start="0" data-duration="2.9" data-track-index="8"></div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const back = "back.out(1.5)";
+
+      tl.fromTo("#lc-blobB", { x: 0 }, { x: 8, duration: 2.9, ease: "sine.inOut" }, 0);
+      tl.fromTo("#lc-blobV", { x: 0 }, { x: -8, duration: 2.9, ease: "sine.inOut" }, 0);
+
+      // logo 正常出现（淡入 + 轻微上浮），沿用开场字标参数
+      tl.fromTo("#lc-tile", { opacity: 0, y: 40, scale: 0.88 }, { opacity: 1, y: 0, scale: 1, duration: 0.82, ease: back }, 0.2);
+      tl.fromTo("#lc-word", { opacity: 0, y: 28 }, { opacity: 1, y: 0, duration: 0.58, ease: out }, 0.7);
+      tl.fromTo("#lc-tag", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.55, ease: out }, 0.95);
+
+      // 光标移到图标上双击（两次点击 + 涟漪）
+      tl.fromTo("#lc-cursor", { opacity: 0, x: 1280, y: 780 }, { opacity: 1, x: 980, y: 480, duration: 0.55, ease: "power3.out" }, 0.95);
+      const dbl = (t) => {
+        tl.fromTo("#lc-cursor", { scale: 1 }, { scale: 0.82, duration: 0.1, ease: "power2.out" }, t);
+        tl.to("#lc-cursor", { scale: 1, duration: 0.14, ease: back }, t + 0.1);
+        tl.fromTo("#lc-ripple", { opacity: 0.85, scale: 0.2 }, { opacity: 0, scale: 1.5, duration: 0.5, ease: "power2.out" }, t);
+      };
+      dbl(1.75);
+      dbl(1.93);
+      // 双击瞬间：图标边缘辉光闪两下（跟着两次点击）
+      tl.fromTo("#lc-edgeGlow", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1.05, duration: 0.12, ease: out }, 1.75);
+      tl.to("#lc-edgeGlow", { opacity: 0, duration: 0.16, ease: "power2.in" }, 1.87);
+      tl.fromTo("#lc-edgeGlow", { opacity: 0, scale: 0.94 }, { opacity: 1, scale: 1.06, duration: 0.12, ease: out }, 1.93);
+      tl.to("#lc-edgeGlow", { opacity: 0, duration: 0.18, ease: "power2.in" }, 2.05);
+      tl.to("#lc-cursor", { opacity: 0, duration: 0.2 }, 2.2);
+      // 双击后 logo 放大 + 慢慢模糊，像镜头穿过去一样
+      tl.fromTo("#lc-logoCol", { scale: 1, filter: "blur(0px)", opacity: 1 },
+        { scale: 2.6, filter: "blur(26px)", opacity: 0, duration: 0.75, ease: "power2.in" }, 2.1);
+      // 穿过瞬间闪白，接下一镜头的标题
+      tl.fromTo("#lc-flash", { opacity: 0 }, { opacity: 0.42, duration: 0.08, ease: "power2.in" }, 2.65);
+      tl.to("#lc-flash", { opacity: 0, duration: 0.12, ease: "power2.out" }, 2.73);
+
+      window.__timelines["launch"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

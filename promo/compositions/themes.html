@@ -1,0 +1,180 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+    :root {
+      --ink: #102644;
+      --muted: #4e638a;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      transition: none;
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 背景：日间渐变+光晕+点阵；夜间由 #th-night 覆盖缓慢淡入 */
+    #th-bg { z-index: 0; overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%); }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+    #th-night { z-index: 1; opacity: 0; pointer-events: none;
+      background: linear-gradient(132deg, #0a1230 0%, #141a3d 46%, #1d1538 100%); }
+    #th-night .blob-b { background: radial-gradient(circle, rgba(60,110,240,0.28) 0%, rgba(60,110,240,0) 68%); }
+    #th-night .blob-v { background: radial-gradient(circle, rgba(140,90,246,0.26) 0%, rgba(140,90,246,0) 68%); }
+    #th-night .dots { background-image: radial-gradient(rgba(150,180,255,0.14) 1.2px, transparent 1.2px); opacity: 0.5; }
+
+    /* 标题：先居中 → 上移 */
+    #th-titleClip { z-index: 9; }
+    #th-heroBand { position: absolute; left: 50%; top: 50%; white-space: nowrap; transform-origin: 50% 50%; }
+    #th-hero {
+      font-size: 84px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    /* 主题截图窗口：中间偏下 */
+    #th-stage { z-index: 4; }
+    #th-card {
+      position: absolute; left: 470px; top: 210px; width: 980px; height: 613px;
+      border-radius: 22px; overflow: hidden; background: #fff;
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.26), 0 12px 32px rgba(38,95,238,0.12);
+    }
+    #th-card img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; }
+
+    /* 三个主题按钮 + 日夜按钮：图片下方 */
+    #th-buttons { z-index: 6; }
+    .tbtn {
+      position: absolute; top: 858px; height: 62px; padding: 0 30px;
+      border-radius: 999px; background: rgba(255,255,255,0.9);
+      border: 2px solid rgba(255,255,255,0.98);
+      box-shadow: 0 12px 30px rgba(28,56,128,0.14);
+      display: flex; align-items: center; gap: 14px;
+      font-size: 27px; font-weight: 700; color: var(--ink);
+      opacity: 0;
+    }
+    .tbtn .pip { width: 16px; height: 16px; border-radius: 5px; }
+    #th-b1 { left: 330px; }  #th-b1 .pip { background: linear-gradient(135deg,#ff9a4d,#ffcf6b); }
+    #th-b2 { left: 690px; }  #th-b2 .pip { background: linear-gradient(135deg,#7357f6,#9a7cf8); }
+    #th-b3 { left: 1050px; } #th-b3 .pip { background: linear-gradient(135deg,#7fb0ff,#c9d8ff); }
+    #th-b4 { left: 1410px; } #th-b4 .pip { background: linear-gradient(135deg,#ffd166,#1b2b5a); }
+
+    /* 鼠标指针 + 点击涟漪 */
+    #th-cursor { position: absolute; left: 0; top: 0; z-index: 12; width: 40px; height: 40px; pointer-events: none; transform-origin: 6px 6px; }
+    #th-cursor img { display: block; width: 40px; height: 40px; }
+    #th-ripple { position: absolute; left: 0; top: 0; z-index: 11; width: 72px; height: 72px; margin: -36px 0 0 -36px;
+                 border-radius: 50%; border: 4px solid #3b82f6; opacity: 0; pointer-events: none; }
+
+    #th-progressWrap { z-index: 20; }
+    #th-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="themes" data-width="1920" data-height="1080" data-fps="60">
+    <div id="th-bg" class="clip" data-start="0" data-duration="15" data-track-index="0">
+      <div class="blob blob-b"></div><div class="blob blob-v"></div><div class="blob blob-p"></div><div class="dots"></div>
+    </div>
+    <div id="th-night" class="clip" data-start="0" data-duration="15" data-track-index="1">
+      <div class="blob blob-b"></div><div class="blob blob-v"></div><div class="dots"></div>
+    </div>
+
+    <div id="th-titleClip" class="clip" data-start="0" data-duration="15" data-track-index="2">
+      <div id="th-heroBand" data-layout-allow-overlap><div id="th-hero">多种主题，随心切换</div></div>
+    </div>
+
+    <div id="th-stage" class="clip" data-start="0" data-duration="15" data-track-index="3">
+      <div id="th-card">
+        <img id="th-s1" src="assets/classnest/themes/主题-彩色色块-日间.png" alt="" />
+        <img id="th-s2" src="assets/classnest/themes/主题-新毛玻璃-日间.png" alt="" />
+        <img id="th-s3" src="assets/classnest/themes/主题-毛玻璃-暖黄日间.png" alt="" />
+        <img id="th-s4" src="assets/classnest/themes/主题-夜间.png" alt="" />
+      </div>
+    </div>
+
+    <div id="th-buttons" class="clip" data-start="0" data-duration="15" data-track-index="4">
+      <div class="tbtn" id="th-b1"><span class="pip"></span>彩色色块主题</div>
+      <div class="tbtn" id="th-b2"><span class="pip"></span>新毛玻璃主题</div>
+      <div class="tbtn" id="th-b3"><span class="pip"></span>毛玻璃主题</div>
+      <div class="tbtn" id="th-b4"><span class="pip"></span>日间 / 夜间</div>
+    </div>
+
+    <div id="th-cursor" class="clip" data-start="0" data-duration="15" data-track-index="5">
+      <img src="assets/classnest/cursor.png" width="40" height="40" alt="" />
+    </div>
+    <div id="th-ripple" class="clip" data-start="0" data-duration="15" data-track-index="6"></div>
+
+    <div id="th-progressWrap" class="clip" data-start="0" data-duration="15" data-track-index="7">
+      <div id="th-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const back = "back.out(1.5)";
+      const TOTAL = 14;
+
+      // 标题：居中 → 上移
+      tl.fromTo("#th-heroBand", { opacity: 0, xPercent: -50, yPercent: -50, y: 24 },
+        { opacity: 1, y: 0, duration: 0.6, ease: out }, 0.2);
+      tl.to("#th-heroBand", { y: -440, duration: 0.8, ease: "power3.inOut" }, 1.6);
+
+      // 截图卡片 + 四个按钮入场
+      tl.fromTo("#th-card", { opacity: 0, y: 26, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.7, ease: out }, 1.7);
+      tl.fromTo("#th-s1", { opacity: 0 }, { opacity: 1, duration: 0.5, ease: out }, 2.0);
+      const BTNS = ["#th-b1", "#th-b2", "#th-b3", "#th-b4"];
+      BTNS.forEach((b, i) => {
+        tl.fromTo(b, { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.45, ease: back }, 2.6 + i * 0.18);
+      });
+
+      // 点击辅助：鼠标移动 → 按下回弹 → 涟漪
+      const clickAt = (p, t) => {
+        tl.to("#th-cursor", { x: p[0] - 6, y: p[1] - 6, duration: 0.4, ease: "power3.out" }, t - 0.4);
+        tl.to("#th-cursor", { scale: 0.82, duration: 0.09, ease: "power2.out" }, t);
+        tl.to("#th-cursor", { scale: 1, duration: 0.16, ease: out }, t + 0.09);
+        tl.set("#th-ripple", { x: p[0], y: p[1] }, t);
+        tl.fromTo("#th-ripple", { opacity: 0.9, scale: 0.3 }, { opacity: 0, scale: 1.6, duration: 0.55, ease: "power2.out" }, t);
+      };
+      // 按钮中心（按钮 top858 高62 → 中心 y889）
+      const P1 = [470, 889], P2 = [830, 889], P3 = [1190, 889], P4 = [1550, 889];
+      const showShot = (id, t) => {
+        ["#th-s1", "#th-s2", "#th-s3", "#th-s4"].forEach(s => {
+          if (s === id) tl.to(s, { opacity: 1, duration: 0.6, ease: out }, t);
+          else tl.to(s, { opacity: 0, duration: 0.6, ease: out }, t);
+        });
+      };
+
+      tl.set("#th-cursor", { x: P1[0] - 6, y: P1[1] - 6, opacity: 0 }, 2.2);
+      tl.to("#th-cursor", { opacity: 1, duration: 0.25, ease: out }, 3.4);
+
+      // 依次点击三个主题按钮 → 切换截图
+      clickAt(P1, 3.8); showShot("#th-s1", 3.8);
+      clickAt(P2, 5.6); showShot("#th-s2", 5.6);
+      clickAt(P3, 7.4); showShot("#th-s3", 7.4);
+
+      // 点击日夜按钮 → 夜间：截图切夜间 + 背景缓慢变深（1.4s）
+      clickAt(P4, 9.4);
+      showShot("#th-s4", 9.4);
+      tl.to("#th-night", { opacity: 1, duration: 1.4, ease: "power2.inOut" }, 9.4);
+
+      // 再点一次 → 回日间：截图回暖黄 + 背景缓慢变回（1.4s）
+      clickAt(P4, 11.6);
+      showShot("#th-s3", 11.6);
+      tl.to("#th-night", { opacity: 0, duration: 1.4, ease: "power2.inOut" }, 11.6);
+
+      tl.to("#th-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["themes"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

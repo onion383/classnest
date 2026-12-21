@@ -1,0 +1,213 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与第一镜头同款背景：三个光晕 + 点阵 */
+    #ex-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题层：开场大字 → 子标题沿用同款大字渐变样式（同一时间只有一个） */
+    #ex-titleClip { z-index: 9; }
+    #ex-hero, .sub {
+      position: absolute; left: 0; top: 120px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      /* 缩放中心对齐视频卡片中心 (960,640)：标题 top120 → 640-120=520 */
+      transform-origin: 50% 520px;
+    }
+    .sub { opacity: 0; }
+
+    /* 视频：上移到 top265，高750 → 底部留 65px；1920×1200 录屏缩放 */
+    .film { width: 1200px; height: 750px; object-fit: cover; display: block;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%; }
+    #ex-poster1, #ex-poster2, #ex-poster3 { z-index: 1; margin-left: 360px; margin-top: 265px; opacity: 0; }
+    #ex-v1 { z-index: 2; margin-left: 360px; margin-top: 265px; }
+    #ex-v2 { z-index: 2; margin-left: 360px; margin-top: 265px; }
+    #ex-v3 { z-index: 2; margin-left: 360px; margin-top: 265px; }
+
+    /* 结尾格式屏：8 个导出格式毛玻璃卡片 */
+    #ex-formatClip { z-index: 4; }
+    .tile {
+      position: absolute; width: 400px; height: 250px; border-radius: 28px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.5) 100%);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 22px 54px rgba(30,58,130,0.16), 0 6px 18px rgba(38,95,238,0.08), inset 0 2px 0 rgba(255,255,255,0.9);
+      opacity: 0;
+    }
+    .tile .ico { position: absolute; left: 30px; top: 26px; width: 68px; height: 68px; }
+    .tile .nm { position: absolute; left: 30px; top: 116px; width: 340px; font-size: 32px; font-weight: 700; color: var(--ink); }
+    .tile .ex { position: absolute; left: 30px; top: 168px; width: 340px; font-size: 21px; color: #4e638a; letter-spacing: 0.5px; }
+    .ico svg { display: block; width: 68px; height: 68px; }
+    .c-blue { color: #265fee; }
+    .c-violet { color: #7357f6; }
+
+    /* 穿过瞬间的闪白，接下一段 */
+    #ex-flash { z-index: 11; pointer-events: none; opacity: 0;
+      background: radial-gradient(circle at 50% 48%, rgba(255,255,255,0.98) 0%, rgba(237,244,255,0.94) 100%); }
+
+    #ex-progressWrap { z-index: 10; }
+    #ex-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="exports" data-width="1920" data-height="1080" data-fps="60">
+    <div id="ex-bg" class="clip" data-start="0" data-duration="25" data-track-index="0">
+      <div class="blob blob-b" id="ex-blobB"></div>
+      <div class="blob blob-v" id="ex-blobV"></div>
+      <div class="blob blob-p" id="ex-blobP"></div>
+      <div class="dots"></div>
+    </div>
+
+    <!-- 三段占位图：各视频播放前顶住画面，播放时隐藏、其他时间藏好 -->
+    <img id="ex-poster1" class="film clip" src="assets/classnest/exports/导出-占位-单表.jpg" data-start="0" data-duration="25" data-track-index="1" />
+    <img id="ex-poster2" class="film clip" src="assets/classnest/exports/导出-占位-多表.jpg" data-start="0" data-duration="25" data-track-index="1" />
+    <img id="ex-poster3" class="film clip" src="assets/classnest/exports/导出-占位-备份.jpg" data-start="0" data-duration="25" data-track-index="1" />
+    <!-- 2× 倍速录屏；data-duration = 2×时长 + 穿越0.75s -->
+    <video id="ex-v1" class="film clip" src="assets/classnest/exports/导出-单表录屏-2x.mp4" muted
+           data-start="2.2" data-duration="4.85" data-media-start="0" data-fps="60" data-track-index="1"></video>
+    <video id="ex-v2" class="film clip" src="assets/classnest/exports/导出-多表录屏-2x.mp4" muted
+           data-start="7.4" data-duration="5.65" data-media-start="0" data-fps="60" data-track-index="1"></video>
+    <video id="ex-v3" class="film clip" src="assets/classnest/exports/导出-备份录屏-2x.mp4" muted
+           data-start="13.35" data-duration="6.45" data-media-start="0" data-fps="60" data-track-index="1"></video>
+
+    <div id="ex-titleClip" class="clip" data-start="0" data-duration="25" data-track-index="2">
+      <div id="ex-hero" data-layout-allow-overlap>你的数据你说的算</div>
+      <div class="sub" id="ex-s1" data-layout-allow-overlap>单数据表导出</div>
+      <div class="sub" id="ex-s2" data-layout-allow-overlap>多个数据表导出</div>
+      <div class="sub" id="ex-s3" data-layout-allow-overlap>账号备份导出</div>
+    </div>
+
+    <!-- 结尾：支持多种格式导出（8 个毛玻璃卡片） -->
+    <div id="ex-formatClip" class="clip" data-start="0" data-duration="25" data-track-index="6">
+      <div class="sub" id="ex-fmtTitle" data-layout-allow-overlap style="top:120px">支持多种格式导出</div>
+      <div class="tile" id="ex-t1" style="left:100px;top:330px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 14 L8 24 L18 34 M30 14 L40 24 L30 34 M27 10 L21 38"/></svg></div>
+        <div class="nm">HTML 表格</div><div class="ex">.html · 网页表格</div>
+      </div>
+      <div class="tile" id="ex-t2" style="left:540px;top:330px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="30" rx="3"/><path d="M8 19 H40 M8 29 H40 M19 9 V39 M29 9 V39"/></svg></div>
+        <div class="nm">Excel 表格</div><div class="ex">.xlsx · 带边框</div>
+      </div>
+      <div class="tile" id="ex-t3" style="left:980px;top:330px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="9" width="32" height="30" rx="3"/><path d="M8 19 H40 M8 29 H40"/></svg></div>
+        <div class="nm">CSV 表格</div><div class="ex">.csv · 无样式</div>
+      </div>
+      <div class="tile" id="ex-t4" style="left:1420px;top:330px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="10" width="34" height="28" rx="3"/><path d="M13 19 V29 M13 24 H19 M19 19 V29 M26 19 L31 29 L36 19"/></svg></div>
+        <div class="nm">Markdown</div><div class="ex">.md · 文档</div>
+      </div>
+      <div class="tile" id="ex-t5" style="left:100px;top:620px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14 H36 M12 22 H36 M12 30 H30 M12 38 H26"/></svg></div>
+        <div class="nm">纯文本</div><div class="ex">.txt · 文本</div>
+      </div>
+      <div class="tile" id="ex-t6" style="left:540px;top:620px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M18 12 C12 12 12 20 12 24 C12 28 12 36 18 36 M30 12 C36 12 36 20 36 24 C36 28 36 36 30 36 M22 28 H26"/></svg></div>
+        <div class="nm">JSON 数据</div><div class="ex">.json · 结构化</div>
+      </div>
+      <div class="tile" id="ex-t7" style="left:980px;top:620px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="10" width="32" height="28" rx="3"/><circle cx="18" cy="19" r="3"/><path d="M11 34 L20 25 L27 31 L33 26 L38 31"/></svg></div>
+        <div class="nm">图片</div><div class="ex">.png · 图像</div>
+      </div>
+      <div class="tile" id="ex-t8" style="left:1420px;top:620px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 8 H30 L38 16 V40 H14 Z"/><path d="M30 8 V16 H38"/><path d="M19 26 H33 M19 32 H29"/></svg></div>
+        <div class="nm">PDF 文档</div><div class="ex">.pdf · 便携文档</div>
+      </div>
+    </div>
+
+    <div id="ex-flash" class="clip" data-start="0" data-duration="25" data-track-index="12"></div>
+
+    <div id="ex-progressWrap" class="clip" data-start="0" data-duration="25" data-track-index="4">
+      <div id="ex-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 24;
+      const V = (i) => `#ex-v${i}`;
+      const S = (i) => `#ex-s${i}`;
+      const P = (i) => `#ex-poster${i}`;
+
+      tl.fromTo("#ex-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#ex-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 主标题先在画面中央 → 停留 → 上移到 top120 并淡出（同款样式由子标题接棒，早淡出不重叠）
+      tl.fromTo("#ex-hero", { opacity: 0, y: 375 }, { opacity: 1, y: 375, duration: 0.66, ease: out }, 0.2);
+      tl.to("#ex-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.4);
+      tl.to("#ex-hero", { opacity: 0, duration: 0.3, ease: "power2.in" }, 1.4);
+
+      // 三段（2× 倍速）：标题与画面作为整体（同 scale / blur / 缩放中心）
+      const SEGS = [
+        { t: 2.2,  dur: 4.1, s: 1 },
+        { t: 7.4,  dur: 4.9, s: 2 },
+        { t: 13.35, dur: 5.7, s: 3 },
+      ];
+      SEGS.forEach((seg, i) => {
+        const sub = S(i + 1);
+        const vid = V(i + 1);
+        const poster = P(i + 1);
+        // 占位图：轮到自己才淡入（之前一直藏好），对应视频播放时隐藏
+        const showAt = i === 0 ? seg.t - 0.5 : SEGS[i - 1].t + SEGS[i - 1].dur + 0.7;
+        tl.fromTo(poster, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+        tl.to(poster, { opacity: 0, duration: 0.2, ease: "power2.in" }, seg.t - 0.12);
+        // 子标题与占位图同时淡入（同款大字渐变样式，不滚动）
+        tl.fromTo(sub, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+        // 视频淡入
+        tl.fromTo(vid, { opacity: 0 }, { opacity: 1, duration: 0.35, ease: out }, seg.t);
+        // 标题 + 画面整体：播放全程一起缓慢增大（1 → 1.1）
+        tl.fromTo(vid, { scale: 1 }, { scale: 1.1, duration: seg.dur, ease: "none" }, seg.t);
+        tl.fromTo(sub, { scale: 1 }, { scale: 1.1, duration: seg.dur, ease: "none", immediateRender: false }, seg.t);
+        // 播完才穿越：标题+画面同步放大模糊穿出（同第一镜头），不滚动
+        const pass = seg.t + seg.dur;
+        tl.to(vid, { scale: 2.6, filter: "blur(26px)", opacity: 0, duration: 0.75, ease: "power2.in" }, pass);
+        tl.to(sub, { scale: 2.6, filter: "blur(26px)", opacity: 0, duration: 0.75, ease: "power2.in" }, pass);
+        // 穿过瞬间闪白
+        tl.fromTo("#ex-flash", { opacity: 0 }, { opacity: 0.42, duration: 0.08, ease: "power2.in" }, pass + 0.55);
+        tl.to("#ex-flash", { opacity: 0, duration: 0.12, ease: "power2.out" }, pass + 0.63);
+        // 下一段复位基线
+        if (i < SEGS.length - 1) {
+          tl.set(V(i + 2), { scale: 1, filter: "blur(0px)", opacity: 0 }, pass + 0.7);
+          tl.set(sub, { scale: 1, filter: "blur(0px)" }, pass + 0.7);
+        }
+      });
+
+      // 结尾格式屏：第三段穿越后，标题变「支持多种格式导出」+ 8 卡片依次弹出
+      const FMT = 20.3;
+      tl.fromTo("#ex-fmtTitle", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: out }, FMT);
+      for (let i = 1; i <= 8; i++) {
+        tl.fromTo(`#ex-t${i}`, { opacity: 0, y: 34, scale: 0.9 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "back.out(1.5)" }, FMT + 0.4 + (i - 1) * 0.14);
+      }
+
+      tl.to("#ex-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["exports"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

@@ -1,0 +1,126 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 800; }
+    :root {
+      --ink: #102644; --muted: #4e638a; --blue: #265fee; --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    #se-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题：先居中 → 下移到底部 */
+    #se-titleClip { z-index: 9; }
+    #se-titleBand { position: absolute; left: 50%; top: 46%; white-space: nowrap; transform-origin: 50% 50%; text-align: center; }
+    #se-title1 { font-size: 76px; font-weight: 800; letter-spacing: 2px; line-height: 1.2;
+      background: linear-gradient(100deg, var(--blue), var(--violet));
+      -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+    /* 搜索录屏：居中矩形，无边框无投影，cover 铺满 */
+    #se-stage { position: absolute; left: 440px; top: 185px; width: 1040px; height: 620px; z-index: 2; overflow: hidden; }
+    #se-film { width: 1040px; height: 620px; object-fit: cover; display: block; }
+
+    /* 五个胶囊围绕录屏 */
+    .pill {
+      position: absolute; padding: 14px 26px; border-radius: 999px;
+      background: rgba(255,255,255,0.9); border: 1.5px solid rgba(255,255,255,0.98);
+      box-shadow: 0 16px 40px rgba(28,56,128,0.18);
+      display: flex; align-items: center; gap: 12px;
+      font-size: 28px; font-weight: 700; white-space: nowrap; z-index: 6; opacity: 0;
+    }
+    .pill .pd { width: 13px; height: 13px; border-radius: 7px; }
+    /* 左侧胶囊圆点朝右（指向中间录屏），右侧胶囊圆点朝左（指向录屏） */
+    #se-p1 { left: 150px; top: 250px; color: var(--blue); flex-direction: row-reverse; }    #se-p1 .pd { background: var(--blue); }
+    #se-p2 { left: 1520px; top: 250px; color: var(--violet); }                              #se-p2 .pd { background: var(--violet); }
+    #se-p3 { left: 130px; top: 500px; color: var(--blue); flex-direction: row-reverse; }    #se-p3 .pd { background: var(--blue); }
+    #se-p4 { left: 1540px; top: 500px; color: #cb8341; }                                    #se-p4 .pd { background: #cb8341; }
+    #se-p5 { left: 800px; top: 135px; color: var(--violet); }                               #se-p5 .pd { background: var(--violet); }
+
+    #se-progressWrap { z-index: 10; }
+    #se-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, var(--blue), var(--violet)); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="search" data-width="1920" data-height="1080" data-fps="60">
+    <div id="se-bg" class="clip" data-start="0" data-duration="33.5" data-track-index="0">
+      <div class="blob blob-b"></div><div class="blob blob-v"></div><div class="blob blob-p"></div><div class="dots"></div>
+    </div>
+
+    <div id="se-titleClip" class="clip" data-start="0" data-duration="33.5" data-track-index="1">
+      <div id="se-titleBand" data-layout-allow-overlap>
+        <div id="se-title1">全局搜索，啥都能搜</div>
+      </div>
+    </div>
+
+    <div id="se-stage">
+      <video id="se-film" src="assets/classnest/search-demo.mp4" muted data-start="1.8" data-duration="31.35" data-track-index="0"></video>
+    </div>
+
+    <div id="se-pills" class="clip" data-start="0" data-duration="33.5" data-track-index="4">
+      <div class="pill" id="se-p1"><span class="pd"></span>设置页面</div>
+      <div class="pill" id="se-p2"><span class="pd"></span>功能页面</div>
+      <div class="pill" id="se-p3"><span class="pd"></span>学生信息</div>
+      <div class="pill" id="se-p4"><span class="pd"></span>加分信息</div>
+      <div class="pill" id="se-p5"><span class="pd"></span>班级活动</div>
+    </div>
+
+    <div id="se-progressWrap" class="clip" data-start="0" data-duration="33.5" data-track-index="7">
+      <div id="se-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out", back = "back.out(1.5)";
+      const TOTAL = 33;
+
+      tl.fromTo(".blob-b", { x: 0 }, { x: 10, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo(".blob-v", { x: 0 }, { x: -10, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 标题先居中出现（两行）→ 下移到底部
+      gsap.set("#se-titleBand", { xPercent: -50, yPercent: -50 });
+      tl.fromTo("#se-title1", { opacity: 0, y: -26 }, { opacity: 1, y: 0, duration: 0.55, ease: out }, 0.2);
+      tl.to("#se-titleBand", { y: 400, duration: 0.85, ease: "power3.inOut" }, 1.5);
+
+      // 录屏淡入（标题下移时）
+      tl.fromTo("#se-stage", { opacity: 0 }, { opacity: 1, duration: 0.55, ease: out }, 1.9);
+
+      // 五个胶囊：从录屏中心同时向外扩散到各自位置
+      // 录屏中心 (960,495)，各胶囊用 GSAP x/y 偏移让它起点落在中心，再飞回 CSS 定位处
+      const CX = 960, CY = 495;
+      const PILL = [
+        { id: "#se-p1", x: 150, y: 250 },   // 设置页面（左上）
+        { id: "#se-p2", x: 1520, y: 250 },  // 功能页面（右上）
+        { id: "#se-p3", x: 130, y: 500 },   // 学生信息（左中）
+        { id: "#se-p4", x: 1540, y: 500 },  // 加分信息（右中）
+        { id: "#se-p5", x: 800, y: 135 },   // 班级活动（上中）
+      ];
+      PILL.forEach((p) => {
+        // 胶囊自身中心（宽约 160、高约 56），起点=录屏中心 => 偏移 = 中心 - 自身中心
+        const selfCX = p.x + 80, selfCY = p.y + 28;
+        tl.fromTo(p.id,
+          { opacity: 0, x: CX - selfCX, y: CY - selfCY, scale: 0.55 },
+          { opacity: 1, x: 0, y: 0, scale: 1, duration: 1.1, ease: "power3.out" }, 2.2);
+      });
+
+      tl.to("#se-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["search"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

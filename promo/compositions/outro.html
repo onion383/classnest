@@ -1,0 +1,238 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 800; }
+
+    :root {
+      --ink: #102644; --blue: #265fee; --violet: #7357f6; --muted: #4e638a;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与第一镜同款背景 */
+    #ot-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 首页截图过场 */
+    #ot-appWrap { z-index: 2; }
+    #ot-app {
+      position: absolute; left: 210px; top: 60px; width: 1500px; height: 939px;
+      border-radius: 16px; overflow: hidden; background: #fff;
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%;
+    }
+    #ot-app img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    #ot-cursor { position: absolute; left: 0; top: 0; z-index: 12; width: 40px; height: 40px; pointer-events: none; transform-origin: 6px 6px; }
+    #ot-cursor img { display: block; width: 40px; height: 40px; }
+    #ot-ripple { position: absolute; left: 0; top: 0; z-index: 11; width: 72px; height: 72px; margin: -36px 0 0 -36px;
+                 border-radius: 50%; border: 4px solid #3b82f6; opacity: 0; pointer-events: none; }
+    #ot-flash { z-index: 9; pointer-events: none; opacity: 0;
+      background: radial-gradient(circle at 50% 48%, rgba(255,255,255,0.98) 0%, rgba(237,244,255,0.94) 100%); }
+
+    /* ===== 分屏片尾 ===== */
+    #ot-split { z-index: 4; }
+    #ot-glow { position: absolute; left: -60px; top: 140px; width: 900px; height: 900px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(38,95,238,0.16) 0%, rgba(115,87,246,0.1) 44%, rgba(255,255,255,0) 70%); }
+    /* 左：logo（尺寸同开头） */
+    #ot-left { position: absolute; left: 0; top: 0; width: 900px; height: 1080px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    #ot-tile { position: relative; width: 232px; height: 232px; border-radius: 56px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.96) 0%, rgba(255,255,255,0.7) 100%);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 34px 90px rgba(30,58,130,0.24), 0 8px 24px rgba(38,95,238,0.12), inset 0 2px 0 rgba(255,255,255,0.95);
+      display: flex; align-items: center; justify-content: center; }
+    #ot-tile img { width: 182px; height: 182px; display: block; }
+    #ot-word { display: flex; align-items: baseline; gap: 26px; margin-top: 52px; }
+    #ot-word .cn { display: inline-block; font-size: 112px; font-weight: 800; color: var(--ink); letter-spacing: 4px; line-height: 1; }
+    #ot-word .en { display: inline-block; font-size: 90px; font-weight: 700; letter-spacing: 1px; line-height: 1;
+      background: linear-gradient(100deg, var(--blue) 0%, var(--violet) 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent; }
+    #ot-tag { margin-top: 26px; font-size: 42px; color: var(--muted); letter-spacing: 3px; line-height: 1.2; }
+
+    /* 右：标题 + 三条链接 + 三按钮 */
+    #ot-right { position: absolute; left: 940px; top: 0; width: 900px; height: 1080px; display: flex; flex-direction: column; justify-content: center; }
+    #ot-rightTitle { font-size: 46px; font-weight: 700; color: var(--ink); letter-spacing: 2px; margin-bottom: 40px;
+      background: linear-gradient(100deg, var(--blue), var(--violet)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .link {
+      display: flex; align-items: center; gap: 20px; width: 800px; height: 92px; margin-bottom: 20px;
+      padding: 0 30px; border-radius: 22px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.62) 100%);
+      border: 1.5px solid rgba(255,255,255,0.96);
+      box-shadow: 0 16px 40px rgba(30,58,130,0.12), inset 0 2px 0 rgba(255,255,255,0.9);
+    }
+    .link .ico { width: 44px; height: 44px; border-radius: 12px; flex: 0 0 auto; display: flex; align-items: center; justify-content: center;
+      background: linear-gradient(135deg, var(--blue), var(--violet)); color: #fff; }
+    .link .ico svg { width: 26px; height: 26px; }
+    .link .txt { display: flex; flex-direction: column; gap: 4px; }
+    .link .nm { font-size: 30px; font-weight: 700; color: var(--ink); }
+    .link .url { font-family: Consolas, monospace; font-size: 20px; color: var(--muted); letter-spacing: 0; }
+    .link .dot { width: 12px; height: 12px; border-radius: 6px; background: linear-gradient(135deg, var(--blue), var(--violet)); margin-left: auto; flex: 0 0 auto; }
+
+    /* 三按钮 */
+    #ot-btns { display: flex; gap: 22px; margin-top: 34px; }
+    .act {
+      position: relative; display: flex; align-items: center; justify-content: center; gap: 12px;
+      width: 246px; height: 88px; border-radius: 22px;
+      background: rgba(255,255,255,0.6); border: 1.5px solid rgba(255,255,255,0.9);
+      box-shadow: 0 10px 28px rgba(30,58,130,0.1);
+      opacity: 0;
+    }
+    .act svg { width: 38px; height: 38px; }
+    .act .lbl { font-size: 28px; font-weight: 700; color: var(--muted); }
+    .act .cnt { font-family: Consolas, monospace; font-size: 26px; font-weight: 700; color: var(--muted); }
+    .act.on { background: linear-gradient(135deg, rgba(38,95,238,0.14), rgba(115,87,246,0.14)); border-color: rgba(38,95,238,0.5); }
+    .act.on .lbl, .act.on .cnt { color: var(--blue); }
+
+    #ot-progressWrap { z-index: 10; }
+    #ot-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="outro" data-width="1920" data-height="1080" data-fps="60">
+    <div id="ot-bg" class="clip" data-start="0" data-duration="12" data-track-index="0">
+      <div class="blob blob-b"></div><div class="blob blob-v"></div><div class="blob blob-p"></div><div class="dots"></div>
+    </div>
+
+    <div id="ot-appWrap" class="clip" data-start="0" data-duration="12" data-track-index="1">
+      <div id="ot-app"><img src="assets/classnest/home.png" alt="" /></div>
+    </div>
+    <div id="ot-cursor" class="clip" data-start="0" data-duration="12" data-track-index="7">
+      <img src="assets/classnest/cursor.png" alt="" />
+    </div>
+    <div id="ot-ripple" class="clip" data-start="0" data-duration="12" data-track-index="6"></div>
+    <div id="ot-flash" class="clip" data-start="0" data-duration="12" data-track-index="5"></div>
+
+    <!-- 分屏片尾 -->
+    <div id="ot-split" class="clip" data-start="0" data-duration="12" data-track-index="2">
+      <div id="ot-glow"></div>
+      <div id="ot-left">
+        <div id="ot-tile"><img src="assets/classnest/logo.png" alt="" /></div>
+        <div id="ot-word"><span class="cn">班集</span><span class="en">ClassNest</span></div>
+        <div id="ot-tag">让班级管理，简单一点。</div>
+      </div>
+      <div id="ot-right">
+        <div id="ot-rightTitle">下载与支持</div>
+        <div class="link" id="ot-l1">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg></div>
+          <div class="txt"><div class="nm">仓库地址</div><div class="url">github.com/onion383/classnest</div></div><div class="dot"></div>
+        </div>
+        <div class="link" id="ot-l2">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></div>
+          <div class="txt"><div class="nm">发布页</div><div class="url">github.com/onion383/classnest/releases</div></div><div class="dot"></div>
+        </div>
+        <div class="link" id="ot-l3">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18v12H3zM3 7l2-4h14l2 4M8 11h8"/></svg></div>
+          <div class="txt"><div class="nm">百度网盘（备用）</div><div class="url">pan.baidu.com/s/1E3qrLdIF4xAeIHCz_aVqSQ · 提取码 m179</div></div><div class="dot"></div>
+        </div>
+        <div id="ot-btns">
+          <div class="act" id="ot-a1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+            <span class="lbl">点赞</span><span class="cnt">0</span>
+          </div>
+          <div class="act" id="ot-a2">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            <span class="lbl">收藏</span><span class="cnt">0</span>
+          </div>
+          <div class="act" id="ot-a3">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#7357f6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>
+            <span class="lbl">Star</span><span class="cnt">0</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="ot-progressWrap" class="clip" data-start="0" data-duration="12" data-track-index="8">
+      <div id="ot-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 11;
+      const back = "back.out(1.5)";
+
+      tl.fromTo(".blob-b", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo(".blob-v", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 首页淡入 → 鼠标出现即点 → 关闭
+      tl.fromTo("#ot-app", { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.35, ease: out }, 0.15);
+      const CLOSE = [1680, 77];
+      gsap.set("#ot-cursor", { x: CLOSE[0] - 6, y: CLOSE[1] - 6, opacity: 0, scale: 1 });
+      tl.to("#ot-cursor", { opacity: 1, duration: 0.15, ease: out }, 0.55);
+      tl.to("#ot-cursor", { scale: 0.82, duration: 0.07, ease: "power2.out" }, 0.72);
+      tl.to("#ot-cursor", { scale: 1, duration: 0.12, ease: back }, 0.79);
+      tl.set("#ot-ripple", { x: CLOSE[0], y: CLOSE[1] }, 0.72);
+      tl.fromTo("#ot-ripple", { opacity: 0.9, scale: 0.3 }, { opacity: 0, scale: 1.6, duration: 0.45, ease: "power2.out" }, 0.72);
+      tl.to("#ot-app", { scale: 0.86, opacity: 0, duration: 0.4, ease: "power2.in" }, 0.8);
+      tl.to("#ot-cursor", { opacity: 0, duration: 0.2 }, 0.8);
+      tl.fromTo("#ot-flash", { opacity: 0 }, { opacity: 0.5, duration: 0.1, ease: "power2.in" }, 1.12);
+      tl.to("#ot-flash", { opacity: 0, duration: 0.25, ease: "power2.out" }, 1.22);
+
+      // logo 先在居中位置完整出现（同开头落定感）
+      // 左列宽900、中心x450；屏幕中心960 → 初始 x=510 居中
+      gsap.set("#ot-left", { x: 510, scale: 1, transformOrigin: "50% 50%" });
+      gsap.set("#ot-glow", { x: 510, scale: 1, transformOrigin: "50% 50%" });
+      tl.fromTo("#ot-glow", { opacity: 0, scale: 0.75 }, { opacity: 1, scale: 1, duration: 1.3, ease: out }, 1.35);
+      tl.fromTo("#ot-tile", { opacity: 0, scale: 0.55 }, { opacity: 1, scale: 1, duration: 0.6, ease: back }, 1.4);
+      tl.fromTo("#ot-word", { opacity: 0, y: 22 }, { opacity: 1, y: 0, duration: 0.5, ease: out }, 1.6);
+      tl.fromTo("#ot-tag", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.48, ease: out }, 1.8);
+
+      // 完整出现后停留一下 → 平移到左边并缩小（字体不太大）
+      tl.to("#ot-left", { x: 0, scale: 0.78, duration: 0.8, ease: "power3.inOut" }, 2.7);
+      tl.to("#ot-glow", { x: 0, scale: 0.78, duration: 0.8, ease: "power3.inOut" }, 2.7);
+
+      // 右侧内容在 logo 移到位后才出现；链接/按钮用波浪式交错（前一个未结束下一个就开始）
+      tl.fromTo("#ot-rightTitle", { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.45, ease: out }, 3.5);
+      for (let i = 1; i <= 3; i++) {
+        tl.fromTo(`#ot-l${i}`, { opacity: 0, x: 46 }, { opacity: 1, x: 0, duration: 0.55, ease: back }, 3.6 + (i - 1) * 0.16);
+      }
+
+      // 三按钮波浪入场（紧接链接波浪）
+      for (let i = 1; i <= 3; i++) {
+        tl.fromTo(`#ot-a${i}`, { opacity: 0, y: 22, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: back }, 4.4 + (i - 1) * 0.14);
+      }
+
+      // 鼠标依次点击三个按钮：点亮 + 计数 0→1
+      const ACT = [
+        { id: 'ot-a1', x: 1080, y: 805 },
+        { id: 'ot-a2', x: 1335, y: 805 },
+        { id: 'ot-a3', x: 1590, y: 805 },
+      ];
+      let t = 5.9;
+      ACT.forEach((a) => {
+        // 鼠标移到按钮中心，到达即点（不留停顿）
+        tl.to("#ot-cursor", { x: a.x - 6, y: a.y - 6, opacity: 1, duration: 0.28, ease: "power3.out" }, t);
+        tl.to("#ot-cursor", { scale: 0.82, duration: 0.07, ease: "power2.out" }, t + 0.28);
+        tl.to("#ot-cursor", { scale: 1, duration: 0.12, ease: back }, t + 0.35);
+        tl.set("#ot-ripple", { x: a.x, y: a.y, borderColor: "#3b82f6" }, t + 0.28);
+        tl.fromTo("#ot-ripple", { opacity: 0.85, scale: 0.3 }, { opacity: 0, scale: 1.7, duration: 0.45, ease: "power2.out" }, t + 0.28);
+        // 按钮点亮 + 计数
+        tl.to(`#${a.id}`, { className: "act on", duration: 0.01 }, t + 0.31);
+        tl.to(`#${a.id} .cnt`, { innerText: 1, snap: { innerText: 1 }, duration: 0.01 }, t + 0.31);
+        tl.fromTo(`#${a.id} svg`, { scale: 1 }, { scale: 1.25, duration: 0.16, ease: back, yoyo: true, repeat: 1 }, t + 0.31);
+        t += 0.75;
+      });
+      // 鼠标淡出
+      tl.to("#ot-cursor", { opacity: 0, duration: 0.3 }, t);
+
+      tl.to("#ot-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["outro"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

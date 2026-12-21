@@ -36,6 +36,28 @@ const retryMap = new WeakMap()
 const RETRY_TRIES = 25
 const RETRY_INTERVAL = 80
 
+// 虚拟滚动表格（DynamicTable）只把可视窗口内的行渲染到 DOM：跨页定位的目标行若在窗口外，
+// querySelector 永远查不到。表格挂载时登记一个「把目标行滚进渲染窗口」的回调，
+// 定位重试找不到行时先调它，下一轮重试即可命中并完成滚动高亮。
+// 组件卸载时调用返回的注销函数（KeepAlive 后台页由回调自身按 isConnected 跳过）。
+const rowRevealers = new Set()
+
+export function registerRowRevealer(fn) {
+  if (typeof fn !== 'function') return () => {}
+  rowRevealers.add(fn)
+  return () => { rowRevealers.delete(fn) }
+}
+
+function revealRowInTables(container, id) {
+  let revealed = false
+  for (const fn of rowRevealers) {
+    try {
+      if (fn(container, id)) revealed = true
+    } catch (_) { /* best-effort: 单个表格 reveal 失败不影响定位重试 */ }
+  }
+  return revealed
+}
+
 // 创建定位宿主：组件 setup 里调一次即可，身份稳定（内部按 host 记签名去重）。
 //
 // 为什么不用 { route, router } 字面量：定位重试是一条定时器链（最长 25×80ms），
@@ -86,6 +108,9 @@ export function flashRowById(container, id, register) {
     return false
   }
   if (!el) return false
+  // 被 v-show / 折叠 / 未激活页签隐藏的元素 querySelector 仍能找到，但 scrollIntoView 无效、
+  // 闪动也看不见：按「尚未就绪」处理，交给重试等待视图真正显示后再滚动高亮。
+  if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) return false
   // 闪动用 box-shadow 而非 background-color：主题对 <td> 底色是 !important，会盖过 WAAPI 的
   // background 动画；box-shadow 未被强制，且内阴影绘制在底色之上、文字之下，能稳定显示。
   // 先滚到位置，等滚动停下后再闪动：否则闪动会被滚动过程消耗掉，滚到时已经闪完了。
@@ -194,6 +219,8 @@ export function focusRowWhenReady(containerGetter, id, { tries = 25, interval = 
     if (cancelled) return
     const c = typeof containerGetter === 'function' ? containerGetter() : containerGetter
     if (c && flashRowById(c, id, register)) { cancelled = true; return }
+    // 虚拟滚动表格里目标行可能尚未渲染：先把它滚进渲染窗口，下一轮重试再找 DOM 行
+    if (c) revealRowInTables(c, id)
     if (++n < tries) timer = setTimeout(attempt, interval)
   }
   attempt()

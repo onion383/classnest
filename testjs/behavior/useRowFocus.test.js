@@ -187,6 +187,45 @@ test('useRowFocus：flashRowById 对缺失元素/容器返回 false', async () =
   assert.equal(flashRowById(fakeContainer(true), ''), false)
 })
 
+test('useRowFocus：隐藏元素（getClientRects 为空）不算命中，交给重试等可见后再闪', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { focusRowWhenReady } = await loadMod()
+  const hiddenEl = { ...fakeEl(), getClientRects: () => [] }
+  const visibleEl = fakeEl()
+  let visible = false
+  const scrolled = []
+  visibleEl.scrollIntoView = () => scrolled.push('scroll')
+  const container = {
+    querySelector() { return visible ? visibleEl : hiddenEl },
+  }
+  focusRowWhenReady(() => container, 'row-hidden', { tries: 4, interval: 1 })
+  assert.equal(scrolled.length, 0, '被 v-show/折叠隐藏的行不滚动也不闪')
+  visible = true
+  t.mock.timers.tick(1)
+  assert.equal(scrolled.length, 1, '视图显示后下一轮重试命中并滚动')
+  t.mock.timers.tick(1500)
+})
+
+test('useRowFocus：目标行未被虚拟表格渲染时调用已登记的 reveal，下一轮命中', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { focusRowWhenReady, registerRowRevealer } = await loadMod()
+  let revealed = false
+  const calls = []
+  const unregister = registerRowRevealer((container, id) => {
+    calls.push(id)
+    if (revealed) return false
+    revealed = true
+    return true
+  })
+  const container = { querySelector() { return revealed ? fakeEl() : null } }
+  focusRowWhenReady(() => container, 'row-z', { tries: 5, interval: 1 })
+  assert.deepEqual(calls, ['row-z'], '首轮未命中应先让虚拟表格把目标行滚进渲染窗口')
+  t.mock.timers.tick(1)
+  assert.equal(calls.length, 1, '目标行进入窗口后命中，不再触发 reveal')
+  unregister()
+  t.mock.timers.tick(1500) // 跑完 runAfterScroll 的兜底定时器，避免挂起
+})
+
 test('useRowFocus：独立元素的定位闪动是圆角内描边', () => {
   assertRoundedBlink(blinkFrames(readSrc(FOCUS_SRC)))
 })

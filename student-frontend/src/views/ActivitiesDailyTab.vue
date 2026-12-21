@@ -12,6 +12,7 @@
 
     <!-- 活动时间轴（带状态标签） -->
     <LeaveTimeline
+      :reset-token="ctx.timelineResetToken"
       :nodes="ctx.activityTimelineNodes"
       :node-types="ctx.activityNodeTypes"
       :title="'活动时间轴'"

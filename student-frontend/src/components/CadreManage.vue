@@ -166,6 +166,21 @@ const { startDrag: startTreeDrag } = useCadreTreeDrag({
   getScroller: () => treeScrollRef.value,
 })
 provide('cadreTreeDrag', { startDrag: startTreeDrag })
+// 折叠态集中到父级：跨页定位到被折叠起来的子职务时，需要先把祖先链展开再滚动高亮。
+const collapsedIds = reactive(new Set())
+provide('cadreCollapse', { collapsedIds })
+// 从根到目标节点的 id 链（含目标自身）；找不到返回 null
+function pathToNodeIds(list, id, trail = []) {
+  for (const n of list) {
+    const nid = n.id
+    if (String(nid) === String(id)) return [...trail, nid]
+    if (n.children && n.children.length) {
+      const p = pathToNodeIds(n.children, id, [...trail, nid])
+      if (p) return p
+    }
+  }
+  return null
+}
 
 // 跨页定位：标题栏全局搜索点「班干部」结果 → /students?focus=cadre:<职务id>。
 // 父级 ClassroomView 只负责切到「班干部管理」页签、不消费 query —— 它若照常走
@@ -182,6 +197,16 @@ function applyFocus() {
       const id = String(k).slice('cadre:'.length)
       // 职务树是异步加载的：还没到就返回空值，交给 helper 的重试；数据到位后才清 query
       if (!id || loading.value || !tree.value.length) return null
+      // 目标可能在被折叠起来的上级职务里：先展开祖先链（不含目标自身），本轮返回空值，
+      // 等 DOM 展开后再定位；否则会命中被 v-show 隐藏的行，无法滚动也看不见闪动。
+      const path = pathToNodeIds(tree.value, id)
+      if (path && path.length > 1) {
+        let expanded = false
+        for (const pid of path.slice(0, -1)) {
+          if (collapsedIds.has(pid)) { collapsedIds.delete(pid); expanded = true }
+        }
+        if (expanded) return null
+      }
       return id
     },
     container: () => treeScrollRef.value,

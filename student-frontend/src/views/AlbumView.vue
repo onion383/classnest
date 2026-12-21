@@ -57,7 +57,13 @@
     </div>
 
     <!-- ==================== 时间轴：照片按日期分组的网格 ==================== -->
-    <div v-if="activeTab === 'timeline'" class="flex-1 min-h-0 flex flex-col">
+    <!-- 只有一个相册时没有上方切换条可定位：把 data-row-id 挂在时间轴区域，
+         让全局搜索定位相册时仍能「滚到该相册并高亮」而不是静默无反馈 -->
+    <div
+      v-if="activeTab === 'timeline'"
+      class="flex-1 min-h-0 flex flex-col"
+      :data-row-id="albums.length === 1 && activeAlbum ? activeAlbum.id : undefined"
+    >
       <!-- 相册切换条 -->
       <div v-if="albums.length > 1" class="flex gap-2 mb-4 flex-wrap">
         <button
@@ -1172,11 +1178,20 @@ function applyFocus() {
   applyRouteRowFocus(rowFocusHost, {
     parse: (key) => {
       const id = Number(key)
-      if (!albums.value.some((a) => a.id === id)) return null
-      // 定位到某个相册时直接落在时间轴上，避免停在卡片列表看不出效果
+      if (!Number.isFinite(id) || id <= 0) return null
+      // 先切回时间轴再等相册列表：页面可能停在卡片视图，相册列表又是异步加载的，
+      // 不能等 albums 里命中目标才切页签，否则列表未就绪/相册已删时会一直停在卡片视图。
+      const tabChanged = activeTab.value !== 'timeline'
       activeTab.value = 'timeline'
+      if (!albums.value.some((a) => a.id === id)) {
+        // 列表尚未加载完：返回空值交给 helper 重试（onMounted loadAlbums 后还会再调一次）。
+        if (!albumsLoadedOnce) return null
+        // 列表已就绪却没有这本相册（搜索索引过期/相册已删）：留在时间轴并清掉 query。
+        return tabChanged ? null : key
+      }
       if (activeAlbumId.value !== id) selectAlbum(id)
-      return key
+      // 切页签当轮卡片视图 DOM 还在（卡片也带同号 data-row-id），先等下一轮再定位
+      return tabChanged ? null : key
     },
   })
 }

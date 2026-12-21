@@ -306,7 +306,10 @@ watch(() => route.query.action, () => {
 // 异步 tab 子组件共享的 reactive 上下文：字段都是本组件的 ref / 函数，
 // reactive 解包后子组件模板读写 ctx.xxx 等价于本组件 xxx.value。
 // 数据加载 / focus / undo / 共享 ImportExcel 全留父组件，这里只做透传。
+// 跨页定位到时间轴节点时递增，清掉时间轴内部筛选避免目标节点被筛掉
+const timelineResetToken = ref(0)
 const tabCtx = reactive({
+  timelineResetToken,
   prefetch, loadAddActivityDialog, loadAddCountdownDialog, loadImportExcel, loadExportExcel,
   openAddActivity, refreshActivities, openActivityExport, openEditActivity, activityByKey,
   askDeleteActivity, goAlbum,
@@ -340,14 +343,21 @@ function _applyTabQuery() {
 }
 // 跨页定位：活动/倒计时共用本页。倒计时结果带 countdown: 前缀，先切到倒计时页签再定位。
 function _applyRowFocus() {
+  if (route.query.focus) timelineResetToken.value++
   applyRouteRowFocus(rowFocusHost, {
     parse: (key) => {
-      if (key.startsWith('countdown:')) {
-        activeTab.value = 'countdown'
-        return key.slice('countdown:'.length)
+      const focusTab = key.startsWith('countdown:') ? 'countdown' : 'daily'
+      const tabChanged = activeTab.value !== focusTab
+      activeTab.value = focusTab
+      // 页签切换的 DOM 更新在下一 tick：本轮先返回空值，避免在旧页签 DOM 里命中同 id 节点
+      // （活动和倒计时的 id 各自自增、会撞号）。
+      if (focusTab === 'countdown') {
+        const id = key.slice('countdown:'.length)
+        if (!countdowns.value.some(c => String(c.id) === String(id))) return null
+        return tabChanged ? null : id
       }
-      activeTab.value = 'daily'
-      return key
+      if (!activities.value.some(a => String(a.id) === String(key))) return null
+      return tabChanged ? null : key
     }
   })
 }

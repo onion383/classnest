@@ -837,6 +837,8 @@ async function loadAll() {
     }
     const data = await api('/bootstrap');
     dimensions.value = data.dimensions || [];
+    // 等待期间用户 / 跨页定位已切到指定维度：不能被 bootstrap 的默认 active 覆盖回第一个维度
+    if (activeDimId.value != null) return;
     if (data.active) {
       active.value = data.active;
       activeDimId.value = String(data.active.dimension.id);
@@ -1942,7 +1944,10 @@ function applyFocus() {
     parse: (key) => {
       const [tag, dimId, gid] = String(key).split(':');
       if (tag !== 'dim' || !gid) return null;
-      if (String(activeDimId.value) !== String(dimId)) {
+      // 以「当前详情是否已是目标维度」为准：activeDimId 在请求发出时就先改了，
+      // 详情数据没回来前 active 还是旧维度，不能提前返回 gid 把 query 清掉。
+      const currentDim = active.value && active.value.dimension ? active.value.dimension.id : null;
+      if (String(currentDim) !== String(dimId)) {
         if (pendingDim !== String(dimId)) {
           pendingDim = String(dimId);
           selectDim(dimId); // 异步；本次返回 null，等维度加载后再由 helper 重试定位

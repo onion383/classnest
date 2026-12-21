@@ -40,10 +40,11 @@
               <span class="text-xs text-text-muted">共 {{ rows.length }} 人 · 已选 {{ selectedIds.length }}</span>
             </div>
 
-            <div class="flex-1 min-h-0 overflow-y-auto app-custom-scroll border border-border rounded-lg ps-list subpanel-glass">
+            <div ref="listRef" class="flex-1 min-h-0 overflow-y-auto app-custom-scroll border border-border rounded-lg ps-list subpanel-glass">
               <div
                 v-for="s in rows"
                 :key="s.id"
+                :data-row-id="s.id"
                 class="flex items-center gap-2.5 px-3 py-2 border-b border-border last:border-b-0 transition-theme"
               >
                 <label class="flex items-start gap-2.5 flex-1 min-w-0 cursor-pointer">
@@ -111,10 +112,11 @@
 // 转正只改 students.is_provisional，id 与所有引用都不动（后端 /provisional/convert 就是这么实现的）。
 // 列表里的 relations 与「删除学生」用的是同一个统计口径（services/studentRelations），
 // 让老师在转正前看清这个人还挂在哪些表里。
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import axios from 'axios'
 import { useNotification } from '../../composables/useNotification'
 import { undoById } from '../../api/undo'
+import { useDisposables } from '../../utils/disposables.js'
 import { studentDeleteMessage } from '../../utils/studentDeleteMessage.js'
 import AppHelp from '../base/AppHelp.vue'
 import DialogShell from '../base/DialogShell.vue'
@@ -133,11 +135,16 @@ const helpText = [
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
+  // 跨页定位目标：打开弹窗后滚动到该临时学生并高亮
+  focusId: { type: [Number, String], default: null },
 })
 const emit = defineEmits(['update:visible', 'converted', 'deleted'])
 const { success: notifySuccess, error: notifyError, undoable: notifyUndo } = useNotification()
 
 const rows = ref([])
+const listRef = ref(null)
+// 跨页定位高亮的取消定时器：可替换+随组件卸载自动清（不留在窗口关闭后的 DOM 上）
+const scheduleFlashClear = useDisposables().defer()
 const selectedIds = ref([])
 const loading = ref(false)
 const loadError = ref(false)
@@ -152,6 +159,25 @@ const deleteConfirmOpen = ref(false)
 watch(() => props.visible, (v) => {
   if (v) { load() } else { selectedIds.value = [] }
 }, { immediate: true })
+
+// 跨页定位：高亮并滚动到目标临时学生（等列表加载完、DOM 落位后再滚）
+function flashFocusedRow() {
+  const id = props.focusId
+  if (!props.visible || id == null) return
+  nextTick(() => {
+    const root = listRef.value
+    if (!root) return
+    const sel = String(id).replace(/["\\]/g, '\\$&')
+    const el = root.querySelector(`[data-row-id="${sel}"]`)
+    if (!el) return
+    el.scrollIntoView({ block: 'center' })
+    el.classList.remove('ps-row-flash')
+    void el.offsetWidth
+    el.classList.add('ps-row-flash')
+    scheduleFlashClear(() => el.classList.remove('ps-row-flash'), 3200)
+  })
+}
+watch([() => props.visible, () => props.focusId, rows], flashFocusedRow, { flush: 'post' })
 
 const allChecked = computed(() => rows.value.length > 0 && selectedIds.value.length === rows.value.length)
 
@@ -264,6 +290,15 @@ async function doDelete() {
 /* 列表滚动区：人多时在弹窗内滚动，不把整卡撑高 */
 .ps-list {
   max-height: 46vh;
+}
+/* 跨页定位高亮：呼吸边框闪 3 次（与行定位闪动节奏一致） */
+.ps-row-flash {
+  animation: psRowFlash 1s ease-in-out 3;
+  border-radius: 6px;
+}
+@keyframes psRowFlash {
+  0%, 100% { box-shadow: inset 0 0 0 0 rgba(37, 99, 235, 0); background-color: transparent; }
+  50% { box-shadow: inset 0 0 0 2px rgba(37, 99, 235, 0.75); background-color: rgba(37, 99, 235, 0.08); }
 }
 /* 列表容器挂了 .subpanel-glass 二级毛玻璃；行 hover 不能用近乎实色的 --color-surface-hover，
    否则那一行会盖住下层采样、只剩平白块。改成半透明 white-08，玻璃感保留、hover 仍看得见。 */

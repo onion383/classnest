@@ -155,7 +155,9 @@ const props = defineProps({
   // 传 (node) => string，按节点返回该行 slot 里的固定文案；不传则只索引节点字段 + 状态 label。
   // 组件拿不到 slot 内容（它渲染在调用方作用域），所以只能由调用方提供。
   // 必须是 script 里定义好的稳定函数引用，别在模板里写内联箭头函数。
-  searchExtras: { type: Function, default: null }
+  searchExtras: { type: Function, default: null },
+  // 跨页定位时递增该 token：清掉时间轴内部筛选（关键字/类型/事件），否则目标节点可能被筛掉不渲染
+  resetToken: { type: Number, default: 0 }
 })
 
 const keyword = ref('');
@@ -186,6 +188,7 @@ function clearFilters() {
   filterType.value = ''
   filterNode.value = ''
 }
+watch(() => props.resetToken, () => clearFilters())
 
 // 与设置搜索 / 数据管理搜索同款：稳定 key 下 DOM 复用，CSS 动画不会自动重播，
 // 每次关键字变化把已有动画拨回 0，逐条错开的节奏由行内 animation-delay 保留。

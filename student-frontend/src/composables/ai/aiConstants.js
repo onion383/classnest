@@ -67,7 +67,7 @@ export const FRONT_VALUE_LABELS = {
 
 // AI 表 key → 业务页路由（与后端 routes/search.js 的 route 保持一致），
 // 供「改动明细 → 跳转到该表」使用。只有目标页实现了 useRowFocus（[data-row-id] + ?focus=）
-// 的行状表才带 focus: true；网格表（课表/座位/值日）与班干部暂无行级定位，只做页面跳转。
+// 的行状表才带 focus: true；网格表（课表/座位/值日）的格子定位由改动明细的 focus 参数单独传入。
 // focusPrefix：把行 id 拼成目标页 useRowFocus 需要的 focus 值（如倒计时页要 'countdown:<id>'）。
 export const TABLE_ROUTE = {
   students: { path: '/students', focus: true },
@@ -76,7 +76,7 @@ export const TABLE_ROUTE = {
   fee_records: { path: '/fee', focus: true },
   activities: { path: '/activities', focus: true },
   countdowns: { path: '/activities', focus: true, focusPrefix: 'countdown:' },
-  cadres: { path: '/group-manage' },
+  cadres: { path: '/students', focus: true, focusPrefix: 'cadre:' },
   schedule: { path: '/schedule' },
   master_schedule: { path: '/schedule' },
   seat_layout: { path: '/seats' }, seat_template: { path: '/seats' }, seat_weight: { path: '/seats' },

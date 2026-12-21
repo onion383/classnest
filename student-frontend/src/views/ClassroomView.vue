@@ -78,7 +78,7 @@
     />
 
     <!-- 临时学生转正：转完刷新名单（转正后他们才出现在这张表里） -->
-    <ProvisionalStudentsDialog v-model:visible="provisionalOpen" @converted="refreshStudents" @deleted="refreshStudents" />
+    <ProvisionalStudentsDialog v-model:visible="provisionalOpen" :focus-id="provisionalFocusId" @converted="refreshStudents" @deleted="refreshStudents" />
 
     <DynamicTable
       ref="dynamicTable"
@@ -225,6 +225,19 @@ const contextMenuMounted = ref(false)
 const addMounted = ref(false)
 // 临时学生弹窗：不常开，用 v-model 控制显隐，内部自己拉列表（打开即刷新）
 const provisionalOpen = ref(false)
+// 跨页定位到临时学生时的目标行 id（弹窗内滚动 + 高亮）
+const provisionalFocusId = ref(null)
+watch(provisionalOpen, (v) => { if (!v) provisionalFocusId.value = null })
+// 临时学生查询单飞：正式名单没有目标 id 时再查，避免重复请求
+let provisionalLookup = null
+function lookupProvisionalStudent() {
+  if (!provisionalLookup) {
+    provisionalLookup = axios.get(`${API_BASE}/students/provisional`)
+      .then(res => (res.data && res.data.data) || [])
+      .finally(() => { provisionalLookup = null })
+  }
+  return provisionalLookup
+}
 
 const API_BASE = '/api'
 // 内置列全保护：与后端 students 路由的 protectedColumns 同口径。电话两列被请假弹窗带出，
@@ -274,10 +287,32 @@ const applyFocus = async () => {
   }
   // 没有定位目标时别补量，否则每次进页面都把分页拉成全表，白做。
   if (!focusKey) return
+  // 先切回「学生信息」页签再补量：补量耗时或失败都不能把页签切换挡住。
+  activeTab.value = 'students'
+  // 跨页定位时清掉页内搜索关键字，避免旧筛选把目标行挡在表格外
+  clearSearchKeyword()
   // 目标行可能不在第一页：先补成全量再定位，否则 useRowFocus 重试到上限也找不到 DOM 行。
   await ensureFullRows()
+  const formalHit = students.value.some((s) => String(s.id) === focusKey)
+  if (!formalHit && /^\d+$/.test(focusKey)) {
+    // 正式名单只显示 is_provisional=0 的学生；临时学生在「临时学生」弹窗里管理。
+    // 搜到临时学生时打开弹窗并定位该行，避免落在学生表里找不到行。
+    try {
+      const list = await lookupProvisionalStudent()
+      const hit = list.find((s) => String(s.id) === focusKey)
+      if (hit) {
+        if (route.query.focus) router.replace({ path: route.path })
+        provisionalFocusId.value = hit.id
+        provisionalOpen.value = true
+        return
+      }
+    } catch (_) { /* best-effort: 临时学生查询失败，仍走常规定位（按找不到行处理） */ }
+  }
   applyRouteRowFocus(rowFocusHost, {
-    parse: (key) => { activeTab.value = 'students'; return key }
+    parse: (key) => { activeTab.value = 'students'; return key },
+    // 限定在学生表格根节点内查找：班干部树也有数字 data-row-id（id 空间与学生重叠），
+    // 用 document 查会命中隐藏在 DOM 里的班干部行，导致学生定位滚动/高亮失效。
+    container: () => (dynamicTable.value && dynamicTable.value.rootEl) || document,
   })
 }
 onMounted(applyFocus)

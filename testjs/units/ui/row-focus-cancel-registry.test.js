@@ -93,6 +93,45 @@ test('行为：连续多次定位不会越攒越多（每次都只有当前目�
   host.dispose()
 }))
 
+test('行为：虚拟表格目标行在窗口外时 revealRowById 把它滚进窗口并重算窗口', () => {
+  const { extractFunctionDecl } = require('#testjs/units/_mechanism.cjs')
+  const sfc = fs.readFileSync(abs('student-frontend/src/components/tables/DynamicTable/DynamicTable.vue'), 'utf8').replace(/\r\n/g, '\n')
+  const decl = extractFunctionDecl(sfc, 'revealRowById')
+  const recalc = []
+  const wrap = { isConnected: true, scrollTop: 0 }
+  const allRows = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, _rowKey: i + 1 }))
+  const ctx = {
+    scrollWrapper: { value: wrap },
+    rootEl: { value: {} },
+    virtualOn: { value: true },
+    rows: { value: allRows },
+    columnFilters: { value: new Map() },
+    virtualStart: { value: 0 },
+    virtualEnd: { value: 40 },
+    rowPrefix: { value: Array.from({ length: 101 }, (_, i) => i * 40) },
+    estRowH: { value: 33 },
+    _viewportH: 500,
+    fixedMaxHeight: { value: 500 },
+    recalcWindow: () => recalc.push('recalc'),
+  }
+  // 模拟 computed bodyRows：未筛选时全部行，有列筛选时为空
+  Object.defineProperty(ctx, 'bodyRows', { get: () => ({ value: ctx.columnFilters.value.size ? [] : allRows }) })
+  const fn = new Function('ctx', 'document', `${decl}\nreturn revealRowById;`)(ctx, {})
+  assert.equal(fn({}, 80), true, '第 80 行在窗口 [0,40) 外：应滚动揭示')
+  assert.equal(wrap.scrollTop, Math.round(79 * 40 - 500 / 2 + 20), '滚到目标行在视口居中')
+  assert.equal(ctx._scrollTop, wrap.scrollTop, '内部滚动位置同步')
+  assert.deepEqual(recalc, ['recalc'], '滚动后要重算渲染窗口')
+  assert.equal(fn({}, 5), false, '已在窗口内的行交给 flashRowById 精确滚动')
+  assert.equal(fn({}, 999), false, '不存在的行不动作')
+  // 被表头列筛选隐藏：清掉列筛选让目标行重新进入可见列表
+  const filters = new Map([['姓名', new Set(['x'])]])
+  ctx.columnFilters.value = filters
+  assert.equal(fn({}, 80), true, '目标在原始行里但被列筛选挡住时应清筛选并揭示')
+  assert.equal(filters.size, 0, '列筛选已清空')
+  wrap.isConnected = false
+  assert.equal(fn({}, 80), false, 'KeepAlive 后台/未挂载的表不动作')
+})
+
 test('接线：新定位开始前显式撤掉上一轮，宿主带 _clearFocusCancels', () => {
   const src = fs.readFileSync(MODULE, 'utf8')
   assert.match(src, /host\._clearFocusCancels = clearCancels/, '宿主没有暴露撤表入口')

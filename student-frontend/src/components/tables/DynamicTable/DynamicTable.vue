@@ -389,6 +389,7 @@ import CustomScrollbar from '../../base/CustomScrollbar.vue'
 import { useDynamicTableDrag } from './DynamicTable.drag.js'
 import { zhCollator } from '../../../utils/collator.js'
 import { useDisposables } from '../../../utils/disposables.js'
+import { registerRowRevealer } from '../../../composables/useRowFocus.js'
 import IconGlyph from '../../../components/base/IconGlyph.vue'
 
 // 表头筛选面板：独立组件 + 懒加载。
@@ -953,6 +954,41 @@ function recalcWindow() {
       ctx.virtualEnd.value = e;
       nextTick(() => ctx.measureRows());
     }
+    // 跨页定位兜底：目标行在虚拟窗口之外时 DOM 里没有它，querySelector 永远找不到。
+    // 按行高前缀和把目标行滚到视口居中并同步渲染窗口，调用方下一轮重试即可找到该行做精确滚动+闪动。
+    // container 不是本表、或本表在 KeepAlive 后台已脱离文档时直接放弃，避免误动隐藏的表。
+function revealRowById(container, id) {
+      const wrap = ctx.scrollWrapper.value;
+      if (!wrap || !wrap.isConnected) return false;
+      if (typeof wrap.getClientRects === 'function' && wrap.getClientRects().length === 0) return false;
+      const root = ctx.rootEl.value;
+      if (container && container !== document && root && container.contains && !container.contains(root)) return false;
+      const match = (r) => r && !r._isSeparator && r.id != null && String(r.id) === String(id);
+      let rows = ctx.bodyRows.value || [];
+      let idx = rows.findIndex(match);
+      if (idx < 0) {
+        // 可能被表头列筛选隐藏：目标还在原始行里就清掉列筛选，让它重新回到渲染列表
+        const raw = ctx.rows.value || [];
+        if (!raw.some(match) || !ctx.columnFilters.value.size) return false;
+        ctx.columnFilters.value.clear();
+        rows = ctx.bodyRows.value || [];
+        idx = rows.findIndex(match);
+        if (idx < 0) return false;
+        if (!ctx.virtualOn.value) return true; // 整表 DOM 下一轮即可找到
+      }
+      if (!ctx.virtualOn.value) return false;
+      // 已在渲染窗口内：交给 flashRowById 做精确 scrollIntoView + 高亮
+      if (idx >= ctx.virtualStart.value && idx < ctx.virtualEnd.value) return false;
+      const pre = ctx.rowPrefix.value;
+      const rowTop = pre[idx] || 0;
+      const rowH = (pre[idx + 1] - pre[idx]) || ctx.estRowH.value || 33;
+      const viewH = ctx._viewportH || ctx.fixedMaxHeight.value;
+      wrap.scrollTop = Math.max(0, Math.round(rowTop - viewH / 2 + rowH / 2));
+      ctx._scrollTop = wrap.scrollTop;
+      ctx.recalcWindow();
+      return true;
+    }
+const unregisterRowRevealer = registerRowRevealer(revealRowById);
     // 返回第一个 arr[i] > value 的下标（arr 单调不减）
 function lowerBound(arr, value) {
       let lo = 0, hi = arr.length - 1;
@@ -1711,6 +1747,7 @@ onDeactivated(() => {
   removeEscLayer(filterEscLayer);
 })
 onBeforeUnmount(() => {
+  unregisterRowRevealer();
   if (ctx._ro) { ctx._ro.disconnect(); ctx._ro = null; }
   // 空态延迟定时器：卸载后还在跑会往已销毁的实例上写状态
   if (ctx._emptyTimer) { clearTimeout(ctx._emptyTimer); ctx._emptyTimer = null; }

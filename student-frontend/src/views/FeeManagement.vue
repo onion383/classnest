@@ -269,6 +269,8 @@ const applyFocus = async () => {
   // 目标行可能不在第一页（分页下只有首屏 50 行）：先补成全量再定位。
   // 没有 focus 目标时不补，否则每次进页面都把分页拉成全表，白做。
   if (!route.query.focus) return
+  // 跨页定位时清掉页内搜索关键字，避免旧筛选把目标行挡在表格外
+  clearSearchKeyword()
   if (await ensureFullRows()) applyRouteRowFocus(rowFocusHost)
 }
 onMounted(() => { void loadStats(); void applyFocus() })

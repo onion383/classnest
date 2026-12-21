@@ -67,7 +67,7 @@
         </DynamicTable>
       </div>
       <div v-show="ctx.recordsView === 'timeline'" class="h-full">
-        <LeaveTimeline fill-height :nodes="ctx.timelineNodes" :type-options="ctx.leaveTypeOptions" title="" />
+        <LeaveTimeline fill-height :nodes="ctx.timelineNodes" :type-options="ctx.leaveTypeOptions" :reset-token="ctx.timelineResetToken" title="" />
       </div>
     </div>
   </div>

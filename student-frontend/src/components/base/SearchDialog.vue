@@ -441,7 +441,14 @@ function goToResult(r) {
   emit('close')
   const target = r.query ? { path: r.route, query: r.query } : r.route
   // 已在目标页且 query 未变时不重复导航（设置页应用后会自动清空 query，故再选同项仍能重新定位）
-  if (route.fullPath === router.resolve(target).fullPath) return
+  if (route.fullPath === router.resolve(target).fullPath) {
+    // 同一带 focus 目标重复点击：先清 query 再压回，让目标页重新收到一次 focus 触发，
+    // 避免上次定位未清 query（如数据未就绪超时）时再点同一条结果毫无反应。
+    if (r.query && r.query.focus) {
+      router.replace({ path: r.route }).then(() => router.push(target)).catch(() => { /* best-effort: 重复定位失败不影响本次导航结果 */ })
+    }
+    return
+  }
   router.push(target)
 }
 </script>

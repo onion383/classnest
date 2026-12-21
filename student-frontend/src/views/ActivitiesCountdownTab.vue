@@ -33,6 +33,7 @@
 
     <!-- 倒计时时间轴 -->
     <LeaveTimeline
+      :reset-token="ctx.timelineResetToken"
       :nodes="ctx.countdownTimelineNodes"
       :node-types="ctx.countdownNodeTypes"
       :title="'倒计时列表'"

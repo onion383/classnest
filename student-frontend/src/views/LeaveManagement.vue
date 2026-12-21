@@ -137,6 +137,8 @@ useUndoShortcut('leave_records', {
 const activeTab = ref('today')
 // 请假记录页签的视图：表格 / 时间轴
 const recordsView = ref('table')
+// 跨页定位到时间轴节点时递增，清掉时间轴内部筛选避免目标节点被筛掉
+const timelineResetToken = ref(0)
 const recordsViewOptions = [
   { value: 'table', label: '表格' },
   { value: 'timeline', label: '时间轴' }
@@ -306,7 +308,7 @@ const tabCtx = reactive({
   importDialogVisible, editingCell, leaveTypeOptions,
   totalStudents, inSchool, activeLeaves, todayReturned, loadMoreRecords,
   activeLeaveFields, activeLeaveRows, returnedLeaveFields, returnedLeaveRows,
-  leaveStatRows, statBarWidth, recordsView, recordsViewOptions,
+  leaveStatRows, statBarWidth, recordsView, recordsViewOptions, timelineResetToken,
   leaveFields, displayLeaves, newRow, timelineNodes,
 })
 
@@ -346,14 +348,26 @@ function _stopOverdueTimer() {
   }
 }
 // 跨页定位：切到「请假记录」页签后滚动到目标并高亮闪动。
-// 裸 id 定位请假记录表格的整行；`tl:<节点key>` 定位请假时间轴上的那一项（如 tl:12-leave）。
+// 裸 id 定位请假记录表格的整行（表格视图）；`tl:<节点key>` 定位请假时间轴上的那一项（如 tl:12-leave）。
 function _applyRowFocus() {
+  if (String(route.query.focus || '').startsWith('tl:')) timelineResetToken.value++
   applyRouteRowFocus(rowFocusHost, {
     parse: (key) => {
       activeTab.value = 'records'
-      const id = key.startsWith('tl:') ? key.slice('tl:'.length) : key
+      const isTimeline = key.startsWith('tl:')
+      // 时间轴与表格用 v-show 共存：必须先切到目标所在视图，否则会命中被隐藏的节点，
+      // scrollIntoView 无效、闪动也看不见（搜索「请假记录」结果走的正是 tl:<key>）。
+      recordsView.value = isTimeline ? 'timeline' : 'table'
+      const id = isTimeline ? key.slice('tl:'.length) : key
+      if (isTimeline) {
+        // 时间轴节点来自 /leaves/stats：还没到位就触发/等待加载，下一轮重试再定位。
+        if (!timelineNodes.value.some(n => String(n.key) === String(id))) {
+          if (!leaveStatsLoaded.value) void loadStats()
+          return null
+        }
+        return id
+      }
       // 分页只加载了前若干条：目标不在已加载页里就补成全量，并让定位等下一轮重试。
-      // 时间轴节点 key 形如「12-leave」，前段是行 id，同样按 id 判断。
       const rowId = String(id).split('-')[0]
       if (!leavePage.fullLoaded && !leaves.value.some(l => String(l.id) === rowId)) {
         ensureFullLeaves()
@@ -410,12 +424,18 @@ async function loadAll() {
     ])
     students.value = stuRes.data.data || []
     todayLeaves.value = todayRes.data.data || []
+    // 首屏第一页请求与跨页定位触发的 ensureFullLeaves 并存：全量先到时保留全量，
+    // 后到的第一页响应不能覆盖 leaves / 重置 fullLoaded（否则目标记录被挤掉、定位失败）。
+    if (!full && leavePage.fullLoaded) {
+      leaveStatsLoaded.value = false
+      refreshOverdueLeaveBadge(todayLeaves.value)
+      return true
+    }
     const rows = leavesRes.data.data || []
     leaves.value = rows
     Object.assign(leavePage, full
       ? { offset: rows.length, hasMore: false, loading: false, fullLoaded: true }
       : nextHasMoreState({ mode: 'replace', loaded: rows.length, hasMore: leavesRes.data.hasMore }))
-    fullInFlight = null
     // 数据变了：统计缓存失效，切到记录页/导出时重新拉服务端聚合
     leaveStatsLoaded.value = false
     // 铃铛吃今日 scoped（请假中 + 今日返校），与今日页同源、不额外发请求

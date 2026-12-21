@@ -314,7 +314,15 @@ function _stopDayWatch() {
 function _applyRowFocus() {
   applyRouteRowFocus(rowFocusHost, {
     parse: (key) => {
+      // 先切页签，再找目标行：
+      // 加分记录在「加分统计」页签下的「加分记录」表里，不能等数据命中后才切页签 ——
+      // 目标行可能还在补拉的全量数据里（或旧记录被分页挡在后面），等不到重试超时就一直停在
+      // 默认的「今日加分」页签，表现就是「搜加分记录却跳到今日加分」。
+      // 先切过去，定位交给 focusRowWhenReady 在行渲染出来后继续重试。
+      const tabChanged = activeTab.value !== 'stats'
+      activeTab.value = 'stats'
       const id = Number(key)
+      if (!Number.isFinite(id)) return null
       const mode = scores.value.some(r => r.id === id) ? 'personal'
         : groupScores.value.some(r => r.id === id) ? 'group' : null
       if (!mode) {
@@ -328,7 +336,9 @@ function _applyRowFocus() {
         scoreMode.value = mode
         buildScoreRows()
       }
-      activeTab.value = 'stats'
+      // 切页签当轮旧「今日加分」时间轴 DOM 还没卸载（节点 key 也是记录 id、会撞号），
+      // 先返回空值，下一轮重试时再在新页签的表格里定位。
+      if (tabChanged) return null
       return key
     }
   })
@@ -360,6 +370,9 @@ async function fetchPage(mode, offset, { replace = false } = {}) {
   try {
     const res = await axios.get(`${API}/scores`, { params: { source: mode, limit: PAGE_SIZE, offset } })
     const rows = (res.data && res.data.data) || []
+    // 全量数据已经先到（跨页定位并发触发的 loadFullOf）：第一页响应后到时不能把全量结果覆盖成
+    // 仅第一页，否则目标记录（在后面的页）会从数组里消失，跨页定位永远找不到行。
+    if (replace && fullLoaded[mode]) return true
     const target = mode === 'group' ? groupScores : scores
     target.value = replace ? rows : target.value.concat(rows)
     st.offset = offset + rows.length

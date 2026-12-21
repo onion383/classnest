@@ -194,13 +194,17 @@ const props = defineProps({
 
 // 根组件 provide 的指针拖拽上下文；递归子组件都 inject 到同一个 startDrag
 const treeDrag = inject('cadreTreeDrag', null)
+// 折叠态优先用父级（CadreManage）集中管理的集合：跨页定位可展开祖先链；
+// 未提供时退回本地状态（独立使用场景）
+const collapseCtx = inject('cadreCollapse', null)
+const localCollapsed = ref(false)
+const collapsed = computed(() => (collapseCtx ? collapseCtx.collapsedIds.has(props.node.id) : localCollapsed.value))
 function onHandleDown(e, type, id) {
   if (treeDrag && treeDrag.startDrag) treeDrag.startDrag(e, { type, id })
 }
 
 const emit = defineEmits(['add-child', 'edit', 'remove', 'remove-member', 'edit-member', 'drop-move', 'select', 'add-student'])
 
-const collapsed = ref(false)
 // 改学生弹窗：双击姓名 / 行尾按钮都打开它
 const editDialogVisible = ref(false)
 const editTarget = ref(null) // { node, member }
@@ -241,7 +245,13 @@ const canCreateProvisional = computed(() => {
   return String(keyword.value || '').trim().length > 0 && candidates.value.length === 0
 })
 function toggle() {
-  if (hasContent.value) collapsed.value = !collapsed.value
+  if (!hasContent.value) return
+  if (collapseCtx) {
+    if (collapseCtx.collapsedIds.has(props.node.id)) collapseCtx.collapsedIds.delete(props.node.id)
+    else collapseCtx.collapsedIds.add(props.node.id)
+    return
+  }
+  localCollapsed.value = !localCollapsed.value
 }
 // 选中：按下即选中（不用等 click 的抬起时机），响应更跟手
 function onRowMouseDown(e) {

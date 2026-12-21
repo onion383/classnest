@@ -178,6 +178,9 @@ export function useScheduleCommon(ctx, { SECTION_NAMES }) {
         parse: (key) => {
           if (!/^[sm]:\d+:\d+$/.test(key)) return null
           if (ctx.activeTab.value !== 'schedule') ctx.activeTab.value = 'schedule'
+          // 对应课表数据到位后再定位：数据没回来先别清 query，交给 helper 重试
+          if (key[0] === 's' && !ctx._activeLoadOk.value) return null
+          if (key[0] === 'm' && !ctx._masterLoadOk.value) return null
           return key
         },
       })

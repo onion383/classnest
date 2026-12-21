@@ -59,12 +59,13 @@ export function useSettingsSearch(ctx) {
       ctx.settingsSearchOpen.value = false
       ctx._removeSearchPopupListeners()
       ctx.settingsSearchInput.value?.blur()
-      const anchor = item.section
-        ? ctx._findSettingItemEl(item.section, item.label)
-        : document.getElementById('settings-section-' + item.key)
+      const itemEl = item.section ? ctx._findSettingItemEl(item.section, item.label) : null
+      // 具体设置行可能未渲染（如毛玻璃专属项在当前主题下 v-if 隐藏）：退到分区标题，
+      // 保证仍能跳到对应分区，而不是点了没反应
+      const anchor = itemEl || document.getElementById('settings-section-' + (item.section || item.key))
       if (!anchor) return
       // 分区标题对齐顶部，具体设置行居中，避免滚到后看不到目标行
-      anchor.scrollIntoView({ behavior: 'smooth', block: item.section ? 'center' : 'start' })
+      anchor.scrollIntoView({ behavior: 'smooth', block: itemEl ? 'center' : 'start' })
       // 平滑滚动到位后再让目标毛玻璃块闪动（滚动途中就开始闪的话，头几次会被滚没）
       ctx._flashAfterScrollSettled(anchor, item.section || item.key)
     },
@@ -125,15 +126,15 @@ export function useSettingsSearch(ctx) {
       if (focus === ctx._focusSig) return
       const [rawSection, label] = String(focus).split('|')
       const section = SECTION_ALIAS[rawSection] || rawSection
-      const anchor = label
-        ? ctx._findSettingItemEl(section, label)
-        : document.getElementById('settings-section-' + section)
+      const itemEl = label ? ctx._findSettingItemEl(section, label) : null
+      // 设置行缺失（当前主题下 v-if 隐藏等）时退到分区标题，避免跨页定位静默失效
+      const anchor = itemEl || document.getElementById('settings-section-' + section)
       // DOM 尚未就绪（watch 早于 activated）时先返回，由 activated 再试一次
       if (!anchor) return
       ctx._focusSig = focus
       ctx.router.replace({ path: '/settings' })
       // 分区标题对齐顶部，具体设置行居中，避免滚到后看不到目标行
-      anchor.scrollIntoView({ behavior: 'smooth', block: label ? 'center' : 'start' })
+      anchor.scrollIntoView({ behavior: 'smooth', block: itemEl ? 'center' : 'start' })
       ctx._flashAfterScrollSettled(anchor, section)
     },
     // 在分区内按标签文本定位具体设置行（同一分区内标签文本唯一）

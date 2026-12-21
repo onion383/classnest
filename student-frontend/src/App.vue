@@ -52,6 +52,7 @@
       :items="todoItems"
       @close="todoOpen = false"
       @go="goToTodo"
+      @ignore="onTodoIgnore"
     />
 
     <!-- 标题栏全局搜索弹窗（懒加载组件，自包含 Teleport/Transition） -->
@@ -234,6 +235,7 @@ import NotificationToast from './components/base/NotificationToast.vue'
 import ConfirmDialog from './components/base/ConfirmDialog.vue'
 import { useThemeStore } from './stores/theme'
 import { useNotification } from './composables/useNotification'
+import { isUpdateToastShown, markUpdateToastShown } from './utils/updateToastOnce.js'
 import {
   readAiHumanRequest, requestAiHumanReject,
 } from './composables/ai/aiHumanRequest.js'
@@ -256,8 +258,8 @@ import { SEND, INVOKE, RECEIVE } from './electronChannels.js'
 // 不重载页面，只换 KeepAlive 的 key：当前路由重新 mount 就会拉新班的数据。
 import { classScopeKey } from './utils/classScope.js'
 import { refreshOverdueLeaveBadge, startOverdueLeaveBadge } from './composables/useOverdueLeaveBadge.js'
-import { useTodoCenter, startTodoCenter, refreshProvisionalStudents } from './composables/useTodoCenter.js'
-import { requestProvisionalPanel, requestSeatSettings, requestDutySettings, requestGroupSettings } from './utils/todoNavigation.js'
+import { useTodoCenter, startTodoCenter, refreshProvisionalStudents, setUpdateAvailable, ignoreUpdateVersion } from './composables/useTodoCenter.js'
+import { requestProvisionalPanel, requestSeatSettings, requestDutySettings, requestGroupSettings, requestUpdateDialog } from './utils/todoNavigation.js'
 import { isGlobalSearchShortcut } from './utils/searchShortcut.js'
 import TodoBell from './components/base/TodoBell.vue'
 import TodoCenterDialog from './components/dialogs/TodoCenterDialog.vue'
@@ -415,7 +417,17 @@ function goToTodo(key) {
     // 补分组容量要改组数 / 每组人数，直接弹当前维度设置；已在分组页重复点靠序号兜住
     requestGroupSettings()
     router.push({ path: '/group-manage' }).catch(() => {}) // best-effort: 已在分组页重复点也靠序号兜住，跳转失败不影响当前页
+  } else if (key === 'update') {
+    // 先发意图再跳：AboutView 挂载时消费它，直接弹出更新窗口（更新日志 / 下载 / 安装）；
+    // 已在关于页时 router.push 判 duplicated，靠序号照样能弹。
+    requestUpdateDialog()
+    router.push('/about').catch(() => {}) // best-effort: 已在关于页 / 路由未就绪时不打断待办流程
   } else router.push({ path: '/leaves', query: { overdue: '1' } }).catch(() => {}) // best-effort: 跳转失败不影响当前页，意图已发出
+}
+
+// 待办中心点「忽略此版本」：按版本记入 localStorage 并从待办移除，不再反复提示这版
+function onTodoIgnore(key) {
+  if (key === 'update') ignoreUpdateVersion()
 }
 
 // 非响应式实例状态
@@ -875,11 +887,26 @@ function setupShutdownIpc() {
       }
       return
     }
-    // 版本更新：新版本下载完成后给一条常驻提示（安装入口在「关于软件 → 版本更新」）
+    // 版本更新：发现新版本 → 待办中心常驻 + 提示条按版本只弹一次；下载完成 → 常驻提示
     if (data.type === 'update-state') {
       const s = data.state || {}
+      const latest = String(s.latestVersion || '').trim()
+      if (s.status === 'available' && latest) {
+        // 写入待办数据源（内部按「忽略此版本」挡掉）；即使提示条不再弹，待办仍常驻
+        setUpdateAvailable(latest, s.releaseNotes)
+        // 提示条按版本去重：同一版本只弹一次，换新版再弹。
+        // 文案动态取版本号，不写死 —— 写死会让下一个版本显示旧号。
+        if (!isUpdateToastShown(latest)) {
+          markUpdateToastShown(latest)
+          useNotification().show({
+            type: 'info',
+            message: `发现新版本 v${latest}，带来了新的功能和修复，建议更新`,
+            action: { label: '去更新', onClick: () => router.push('/about').catch(() => {}) }, // best-effort: 已在关于页时跳转是 duplicated，忽略即可
+          })
+        }
+      }
       if (s.status === 'downloaded') {
-        useNotification().success(`新版本 ${s.latestVersion ? 'v' + s.latestVersion : ''} 已下载，可在「关于软件 → 版本更新」定位安装包`, 0)
+        useNotification().success(`新版本 ${latest ? 'v' + latest : ''} 已下载，可在「关于软件 → 版本更新」定位安装包`, 0)
       }
       return
     }

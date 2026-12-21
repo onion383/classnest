@@ -26,7 +26,7 @@ test('无待办就不显示胶囊：TodoBell 自己按 total 条件渲染', () =
   assert.doesNotMatch(s, /v-if="true"/, '不能保留「永远渲染」的调试写法')
 })
 
-test('通知中心聚合五类待办，total 是各项数量之和', () => {
+test('通知中心聚合六类待办，total 是各项数量之和', () => {
   const s = read('composables/useTodoCenter.js')
   const at = s.indexOf('const items = computed')
   // @pin student-frontend/src/composables/useTodoCenter.js#*
@@ -35,7 +35,7 @@ test('通知中心聚合五类待办，total 是各项数量之和', () => {
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.ok(end > at)
   const body = s.slice(at, end)
-  assert.equal((body.match(/out\.push\(/g) || []).length, 5, '销假 + 临时学生 + 座位不足 + 值日不足 + 分组不足，少一类胶囊就漏报')
+  assert.equal((body.match(/out\.push\(/g) || []).length, 6, '销假 + 临时学生 + 座位不足 + 值日不足 + 分组不足 + 新版本，少一类胶囊就漏报')
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /key: 'overdue'/)
   assert.match(body, /key: 'provisional'/)
@@ -44,12 +44,16 @@ test('通知中心聚合五类待办，total 是各项数量之和', () => {
   assert.match(body, /key: 'duty_shortage'/)
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /key: 'group_shortage'/)
-  assert.equal((body.match(/count: 1/g) || []).length, 3, '座位/值日/分组不足都按 1 条问题计，不把缺的人数混进人数口径')
+  // @pin student-frontend/src/composables/useTodoCenter.js#*
+  assert.match(body, /key: 'update'/, '新版本提醒要作为一条常驻待办')
+  // @pin student-frontend/src/composables/useTodoCenter.js#*
+  assert.match(body, /dismissible: true/, '更新待办带「忽略此版本」按钮')
+  assert.equal((body.match(/count: 1/g) || []).length, 4, '座位/值日/分组/新版本都按 1 条问题计，不把缺的人数混进人数口径')
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /namesOf\(overdueRows\.value, '姓名'\)/, '销假名单要复用铃铛的同一份数据，不能另算口径')
   const t = s.slice(end)
   // @pin student-frontend/src/composables/useTodoCenter.js#*
-  assert.match(t, /reduce\(\(n, item\) => n \+ item\.count, 0\)/, '胶囊总数必须等于五类之和')
+  assert.match(t, /reduce\(\(n, item\) => n \+ item\.count, 0\)/, '胶囊总数必须等于六类之和')
 })
 
 test('通知中心每条是一张毛玻璃卡（不是靠下边框分隔的裸列表）', () => {
@@ -94,12 +98,12 @@ test('通知窗常驻挂载 + 复用通用 dialog 动画，关闭才有离场过
   assert.match(s, /import '\.\.\/\.\.\/styles\/dialog-transition\.css'/, '组件自治：自己引入通用动画样式')
 })
 
-test('四个「去处理」都接上：销假 / 临时学生 / 座位 / 值日', () => {
+test('五个「去处理」都接上：销假 / 临时学生 / 座位 / 值日 / 新版本', () => {
   const s = read('App.vue')
   const at = s.indexOf('function goToTodo')
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.ok(at > 0, '找不到跳转处理')
-  const body = s.slice(at, at + 1200) // 多出的分支会挤掉旧窗口后的销假跳转
+  const body = s.slice(at, at + 1600) // 窗口覆盖全部五个分支（含新版本，注释较长）
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /key === 'provisional'/)
   assert.match(body, /path: '\/students', query: \{ provisional: '1' \}/)
@@ -109,6 +113,10 @@ test('四个「去处理」都接上：销假 / 临时学生 / 座位 / 值日',
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /key === 'duty_shortage'/)
   assert.match(body, /path: '\/duty'/)
+  // @pin student-frontend/src/composables/useTodoCenter.js#*
+  assert.match(body, /key === 'update'/)
+  // @pin student-frontend/src/composables/useTodoCenter.js#*
+  assert.match(body, /router\.push\('\/about'\)/, '新版本待办「去处理」跳关于软件页')
   // @pin student-frontend/src/composables/useTodoCenter.js#*
   assert.match(body, /path: '\/leaves', query: \{ overdue: '1' \}/)
   assert.match(body, /todoOpen\.value = false/, '点了要去处理就把通知窗关掉')
@@ -149,7 +157,7 @@ test('B-004 行为回放：两类待办聚合成胶囊，total 按去重人数�
   const itemsDecl = src.slice(src.indexOf('const items = computed(() => {'), src.indexOf('const total = computed'))
   const totalDecl = src.slice(src.indexOf('const total = computed'), src.indexOf('return { items, total }'))
   const make = (overdueRows, provisional, shortage = 0, dutyShortage = 0, groupShortage = 0) => {
-    const factory = new Function('computed', 'overdueRows', 'provisional', 'seatCapacity', 'dutyCapacity', 'groupCapacity',
+    const factory = new Function('computed', 'overdueRows', 'provisional', 'seatCapacity', 'dutyCapacity', 'groupCapacity', 'updateAvailable', 'readIgnoredVersion',
       `${namesOfDecl}\n${itemsDecl}\n${totalDecl}\nreturn { items, total };`)
     // computed 桩：返回带 .value 的惰性对象，保留源码里的 items.value / .value 访问
     const cell = (fn) => ({ get value() { return fn() } })
@@ -157,7 +165,7 @@ test('B-004 行为回放：两类待办聚合成胶囊，total 按去重人数�
     const dc = { daily: { ...empty, shortage: dutyShortage }, big: empty }
     const gc = [{ id: 1, name: '学习小组', groups: 3, perGroup: 6, students: 20, capacity: 18, shortage: groupShortage }]
     const f = factory(cell, { value: overdueRows }, { value: provisional },
-      { value: { shortage } }, { value: dc }, { value: gc })
+      { value: { shortage } }, { value: dc }, { value: gc }, { value: null }, () => '')
     return { items: f.items.value, total: f.total.value }
   }
 
@@ -217,12 +225,12 @@ test('B-004 变异反证：把 namesOf 去重去掉 → 同名算两次，total 
       .filter(Boolean)
   }
 `
-  const factory = new Function('computed', 'overdueRows', 'provisional', 'seatCapacity', 'dutyCapacity', 'groupCapacity',
+  const factory = new Function('computed', 'overdueRows', 'provisional', 'seatCapacity', 'dutyCapacity', 'groupCapacity', 'updateAvailable', 'readIgnoredVersion',
     `${brokenDecl}\n${itemsDecl}\n${totalDecl}\nreturn { items, total };`)
   const cell = (fn) => ({ get value() { return fn() } })
   const empty = { usable: 0, students: 0, shortage: 0 }
   const f = factory(cell, { value: [{ 姓名: '张三' }, { 姓名: '张三' }] }, { value: [] },
-    { value: empty }, { value: { daily: empty, big: empty } }, { value: [] })
+    { value: empty }, { value: { daily: empty, big: empty } }, { value: [] }, { value: null }, () => '')
   const items = f.items.value
   assert.equal(items[0].count, 2, '去掉去重后同名算两次')
   assert.equal(f.total.value, 2, '变异后 total 变化（证明判据真跑）')

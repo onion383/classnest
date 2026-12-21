@@ -183,7 +183,7 @@ classnest/
 | [`themeLoader.js`](../../../student-frontend/src/styles/themeLoader.js) | 主题 CSS 按需加载（避免首屏加载全部主题） |
 | [`themeTransition.js`](../../../student-frontend/src/styles/themeTransition.js) | 主题切换的过渡控制 |
 
-### 4. 工具（`src/utils/`，102 个）
+### 4. 工具（`src/utils/`，103 个）
 
 | 文件 | 导出 / 职责 | 调用方 |
 | --- | --- | --- |
@@ -258,6 +258,7 @@ classnest/
 | [`sequencedCache.js`](../../../student-frontend/src/utils/sequencedCache.js) | `createSequencedCache({ load, ttl })`：**带账号代次的进程内缓存**。TTL 复用 + 写入前核对代次（`createLatest`）+ 失败不缓存；`invalidate()` 同时清值并作废在途，`clear()` 只清值不动代次。解决「登出清了缓存、在途响应又把 A 的数据写回来」的跨账号泄漏 | `AiGridPreview` 的学生姓名表 |
 | [`tokenRenewal.js`](../../../student-frontend/src/utils/tokenRenewal.js) | `absorbRenewalTokens(headers, { generation, setToken, storeMediaToken })`：滑动续期凭据的**落盘判定**，代次不符（期间登出/换号）一律丢弃；`generation` 必传，缺省抛 `TypeError`（否则会静默停掉续期）。代次复用 `userScopedGeneration()`，不另立第二份「换人」信号 | `apiUrl.absorbRenewal`、`httpClient` 与 `secureAxios` 拦截器 |
 | [`undoRecorder.js`](../../../student-frontend/src/utils/undoRecorder.js) | 撤销登记的**唯一入口**：校验 spec、发送、失败弱提示（绝不静默）、成功后刷新 Ctrl+Z 可用态、批次不逐条刷；另有 `newUndoBatchId`、`rowSnapshot`（从全表快照取完整行）。此前全库 6 种写法各自决定失败反馈，三条写成 `.catch(() => {})` | 所有写路径（`useUndo`、`useTableCRUD`、各业务组件） |
+| [`updateToastOnce.js`](../../../student-frontend/src/utils/updateToastOnce.js) | 「发现新版本」提示条按版本只弹一次：`isUpdateToastShown` / `markUpdateToastShown(version, storage?)`，用 localStorage 记已弹过的版本号（应用级、跨启动），同版不重复弹、出新版再弹；存储被禁时降级为会话内记忆，不抛错。与「忽略此版本」（`useTodoCenter`，连待办一起移除）是两件事 | `App.vue` 的 `update-state` 处理 |
 | [`weekDates.js`](../../../student-frontend/src/utils/weekDates.js) | 「星期列 → 具体日期」的唯一口径：`formatDateLabel`（`2026.3.1`，月和日不补零；非法与不存在日期返回空串）、`buildWeekDateMap(baseMonday, days)`、`currentWeekDateMap`、`weekdayNameOf`。**按星期名取而不按列下标取**（表头可拖拽，按下标会在拖完对不上） | `GridView` 列头、课表页、值日页 |
 | [`scrollFollow.js`](../../../student-frontend/src/utils/scrollFollow.js) | 流式文本块「内容在长、视口要不要跟着走」的纯判定：`isNearBottom(metrics, eps=16)`、`resolveStick({ live, stick, metrics, source })`。**只有滚动事件才重新判定位置**，长高阶段沿用意图 —— 若拿长高后的实时距离判定，第一帧就会被误判成「用户翻上去了」，跟随当场断掉。全页消息列表与思考链小窗共用同一套口径 | `v-follow-scroll`（`directives/followScroll.js`） |
 | [`composerHeight.js`](../../../student-frontend/src/utils/composerHeight.js) | AI 输入框「1 行起步、最多 4 行、再多内部滚动」的高度口径：`composerMaxHeight({ lineHeight, paddingV, borderV })`（行数常量 `INPUT_MAX_ROWS=4`）、`fitComposerHeight(contentHeight, maxHeight)` → `{ height, overflow }`。高度必须写成具体像素才能走公共 `.anim-height` 过渡（auto 之间没有插值），所以每次输入都按内容重算；行高/内边距/边框从 `getComputedStyle` 现读，不写死 | `AiComposer`（镜像 textarea 量内容高度） |

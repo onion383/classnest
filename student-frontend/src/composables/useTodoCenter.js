@@ -7,6 +7,8 @@
 //   · 临时学生：GET /api/students/provisional
 //   · 座位不足：GET /api/seats/capacity（与保存校验同口径，持续提醒，不只靠一次性提示条）
 //   · 值日不足：GET /api/duty/capacity（两种模式一次拿齐；与设置弹窗的槽位口径同源）
+//   · 新版本：来自主进程 update-state 广播（前端状态，不查后端），App 检查到 available 时写入。
+//     点「忽略此版本」后按版本记 localStorage，不再进待办；出新版仍会重新提醒。
 //
 // 没有待办时胶囊整个不渲染（不是显示「0 项」），有需要时点开才看详情。
 // 定时与窗口回焦各刷一次，与销假铃铛同一节奏；换号/切库立刻清空，不串班。
@@ -33,12 +35,42 @@ const dutyCapacity = ref({
 // 分组容量：后端 GET /api/group-manage/capacity 一次给全部维度（通知中心没有「当前维度」），
 // 任一维度缺位置都算一条待办；铃铛按 1 条问题算，不把缺多少人混进人数口径。
 const groupCapacity = ref([])
+// 新版本提醒：前端状态，由 App 收到 update-state(available) 时写入 { version, notes }。
+// null = 当前没有待提醒的版本。与其余待办不同，它不随换号清空（更新是应用级提示，不跟账号走）。
+const updateAvailable = ref(null)
 let disposables = null
 let inflight = null
 let capacityInflight = null
 let dutyCapacityInflight = null
 let groupCapacityInflight = null
 let revision = 0
+
+// 已忽略的版本号（应用级，跨启动保留）。按版本记：忽略 v0.1.1 后那版不再提醒，
+// 但出 v0.1.2 会重新提醒。用 try/catch 兜住隐私模式 / 存储被禁的情况。
+const IGNORED_VERSION_KEY = 'ignoredUpdateVersion'
+function readIgnoredVersion() {
+  try { return localStorage.getItem(IGNORED_VERSION_KEY) || '' } catch (_) { return '' }
+}
+function writeIgnoredVersion(version) {
+  try { localStorage.setItem(IGNORED_VERSION_KEY, version) } catch (_) { /* best-effort: 存储不可用，本次会话内仍生效（updateAvailable 已清空） */ }
+}
+
+/** App 检查到新版本时写入待办数据源；已忽略的版本直接丢弃 */
+export function setUpdateAvailable(version, notes = '') {
+  const v = String(version || '').trim()
+  if (!v || v === readIgnoredVersion()) {
+    updateAvailable.value = null
+    return
+  }
+  updateAvailable.value = { version: v, notes: String(notes || '') }
+}
+
+/** 用户点「忽略此版本」：记下来并从待办移除 */
+export function ignoreUpdateVersion() {
+  const v = updateAvailable.value && updateAvailable.value.version
+  if (v) writeIgnoredVersion(v)
+  updateAvailable.value = null
+}
 
 registerUserScopedReset(() => {
   provisional.value = []
@@ -236,6 +268,17 @@ export function useTodoCenter() {
       out.push({
         key: 'group_shortage', title: '分组容量不足', count: 1,
         description: `「${worstDim.name}」：有 ${worstDim.shortage} 名学生将会没有分组`,
+      })
+    }
+    // 新版本：常驻待办，直到用户「去更新」或「忽略此版本」。
+    // 被忽略的版本在 setUpdateAvailable 写入时就挡掉了，这里只需要看数据源有没有值。
+    const upd = updateAvailable.value
+    if (upd && upd.version !== readIgnoredVersion()) {
+      out.push({
+        key: 'update', title: '发现新版本', count: 1,
+        description: `发现新版本 v${upd.version}，带来了新的功能和修复，建议更新`,
+        // 该条带「忽略此版本」按钮，由 TodoCenterDialog 按 key 渲染（见 ignore 事件）
+        dismissible: true,
       })
     }
     return out

@@ -181,6 +181,23 @@ flowchart TD
 
 恢复时的落点与数据目录一一对应：`classes/<slug>/db/*` 回到 `core/<slug>.db`（含 `-wal` / `-shm`），`uploads` / `ai-skills` / `album-trash` / `receipt-trash` / `snapshots` 回到 `content/` 下对应的按班目录，`memory.md` 回到 AI 记忆目录。替换采用同卷 `rename`，旧目录改名成 `<目标>.bak-<时间戳>` 保留，但只留最近两代——反复恢复不会攒出 N 份完整旧目录。
 
+#### 设置存在哪：数据库 / 备份包 / 本机 localStorage 的分界
+
+上面 `bundle.json` 的 `prefs` 字段只带一类设置。判断一个设置该存哪，唯一标准是「**换电脑后它该不该跟着账号走**」：
+
+| 去处 | 作用域 | 典型内容 | 换机 / 换账号 |
+| --- | --- | --- | --- |
+| 数据库（业务表 / `widget_settings`） | 班级业务数据、桌面组件详细配置 | 学生、座位、值日，桌面组件布局与内容 | 随班走，按 `slug` 分库 |
+| 备份包 `prefs` 白名单 | 账号的使用习惯 | 值日模式与权重维度、通知合并、班费显示、侧边栏折叠、AI 权限与联网、登录保持天数 | 随账号走（平时在 localStorage，导出时按白名单收集、恢复时写回） |
+| 本机 localStorage | 这台电脑 / 这次安装 | 主题、日夜、背景、透明度、动画、快速启动、桌面组件开关、窗口与关闭行为、搜索历史、更新提示记录 | 不跟账号走，换机不迁移 |
+
+两个容易混淆的点：
+
+- **桌面组件开关（`desktopWidgetEnabled`）在本机，详细配置在数据库**。开关是「这台电脑要不要显示」，属设备级；组件的配置内容与摆放位置是业务数据，进 `widget_settings`。
+- **更新提示记录（`updateToastShownVersion` / `ignoredUpdateVersion`）在本机**。它记的是「这台电脑这个版本提示过没有」，与账号无关；且启动时 8 秒的后台检查可能发生在登录之前，那时没有数据库上下文。放 localStorage 才能同步读写。
+
+`prefs` 白名单的**唯一真源**是 [`utils/accountPrefs.js`](../../../student-frontend/src/utils/accountPrefs.js) 与 [`services/accountPrefs.js`](../../../student-backend/services/accountPrefs.js)（前后端同名、逐字比对判据）。这里只讲判断原则，不抄键名——抄一份就会和代码漂移。设备级设置刻意不进备份包：换机时把另一台电脑的布局盖过来是干扰，不是迁移。
+
 ### 3. 批量导出包
 
 批量导出的用途是把业务数据交付给他人查看或用其他软件读取，形态为「一张表一个文件」：

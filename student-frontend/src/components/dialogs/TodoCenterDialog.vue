@@ -21,7 +21,10 @@
             >
               <div class="flex items-center justify-between gap-3">
                 <h4 class="text-sm font-medium text-text">{{ it.title }}</h4>
-                <button class="btn-plain todo-action" @click="go(it.key)">去处理</button>
+                <div class="flex items-center gap-2">
+                  <button v-if="it.dismissible" class="btn-plain todo-action" @click="ignore(it.key)">忽略此版本</button>
+                  <button class="btn-plain todo-action" @click="go(it.key)">去处理</button>
+                </div>
               </div>
               <p class="text-sm text-text-secondary mt-1.5 leading-relaxed">{{ it.description }}</p>
               <p v-if="it.key === 'provisional'" class="text-xs text-text-muted mt-1">
@@ -44,9 +47,10 @@ defineProps({
   visible: { type: Boolean, default: false },
   items: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['close', 'go'])
+const emit = defineEmits(['close', 'go', 'ignore'])
 function close() { emit('close') }
 function go(key) { emit('go', key) }
+function ignore(key) { emit('ignore', key) }
 </script>
 
 <style scoped>

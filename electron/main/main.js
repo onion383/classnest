@@ -746,8 +746,11 @@ app.whenReady().then(() => {
     // 不再单开提示窗口；都未命中时走原路径——主窗口立即创建，不增加任何串行等待。
     proceedStartup()
 
-    // 版本更新：启动后延迟只做一次「检查」，不主动下载（避开首屏关键路径，仅打包环境）
-    if (isPackaged) {
+    // 版本更新：启动后延迟只做一次「检查」，不主动下载（避开首屏关键路径）。
+    // 打包版恒检查；dev 仅当显式配了本地 mock 源（dev:update-mock）时检查，好让启动后的
+    // 提示条 / 待办能在 mock 下演示。mock 判定走 resolveUpdateEndpoints().allowLocalMock
+    // （只认 dev + 回环 http），普通 dev 不跑 —— 否则开发机每次启动都去打 GitHub。
+    if (isPackaged || getUpdater().resolveUpdateEndpoints().allowLocalMock) {
       setTimeout(() => { getUpdater().checkForUpdate() }, 8000)
     }
 

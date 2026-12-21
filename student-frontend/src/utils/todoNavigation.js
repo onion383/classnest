@@ -68,4 +68,21 @@ export function takeGroupSettingsIntent() {
   return true
 }
 
-export { provisionalIntent, seatSettingsIntent, dutySettingsIntent, groupSettingsIntent }
+// 新版本待办：「去处理」直接弹更新窗口（更新日志 / 下载 / 安装入口），而不是只跳到
+// 关于页让老师自己再找按钮。同样带消费游标：已在关于页时再点一次也要弹。
+const updateDialogIntent = ref(0)
+let updateDialogConsumed = 0
+
+/** 发一次「打开新版本更新窗口」的意图 */
+export function requestUpdateDialog() {
+  updateDialogIntent.value++
+}
+
+/** 取出待处理的更新窗口意图；同一序号只返回一次 true */
+export function takeUpdateDialogIntent() {
+  if (updateDialogIntent.value <= updateDialogConsumed) return false
+  updateDialogConsumed = updateDialogIntent.value
+  return true
+}
+
+export { provisionalIntent, seatSettingsIntent, dutySettingsIntent, groupSettingsIntent, updateDialogIntent }

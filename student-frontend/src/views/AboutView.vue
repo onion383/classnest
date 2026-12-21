@@ -308,8 +308,9 @@
 </template>
 
 <script setup vapor>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, onUnmounted } from 'vue'
 import { SEND, INVOKE, RECEIVE } from '../electronChannels.js'
+import { takeUpdateDialogIntent } from '../utils/todoNavigation.js'
 import CustomScrollbar from '../components/base/CustomScrollbar.vue'
 import DialogShell from '../components/base/DialogShell.vue'
 // 协议全文直接引用仓库根 LICENSE.md，避免正文出现两份
@@ -698,6 +699,16 @@ onMounted(() => {
   updateListener = window.electron?.on(RECEIVE.FROM_MAIN, (data) => {
     if (data && data.type === 'update-state') applyUpdateState(data.state)
   })
+})
+
+// 通知中心「去处理」发的更新窗口意图：直接弹更新日志并触发一次检查。
+// 必须在 onActivated 而非 onMounted —— AboutView 被 KeepAlive 缓存，已在关于页时再点
+// 「去处理」不会重新 mount，只有 activated 会触发。消费游标保证一次点击只弹一次。
+onActivated(() => {
+  if (takeUpdateDialogIntent()) {
+    dialogUpdate.value = true
+    checkUpdate()
+  }
 })
 
 onUnmounted(() => {

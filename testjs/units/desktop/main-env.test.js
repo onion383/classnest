@@ -84,12 +84,14 @@ test('关键模块接线：统一从 main.env 取值，更新入口用 isPackage
   ]) {
     assert.match(read(f), /require\('\.\/main\.env'\)/, `${f} 必须从 main.env 取开发/打包判定`)
   }
-  // 启动 8s 后的自动检查只允许在打包环境跑（否则开发机一直在打 GitHub）；
+  // 启动 8s 后的自动检查：打包环境恒检查；dev 仅当显式配了回环 mock 源（dev:update-mock）
+  // 才检查（否则开发机一直在打 GitHub）。mock 判定必须走 resolveUpdateEndpoints().allowLocalMock
+  // —— 它只认 dev + 回环 http，不许在这里裸读 env 绕过校验。
   // 且只能检查版本，绝不自动下载 —— 下载要用户在弹窗点「点击下载」（V11.2-10 契约）。
   const mainSrc = stripComments(read('main.js'))
   // @pin electron/main/main.js#checkForUpdate
-  assert.match(mainSrc, /isPackaged\)\s*\{\s*setTimeout\(\(\) => \{ getUpdater\(\)\.checkForUpdate\(\) \}, 8000\)/,
-    '自动检查必须在 isPackaged 内、且只调 checkForUpdate')
+  assert.match(mainSrc, /\(isPackaged\s*\|\|\s*getUpdater\(\)\.resolveUpdateEndpoints\(\)\.allowLocalMock\)\s*\{\s*setTimeout\(\(\) => \{ getUpdater\(\)\.checkForUpdate\(\) \}, 8000\)/,
+    '自动检查必须在 isPackaged 或 dev+回环 mock 内、且只调 checkForUpdate')
   // @pin electron/main/main.js#*
   assert.ok(!/getUpdater\(\)\.runUpdateFlow\(\)/.test(mainSrc), '不许在启动链路自动下载')
   // 后端入口选择必须走 main.env 的 isDev（这是本次 spawn ENOENT 的根因）

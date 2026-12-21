@@ -32,6 +32,27 @@ const contract = require('./main.ipc-contract')
 const fsp = fs.promises
 
 const { isDev } = require('./main.env')
+const { appendWithRotation } = require('./main.logRotator')
+
+// AI 选区截屏耗时探针（仅开发模式）：把「点击 → 抓到图 → 编码 → 准备遮罩 → 显示」各节点
+// 追加写到 <userData>/ai-shot.log，排查「点截屏有轻微加载感」时直接看这一行。
+let aiShotLastAt = 0
+function aiShotMark(label, reset) {
+  if (!isDev) return
+  const userData = app.getPath('userData')
+  // 单测里假 electron 的 getPath 返回空串：不写文件，避免污染工作目录
+  if (!userData || !path.isAbsolute(userData)) return
+  const now = Date.now()
+  const delta = reset || !aiShotLastAt ? 0 : now - aiShotLastAt
+  aiShotLastAt = now
+  try {
+    appendWithRotation(
+      path.join(userData, 'ai-shot.log'),
+      `[${new Date().toISOString()}] ${label} +${delta}ms\n`,
+      { maxBytes: 256 * 1024, keepBytes: 128 * 1024 },
+    )
+  } catch (_) { /* best-effort: 探针写日志失败不影响流程 */ }
+}
 
 // 渲染层 → 主进程 → 写盘通道的统一体积上限：避免超大 payload 在主进程再复制一份。
 const MAX_WRITE_BYTES = 50 * 1024 * 1024
@@ -387,6 +408,10 @@ function registerDialogsIpc(opts = {}) {
   IPC.handle(CH.SCREENSHOT_CAPTURE, contract.safe(async (event, options) => {
     const widgetWindow = getWidgetWindow()
     const hideWidget = options?.hideWidget !== false
+    // 分段耗时探针：仅调用方传 timing:true 时返回（Note 开发模式启用，见 noteTiming.js）。
+    // 拆分「抓屏 getSources / 编码 toJPEG / 后处理（写盘+base64）」三段，定位 400ms+ 花在哪。
+    const timing = options?.timing ? {} : null
+    const tAll = timing ? performance.now() : 0
     let wasVisible = false
     // 进入前的穿透态：截屏结束后要原样还回去
     let wasIgnoreMouse = false
@@ -402,11 +427,14 @@ function registerDialogsIpc(opts = {}) {
       const primaryDisplay = screen.getPrimaryDisplay()
       const { width, height } = primaryDisplay.size
       const scaleFactor = primaryDisplay.scaleFactor || 1
+      if (timing) timing.thumb = `${Math.round(width * scaleFactor)}x${Math.round(height * scaleFactor)}`
 
+      const tGet = timing ? performance.now() : 0
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width: Math.round(width * scaleFactor), height: Math.round(height * scaleFactor) }
       })
+      if (timing) timing.getSources = Math.round(performance.now() - tGet)
 
       const primarySource = sources.find(s => s.display_id === String(primaryDisplay.id)) || sources[0]
       // sources 可能为空（无可截取的屏幕 / 系统限制）：原代码直接 primarySource.thumbnail
@@ -420,7 +448,10 @@ function registerDialogsIpc(opts = {}) {
       }
       // 用 JPEG 而不是 PNG：同一屏实测 toPNG 172ms / 0.51MB，toJPEG(90) 15ms / 0.24MB。
       // 截屏是「点一下就要结果」的操作，编码时间比无损更值得省；质量 90 对界面截图够用。
+      const tEnc = timing ? performance.now() : 0
       const image = primarySource.thumbnail.toJPEG(JPEG_QUALITY)
+      if (timing) timing.toJPEG = Math.round(performance.now() - tEnc)
+      const tPost = timing ? performance.now() : 0
       const imageExt = 'jpg'
       const imageMime = 'image/jpeg'
 
@@ -441,7 +472,11 @@ function registerDialogsIpc(opts = {}) {
       // 内存开销大。默认生成以兼容旧调用；调用方（Screenshot.vue）不需要时可关闭。
       const withDataUrl = options?.withDataUrl !== false
       const dataUrl = withDataUrl ? `data:${imageMime};base64,${image.toString('base64')}` : ''
-      return contract.ok({ filePath, dataUrl })
+      if (timing) {
+        timing.post = Math.round(performance.now() - tPost) // mkdir + writeFile + base64
+        timing.total = Math.round(performance.now() - tAll)
+      }
+      return contract.ok({ filePath, dataUrl, ...(timing ? { timing } : {}) })
     } finally {
       // 恢复 widget 窗口透明度
       if (wasVisible && widgetWindow && !widgetWindow.isDestroyed()) {
@@ -459,9 +494,10 @@ function registerDialogsIpc(opts = {}) {
 
   // ===== 截屏选区（AI 对话里「截屏发图」用）=====
   // 三步配合完成「截取整屏 → 框选区域 → 确定/取消」：
-  //   1) screenshot-region：截取主屏返回冻结画面。浮窗模式主窗口保持可见（画面带上应用界面），
-  //      仅把工具箱临时透明；主页面模式带 hideMain: true，主窗口也临时全透明（截图不带应用界面，
-  //      不能用 hide —— 隐藏窗口不产生渲染帧，渲染层的 rAF 等待会卡死）。
+  //   1) screenshot-region：截取主屏，返回 **JPEG 字节**（不是 base64，见下方编码说明）。
+  //      浮窗模式主窗口保持可见（画面带上应用界面），工具箱用 hide() 临时移出屏幕；
+  //      主页面模式带 hideMain: true，主窗口临时全透明（截图不带应用界面，不能用 hide ——
+  //      隐藏窗口不产生渲染帧，渲染层的 rAF 等待会卡死）。
   //      主窗口上的 AI 浮窗面板由渲染层在调用前先收起，避免浮窗被截进画面。
   //   2) screenshot-region-show：渲染层画好冻结画面后，主窗口铺满整屏并置顶（screen-saver 档，
   //      盖过 Windows 任务栏，否则框选画面下方会露出一条真任务栏），作为选区遮罩
@@ -487,6 +523,24 @@ function registerDialogsIpc(opts = {}) {
     if (win && !win.isDestroyed()) {
       try { win.setOpacity(opacity) } catch (_) { /* best-effort: 窗口已销毁时设置透明度失败可忽略 */ }
     }
+  }
+
+  // 把窗口从「屏幕采集」里排除（Windows 用 WDA_EXCLUDEFROMCAPTURE，见 Electron setContentProtection）：
+  // 窗口在屏幕上照常可见、照常能点，只是抓屏抓不到它。用来替代「把窗口变透明 / 隐藏」——
+  // 后者会让用户看到整个应用或工具箱闪空，那一段空白就是「像在加载」的来源。
+  // 平台不支持或调用抛错时返回 false，调用方退回旧的隐藏路径。
+  function protectFromCapture(win) {
+    if (!win || (win.isDestroyed && win.isDestroyed())) return false
+    if (typeof win.setContentProtection !== 'function') return false
+    try {
+      win.setContentProtection(true)
+      return true
+    } catch (_) { return false }
+  }
+
+  function unprotectFromCapture(win) {
+    if (!win || (win.isDestroyed && win.isDestroyed())) return
+    try { win.setContentProtection(false) } catch (_) { /* best-effort: 窗口已销毁时忽略 */ }
   }
 
   // 会话看门狗：到点仍未收到 region-end 就自动还原。
@@ -519,6 +573,12 @@ function registerDialogsIpc(opts = {}) {
       st.onWindowClosed = null
     }
     const win = st.window
+    // 内容保护只是截屏期间的临时状态：无论正常结束还是异常兜底，都必须解除，
+    // 否则之后用户/其它程序截屏都会看不到本窗口。
+    if (st.mainProtected) {
+      unprotectFromCapture(win)
+      st.mainProtected = false
+    }
     if (win && !win.isDestroyed()) {
       // 先透明，再改回原尺寸/层级，最后恢复不透明：遮住尺寸变化过程
       setWinOpacity(win, 0)
@@ -531,11 +591,28 @@ function registerDialogsIpc(opts = {}) {
       win.show()
       win.focus()
     }
-    // 工具箱恢复可见
-    if (st.widgetWasVisible) setWinOpacity(getWidgetWindow(), 1)
+    // 工具箱恢复：内容保护路径只需解除保护（窗口一直在屏幕上、没动过）；
+    // 旧路径（平台不支持内容保护时 hide() 藏的）才需要 show() 并重启穿透轮询。
+    const w = getWidgetWindow()
+    if (st.widgetProtected) {
+      unprotectFromCapture(w)
+      st.widgetProtected = false
+    }
+    if (st.widgetWasHidden) {
+      if (w && !w.isDestroyed()) {
+        try { w.show() } catch (_) { /* best-effort: 窗口已销毁 */ }
+        // 穿透轮询在窗口不可见时会自停（见 startWidgetCursorPoll 的 !win.isVisible() 分支），
+        // 而截屏时鼠标通常不在浮窗上 → 进入截屏前多半处于穿透态。show() 后必须按
+        // 原穿透态重新应用一次（true 会顺带重启轮询），否则窗口保持点击穿透、
+        // 光标回到图标上也没人取消穿透 → 图标看得见却点不开（与 WIDGET_SET_VISIBLE 同一条坑）。
+        setWidgetIgnoreMouse(w, isWidgetIgnoreMouse())
+      }
+    }
   }
 
   IPC.handle(CH.SCREENSHOT_REGION, contract.safe(async (event, options) => {
+    const hideMain = !!(options && options.hideMain)
+    aiShotMark('region 开始 hideMain=' + hideMain, true)
     const mainWindow = getMainWindow()
     if (!mainWindow || mainWindow.isDestroyed()) return contract.fail('主窗口不可用')
     // 上一次会话若还在，说明渲染层没走完流程。
@@ -550,7 +627,6 @@ function registerDialogsIpc(opts = {}) {
     // 主页面模式：截屏期间主窗口临时全透明，让截图画面不带应用界面；
     // 浮窗模式（缺省）：主窗口保持可见。只在 hideMain 明确为 true 时才碰主窗口，
     // 老调用方（不传参）行为完全不变。
-    const hideMain = !!(options && options.hideMain)
     const display = screen.getPrimaryDisplay()
     const st = {
       window: mainWindow,
@@ -558,6 +634,9 @@ function registerDialogsIpc(opts = {}) {
       maximized: mainWindow.isMaximized(),
       alwaysOnTop: mainWindow.isAlwaysOnTop(),
       widgetWasVisible: !!(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.getOpacity() > 0),
+      mainProtected: false,        // 主窗口已用内容保护从采集中排除
+      widgetProtected: false,      // 工具箱已用内容保护从采集中排除
+      widgetWasHidden: false,      // 旧路径：工具箱被 hide() 了（需 show + 重启穿透轮询）
       timer: null,
     }
     regionSession = st
@@ -583,15 +662,36 @@ function registerDialogsIpc(opts = {}) {
     } catch (_) { /* best-effort: 窗口已销毁时注册 closed 监听失败可忽略 */ }
 
     try {
-      // 1. 浮窗模式主窗口保持可见（截屏画面带上应用界面），只有工具箱（若可见）会进入截图，先临时透明；
-      //    主页面模式（hideMain）把主窗口临时全透明（截图不带应用界面），选区遮罩阶段由 region-show
-      //    恢复不透明并铺满整屏。**不能用 hide()**：窗口一隐藏 Chromium 就停止为它产生渲染帧，
-      //    渲染层里「等遮罩画好一帧」的 requestAnimationFrame 永远不触发，流程卡死在 show 之前
-      //    （窗口一直藏到看门狗超时才被拉回来）。透明只是视觉消失，窗口仍在正常合成 ——
-      //    与工具箱的透明排除同源，restoreAfterRegion / region-show 本来就会写主窗口透明度。
-      if (st.widgetWasVisible) setWinOpacity(widgetWindow, 0)
-      if (hideMain) setWinOpacity(mainWindow, 0)
-      await new Promise((resolve) => setTimeout(resolve, 150))
+      // 1. 让「不该出现在截图里的窗口」从屏幕采集中隐身。
+      //    首选内容保护：窗口在屏幕上照常可见、照常能点，只是抓屏抓不到它 ——
+      //    用户不会看到应用/工具箱闪空（那段空白正是「像在加载」的来源）。
+      //    实测本机 setContentProtection(true) 后立刻抓屏就已拍不到窗口（抓屏本身约 250ms，
+      //    期间至少跨过一次桌面合成），所以保护路径不需要再固定等 150ms。
+      //    平台不支持时才退回旧做法：工具箱 hide()、主窗口临时全透明 + 等 150ms。
+      let settleMs = 0
+      if (st.widgetWasVisible && widgetWindow && !widgetWindow.isDestroyed()) {
+        if (protectFromCapture(widgetWindow)) {
+          st.widgetProtected = true
+        } else {
+          try {
+            widgetWindow.hide()
+            st.widgetWasHidden = true
+            settleMs = Math.max(settleMs, 150)
+          } catch (_) { /* best-effort: 窗口已销毁 */ }
+        }
+      }
+      if (hideMain) {
+        if (protectFromCapture(mainWindow)) {
+          st.mainProtected = true
+        } else {
+          // **不能用 hide()**：主窗口一隐藏不产生渲染帧，渲染层等遮罩的 rAF 会卡死。
+          setWinOpacity(mainWindow, 0)
+          settleMs = Math.max(settleMs, 150)
+        }
+      }
+      // 仅旧路径（hide/透明）需要等桌面合成生效
+      if (settleMs) await new Promise((resolve) => setTimeout(resolve, settleMs))
+      aiShotMark('保护/隐藏就绪')
 
       // 2. 截取整个主屏（物理像素，供渲染层按显示尺寸比例裁剪）
       const { width, height } = display.size
@@ -600,6 +700,7 @@ function registerDialogsIpc(opts = {}) {
         types: ['screen'],
         thumbnailSize: { width: Math.round(width * scaleFactor), height: Math.round(height * scaleFactor) },
       })
+      aiShotMark('getSources 返回')
       const primarySource = sources.find((s) => s.display_id === String(display.id)) || sources[0]
       // sources 可能为空：原代码直接 primarySource.thumbnail 会抛 TypeError（读 undefined 的属性）
       if (!primarySource) {
@@ -613,8 +714,40 @@ function registerDialogsIpc(opts = {}) {
         restoreAfterRegion()
         return contract.fail('截屏画面为空（可能是系统未授予屏幕录制权限，或当前画面受保护）')
       }
-      const image = primarySource.thumbnail.toPNG()
-      return contract.ok({ dataUrl: `data:image/png;base64,${image.toString('base64')}` })
+      // 编码用 JPEG 而不是 PNG（JS 侧注释同款结论：同一屏 toPNG 172ms / toJPEG(90) 15ms）。
+      // 选区截屏只用于框选、后续还要压到长边 1600 再发图，PNG 的无损在这里毫无收益，
+      // 却让主进程同步阻塞上百毫秒 —— 那正是「点截图卡一下」的直接来源。
+      const image = primarySource.thumbnail.toJPEG(JPEG_QUALITY)
+      aiShotMark('toJPEG 完成')
+      // 图像已到手：解除内容保护（否则之后用户/其它程序截屏都会看不到本窗口），
+      // 并立刻让主窗口透明 —— 渲染层接下来要把冻结画面渲染进遮罩（几十毫秒），
+      // 透明状态能避免遮罩先在普通窗口里闪一帧，等 region-show 铺满整屏时再一次性显示。
+      if (st.mainProtected) {
+        unprotectFromCapture(mainWindow)
+        st.mainProtected = false
+      }
+      if (st.widgetProtected) {
+        unprotectFromCapture(getWidgetWindow())
+        st.widgetProtected = false
+      }
+      // 图像已到手：此时窗口即将不可见 —— 先让主窗口变透明，再一次性铺满整屏并置顶，
+      // 让渲染层可以在「不可见 + 已是整屏尺寸」的状态下把冻结画面画好，
+      // region-show 只负责恢复不透明度。
+      // 两种模式都这样做：不能在窗口可见的时刻才改 bounds —— 那时 Windows/Chromium 会把
+      // 旧尺寸画面拉伸到新尺寸、整页重排，观感就是从左上角向右下角「铺开」的过渡动画。
+      setWinOpacity(mainWindow, 0)
+      try {
+        mainWindow.setBounds({
+          x: display.bounds.x, y: display.bounds.y,
+          width: display.bounds.width, height: display.bounds.height,
+        })
+        // 置顶用 screen-saver 档：Windows 任务栏自己也是置顶的，默认档压不住它
+        mainWindow.setAlwaysOnTop(true, 'screen-saver')
+      } catch (_) { /* best-effort: 失败时 region-show 会再兜底设一次 */ }
+      aiShotMark('主窗口透明+铺满+置顶')
+      // 直接给字节而不是 base64 字符串：省掉 +33% 体积与一次大字符串的结构化克隆，
+      // 渲染层用 Blob URL 消费（见 AiAssistant.vue 的 captureScreenshot）。
+      return contract.ok({ bytes: image, mime: 'image/jpeg' })
     } catch (err) {
       restoreAfterRegion()
       return contract.fail(err)
@@ -622,6 +755,7 @@ function registerDialogsIpc(opts = {}) {
   }))
 
   IPC.handle(CH.SCREENSHOT_REGION_SHOW, contract.safe(async () => {
+    aiShotMark('region-show 到达')
     const st = regionSession
     if (!st || !st.window || st.window.isDestroyed()) {
       // 会话已失效（窗口没了/超时了）：清掉残留，别让后续截图一直撞「已有截屏进行中」
@@ -629,18 +763,22 @@ function registerDialogsIpc(opts = {}) {
       return contract.fail('截屏选区已失效')
     }
     const display = screen.getPrimaryDisplay()
-    // 铺满整屏作为选区遮罩；渲染层此时已画好冻结画面，再恢复不透明度就不会露出原界面
+    // 铺满整屏 + screen-saver 档置顶：
+    //   · 尺寸在抓完图、窗口还透明时已经预改过一次，这里同值重设是幂等的（不会产生可见的尺寸变化）；
+    //   · 必须在**真正显示这一刻**再置顶一次：之前提前设的 screen-saver 档会在 show()/focus() 后
+    //     被任务栏压回去，表现是「全屏选区下方露出真任务栏、冻结画面盖不住任务栏」
+    //     （用户实测反馈）。所以这一步不能省。
     st.window.setBounds({
       x: display.bounds.x, y: display.bounds.y,
       width: display.bounds.width, height: display.bounds.height,
     })
-    // 置顶用 screen-saver 档：Windows 任务栏自己也是置顶的，默认档压不住它，
-    // 框选画面下方会露出一条真任务栏（真任务栏和冻结画面混在一起，框不准）。
-    // restoreAfterRegion 会用截屏前记录的 alwaysOnTop 布尔值还原，无需手动降档
     st.window.setAlwaysOnTop(true, 'screen-saver')
+    // 渲染层此时已按整屏尺寸把冻结画面画好（窗口此前透明）：恢复不透明度即一次性显示，
+    // 不再在可见状态下改窗口尺寸，避免整窗拉伸/动画过渡的观感。
     setWinOpacity(st.window, 1)
     st.window.show()
     st.window.focus()
+    aiShotMark('不透明度恢复（画面可见）')
     // 重新计时：从「窗口真正进入卡死态」起算整段窗口
     armRegionWatchdog(st)
     return contract.ok()

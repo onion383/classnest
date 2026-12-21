@@ -259,6 +259,55 @@ test('B01-05 看门狗真跑：region-show 后不 end，超时后窗口被还原
   assert.strictEqual(contract.isOk(again), true, '看门狗还原后会话应已清空，可直接开始下一次')
 })
 
+test('回归：AI 截屏结束后工具箱恢复显示必须按原穿透态重启轮询（图标不能点不动）', async () => {
+  // 复现：截屏时鼠标在 AI 窗口上 → 工具箱此时处于穿透态（ignore=true）。
+  // SCREENSHOT_REGION 用 hide() 藏工具箱；startWidgetCursorPoll 见窗口不可见会自停。
+  // 结束后 restoreAfterRegion 只 show() 而不重新应用穿透态 → 窗口保持点击穿透、
+  // 轮询也不再启动 → 图标看得见却点不开。show() 后必须写回 isWidgetIgnoreMouse()。
+  const mainWin = fakeWindow()
+  const widgetCalls = []
+  const widgetWin = {
+    isDestroyed() { return false },
+    getOpacity() { return 1 },
+    getBounds() { return {} },
+    hide() { widgetCalls.push('hide') },
+    show() { widgetCalls.push('show') },
+  }
+  const ignoreWrites = []
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => widgetWin,
+    isWidgetIgnoreMouse: () => true,
+    setWidgetIgnoreMouse: (w, ignore) => { ignoreWrites.push([w, ignore]) },
+  })
+  await withCapturableSources(async () => {
+    const r = await handlers.get('screenshot-region')({ sender: {} })
+    assert.strictEqual(contract.isOk(r), true, '截屏会话应成功建立')
+    assert.deepEqual(widgetCalls, ['hide'], '截屏期间工具箱应被 hide() 隐藏')
+    const ended = await handlers.get('screenshot-region-end')({ sender: {} })
+    assert.strictEqual(contract.isOk(ended), true, 'region-end 应还原成功')
+  })
+  assert.ok(widgetCalls.includes('show'), '截屏结束后工具箱必须重新显示')
+  assert.ok(ignoreWrites.length >= 1, 'show() 后必须重新应用一次穿透态（true 会顺带重启光标轮询）')
+  const last = ignoreWrites[ignoreWrites.length - 1]
+  assert.strictEqual(last[0], widgetWin, '重新应用穿透态的对象应是当前工具箱窗口')
+  assert.strictEqual(last[1], true, '应恢复成截屏前的穿透态 true，不能一律改成 false')
+  // 若截屏前不是穿透态，则恢复成 false
+  ignoreWrites.length = 0
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => widgetWin,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: (w, ignore) => { ignoreWrites.push([w, ignore]) },
+  })
+  await withCapturableSources(async () => {
+    await handlers.get('screenshot-region')({ sender: {} })
+    await handlers.get('screenshot-region-end')({ sender: {} })
+  })
+  assert.deepEqual(ignoreWrites[ignoreWrites.length - 1], [widgetWin, false],
+    '截屏前非穿透态则应恢复为 false')
+})
+
 test('变异反证：看门狗回调里不还原窗口后，超时自愈判据必须失败', async () => {
   // 注意：这个文件是 CRLF，跨行匹配必须用 \\r?\\n，否则变异整段落空却不报错。
   const broken = loadMutated('electron/main/main.dialogs.js', (src) => {
@@ -292,12 +341,12 @@ test('变异反证：看门狗回调里不还原窗口后，超时自愈判据�
 })
 
 // ---- 截屏选区：hideMain 分档与 screen-saver 置顶 ----
-// 注意：主页面模式的实现是「临时全透明」而不是 hide() —— 隐藏窗口不产生渲染帧，
-// 渲染层等遮罩画好的 requestAnimationFrame 会永远挂起，流程卡死到看门狗超时。
-// 所以这里必须断言 setOpacity(0)（截图拍不到全透明窗口，工具箱排除同款手法）；
-// 如果实现改回 hide()/isVisible 分支，这两条用例立刻红。
+// 注意：主页面模式的实现是「内容保护优先 + 临时全透明兜底」，绝不用 hide() ——
+// 隐藏窗口不产生渲染帧，渲染层等遮罩画好的 requestAnimationFrame 会永远挂起，流程卡死到看门狗超时。
+// 下面用例用不带 setContentProtection 的假窗口，锁的是「不支持内容保护时的兜底路径」：
+// 必须 setOpacity(0)（截图拍不到全透明窗口），改回 hide()/isVisible 会立刻红。
 
-test('B01-05 截屏选区：主页面模式（hideMain）截屏时主窗口临时全透明，结束后恢复不透明', async () => {
+test('B01-05 截屏选区：主页面模式（hideMain）主窗口临时全透明（兜底路径），结束后恢复不透明', async () => {
   const mainWin = fakeWindow()
   dialogs.registerDialogsIpc({
     getMainWindow: () => mainWin,
@@ -323,7 +372,38 @@ test('B01-05 截屏选区：主页面模式（hideMain）截屏时主窗口临�
     'region-end 还原时必须把主窗口恢复不透明')
 })
 
-test('B01-05 截屏选区：缺省（浮窗模式）不动主窗口透明度，region-show 用 screen-saver 档置顶', async () => {
+test('B01-05 截屏选区：支持内容保护时用内容保护排除主窗口/工具箱，不隐藏窗口（不闪空）', async () => {
+  const mainWin = fakeWindow()
+  const mainProt = []
+  mainWin.setContentProtection = (v) => { mainProt.push(v) }
+  const widgetCalls = []
+  const widgetProt = []
+  const widgetWin = {
+    isDestroyed() { return false },
+    getOpacity() { return 1 },
+    hide() { widgetCalls.push('hide') },
+    show() { widgetCalls.push('show') },
+    setContentProtection(v) { widgetProt.push(v) },
+  }
+  dialogs.registerDialogsIpc({
+    getMainWindow: () => mainWin,
+    getWidgetWindow: () => widgetWin,
+    isWidgetIgnoreMouse: () => false,
+    setWidgetIgnoreMouse: () => {},
+  })
+  await withCapturableSources(async () => {
+    const r = await handlers.get('screenshot-region')({ sender: {} }, { hideMain: true })
+    assert.strictEqual(contract.isOk(r), true, 'hideMain 截屏应成功')
+  })
+  assert.deepEqual(mainProt, [true, false], '主窗口应先开内容保护、抓到后立即解除')
+  assert.deepEqual(widgetProt, [true, false], '工具箱也应走内容保护排除，而不是 hide()')
+  assert.deepEqual(widgetCalls, [], '内容保护可用时工具箱不应 hide()（否则图标会闪空）')
+  await handlers.get('screenshot-region-show')({ sender: {} })
+  assert.ok(mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 1), 'region-show 要恢复主窗口不透明')
+  await handlers.get('screenshot-region-end')({ sender: {} })
+})
+
+test('B01-05 截屏选区：缺省（浮窗模式）不隐藏主窗口，抓完在不可见状态下铺满整屏', async () => {
   const mainWin = fakeWindow()
   dialogs.registerDialogsIpc({
     getMainWindow: () => mainWin,
@@ -337,19 +417,22 @@ test('B01-05 截屏选区：缺省（浮窗模式）不动主窗口透明度，r
     await region({ sender: {} })
     await regionShow({ sender: {} })
   })
-  // 浮窗模式：主窗口保持可见（画面带上应用界面）。region-show 恢复不透明（setOpacity 1）
-  // 是原有流程的一部分，允许出现；透明化（setOpacity 0）和 hide 只能来自 hideMain 分支
-  assert.ok(!mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 0),
-    '浮窗模式（缺省）绝不能把主窗口变透明')
+  // 浮窗模式：截屏期间主窗口保持可见（画面带上应用界面），不 hide()；
+  // 抓到图后为了让遮罩在不可见状态下按整屏尺寸排版，会临时透明并铺满整屏，
+  // region-show 再恢复不透明显示（与 hideMain 同一套收尾，避免可见状态下改尺寸产生拉伸动画）。
   assert.ok(!mainWin.calls.some((c) => c[0] === 'hide'),
-    '浮窗模式（缺省）绝不能隐藏主窗口')
+    '浮窗模式（缺省）绝不能 hide() 主窗口')
+  assert.ok(mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 0),
+    '抓到图后应在不可见状态下铺满整屏（临时透明）')
+  assert.ok(mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 1),
+    'region-show 要恢复主窗口不透明')
   // 选区遮罩必须用 screen-saver 档置顶：默认档压不住 Windows 任务栏，
   // 框选画面下方会露出一条真任务栏（改成普通 setAlwaysOnTop(true) 这条就红）
   const aot = mainWin.calls.find((c) => c[0] === 'setAlwaysOnTop')
-  assert.ok(aot, 'region-show 必须设置置顶')
+  assert.ok(aot, '必须设置置顶')
   assert.strictEqual(aot[1], true)
   assert.strictEqual(aot[2], 'screen-saver',
-    'region-show 必须用 screen-saver 档置顶（盖过 Windows 任务栏）')
+    '必须用 screen-saver 档置顶（盖过 Windows 任务栏）')
   await handlers.get('screenshot-region-end')({ sender: {} })
 })
 

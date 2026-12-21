@@ -318,6 +318,8 @@
   -webkit-app-region: no-drag;
 }
 .region-overlay * { -webkit-app-region: no-drag; }
+/* 选区期间隐藏主应用根节点（遮罩 Teleport 到 body，不在 #app 内） */
+:global(html.ai-region-capturing #app) { visibility: hidden; }
 .region-shot {
   position: absolute;
   inset: 0;
@@ -606,7 +608,7 @@ const streamDepth = ref(0)            // _streamReply 嵌套层数（全权限�
 const attachedFiles = ref([])     // 待发送附件（可多个）：[{ id, name, isImage, dataUrl, textContent, sizeLabel, sourceFile }]
 const capturing = ref(false)      // 截屏进行中（按钮转圈并禁用，避免重复触发）
 const abortCtrl = ref(null)       // 当前流式请求的 AbortController（供「中断」按钮停止响应）
-const regionShot = ref(null)      // 选区截屏的冻结画面（dataURL），非空时显示全屏选区遮罩
+const regionShot = ref(null)      // 选区截屏的冻结画面（Blob URL），非空时显示全屏选区遮罩
 const regionRect = ref(null)      // 已框选区域（视口 CSS 像素）：{x, y, w, h}
 const regionDragging = ref(false)
 const regionStart = ref(null)
@@ -812,6 +814,28 @@ function onConvSelect(id) {
   ctx.switchConversation(id)
   convDrawerOpen.value = false
 }
+// 主进程抓到图后会在不可见状态下把窗口铺满整屏；渲染层的视口尺寸与 resize 事件是异步到达的。
+// 若此时就按旧视口排版遮罩，遮罩会先按旧窗口大小画在左上角，等 resize 生效后再撑满 ——
+// 看起来就是从左上角向右下角「铺开」的过渡动画。
+// 这里等视口真的变成整屏尺寸再排版遮罩：resize 事件触发时视口尺寸已更新，直接 resolve
+//（不再额外等一帧，那会让窗口透明期多闪一帧桌面）；兜底 250ms。
+function waitForFullscreenViewport() {
+  const isFull = () => window.innerWidth === window.screen.width && window.innerHeight === window.screen.height
+  if (isFull()) return Promise.resolve()
+  return new Promise((resolve) => {
+    let done = false
+    let timer = null
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      window.removeEventListener('resize', finish)
+      resolve()
+    }
+    timer = setTimeout(finish, 250)
+    window.addEventListener('resize', finish)
+  })
+}
 // 截屏：主进程截取整屏返回冻结画面，本组件铺满整屏显示冻结画面供框选，确定后作为图片附件交给 AI
 // hideMain：截图里是否隐藏主窗口 —— 由截图按钮上方的小窗当场选择，不记忆（每次都要重新选）。
 // 不传（如别处直接触发）时按模式取默认：主页面模式隐藏主窗口、浮窗模式不隐藏。
@@ -831,9 +855,28 @@ async function captureScreenshot(hideMain) {
     }
     const res = await window.electron.invoke(INVOKE.SCREENSHOT_REGION, { hideMain: hide })
     if (!res || !res.success) throw new Error((res && res.error) || '截屏失败')
-    regionShot.value = res.dataUrl
+    // 主进程返回的是 JPEG 字节（不再是 base64 字符串）：转成 Blob URL 交给 <img>，
+    // 省掉 +33% 体积和一次大字符串的结构化克隆。dataUrl 只在真正需要发出去时才生成。
+    const shotUrl = URL.createObjectURL(new Blob([res.bytes], { type: res.mime || 'image/jpeg' }))
+    // 解码与「等视口变成整屏尺寸」互不依赖，并行做：
+    //   · 先解码完成再铺遮罩 —— region-show 会把窗口一次性显示成整屏，图像必须已经可画，
+    //     否则全屏首帧可能露出暗罩或原界面（闪一下）；decode 失败不阻断，交给 <img> 自己加载。
+    //   · 等视口全屏 —— 否则遮罩会先按旧窗口尺寸画一小块再撑满，看起来像从左上角铺开。
+    const decodeTask = (async () => {
+      try {
+        const probe = new Image()
+        probe.src = shotUrl
+        if (typeof probe.decode === 'function') await probe.decode()
+      } catch (_) { /* best-effort: 解码失败交给 <img> 加载 */ }
+    })()
+    await Promise.all([decodeTask, waitForFullscreenViewport()])
+    // 选区显示期间隐藏主应用根节点（遮罩经 Teleport 挂在 body，不在 #app 内）：
+    // 主进程已把窗口在不可见状态下铺满整屏，隐藏整页后只需排版遮罩这一层，
+    // 既省掉毛玻璃/复杂布局在整屏尺寸下的重排，也避免整页被拉伸的过渡观感。
+    document.documentElement.classList.add('ai-region-capturing')
+    regionShot.value = shotUrl
     regionRect.value = null
-    // 等渲染层把冻结画面画好，再让窗口铺满整屏显示遮罩，避免露出原界面闪一下
+    // 等渲染层把冻结画面画好，再让窗口显示遮罩，避免露出原界面闪一下
     await nextTick()
     await new Promise((r) => requestAnimationFrame(r))
     await window.electron.invoke(INVOKE.SCREENSHOT_REGION_SHOW)
@@ -925,7 +968,11 @@ async function endRegionSelect() {
   try {
     if (window.electron && window.electron.invoke) await window.electron.invoke(INVOKE.SCREENSHOT_REGION_END)
   } catch (_) { /* best-effort: 截图结束通道调用失败可忽略 */ }
+  // Blob URL 是手动创建的对象 URL，清掉遮罩时必须显式释放，否则整屏图的字节会被一直持有
+  const prevShot = regionShot.value
   regionShot.value = null
+  if (typeof prevShot === 'string' && prevShot.startsWith('blob:')) URL.revokeObjectURL(prevShot)
+  document.documentElement.classList.remove('ai-region-capturing')
   regionRect.value = null
   regionDragging.value = false
   regionStart.value = null
@@ -1214,5 +1261,6 @@ onUnmounted(() => {
   _stickTargets.clear()
   // 卸载时若仍在选区截屏，先把窗口还原，避免主窗口停在铺满整屏的状态
   if (regionShot.value) endRegionSelect()
+  document.documentElement.classList.remove('ai-region-capturing')
 })
 </script>

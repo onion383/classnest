@@ -88,6 +88,23 @@ const ORDER_HINT = new Map([
   ['font-subset-verify.mjs', 1],
 ])
 
+// 必须串行的脚本（有共享资源，并行会互相干扰）：
+//   · secure-channel-retry：依赖外部 Vite 固定端口 frontendPort，多实例打它会超时
+//   · pptx-guard / unzip-safe：起 Python 子进程，多实例抢 python 偶发失败
+//   · pdf-subset / font-subset：产物顺序依赖（前者生成 subset 字体，后者校验），由 ORDER_HINT 保序
+// 其余脚本各自 listen(0) 随机端口 + makeTempDir 独立目录（或纯静态），可并行。
+// 这里用黑名单而非白名单：新增脚本默认并行，除非它也依赖共享资源才登记进来。
+const SERIAL_ONLY = [
+  'secure-channel-retry.js',
+  'pptx-guard-test.cjs',
+  'unzip-safe-test.cjs',
+  'pdf-subset-verify.mjs',
+  'font-subset-verify.mjs',
+]
+// 并行池上限：23 个脚本全同时起会打满 CPU/磁盘反而变慢，封顶 8 与 units 板块一致。
+const PARALLEL_LIMIT = 8
+const SERIAL = process.env.SMOKE_SERIAL === '1'
+
 // ---------- 参数 ----------
 function parseArgs(argv) {
   const opt = { list: false, bail: false, only: [], skip: [], requirePass: [] }
@@ -137,15 +154,21 @@ function collect(opt) {
     })
 }
 
-function runOne(file) {
+function runOne(file, { buffer = false } = {}) {
   const full = path.join(SMOKE_DIR, file)
   return new Promise((resolve) => {
     const t0 = Date.now()
     const child = spawn(process.execPath, [full], {
       cwd: path.join(__dirname, '..'),
-      stdio: 'inherit',
+      // 并行时先收进内存，由主循环按 files 固定顺序打印，避免几个脚本的输出交错成乱码
+      stdio: buffer ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       env: { ...process.env, PORT: String(BACKEND_PORT), SMOKE_TMP_ROOT: getTmpRoot() },
     })
+    let captured = ''
+    if (buffer) {
+      child.stdout.on('data', (d) => { captured += d })
+      child.stderr.on('data', (d) => { captured += d })
+    }
     // ⚠️ 必须有超时：单个冒烟脚本 hang（等端口 / 等锁 / 子进程不退出）时，
     //   没有超时 = 整个冒烟批次**永久挂起**，CI/本地都只能强杀 —— 看不到任何失败信息。
     // 超时后主动 kill 并按失败计入（不能当成通过）。
@@ -157,7 +180,7 @@ function runOne(file) {
     }, SMOKE_TIMEOUT_MS)
     const done = (code, signal) => {
       clearTimeout(timer)
-      resolve({ file, code, ms: Date.now() - t0, timedOut })
+      resolve({ file, code, ms: Date.now() - t0, timedOut, captured })
     }
     child.on('error', (e) => done(-1, null))
     child.on('exit', (code, signal) => {
@@ -199,21 +222,51 @@ async function main() {
   }
 
   const results = []
-  for (const f of files) {
-    console.log(`\n── RUN   ${f}`)
-    const r = await runOne(f)
+  // 单个结果落账 + 打印（串行/并行共用，判定口径完全一致）
+  function record(r) {
     if (r.code === 3) {
-      // 脚本自己判定「环境不具备」→ 跳过，不算失败
-      results.push({ file: f, code: null, ms: r.ms, reason: '环境不具备' })
-      console.log(`── SKIP  ${f}  (${r.ms}ms)`)
-      continue
+      results.push({ file: r.file, code: null, ms: r.ms, reason: '环境不具备' })
+      console.log(`── SKIP  ${r.file}  (${r.ms}ms)`)
+      return
     }
     results.push(r)
     const tag = r.code === 0 ? 'PASS' : 'FAIL'
-    // runOne 的返回值没有 err 字段（原写法是死引用，永远不显示）
-    console.log(`── ${tag}  ${f}  (${r.ms}ms)`)
-    if (r.code !== 0 && opt.bail) break
+    console.log(`── ${tag}  ${r.file}  (${r.ms}ms)`)
   }
+
+  let stopped = false
+  let batch = []
+  // 攒够一批并行跑；Promise.all 保序，按 files 顺序打印缓冲输出并落账。
+  async function flush() {
+    if (!batch.length) return
+    const group = batch
+    batch = []
+    console.log(`\n── RUN   [并行 ${group.length}] ${group.join(', ')}`)
+    const rs = await Promise.all(group.map((name) => runOne(name, { buffer: true })))
+    rs.forEach((r) => {
+      if (r.captured) process.stdout.write(r.captured)
+      record(r)
+    })
+    if (opt.bail && rs.some((r) => r.code !== 0 && r.code !== 3)) stopped = true
+  }
+
+  for (const f of files) {
+    if (stopped) break
+    // 串行条件：显式 SMOKE_SERIAL / 定向跑 / 黑名单里的共享资源脚本
+    const parallelOK = !SERIAL && !opt.only.length && !opt.skip.length && !SERIAL_ONLY.includes(f)
+    if (parallelOK) {
+      batch.push(f)
+      if (batch.length >= PARALLEL_LIMIT) await flush()
+      continue
+    }
+    await flush() // 先跑完已攒的批，再串行跑这个
+    if (stopped) break
+    console.log(`\n── RUN   ${f}`)
+    const r = await runOne(f)
+    record(r)
+    if (r.code !== 0 && r.code !== 3 && opt.bail) stopped = true
+  }
+  await flush() // 收尾：不足一批的余量
 
   // ---------- 汇总 ----------
   const { pass, fail, skip, missingRequired, exit } = resolveSmokeExit(results, opt.requirePass)

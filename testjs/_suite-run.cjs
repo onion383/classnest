@@ -111,10 +111,19 @@ function runOne(full) {
 // 历史耗时缓存（tmp/，不入库）。用来把长任务排在前面：
 // 按文件名顺序跑时，一个 7s 的文件如果排在队尾，最后会有 7s 只有一个 worker 在跑。
 // 降序调度让尾巴只剩短任务，makespan 明显缩短（实测 60s → 45s 量级）。
+//
+// CI 每次冷启动没有 tmp/ 缓存，原先这份调度完全失效。基线文件入库、只读不写，
+// 实时缓存优先、基线补齐：本地跑过用实时值，CI 用基线，都能按长任务优先排。
 const TIMINGS = path.join(__dirname, 'tmp', '.suite-timings.json')
+const BASELINE = path.join(__dirname, '_suite-timings.baseline.json')
 
+function readJson(p) {
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')) } catch (_) { return {} }
+}
 function loadTimings(dir) {
-  try { return JSON.parse(fs.readFileSync(TIMINGS, 'utf8'))[dir] || {} } catch (_) { return {} }
+  const live = readJson(TIMINGS)[dir] || {}
+  const base = readJson(BASELINE)[dir] || {}
+  return { ...base, ...live } // 实时优先，基线补齐
 }
 
 function saveTimings(dir, add) {
@@ -157,13 +166,15 @@ async function runSuite({ dir, label }) {
   const queue = [...files].sort((a, b) => (timings[b] || 0) - (timings[a] || 0) || a.localeCompare(b))
 
   // 并行跑满（对齐 node --test 的子进程池）；--bail 时首个失败后不再启动新文件。
-  // 默认封顶 8：16 核全开时每个文件还要再 fork worker，进程数翻倍，机器上同时有
-  // 打包/探针时会出现「随机某个文件 120s 超时」的假失败（实测 16 并发偶发 2 个超时，
-  // 8 并发稳定 41s 全过）。需要更快可设 TEST_CONCURRENCY。
+  // 默认取「核数的 75%，夹在 8~12 之间」：16 核开发者机器从 8 提到 12，4 核 CI 仍是 4
+  // （min(核数,8) 的原口径不变）。不要直接开到 16：16 并发在 16 核上出现过
+  // 「随机某个文件 120s 超时」的假失败（8 并发稳定 41s 全过），12 是留了余量的中间值。
+  // 需要更快/更稳可设 TEST_CONCURRENCY。
   const results = []
   let stopped = false
   const envLimit = Number(process.env.TEST_CONCURRENCY) || 0
-  const cap = envLimit || Math.min(os.cpus().length || 2, 8)
+  const cores = os.cpus().length || 2
+  const cap = envLimit || Math.min(12, Math.max(Math.min(cores, 8), Math.floor(cores * 0.75)))
   const limit = Math.min(files.length, Math.max(2, cap))
   async function worker() {
     while (queue.length) {

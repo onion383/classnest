@@ -30,6 +30,18 @@ const ENTRIES = {
 const STATIC_RE = /(?:^|[\s;{}()])import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]|(?:^|[\s;{}()])export\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/gm
 const DYNAMIC_RE = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g
 
+// 文件内容缓存：可达图遍历与通道扫描都会反复读同一批文件，
+// 91 个通道 × 数百文件原先每个通道都重新 readFileSync 一遍（CI 实测 24s）。
+// 统一从这里读，判据与输出不变，只是不再重复读盘。
+const SOURCE_CACHE = new Map()
+function sourceOf(file) {
+  if (SOURCE_CACHE.has(file)) return SOURCE_CACHE.get(file)
+  let src = null
+  try { src = fs.readFileSync(file, 'utf8') } catch (_) { /* 不可读按不存在处理 */ }
+  SOURCE_CACHE.set(file, src)
+  return src
+}
+
 function resolveSpec(baseDir, spec) {
   const p = path.resolve(baseDir, spec)
   for (const c of [p, p + '.js', p + '.mjs', p + '.vue', path.join(p, 'index.js')]) {
@@ -38,8 +50,8 @@ function resolveSpec(baseDir, spec) {
   return null
 }
 function importsOf(file) {
-  let src
-  try { src = fs.readFileSync(file, 'utf8') } catch (_) { return [] }
+  const src = sourceOf(file)
+  if (src === null) return []
   const specs = []
   let m
   STATIC_RE.lastIndex = 0
@@ -134,8 +146,8 @@ for (const list of ['send', 'invoke']) {
     const sites = []
     for (const f of files) {
       if (rel(f) === CONST_FILE) continue
-      let src
-      try { src = fs.readFileSync(f, 'utf8') } catch (_) { continue }
+      const src = sourceOf(f)
+      if (src === null) continue
       if (!src.includes(tk) && !src.includes(name)) continue
       if (!re1.test(src) && !re2.test(src)) continue
       sites.push(rel(f))

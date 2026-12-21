@@ -31,7 +31,8 @@
 板块 runner 统一站 `testjs/` 下（`run-units.js` / `run-behavior.js` / `run-smoke.cjs` / `run-all.js`），
 输出同款 per-file `PASS/FAIL` 明细 + 板块汇总。units/behavior 的共用核心是 `_suite-run.cjs`：
 **递归**收集 `*.test.js`、并行逐文件跑 `node --test`、支持 `--only=` / `--skip=` / `--bail` / `--list`（与 run-smoke 同款旗标）。
-并发默认封顶 8（`TEST_CONCURRENCY` 可覆盖）：16 核全开时每个文件还要 fork worker，进程数翻倍，机器上有别的活会随机超时。
+并发默认取「核数的 75%，夹在 8~12 之间」（`TEST_CONCURRENCY` 可覆盖）：4 核 CI 仍是 4，16 核开发机开到 12；
+不要直接拉到 16——每个文件还要 fork worker，进程数翻倍后机器上有别的活会随机超时。
 **不要给 units/behavior 加 run-smoke 的环境机制**（端口/产物顺序/`SKIP`（跳过）规则）——那是冒烟的环境依赖逼出来的。
 
 ## 0. 一条测试的生命周期（准入 → 有效 → 退场）

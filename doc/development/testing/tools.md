@@ -126,7 +126,7 @@ classnest/
 | [`guard-ledger.cjs`](../../../testjs/tools/guard-ledger.cjs) | 守卫台账：源码断言要写 `// @pin 源码路径#符号名`；锚点死了说明断言已无法失败 → 逼删；基线只降不升（`--update` 拒绝变差） | `npm run check:guards` |
 | [`inno-guard-check.cjs`](../../../testjs/tools/inno-guard-check.cjs) | 安装器供应链与路径守卫的结构检查器：`IsUnsafeInstallDir` 挡盘根 / Windows / ProgramData / Program Files 根目录，`NextButtonClick` 必须先拦再同步，卸载侧 `IsProtectedDir` 不得回退，权限声明与注释一致；CI 下载 Inno 安装器必须按官方 release digest 验 sha256 且先验后执行 | `node testjs/tools/inno-guard-check.cjs`；`units/desktop/installer-path-guard.test.js` |
 | [`pin-spread.cjs`](../../../testjs/tools/pin-spread.cjs) | 批量给存量源码断言补 `@pin` 锚点（只认声明符号，数据变量不收）；`--json` 输出候选 | 直接运行 / `--json` |
-| [`ci-staged.cjs`](../../../testjs/tools/ci-staged.cjs) | 提交前验证：建 detach worktree → 应用暂存 patch（= 提交后的 HEAD）→ junction 链接 node_modules → 调 [`ci-test-job.cjs`](../../../testjs/tools/ci-test-job.cjs) 跑全套闸门 → 清理；全绿才提交，避免「本地绿、CI 红」 | `npm run ci:staged` / `-- --full` / `-- --keep`（失败保留副本） |
+| [`ci-staged.cjs`](../../../testjs/tools/ci-staged.cjs) | 提交前验证：建 detach worktree → 应用暂存 patch（= 提交后的 HEAD）→ junction 链接 node_modules → 调 [`ci-test-job.cjs`](../../../testjs/tools/ci-test-job.cjs) 跑全套闸门 → 清理；全绿才提交，避免「本地绿、CI 红」。单测默认按暂存区改动经 [`test-impact.cjs`](../../../testjs/tools/test-impact.cjs) 选测，暂存含 `testjs/`、改动超 30 个文件、零命中或命中超 120 个时自动退回全量 | `npm run ci:staged` / `-- --no-impact`（单测全量）/ `-- --full` / `-- --keep`（失败保留副本） |
 | [`ci-test-job.cjs`](../../../testjs/tools/ci-test-job.cjs) | CI test job 全部闸门的唯一定义（版本号/lint/boundaries/ipc/channels/schema/docs/coverage/guards/快测，全量再加 build + 起 Vite + 带 `--require-pass` 冒烟）；`.github/workflows/ci.yml` 与本地 `ci:staged` 都调它，物理上只有一份清单 | `node testjs/tools/ci-test-job.cjs` / `--fast` |
 
 ---

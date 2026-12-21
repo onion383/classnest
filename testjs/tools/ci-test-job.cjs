@@ -11,7 +11,9 @@
 //   检出 / npm ci / setup-node —— GitHub Actions 专属，留在 workflow（含缓存）
 //   其余全部由本脚本承担，顺序与 CI 一致：
 //     版本号一致性 / ESLint / 错误边界 strict / ipc-policy / channels /
-//     schema / docs:verify / coverage / guards / npm test / build / 起 Vite + 带 require-pass 冒烟
+//     schema / npm test / build / 起 Vite + 带 require-pass 冒烟
+//   docs:verify / coverage / guards 由 npm test 内的 run-all.js 跑（同一脚本同参数），
+//   此处不再重复跑一遍；错误边界只保留 strict 版（run-all 里是非 strict 版，两者不同）。
 //
 // 用法：
 //   node testjs/tools/ci-test-job.cjs          全量（CI 原样）
@@ -25,6 +27,9 @@ const path = require('node:path')
 const ROOT = path.resolve(__dirname, '..', '..')
 const args = process.argv.slice(2)
 const fast = args.includes('--fast')
+// --units-only=a,b：本地按改动选测时由 ci-staged 传入，只喂给快测里的 units 板块。
+// 不透传其它参数，避免把上游的 --full/--impact 之类误塞进 npm test。
+const unitsOnlyArgs = args.filter((a) => a.startsWith('--units-only='))
 
 const checks = []
 function run(label, cmd, args_, cwd = ROOT) {
@@ -99,10 +104,11 @@ run('错误边界 strict', 'npm', ['run', 'check:boundaries:strict'])
 run('IPC 策略同源', 'npm', ['run', 'check:ipc-policy'])
 run('IPC 通道同源', 'npm', ['run', 'channels:gen', '--', '--check'])
 run('schema 对账', 'npm', ['run', 'check:schema'])
-run('docs:verify', 'npm', ['run', 'docs:verify'])
-run('覆盖矩阵', 'npm', ['run', 'check:coverage'])
-run('守卫台账', 'npm', ['run', 'check:guards'])
-run('快测 units/behavior/probe', 'npm', ['test'])
+// docs:verify / 覆盖矩阵 / 守卫台账由下面 npm test 内的 run-all.js 承担（同一脚本同参数）。
+// 选测模式（--units-only）只收窄 units 板块，behavior/probe/静态闸门照常全跑。
+// 无选测时保持原样 ['test']：units/meta/audit-coverage.test.js 用 /['test']/ 钉住这一行。
+const testArgs = unitsOnlyArgs.length ? ['test', '--', ...unitsOnlyArgs] : ['test']
+run('快测 units/behavior/probe', 'npm', testArgs)
 
 if (!fast) {
   const buildOk = run('build', 'npm', ['run', 'build'])

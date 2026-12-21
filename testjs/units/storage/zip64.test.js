@@ -76,16 +76,31 @@ function structureSink() {
   return { sink, kept, total: () => total, lastTail: () => lastTail }
 }
 
-test('ZIP64 条目：本地头 extra / 24 字节描述符 / 中央目录 extra 都写出', async () => {
-  const src = path.join(tmp, 'big1.bin')
-  const fd = fs.openSync(src, 'w')
-  fs.ftruncateSync(fd, BIG)
-  fs.closeSync(fd)
+// 两个 4GB 用例检查的是同一次 store 写出的不同部分：
+//   · 条目用例看 kept（小 chunk 里的本地头/描述符 + 中央目录头部）
+//   · EOCD 用例看 lastTail（close() 最后一次写入的尾部 400 字节）
+// structureSink 本来就同时返回这两者，原先各写一遍 4GB 是纯粹的双倍开销。
+// 改为模块级单飞一次写出、两个用例共享，判据强度不变（仍真跑一次 >4GB 写出）。
+let bigWrite = null
+function writeBigOnce() {
+  if (!bigWrite) {
+    bigWrite = (async () => {
+      const src = path.join(tmp, 'big.bin')
+      const fd = fs.openSync(src, 'w')
+      fs.ftruncateSync(fd, BIG)
+      fs.closeSync(fd)
+      const { sink, kept, lastTail } = structureSink()
+      const writer = createZipWriter(sink)
+      const rec = await writer.add({ name: 'big.bin', path: src }) // store
+      const stats = await writer.close()
+      return { rec, stats, kept, tail: lastTail() }
+    })()
+  }
+  return bigWrite
+}
 
-  const { sink, kept } = structureSink()
-  const writer = createZipWriter(sink)
-  const rec = await writer.add({ name: 'big.bin', path: src }) // store
-  const stats = await writer.close()
+test('ZIP64 条目：本地头 extra / 24 字节描述符 / 中央目录 extra 都写出', async () => {
+  const { rec, stats, kept } = await writeBigOnce()
 
   assert.equal(rec.size, BIG, '条目原始尺寸必须是 4GB+（稀疏源 stat）')
   assert.ok(stats.bytes > 4 * 1024 * 1024 * 1024, '写出字节数必须过 4GB')
@@ -103,21 +118,10 @@ test('ZIP64 条目：本地头 extra / 24 字节描述符 / 中央目录 extra �
 })
 
 test('ZIP64 EOCD：过 4GB 的整包写出 EOCD64 + locator + 哨兵经典 EOCD', async () => {
-  const src = path.join(tmp, 'big2.bin')
-  if (!fs.existsSync(src)) {
-    const fd = fs.openSync(src, 'w')
-    fs.ftruncateSync(fd, BIG)
-    fs.closeSync(fd)
-  }
-
-  const { sink, lastTail } = structureSink()
-  const writer = createZipWriter(sink)
-  await writer.add({ name: 'big.bin', path: src })
-  const stats = await writer.close()
+  const { stats, tail } = await writeBigOnce()
   assert.ok(stats.bytes > 4 * 1024 * 1024 * 1024)
 
   // close() 最后一次写入是 central+tail，其尾部 400 字节连续含 EOCD64/locator/EOCD 三块
-  const tail = lastTail()
   const eocd64 = Buffer.from([0x50, 0x4b, 0x06, 0x06])
   const locator = Buffer.from([0x50, 0x4b, 0x06, 0x07]) // 0x07064b50 小端
   const eocd = Buffer.from([0x50, 0x4b, 0x05, 0x06])

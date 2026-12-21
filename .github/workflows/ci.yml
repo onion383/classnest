@@ -32,6 +32,10 @@
 #   · 只支持 Windows：electron-builder 目标是 dir，安装包由 Inno Setup 编译。
 #   · 原生模块（koffi / better-sqlite3-multiple-ciphers / sharp）使用 N-API 预编译产物，
 #     electron-builder.json 里 npmRebuild:false，因此 CI 不需要 electron-rebuild。
+#   · 依赖缓存：三份 lockfile 的哈希作 key，命中就整段跳过 npm ci（node_modules 直接还原）。
+#     npm ci 会先删 node_modules，所以命中时不能「装完再覆盖」，只能跳过。
+#     student-backend 的依赖由根 postinstall 装，它的 node_modules 一并纳入缓存。
+#     缓存跨 run 有效，同一次 run 内 package 也能复用 test 还原出来的那份。
 #   · 应用内更新读 GitHub releases/latest，草稿不会成为 latest，用户侧不会收到更新。
 # =========================================================================
 name: CI/CD
@@ -80,12 +84,35 @@ jobs:
             student-frontend/package-lock.json
             student-backend/package-lock.json
 
+      # 依赖缓存：命中即跳过两条 npm ci。npm ci 会先删 node_modules，
+      # 所以只能「命中就跳过」，不能装完再覆盖。
+      - name: 恢复依赖缓存
+        id: deps
+        uses: actions/cache@v5
+        with:
+          path: |
+            node_modules
+            student-backend/node_modules
+            student-frontend/node_modules
+          key: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'student-backend/package-lock.json', 'student-frontend/package-lock.json') }}
+
+      # 冷启动（缓存未命中）时才需要下载 electron 压缩包
+      - name: 缓存 Electron 二进制
+        uses: actions/cache@v5
+        with:
+          path: ~\AppData\Local\electron\Cache
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            electron-${{ runner.os }}-
+
       - name: 安装依赖（主包；postinstall 会安装 student-backend 依赖）
-        run: npm ci
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
 
       - name: 安装依赖（前端）
+        if: steps.deps.outputs.cache-hit != 'true'
         working-directory: student-frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       # 全部闸门（版本号 / lint / 边界 / IPC / schema / docs / coverage / guards /
       # 快测 / build / 起 Vite + 带 require-pass 冒烟）的唯一定义在
@@ -129,12 +156,25 @@ jobs:
           restore-keys: |
             electron-${{ runner.os }}-
 
+      # 与 test job 同一个 key：test 跑完就存了，这里大概率直接命中、跳过下面两条安装
+      - name: 恢复依赖缓存
+        id: deps
+        uses: actions/cache@v5
+        with:
+          path: |
+            node_modules
+            student-backend/node_modules
+            student-frontend/node_modules
+          key: deps-${{ runner.os }}-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'student-backend/package-lock.json', 'student-frontend/package-lock.json') }}
+
       - name: 安装依赖（主包；postinstall 会安装 student-backend 依赖）
-        run: npm ci
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: npm ci --no-audit --no-fund
 
       - name: 安装依赖（前端）
+        if: steps.deps.outputs.cache-hit != 'true'
         working-directory: student-frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       # Vue 3.6 预览通道的依赖装在 student-frontend/vue36（只装 vue 一个包，
       # 主线 node_modules 里的 3.5 不受影响）。该目录的 package-lock.json 刻意不入库

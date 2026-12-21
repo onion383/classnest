@@ -458,12 +458,23 @@ test('CI test job 挂了文档核验/覆盖矩阵，且没有 continue-on-error'
   assert.match(ci, /node testjs\/tools\/ci-test-job\.cjs/, 'CI 没调用唯一闸门脚本')
   // @pin .github/workflows/ci.yml#*
   assert.doesNotMatch(ci, /continue-on-error:\s*true/, '审计闸门被设成「跑了不拦」')
-  for (const cmd of ['docs:verify', 'check:coverage', 'lint', 'check:boundaries:strict']) {
+  // lint / 错误边界 strict 只有闸门脚本直接跑，不进 npm test，仍在这里检查。
+  for (const cmd of ['lint', 'check:boundaries:strict']) {
     // @pin testjs/tools/ci-test-job.cjs#*
     assert.match(job, new RegExp(`run\\('[^']+', 'npm', \\['run', '${cmd}'\\]`), `闸门脚本没跑 ${cmd}`)
   }
   // @pin testjs/tools/ci-test-job.cjs#*
   assert.match(job, /\['test'\]/, '闸门脚本没跑快测 npm test')
+  // 文档核验/覆盖矩阵已下沉到 npm test 内的 run-all.js（与本地快测同源，不再在
+  // 闸门脚本里重复各跑一遍）。落点改到 run-all 的 boards，见下一条测试同款提取法。
+  const src = repoRead('testjs/run-all.js')
+  const m = src.match(/const boards = (\[[\s\S]*?\n\])\nif \(!fast\)/)
+  assert.ok(m, 'run-all.js 的 boards 定义变了，需同步更新提取器')
+  const scripts = new Function(`return ${m[1]}`)().map((b) => b.script)
+  for (const script of ['tools/docs-verify.mjs', 'tools/audit-coverage.mjs']) {
+    // @pin testjs/run-all.js#*
+    assert.ok(scripts.includes(script), `run-all 没挂 ${script}（文档/覆盖闸门丢了）`)
+  }
 })
 
 test('本地快测总闸也挂文档/覆盖/tools 审计（不是只跑一半）', () => {
@@ -481,11 +492,18 @@ test('本地快测总闸也挂文档/覆盖/tools 审计（不是只跑一半）
   }
 })
 
-test('变异反证：从闸门脚本摘掉覆盖检查后判据必须红', () => {
-  const job = repoRead('testjs/tools/ci-test-job.cjs')
-  const broken = job.replace("run('覆盖矩阵', 'npm', ['run', 'check:coverage'])", "run('覆盖矩阵', 'npm', ['run', 'echo'])")
-  // @pin testjs/tools/ci-test-job.cjs#*
-  assert.ok(broken !== job, '变异没匹配到覆盖闸门')
+test('变异反证：从快测总闸摘掉覆盖检查后判据必须红', () => {
+  // 覆盖闸门的落点从 ci-test-job 下沉到 run-all，变异对象跟着走到 run-all：
+  // 把 boards 里的 audit-coverage.mjs 换成不存在的脚本，判据必须失配。
+  const src = repoRead('testjs/run-all.js')
+  const broken = src.replace("script: 'tools/audit-coverage.mjs'", "script: 'tools/echo.mjs'")
+  // @pin testjs/run-all.js#*
+  assert.ok(broken !== src, '变异没匹配到覆盖闸门')
+  const m = broken.match(/const boards = (\[[\s\S]*?\n\])\nif \(!fast\)/)
+  assert.ok(m, '变异后 boards 提取器失配')
+  const scripts = new Function(`return ${m[1]}`)().map((b) => b.script)
+  // @pin testjs/run-all.js#*
+  assert.ok(!scripts.includes('tools/audit-coverage.mjs'), '摘掉覆盖检查后判据应失配')
   const ci = repoRead('.github/workflows/ci.yml')
   // @pin .github/workflows/ci.yml#*
   assert.match(ci, /node testjs\/tools\/ci-test-job\.cjs/, 'CI 仍须调用唯一闸门脚本')

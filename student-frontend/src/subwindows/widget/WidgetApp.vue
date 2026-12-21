@@ -1,5 +1,5 @@
 <template>
-  <div class="widget-wrapper" :class="['panel-' + expandDir, { 'wrapper-fading': wrapperFading, 'no-pad': noteFullscreen }]">
+  <div class="widget-wrapper" :class="['panel-' + expandDir, { 'wrapper-fading': wrapperFading, 'note-opening': noteOpening, 'no-pad': noteFullscreen }]">
     <!-- 图标始终显示（工具状态时隐藏）。左键切换菜单，右键呼出「本次退出」等菜单 -->
     <div v-if="state !== 'tool'" class="fab" :class="{ 'fab-hidden': !fabReady }" @mousedown="onFabMouseDown" @contextmenu.prevent="onFabContextMenu">
       <IconGlyph name="toolbox" :size="24" />
@@ -50,7 +50,7 @@
       <Timer v-if="activeTool === 'timer'" @close="closeToIcon" />
       <RollCall v-else-if="activeTool === 'rollcall'" @close="closeToIcon" />
       <Screenshot v-else-if="activeTool === 'screenshot'" @close="closeToIcon" />
-      <Note v-else-if="activeTool === 'note'" @close="closeToIcon" @ready="onNoteReady" @shrink="onNoteShrink" />
+      <Note v-else-if="activeTool === 'note'" :present="notePresent" @close="closeToIcon" @ready="onNoteReady" @painted="onNotePainted" @failed="onNoteFailed" @shrink="onNoteShrink" />
       <div v-else class="placeholder-tool">
         <div class="placeholder-icon"><IconGlyph name="developing" :size="32" /></div>
         <div class="placeholder-text">功能开发中</div>
@@ -74,6 +74,7 @@ import {
   LAYOUT, freeMargin, panelRect, pickDir, clampIcon, clampIconWithPanel, clampIconPanelX, nearestFeasibleIcon,
 } from './widgetLayout.js'
 import { createWidgetDragSession } from './widgetDragSession.js'
+import { noteTimingStart, noteTiming, noteTimingFlush } from './noteTiming.js'
 
 // 浮窗里的定时器/拖拽监听全部走统一登记表：窗口销毁即释放，动态排期自动撤上一次
 const d = useDisposables()
@@ -82,10 +83,15 @@ const state = ref('icon') // 'icon' | 'menu' | 'tool'
 const activeTool = ref('')
 const toolReady = ref(false)
 const noteFullscreen = ref(false)
+// 注释工具：整屏窗口尺寸已生效、可以让 Note 按全屏尺寸绘制并显示（见 onNoteReady）
+const notePresent = ref(false)
 // 图标是否可见：工具收起时先隐藏图标，等窗口收缩/归位到位后再淡入，避免图标出现在旧位置再跳位
 const fabReady = ref(true)
 // 整体容器是否整体淡出：点工具时先整体淡出，再切面板/改窗口尺寸，最后整体淡入，避免闪一下
 const wrapperFading = ref(false)
+// 注释打开中：立即隐藏整窗（不等 50ms 菜单淡出过渡），抓屏越早开始越快；
+// 直到整屏画好（onNotePainted）或失败（onNoteFailed）才解除。
+const noteOpening = ref(false)
 // 面板展开方向：四向预留下图标恒在窗口中心，面板按方向显示在各预留区。
 // 'right' | 'left' | 'up' | 'down'
 const expandDir = ref('right')
@@ -295,7 +301,10 @@ function onHoverMove(e) {
 
 // 等主进程确认窗口尺寸已生效后再执行 cb（多用于「先改窗口尺寸、再显示内容」），
 // 避免用固定延时带来的空窗；兜底 250ms 防止回执丢失时内容一直不显示。
-function afterWidgetResized(cb, fallbackMs = 250) {
+// type 默认 widget-resized；注释缩回小窗等场景用独立的 widget-restored ——
+// 两者不能混用：图标态要等 WIDGET_RESIZE 那条 widget-resized 才采样图标坐标，
+// RESTORE 提前发同名回执会让采样发生在窗口归位之前，图标随即点不动。
+function afterWidgetResized(cb, fallbackMs = 250, type = 'widget-resized') {
   let finished = false
   let handler = null
   const cancelFallback = d.timeout(() => finish(), fallbackMs)
@@ -308,7 +317,7 @@ function afterWidgetResized(cb, fallbackMs = 250) {
     requestAnimationFrame(cb)
   }
   handler = window.electron.on(RECEIVE.FROM_MAIN, (data) => {
-    if (data && data.type === 'widget-resized') finish()
+    if (data && data.type === type) finish()
   })
 }
 
@@ -351,30 +360,76 @@ function confirmExitToolbox() {
 
 function openTool(id) {
   scheduleToolClose.cancel()
-  // 先让整个容器淡出（不改动任何面板的挂载与布局），淡出后再切面板、改窗口尺寸，最后整体淡入。
-  // 这样「菜单瞬间消失 + 窗口立刻改尺寸」不会露出来，避免闪一下。
-  wrapperFading.value = true
-  scheduleToolOpen(() => {
+  notePresent.value = false
+  // 计费起点：用户点下工具的那一刻（只在注释工具上启用分段打点）
+  if (id === 'note') noteTimingStart()
+  const begin = () => {
+    if (id === 'note') noteTiming('菜单淡出+切换状态')
     activeTool.value = id
     toolReady.value = true // 内容就位（此时整体仍处于淡出态，看不到旧尺寸渲染）
     noteFullscreen.value = false
     state.value = 'tool'
     // 等窗口改到工具尺寸并完成布局后，再整体淡入
     afterWidgetResized(() => {
-      wrapperFading.value = false
+      // 注释工具不在这里淡入：从点击到整屏画布画好之前一直保持隐藏，
+      // 否则会先闪一张 250×240 的「注释加载中」卡片，再突然铺满整屏（观感就是闪跳）。
+      // 它的淡入由 onNotePainted 负责；截屏失败则由 onNoteFailed 退回小窗显示错误。
+      if (id !== 'note') wrapperFading.value = false
+      else noteTiming('小窗尺寸回执')
     })
-  }, 50)
+  }
+  if (id === 'note') {
+    // 注释不等 50ms 菜单淡出：note-opening 让整窗立刻不可见并关闭过渡，马上挂载 Note 开始抓屏
+    noteOpening.value = true
+    wrapperFading.value = true
+    begin()
+    return
+  }
+  // 先让整个容器淡出（不改动任何面板的挂载与布局），淡出后再切面板、改窗口尺寸，最后整体淡入。
+  // 这样「菜单瞬间消失 + 窗口立刻改尺寸」不会露出来，避免闪一下。
+  wrapperFading.value = true
+  scheduleToolOpen(begin, 50)
 }
 
 function onNoteReady() {
+  // 截图已解码：窗口仍保持隐藏，直接铺满整屏；等主进程回执尺寸生效后，
+  // 再让 Note 在全屏尺寸下切编辑态并绘制画布（:present）。画布画完（painted）才整体淡入。
+  noteTiming('截图就绪→请求全屏')
   noteFullscreen.value = true
+  wrapperFading.value = true
+  afterWidgetResized(() => {
+    noteTiming('全屏尺寸回执')
+    notePresent.value = true
+  })
   window.electron.send(SEND.WIDGET_FULLSCREEN)
+}
+
+function onNotePainted() {
+  // 整屏画布已绘制到合成器：此时淡入看到的就是最终画面，没有尺寸跳变
+  noteTiming('淡入开始')
+  noteTimingFlush()
+  noteOpening.value = false
+  wrapperFading.value = false
+}
+
+function onNoteFailed() {
+  // 截屏/解码失败：退出隐藏态，退回小窗显示错误卡片（成功路径由 onNotePainted 淡入）
+  noteTimingFlush('失败')
+  noteOpening.value = false
+  wrapperFading.value = false
 }
 
 function onNoteShrink() {
   noteFullscreen.value = false
+  notePresent.value = false
+  wrapperFading.value = true
+  // 只发 RESTORE：它把窗口还原成全屏前的小窗尺寸。再叠一条 WIDGET_RESIZE 会让窗口
+  // 连续改两次尺寸，中间那一帧就是缩回小窗时的闪（两边的目标尺寸也只差 10px）。
+  // 回执用 widget-restored：widget-resized 是图标态归位后的采样信号，这里不能抢它。
+  afterWidgetResized(() => {
+    wrapperFading.value = false
+  }, 250, 'widget-restored')
   window.electron.send(SEND.WIDGET_RESTORE)
-  window.electron.send(SEND.WIDGET_RESIZE, [240, 220])
 }
 
 function closeToIcon() {
@@ -387,9 +442,19 @@ function closeToIcon() {
     // 图标先隐藏，等窗口收缩/归位到位后再淡入，避免图标出现在旧位置又跳位造成的闪。
     fabReady.value = false
     if (noteFullscreen.value) {
-      // 全屏注释：直接切换，避免面板淡出时让桌面透过透明窗口闪现
-      state.value = 'icon'
-      activeTool.value = ''
+      // 全屏注释关闭：先整体淡出冻结画面（平滑过渡回桌面），再切回图标并还原窗口，
+      // 避免「全屏编辑器瞬间消失 → 露出桌面 → 图标突然冒出」的闪跳感。
+      wrapperFading.value = true
+      scheduleToolClose(() => {
+        // 必须同时把 noteFullscreen 复位：它控制 wrapper 的 no-pad（padding 0）与面板圆角，
+        // 留着 true 会让之后展开的菜单面板少掉 16px 内边距、整体偏左上。
+        noteFullscreen.value = false
+        noteOpening.value = false
+        // 还原窗口期间整窗保持透明，图标由 watcher 在尺寸回执后淡入
+        wrapperFading.value = false
+        state.value = 'icon'
+        activeTool.value = ''
+      }, 90)
       return
     }
     // 普通工具：面板先淡出（复用 tool-hidden 的透明度过渡），淡出结束再切回图标。
@@ -645,6 +710,11 @@ watch(
         expandDir.value = 'right'
         iconScreen.value = [window.screenX + ICON_OFF_X, window.screenY + ICON_OFF_Y]
         fabReady.value = true
+        // 工具→图标的淡出期里图标是 fab-hidden、面板是 tool-hidden，上面 watcher 的
+        // setIgnoreMouse(true) 因此上报了空矩形 —— 主进程轮询见空表就永远 return，
+        // 图标归位后一直没有可点区域，点不动也移不动。图标淡入、窗口归位后必须
+        // 重新上报真实矩形覆盖那份空表。等 nextTick 让 fab-hidden 从 DOM 摘掉再采样。
+        nextTick(() => setIgnoreMouse(true))
       })
     }
   },
@@ -677,6 +747,12 @@ watch(
 /* 点工具时整体淡出，切完面板、窗口尺寸到位后再整体淡入 */
 .widget-wrapper.wrapper-fading {
   opacity: 0;
+}
+
+/* 注释打开中：立刻隐藏且不播放过渡（不等菜单淡出，抓屏立即开始） */
+.widget-wrapper.note-opening {
+  opacity: 0;
+  transition: none;
 }
 
 .fab {

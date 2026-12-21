@@ -151,6 +151,20 @@ test('[接线] blur 触发 dragSession.settle，保证失焦这条独立路径�
   assert.ok(mouseupGuards >= 2, '两处 settleDrag 都应以 reason !== mouseup 拦下打断路径')
 })
 
+// ---- C. 工具返回图标态：归位后必须重新上报矩形（否则空矩形让主进程永远穿透） ----
+
+test('[接线] tool→icon 归位回调里重新 setIgnoreMouse(true) 覆盖淡出期的空矩形', () => {
+  const src = read(APP)
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#*
+  assert.match(src, /newState === 'icon' && oldState === 'tool'[\s\S]{0,400}afterWidgetResized\(\(\) => \{[\s\S]{0,400}fabReady\.value = true[\s\S]{0,400}nextTick\(\(\) => setIgnoreMouse\(true\)\)/,
+    '图标淡入、窗口归位后必须重新上报图标矩形，覆盖淡出期上报的空矩形')
+  // 主进程对空矩形直接 return，所以这条不能删；删了就回到「点不动也移不动」
+  const mainSrc = read(abs('electron/main/main.widget.js'))
+  // @pin electron/main/main.widget.js#*
+  assert.match(mainSrc, /!rects \|\| !rects\.length\) return/,
+    '前提事实：主进程对空矩形跳过轮询（归位后不上报真实矩形就会永久穿透）')
+})
+
 // ---- 变异反证：摘掉 begin 里的自愈，旧会话不会被收尾 ----
 
 test('[变异反证] 去掉 begin 开头的 settle：旧会话监听不会被摘（判据必须能发现）', async () => {

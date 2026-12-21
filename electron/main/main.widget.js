@@ -212,6 +212,19 @@ function createWidgetWindow() {
     widgetWindow.loadURL('app://local/widget.html')
   }
 
+  // 仅开发：注释工具打开耗时分段（[note-timing]）转发到终端与 desktop-layer.log。
+  // 工具箱窗口的渲染层 console 默认不落到终端，不转发就看不到这行探针输出。
+  if (isDev) {
+    widgetWindow.webContents.on('console-message', (e) => {
+      if (!e || !e.message) return
+      const text = String(e.message)
+      if (e.level === 'info' && text.startsWith('[note-timing]')) {
+        console.log(text)
+        logWidget(text)
+      }
+    })
+  }
+
   widgetWindow.on('blur', () => {
     if (widgetWindow && !widgetWindow.isDestroyed()) {
       widgetWindow.webContents.send(CH.FROM_MAIN, { type: 'blur' })
@@ -797,21 +810,36 @@ function registerWidgetIpc(opts = {}) {
         size: widgetWindow.getContentSize()
       }
       const { x, y, width, height } = screen.getPrimaryDisplay().bounds
-      widgetWindow.setPosition(x, y)
-      widgetWindow.setContentSize(width, height)
+      // 位置与尺寸必须一次写完：setPosition + setContentSize 分两次调，中间那一帧是
+      // 「新位置 + 旧尺寸」的可见中间态 —— 注释工具从小窗铺满整屏时就是它造成的闪。
+      widgetWindow.setContentBounds({ x, y, width, height })
       widgetWindow.setAlwaysOnTop(true)
       widgetWindow.focus()
+      // 回执让渲染层知道「尺寸已生效」，再淡入内容（渲染层不必猜固定延时）
+      try { widgetWindow.webContents.send(CH.FROM_MAIN, { type: 'widget-resized', width, height }) } catch (_) { /* best-effort */ }
     }
   })
 
   // 从全屏恢复
   IPC.on(CH.WIDGET_RESTORE, (event) => {
     if (fromWidgetWindow(event) && preFullscreenBounds) {
-      widgetWindow.setPosition(preFullscreenBounds.pos[0], preFullscreenBounds.pos[1])
-      widgetWindow.setContentSize(preFullscreenBounds.size[0], preFullscreenBounds.size[1])
+      // 同 WIDGET_FULLSCREEN：位置 + 尺寸一次写完，避免恢复时出现「旧位置 + 新尺寸」的中间帧
+      widgetWindow.setContentBounds({
+        x: preFullscreenBounds.pos[0],
+        y: preFullscreenBounds.pos[1],
+        width: preFullscreenBounds.size[0],
+        height: preFullscreenBounds.size[1],
+      })
       widgetWindow.setAlwaysOnTop(true)
       widgetWindow.focus()
+      const restored = { width: preFullscreenBounds.size[0], height: preFullscreenBounds.size[1] }
       preFullscreenBounds = null
+      // 回执用**独立类型** widget-restored，不能复用 widget-resized：
+      // 「注释 → 关闭」是连发 WIDGET_RESTORE + WIDGET_RESTORE_POSITION + WIDGET_RESIZE 三条，
+      // 图标态那一步靠最后一条的 widget-resized 去采样图标屏幕坐标。若 RESTORE 也发
+      // widget-resized，渲染层会在窗口还没挪回图标位置时就采样，上报的穿透矩形落在旧位置
+      // → 图标点不动、拖不动（2026-12-21 晚复现）。
+      try { widgetWindow.webContents.send(CH.FROM_MAIN, { type: 'widget-restored', ...restored }) } catch (_) { /* best-effort */ }
     }
   })
 

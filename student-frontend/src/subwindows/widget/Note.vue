@@ -154,16 +154,22 @@
 </template>
 
 <script setup vapor>
-import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import ColorSwatch from '../../components/base/ColorSwatch.vue'
 import IconGlyph from '../../components/base/IconGlyph.vue'
 import axios from 'axios'
 import { calcW, drawCurveSegment } from './Note.curve.js'
 import { INVOKE } from '../../electronChannels.js'
 import { hideForCapture, restoreAfterCapture } from './captureHide.js'
+import { noteTiming } from './noteTiming.js'
 import { useDisposables } from '../../utils/disposables.js'
 
-const emit = defineEmits(['close', 'ready', 'shrink'])
+const emit = defineEmits(['close', 'ready', 'painted', 'failed', 'shrink'])
+// 父组件完成整屏切换后置 true：此时才进入编辑态并按全屏尺寸绘制画布。
+// 在这之前整扇浮窗保持隐藏，避免「小窗加载卡片 → 闪烁 → 全屏」的闪跳观感。
+const props = defineProps({
+  present: { type: Boolean, default: false },
+})
 
 // 荧光笔的不透明度**只在合成时生效**，必须两端用同一个值：
 //   · 屏幕上是 CSS opacity（整层一起变淡，笔画交叠处不会越描越黑）
@@ -267,6 +273,9 @@ const strokes = new Map()
 let canvasRect = null
 let bgImage = null
 let canvasW = 0, canvasH = 0
+// canvas 内部分辨率的长边上限（物理像素）。注释只是屏幕标注，按显示尺寸 × DPR 封顶即可；
+// 无条件跟随 4K 截图原始像素会让 bg/hl/draw 三张画布各占约 33MB，首帧绘制的卡顿肉眼可见。
+const MAX_CANVAS_EDGE = 2200
 
 // 工具栏拖拽
 let tbDragging = false, tbStart = { x: 0, y: 0 }, tbPosStart = { x: 0, y: 0 }
@@ -565,51 +574,118 @@ function close() {
   emit('close')
 }
 
+function failLoad(msg) {
+  saveError.value = msg
+  noteState.value = 'saveError'
+  emit('failed')
+}
+
 // 加载截图
 async function loadScreenshot() {
-  await new Promise(resolve => setTimeout(resolve, 500))
+  // 原先这里硬等 500ms。它既不能保证画面干净（真正的保证是下面的 hideForCapture），
+  // 又让「注释加载中」这张小卡片多挂半秒 —— 用户感知就是点下去先卡一下。
+  // 改成只等一帧：让组件挂载完成，紧接着隐藏 + 抓屏。
+  // 注意：此阶段父窗口整体处于隐藏态（见 WidgetApp 的 openTool），小窗不会露出来。
+  await new Promise((resolve) => requestAnimationFrame(resolve))
   // 卸载后不再往下走：后续会写 ref、emit、动 DOM，全是给已销毁的组件擦屁股
   if (disposed) return
   // 自己先藏好再抓屏。
   // 不能指望主进程的 hideWidget：浮窗是 transparent 窗口，Windows 上 setOpacity(0)
-  // 对它不生效，抓出来的图里会带上本窗口「加载中」的卡片（它就成了注释的背景）。
+  // 对它不生效，抓出来的图里会带上本窗口的卡片（它就成了注释的背景）。
   // 见 captureHide.js。
   await hideForCapture()
+  noteTiming('内容已隐藏')
   let res
   try {
-    res = await window.electron.invoke(INVOKE.SCREENSHOT_CAPTURE, { hideWidget: false })
+    // timing：仅开发模式让主进程回报「抓图 / 编码 / 写盘+base64」三段耗时，用于定位耗时分布
+    res = await window.electron.invoke(INVOKE.SCREENSHOT_CAPTURE, {
+      hideWidget: false,
+      timing: import.meta.env.DEV,
+    })
   } finally {
     restoreAfterCapture()
   }
+  const cap = res && res.timing
+  noteTiming(cap
+    ? `抓屏返回(主进程${cap.total} 抓图${cap.getSources} 编码${cap.toJPEG} 写盘base64${cap.post} 尺寸${cap.thumb})`
+    : '抓屏返回')
   if (disposed) return
   if (!res || !res.success || !res.dataUrl) {
-    noteState.value = 'saveError'
-    saveError.value = '截屏失败，请重试'
+    failLoad('截屏失败，请重试')
     return
   }
   return new Promise((resolve, reject) => {
     const img = new Image()
-    img.onload = async () => {
+    img.onload = () => {
       if (disposed) return
       bgImage = img
+      noteTiming('图片解码完成')
+      // 不在小窗里进入编辑态：等父组件铺满整屏（:present）后再按全屏尺寸绘制，
+      // 画好后才淡入 —— 否则会先闪一张小窗里的编辑画面再跳到全屏。
       emit('ready')
-      // 先在小窗口渲染 canvas，ResizeObserver 会在全屏扩展后自动重绘
-      noteState.value = 'editing'
-      await nextTick()
-      await new Promise(r => requestAnimationFrame(r))
-      fitCanvas()
-      await nextTick()
-      placeToolbar()
       resolve()
     }
     img.onerror = () => {
-      noteState.value = 'saveError'
-      saveError.value = '图片加载失败'
+      if (disposed) return
+      failLoad('图片加载失败')
       reject(new Error('Image load failed'))
     }
     img.src = res.dataUrl
   })
 }
+
+// 全屏视口确认：主进程的 widget-resized 回执可能早于渲染层收到窗口 resize 事件，
+// 直接 fitCanvas 会按小窗尺寸画一遍，等 resize 事件到了再跳一次尺寸。
+// 这里等到窗口确实是整屏尺寸（或收到 resize 后一帧，兜底 250ms）再返回。
+function waitForFullscreenViewport() {
+  const isFull = () => window.innerWidth === window.screen.width && window.innerHeight === window.screen.height
+  if (isFull()) return Promise.resolve()
+  return new Promise((resolve) => {
+    let done = false
+    let timer = null
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      window.removeEventListener('resize', onResize)
+      resolve()
+    }
+    const onResize = () => requestAnimationFrame(finish)
+    timer = setTimeout(finish, 250)
+    window.addEventListener('resize', onResize)
+  })
+}
+
+// 进入编辑态后观察画布容器：窗口尺寸变化时重绘（导出/缩放）
+function observeCanvas() {
+  if (ro || !canvasArea.value) return
+  ro = new ResizeObserver(() => {
+    if (bgImage) fitCanvas()
+    placeToolbar()
+  })
+  ro.observe(canvasArea.value)
+}
+
+// 父组件完成整屏切换后（:present）才进入编辑态并按全屏尺寸绘制；画好后再通知父组件淡入。
+watch(() => props.present, async (present) => {
+  if (!present || !bgImage || disposed) return
+  noteTiming('开始铺画')
+  noteState.value = 'editing'
+  await nextTick()
+  noteTiming('编辑态 DOM 就绪')
+  observeCanvas()
+  await waitForFullscreenViewport()
+  if (disposed) return
+  noteTiming('视口全屏就绪')
+  fitCanvas()
+  placeToolbar()
+  noteTiming('画布绘制完成')
+  // 等一帧让画布帧提交合成，再通知父组件淡入（淡入本身从 opacity 0 起步，一帧已够）
+  await new Promise((resolve) => requestAnimationFrame(resolve))
+  if (disposed) return
+  noteTiming('单帧提交')
+  emit('painted')
+})
 
 function fitCanvas() {
   if (!canvasArea.value || !bgImage) return
@@ -618,9 +694,17 @@ function fitCanvas() {
   const area = canvasArea.value
   const aw = area.clientWidth, ah = area.clientHeight
 
-  // canvas 内部分辨率 = 截图原始分辨率（保证清晰度）
-  canvasW = iw
-  canvasH = ih
+  // canvas 内部分辨率 = 「截图原始像素 / 显示尺寸 × DPR / 长边上限」三者取小，
+  // 不再是截图原始像素（4K 屏上那是 3 张约 33MB 的位图，首帧绘制会明显卡一下）。
+  // 所有绘制/导出都按 canvasW/H 走，也按 canvasW/显示宽度换算指针坐标，这里降分辨率不影响命中精度。
+  const longEdge = Math.max(iw, ih)
+  const dpr = window.devicePixelRatio || 1
+  const visibleLong = Math.max(aw, ah)
+  const cap = visibleLong > 0 ? Math.round(visibleLong * dpr) : MAX_CANVAS_EDGE
+  const targetLong = Math.max(1, Math.min(longEdge, cap, MAX_CANVAS_EDGE))
+  const ratio = targetLong / longEdge
+  canvasW = Math.max(1, Math.round(iw * ratio))
+  canvasH = Math.max(1, Math.round(ih * ratio))
 
   // CSS 显示尺寸 = 等比缩放到适配窗口
   const scale = Math.min(aw / iw, ah / ih)
@@ -657,19 +741,16 @@ let ro = null
 // ResizeObserver 也登记到资源表：卸载时统一断开
 disposables.add(() => { if (ro) { ro.disconnect(); ro = null } })
 onMounted(async () => {
+  noteTiming('Note 挂载')
   // onMounted 的 async 回调返回值无人接收：loadScreenshot 一旦抛错就是未处理的 Promise 拒绝。
-  // 这里显式捕获并留日志，画布/工具栏照常初始化（没有截图时只是空画布）。
+  // 这里显式捕获并留日志；异常路径也要退出隐藏态，否则父窗口会把错误一直挡在隐藏里。
   try {
     await loadScreenshot()
   } catch (e) {
     console.error('[note] 加载截屏失败', e)
-  }
-  if (canvasArea.value) {
-    ro = new ResizeObserver(() => {
-      if (bgImage) fitCanvas()
-      placeToolbar()
-    })
-    ro.observe(canvasArea.value)
+    if (!disposed && noteState.value === 'loading') {
+      failLoad('截屏失败，请重试')
+    }
   }
 })
 onUnmounted(() => {

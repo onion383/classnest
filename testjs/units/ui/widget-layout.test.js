@@ -317,3 +317,88 @@ test('V10-TBX-02/03/04/05：固定窗残留清理 — 死分支/通道注释/重
   assert.match(wa, /num\(s\.availHeight, window\.innerHeight/, 'availHeight 走校验')
   assert.match(wa, /window\.innerWidth \|\| 1920/, '脏值要有兜底')
 })
+
+// =========================================================================
+// 回归（2026-12-21 晚）：全屏注释关闭后图标点不动
+//
+// 根因：widget-restore 曾顺手发了一条 `widget-resized` 回执。而「注释 → 关闭」是连发
+// RESTORE + RESTORE_POSITION + RESIZE 三条，图标态要等**最后一条**（WIDGET_RESIZE）
+// 的回执才采样图标屏幕坐标并重报穿透矩形；RESTORE 提前发同名回执会让采样发生在
+// 窗口归位之前 —— 上报的矩形落在旧位置，图标看得见却点不动、拖不动。
+// 判据钉两件事：RESTORE 的回执类型必须是独立的 widget-restored；渲染层缩回小窗时
+// 也要按这个类型等待，不能抢 widget-resized。
+test('回归：全屏注释关闭后图标点不动 — 回执类型必须与图标归位信号分离', () => {
+  const main = fs.readFileSync(MAIN, 'utf8')
+  const vue = fs.readFileSync(VUE, 'utf8')
+
+  // 用带逗号的完整调用形态定位：`IPC.on(CH.WIDGET_RESTORE_POSITION` 是另一条通道，
+  // 只搜 `CH.WIDGET_RESTORE` 会命中它，把 FULLSCREEN 那段也切进来（假红）。
+  const restore = main.slice(main.indexOf('IPC.on(CH.WIDGET_RESTORE,'), main.indexOf('IPC.on(CH.WIDGET_SET_VISIBLE'))
+  assert.ok(restore.length > 0, '找不到 WIDGET_RESTORE 的处理器')
+  // @pin electron/main/main.widget.js#WIDGET_RESTORE
+  assert.match(restore, /type:\s*'widget-restored'/, 'widget-restore 的回执要用独立类型 widget-restored')
+  // @pin electron/main/main.widget.js#WIDGET_RESTORE
+  assert.doesNotMatch(restore, /type:\s*'widget-resized'/,
+    'widget-restore 不能发 widget-resized：图标归位采样会提前，图标随即点不动')
+
+  const shrink = vue.slice(vue.indexOf('function onNoteShrink()'), vue.indexOf('function closeToIcon()'))
+  assert.ok(shrink.length > 0, '找不到 onNoteShrink')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNoteShrink
+  assert.match(shrink, /'widget-restored'/, '缩回小窗要等 widget-restored，不能抢图标归位的 widget-resized')
+  // 断言只盯真实调用（SEND. 前缀）：函数里的说明注释提到裸名字 WIDGET_RESIZE 不算发送
+  assert.doesNotMatch(shrink, /SEND\.WIDGET_RESIZE/, '缩回只发 RESTORE：再发 RESIZE 会让窗口连续改两次尺寸')
+})
+
+// =========================================================================
+// 回归（2026-12-21 夜）：打开注释仍在闪「加载界面」+ 小窗到全屏尺寸跳变
+//
+// 根因：点注释后先切 250×240 小窗并淡入「注释加载中」卡片 → 抓屏前整窗 visibility hidden
+// （卡片消失）→ 抓完恢复（卡片又出现）→ 解码完成淡出 → 铺满整屏 → ResizeObserver 再重绘
+// 画布。用户看到的就是连续几闪 + 尺寸跳变。
+// 判据钉住新的「就绪前全程隐藏」协议：
+//   · openTool 对 note 不淡入；onNoteReady 只铺满 + 等尺寸回执，不直接淡入
+//   · Note 的 loadScreenshot 在小窗里不得进入编辑态；编辑态只在 :present 之后开始，
+//     画完（painted）父组件才淡入；失败（failed）必须退出隐藏态
+// =========================================================================
+test('回归：打开注释不许闪加载卡片 — 整屏画布画好之前整窗保持隐藏', () => {
+  const vue = fs.readFileSync(VUE, 'utf8')
+  const note = fs.readFileSync(abs('student-frontend/src/subwindows/widget/Note.vue'), 'utf8')
+
+  // 模板要接好 present / painted / failed
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#openTool
+  assert.match(vue, /<Note[^>]*:present="notePresent"/, 'Note 要接 :present，等全屏尺寸生效后再绘制')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNoteReady
+  assert.match(vue, /<Note[^>]*@painted="onNotePainted"/, 'Note 画完要通知父组件淡入')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNoteFailed
+  assert.match(vue, /<Note[^>]*@failed="onNoteFailed"/, '失败要通知父组件退出隐藏态')
+
+  const open = vue.slice(vue.indexOf('function openTool('), vue.indexOf('function onNoteReady()'))
+  assert.ok(open.length > 0, '找不到 openTool')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#openTool
+  assert.match(open, /if \(id !== 'note'\) wrapperFading\.value = false/,
+    '注释切到小窗后不能淡入，否则先闪一张加载卡片')
+
+  const ready = vue.slice(vue.indexOf('function onNoteReady()'), vue.indexOf('function onNotePainted()'))
+  assert.ok(ready.length > 0, '找不到 onNoteReady')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNoteReady
+  assert.match(ready, /notePresent\.value = true/, '整屏回执到达后才放行 Note 绘制')
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNoteReady
+  assert.doesNotMatch(ready, /wrapperFading\.value = false/, 'onNoteReady 不能直接淡入，要等 painted')
+
+  const painted = vue.slice(vue.indexOf('function onNotePainted()'), vue.indexOf('function onNoteFailed()'))
+  // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNotePainted
+  assert.match(painted, /wrapperFading\.value = false/, '画布画好后由 onNotePainted 淡入')
+
+  const load = note.slice(note.indexOf('async function loadScreenshot()'), note.indexOf('function waitForFullscreenViewport()'))
+  assert.ok(load.length > 0, '找不到 loadScreenshot')
+  // @pin student-frontend/src/subwindows/widget/Note.vue#loadScreenshot
+  assert.doesNotMatch(load, /noteState\.value = 'editing'/,
+    '小窗里（隐藏态）不得进入编辑态，否则会先画小尺寸再跳全屏')
+
+  const present = note.slice(note.indexOf('watch(() => props.present'), note.indexOf('function fitCanvas()'))
+  assert.ok(present.length > 0, '找不到 :present 的 watcher')
+  // @pin student-frontend/src/subwindows/widget/Note.vue#observeCanvas
+  assert.match(present, /noteState\.value = 'editing'/, '进入编辑态只能发生在 :present 之后')
+  // @pin student-frontend/src/subwindows/widget/Note.vue#fitCanvas
+  assert.match(present, /emit\('painted'\)/, '按全屏尺寸画完要 emit painted')
+})

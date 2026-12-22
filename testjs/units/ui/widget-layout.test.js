@@ -236,6 +236,68 @@ test('工具箱四向限位', async (t) => {
     assert.doesNotMatch(layer, /Z_WALK_LIMIT|i < 64\b|i < 256\b/, '不许再用业务上限当终止条件')
   })
 
+  await t.test('桌面组件置底：看门狗首次 attach 失败也能自愈并补回 desktopLayerOn', () => {
+    const main = fs.readFileSync(MAIN, 'utf8')
+    // 入口必须无条件启动看门狗：开机时 Explorer/z 序未稳会瞬时 attach 失败
+    const createAt = main.indexOf('function createDesktopWidgetWindow()')
+    const create = main.slice(createAt, main.indexOf('\n}\n', createAt))
+    assert.match(create, /\n  startDesktopLayerWatchdog\(\)/, 'create 里必须启动看门狗')
+    assert.doesNotMatch(create, /if \(desktopLayerOn\) startDesktopLayerWatchdog\(\)/,
+      '不许只在首次 attach 成功时才启动看门狗（开机瞬时失败后再无自愈机会）')
+
+    // 真跑看门狗函数体：注入可控 desktopLayer 与假定时器，验证「失败→重试→补回→降频」
+    const fnAt = main.indexOf('function startDesktopLayerWatchdog()')
+    let brace = 0
+    let end = -1
+    for (let i = main.indexOf('{', fnAt); i < main.length; i++) {
+      if (main[i] === '{') brace++
+      else if (main[i] === '}' && --brace === 0) { end = i + 1; break }
+    }
+    assert.ok(end > fnAt, '找得到 startDesktopLayerWatchdog 函数体')
+    const vm = require('node:vm')
+    const timers = new Map()
+    let nextId = 1
+    const ctx = {
+      DESKTOP_LAYER_WATCHDOG_MS: 5000,
+      DESKTOP_LAYER_RETRY_MS: 1000,
+      desktopWidgetWindow: { isDestroyed: () => false },
+      desktopLayerOn: false,
+      desktopLayerWatchdog: null,
+      logWidget: () => {},
+      setInterval: (fn, ms) => { const id = nextId++; timers.set(id, { fn, ms }); return id },
+      clearInterval: (id) => timers.delete(id),
+      desktopLayer: {
+        justAbove: false,
+        attachOk: false,
+        attachCalls: 0,
+        isJustAboveDesktop() { return this.justAbove },
+        attach() { this.attachCalls++; return this.attachOk },
+      },
+    }
+    vm.runInNewContext(main.slice(fnAt, end) + '\nstartDesktopLayerWatchdog()', ctx)
+    const tick = () => [...timers.values()][0].fn()
+    const interval = () => [...timers.values()][0].ms
+
+    // 开机瞬时失败：1s 快速重试，desktopLayerOn 保持 false
+    ctx.desktopLayer.attachOk = false
+    tick()
+    assert.equal(ctx.desktopLayerOn, false, 'attach 失败时不能误报已置底')
+    assert.equal(interval(), 1000, '失败期保持 1s 快速重试')
+
+    // z 序稳定后自愈成功：补回 desktopLayerOn=true，切回 5s 巡检
+    ctx.desktopLayer.attachOk = true
+    tick()
+    assert.equal(ctx.desktopLayerOn, true, '自愈成功必须补回 desktopLayerOn')
+    assert.equal(interval(), 5000, '稳定后切回 5s 低频巡检')
+
+    // 已在底层时巡检不再重复 attach
+    const before = ctx.desktopLayer.attachCalls
+    ctx.desktopLayer.justAbove = true
+    tick()
+    assert.equal(ctx.desktopLayer.attachCalls, before, '已在底层时不应重复 attach')
+    assert.equal(ctx.desktopLayerOn, true)
+  })
+
   await t.test('组件接线：方向判定与限位都走共享几何，没有第二套数字', () => {
     const vue = fs.readFileSync(VUE, 'utf8')
     assert.match(vue, /from '\.\/widgetLayout\.js'/, '必须 import 共享几何模块')

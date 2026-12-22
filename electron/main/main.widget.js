@@ -377,16 +377,36 @@ function scheduleDesktopShowFallback() {
   }, DESKTOP_READY_TIMEOUT_MS)
 }
 
-// z 序自愈：Explorer 重启会重建 Progman，别的程序也可能插队，定时确认「仍在可见窗口之下」。
+// z 序自愈：Explorer 重启会重建 Progman，别的程序也可能插队；开机后 Explorer / z 序
+// 尚未稳定时首次 attach() 也会瞬时失败（2026-12-22 开机偶发置底失效的根因）。
+// 所以看门狗**无论首次成败都启动**，直接查真实 z 序：未置底就重试 attach，成功后补回
+// desktopLayerOn；失败期间 1s 快速重试、稳定后切回 5s 低频巡检。
 // 只调 z 序、不移动窗口，开销是几个 user32 调用。
+const DESKTOP_LAYER_WATCHDOG_MS = 5000
+const DESKTOP_LAYER_RETRY_MS = 1000
 function startDesktopLayerWatchdog() {
   if (desktopLayerWatchdog) return
-  desktopLayerWatchdog = setInterval(() => {
-    if (!desktopLayerOn) return
+  let fast = true
+  function tick() {
     const win = desktopWidgetWindow
     if (!win || win.isDestroyed()) return
-    if (!desktopLayer.isJustAboveDesktop(win)) desktopLayer.reassert(win)
-  }, 5000)
+    let bottom = desktopLayer.isJustAboveDesktop(win)
+    if (!bottom) {
+      desktopLayerOn = desktopLayer.attach(win)
+      bottom = desktopLayerOn
+      if (bottom) logWidget('[widget] watchdog reattached bottom=true')
+    } else if (!desktopLayerOn) {
+      desktopLayerOn = true
+      logWidget('[widget] watchdog confirmed bottom=true')
+    }
+    const wantFast = !bottom
+    if (wantFast !== fast) {
+      fast = wantFast
+      clearInterval(desktopLayerWatchdog)
+      desktopLayerWatchdog = setInterval(tick, fast ? DESKTOP_LAYER_RETRY_MS : DESKTOP_LAYER_WATCHDOG_MS)
+    }
+  }
+  desktopLayerWatchdog = setInterval(tick, DESKTOP_LAYER_RETRY_MS)
 }
 
 // 创建桌面小组件窗口（幂等）。已存在则只把它显示出来。
@@ -487,7 +507,8 @@ function createDesktopWidgetWindow() {
   // 置底：先插层（隐藏状态也能设 z 序），上屏等 content-ready
   desktopLayerOn = desktopLayer.attach(win)
   logWidget('[widget] bottom mode at create = ' + desktopLayerOn)
-  if (desktopLayerOn) startDesktopLayerWatchdog()
+  // 无论首次 attach 成败都启动看门狗：开机时 Explorer/z 序未稳会瞬时失败，靠它自愈
+  startDesktopLayerWatchdog()
   startupTimer.mark('桌面组件创建完成')
   return win
 }

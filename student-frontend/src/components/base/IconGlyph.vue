@@ -99,6 +99,9 @@
     ballpoint: { lucide: 'Pen', emoji: '🖊️', color: '#3b82f6' },
     pen: { lucide: 'PenTool', emoji: '✒️', color: '#1e293b' },
     highlighter: { lucide: 'Highlighter', emoji: '🖍️', color: '#f59e0b' },
+    // 基础图形批注工具（矩形沿用 square，圆形/直线补在此）
+    circle: { lucide: 'Circle', emoji: '⭕', color: '#3b82f6' },
+    line: { lucide: 'Minus', emoji: '➖', color: '#3b82f6' },
     error: { lucide: 'XCircle', emoji: '❌', color: '#ef4444' },
     developing: { lucide: 'Construction', emoji: '🚧', color: '#f59e0b' },
 

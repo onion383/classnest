@@ -12,6 +12,7 @@ classnest/
         ├── components/
         │   └── base/
         │       ├── AccountDialog.vue  # 账户弹窗
+        │       ├── AnnotationCanvas.vue  # 通用批注画布
         │       ├── AppHelp.vue  # 帮助气泡
         │       ├── AppSelect.vue  # 自定义下拉框
         │       ├── AppSwitch.vue  # 开关
@@ -55,7 +56,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：基础通用件（`components/base/`），23 个组件覆盖弹窗外壳、表单控件、通知、图标、时间轴与空态。
+- **定位**：基础通用件（`components/base/`），24 个组件覆盖弹窗外壳、表单控件、通知、图标、时间轴、批注画布与空态。
 - **公共逻辑**：对外接口遵守 [components/README.md](./README.md) 的「通用对外接口标准」；弹窗统一用 `DialogShell`（弹窗外壳组件），图标统一用 `IconGlyph`（统一图标组件），通知统一走 `useNotification()`（全局通知组合式函数）。
 - **局限**：本页只补充组件特有接口，通用 props / emits 的含义见 README，不重复；主题实现见 [misc.md](../misc.md)。
 
@@ -68,6 +69,12 @@ classnest/
 - **对外接口**：`props`（组件属性）`visible(false)`（显隐，默认关闭）；`emits`（组件事件）`close`（关闭）。
 - **内部实现**：自定义遮罩 + 卡片（带 `no-dialog-pulse`（不弹遮罩提示的标记类），点遮罩直接关闭）；退出登录走 `ConfirmDialog`（确认框）二次确认。
 - 注意：属于 `no-dialog-pulse` 白名单，点遮罩不会弹「请关闭弹窗」。
+
+### [AnnotationCanvas.vue](../../../../student-frontend/src/components/base/AnnotationCanvas.vue) · 通用批注画布
+- **定位**：屏幕批注的公共画布（三层：底图 / 荧光笔 / 画笔），桌面小组件「屏幕注释」与 AI 助手「框选截屏后批注」共用这一份批注能力。
+- **对外接口**：`props`（组件属性）`image`（已解码的底图 Image）/ `ready`（何时铺画）/ `okLabel`、`closeLabel`（主按钮文案）；`emits`（组件事件）`painted`（首帧画好）/ `ok`（主按钮）/ `close`（关闭）；`expose` `exportCanvas()` 返回合成后的 canvas。
+- **内部实现**：抓屏与导出后的去向都由宿主负责（屏幕注释落盘、AI 发附件），这里只管批注；荧光笔层以 CSS opacity 显示、导出时按同值 `globalAlpha` 合成；多指按 pointerId 分桶独立绘制；拖拽监听与 ResizeObserver 走 `useDisposables()`。
+- 注意：铺画依赖视口达到整屏尺寸（`waitForFullscreenViewport`），两个宿主都会先把窗口铺满整屏再挂本组件。
 
 ### [AppHelp.vue](../../../../student-frontend/src/components/base/AppHelp.vue) · 帮助气泡
 - **定位**：字段旁的「?」提示，悬停/聚焦后浮出说明。

@@ -116,15 +116,19 @@ console.log('\n【2】SearchDialog：关闭弹窗必须撤掉定时器并中止�
     'visible 变 false 时必须调 stopRemoteSearch()（否则关掉弹窗仍会白白发一次搜索）')
 }
 
-console.log('\n【3】Note.vue：拖拽监听器与异步链')
+console.log('\n【3】Note.vue 异步链 + AnnotationCanvas.vue 拖拽监听器')
 {
-  const src = readCode('subwindows/widget/Note.vue')
-  assert(/useDisposables\(\)/.test(src), 'Note.vue 必须使用 disposables 底座')
-  const drag = bodyOf(src, 'function onToolbarDragStart(')
+  // 拖拽监听器随批注画布抽到公共组件 AnnotationCanvas（Note 与 AI 截屏共用）
+  const ann = readCode('components/base/AnnotationCanvas.vue')
+  assert(/useDisposables\(\)/.test(ann), 'AnnotationCanvas.vue 必须使用 disposables 底座')
+  const drag = bodyOf(ann, 'function onToolbarDragStart(')
   assert(!/document\.addEventListener\(/.test(drag),
     '拖拽监听器不能直接 addEventListener（拖拽中卸载就永久残留）',
     '拖拽监听器已走底座的 listen（卸载时自动移除）')
   assert(/disposables\.listen\(/.test(drag), '拖拽监听器必须经底座登记')
+
+  const src = readCode('subwindows/widget/Note.vue')
+  assert(/useDisposables\(\)/.test(src), 'Note.vue 必须使用 disposables 底座')
   assert(/disposed/.test(src), 'Note.vue 必须有卸载标志（异步链每步 await 后都要看它）')
   const shot = bodyOf(src, 'async function loadScreenshot(')
   assert(/if \(disposed\) return/.test(shot), '截屏链在 await 之后必须检查卸载标志')

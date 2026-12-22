@@ -119,9 +119,11 @@ function fakeWindow(overrides = {}) {
     getBounds() { return { x: 10, y: 20, width: 800, height: 600 } },
     isMaximized() { return false },
     isAlwaysOnTop() { return false },
+    isFullScreen() { return this._fullScreen === true },
     getOpacity() { return 1 },
     setOpacity(v) { calls.push(['setOpacity', v]) },
     setAlwaysOnTop(v, level) { calls.push(['setAlwaysOnTop', v, level]) },
+    setFullScreen(v) { this._fullScreen = v; calls.push(['setFullScreen', v]) },
     setBounds(v) { calls.push(['setBounds', v]) },
     show() { calls.push(['show']) },
     focus() { calls.push(['focus']) },
@@ -426,14 +428,21 @@ test('B01-05 截屏选区：缺省（浮窗模式）不隐藏主窗口，抓完�
     '抓到图后应在不可见状态下铺满整屏（临时透明）')
   assert.ok(mainWin.calls.some((c) => c[0] === 'setOpacity' && c[1] === 1),
     'region-show 要恢复主窗口不透明')
-  // 选区遮罩必须用 screen-saver 档置顶：默认档压不住 Windows 任务栏，
-  // 框选画面下方会露出一条真任务栏（改成普通 setAlwaysOnTop(true) 这条就红）
+  // 选区遮罩必须用真全屏盖过 Windows 任务栏：setAlwaysOnTop 的 level 参数在 Windows 上
+  // 被忽略，仅 setBounds + 置顶仍会在下方露出真任务栏（用户实测）。改成只 setBounds
+  // 或只 setAlwaysOnTop(true) 这条就红。
+  assert.ok(mainWin.calls.some((c) => c[0] === 'setFullScreen' && c[1] === true),
+    '抓图后必须切真全屏（setFullScreen(true)）盖住任务栏')
   const aot = mainWin.calls.find((c) => c[0] === 'setAlwaysOnTop')
   assert.ok(aot, '必须设置置顶')
   assert.strictEqual(aot[1], true)
   assert.strictEqual(aot[2], 'screen-saver',
-    '必须用 screen-saver 档置顶（盖过 Windows 任务栏）')
+    'show/focus 后仍要兜底置顶（screen-saver 档）')
+  const beforeEnd = mainWin.calls.length
   await handlers.get('screenshot-region-end')({ sender: {} })
+  const restores = mainWin.calls.slice(beforeEnd)
+  assert.ok(restores.some((c) => c[0] === 'setFullScreen' && c[1] === false),
+    'region-end 必须退出全屏，恢复截图前窗口状态')
 })
 
 test('B01-10 screenshot-capture：sources 为空时返回可读错误而不是抛异常', async () => {

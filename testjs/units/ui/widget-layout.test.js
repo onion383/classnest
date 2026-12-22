@@ -389,16 +389,21 @@ test('回归：打开注释不许闪加载卡片 — 整屏画布画好之前整
   // @pin student-frontend/src/subwindows/widget/WidgetApp.vue#onNotePainted
   assert.match(painted, /wrapperFading\.value = false/, '画布画好后由 onNotePainted 淡入')
 
-  const load = note.slice(note.indexOf('async function loadScreenshot()'), note.indexOf('function waitForFullscreenViewport()'))
+  const load = note.slice(note.indexOf('async function loadScreenshot()'), note.indexOf('watch(() => props.present'))
   assert.ok(load.length > 0, '找不到 loadScreenshot')
   // @pin student-frontend/src/subwindows/widget/Note.vue#loadScreenshot
   assert.doesNotMatch(load, /noteState\.value = 'editing'/,
     '小窗里（隐藏态）不得进入编辑态，否则会先画小尺寸再跳全屏')
 
-  const present = note.slice(note.indexOf('watch(() => props.present'), note.indexOf('function fitCanvas()'))
+  const present = note.slice(note.indexOf('watch(() => props.present'), note.indexOf('onMounted('))
   assert.ok(present.length > 0, '找不到 :present 的 watcher')
-  // @pin student-frontend/src/subwindows/widget/Note.vue#observeCanvas
+  // @pin student-frontend/src/subwindows/widget/Note.vue#noteState
   assert.match(present, /noteState\.value = 'editing'/, '进入编辑态只能发生在 :present 之后')
-  // @pin student-frontend/src/subwindows/widget/Note.vue#fitCanvas
-  assert.match(present, /emit\('painted'\)/, '按全屏尺寸画完要 emit painted')
+  // 铺画/等视口/画完 emit painted 已搬到公共批注组件 AnnotationCanvas：
+  // Note 用时接 @painted=onPainted，onPainted 再 emit 给父组件淡入。
+  // @pin student-frontend/src/subwindows/widget/Note.vue#onPainted
+  assert.match(note, /@painted="onPainted"/, 'Note 要接公共组件的 painted')
+  const onPainted = note.slice(note.indexOf('function onPainted()'), note.indexOf('async function startSave()'))
+  // @pin student-frontend/src/subwindows/widget/Note.vue#onPainted
+  assert.match(onPainted, /emit\('painted'\)/, '公共组件画好后要 emit painted 给父组件')
 })

@@ -584,8 +584,13 @@ function registerDialogsIpc(opts = {}) {
       setWinOpacity(win, 0)
       try { win.setAlwaysOnTop(st.alwaysOnTop) } catch (_) { /* best-effort: 窗口状态异常时置顶设置失败可忽略 */ }
       try {
-        if (st.maximized) win.maximize()
-        else win.setBounds(st.bounds)
+        // 退出选区时切回截图前的全屏态：原本非全屏就 setFullScreen(false)，
+        // 原本就是全屏则保持（下面的 setBounds/maximize 只在非全屏时执行，避免踢出全屏）。
+        if (!st.fullScreen && win.isFullScreen()) win.setFullScreen(false)
+        if (!st.fullScreen) {
+          if (st.maximized) win.maximize()
+          else win.setBounds(st.bounds)
+        }
       } catch (_) { /* best-effort: 窗口状态异常时恢复尺寸失败可忽略 */ }
       setWinOpacity(win, 1)
       win.show()
@@ -632,6 +637,9 @@ function registerDialogsIpc(opts = {}) {
       window: mainWindow,
       bounds: mainWindow.getBounds(),
       maximized: mainWindow.isMaximized(),
+      // 进入选区遮罩要切真全屏才能盖过 Windows 任务栏（setAlwaysOnTop 的 level 参数在
+      // Windows 上被忽略，任务栏也是 topmost，压不住）。记下原状态，结束时精确还原。
+      fullScreen: mainWindow.isFullScreen(),
       alwaysOnTop: mainWindow.isAlwaysOnTop(),
       widgetWasVisible: !!(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.getOpacity() > 0),
       mainProtected: false,        // 主窗口已用内容保护从采集中排除
@@ -737,14 +745,14 @@ function registerDialogsIpc(opts = {}) {
       // 旧尺寸画面拉伸到新尺寸、整页重排，观感就是从左上角向右下角「铺开」的过渡动画。
       setWinOpacity(mainWindow, 0)
       try {
-        mainWindow.setBounds({
-          x: display.bounds.x, y: display.bounds.y,
-          width: display.bounds.width, height: display.bounds.height,
-        })
-        // 置顶用 screen-saver 档：Windows 任务栏自己也是置顶的，默认档压不住它
-        mainWindow.setAlwaysOnTop(true, 'screen-saver')
+        // 用真正的全屏态（而非仅 setBounds + 置顶）盖过 Windows 任务栏：
+        // setAlwaysOnTop 的 level 参数在 Windows 上被忽略，任务栏自己也是 topmost，
+        // 只是 setBounds 铺满 + 置顶仍会在下方露出一条真任务栏（用户实测）。
+        // setFullScreen 让窗口进入系统全屏层级，才确保盖住任务栏。此刻窗口透明，
+        // 切全屏的尺寸变化看不见（见下方「不能在可见时刻改 bounds」说明）。
+        if (!mainWindow.isFullScreen()) mainWindow.setFullScreen(true)
       } catch (_) { /* best-effort: 失败时 region-show 会再兜底设一次 */ }
-      aiShotMark('主窗口透明+铺满+置顶')
+      aiShotMark('主窗口透明+全屏')
       // 直接给字节而不是 base64 字符串：省掉 +33% 体积与一次大字符串的结构化克隆，
       // 渲染层用 Blob URL 消费（见 AiAssistant.vue 的 captureScreenshot）。
       return contract.ok({ bytes: image, mime: 'image/jpeg' })
@@ -762,22 +770,16 @@ function registerDialogsIpc(opts = {}) {
       if (st) restoreAfterRegion()
       return contract.fail('截屏选区已失效')
     }
-    const display = screen.getPrimaryDisplay()
-    // 铺满整屏 + screen-saver 档置顶：
-    //   · 尺寸在抓完图、窗口还透明时已经预改过一次，这里同值重设是幂等的（不会产生可见的尺寸变化）；
-    //   · 必须在**真正显示这一刻**再置顶一次：之前提前设的 screen-saver 档会在 show()/focus() 后
-    //     被任务栏压回去，表现是「全屏选区下方露出真任务栏、冻结画面盖不住任务栏」
-    //     （用户实测反馈）。所以这一步不能省。
-    st.window.setBounds({
-      x: display.bounds.x, y: display.bounds.y,
-      width: display.bounds.width, height: display.bounds.height,
-    })
-    st.window.setAlwaysOnTop(true, 'screen-saver')
+    // 真正的全屏态已在 SCREENSHOT_REGION（窗口还透明时）切入，尺寸与层级都已就位；
+    // 这里不再 setBounds —— 全屏态下改 bounds 可能把窗口踢出全屏、重新露出任务栏。
     // 渲染层此时已按整屏尺寸把冻结画面画好（窗口此前透明）：恢复不透明度即一次性显示，
     // 不再在可见状态下改窗口尺寸，避免整窗拉伸/动画过渡的观感。
     setWinOpacity(st.window, 1)
     st.window.show()
     st.window.focus()
+    // show()/focus() 之后兜底再置顶一次：任务栏也是 topmost，focus 会重排 Z-order。
+    // 全屏态本身已盖过任务栏，这一步是双保险（level 参数在 Windows 上被忽略，但布尔档仍生效）。
+    st.window.setAlwaysOnTop(true, 'screen-saver')
     aiShotMark('不透明度恢复（画面可见）')
     // 重新计时：从「窗口真正进入卡死态」起算整段窗口
     armRegionWatchdog(st)

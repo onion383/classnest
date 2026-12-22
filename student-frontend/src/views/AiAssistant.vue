@@ -273,7 +273,7 @@
     <!-- 数据管理弹窗（标题栏「设置」旁的按钮启动）：首次打开才异步加载 -->
     <DataManageDialog v-if="dataManageOpened" v-model:visible="dataManageOpen" />
 
-    <!-- 截屏选区：主窗口临时铺满整屏，冻结画面铺底 + 框选 + 确定/取消 -->
+    <!-- 截屏选区：主窗口临时铺满整屏，冻结画面铺底 + 框选；松手出现编辑栏，画面始终不动 -->
     <Teleport to="body">
       <div
         v-if="regionShot"
@@ -289,11 +289,28 @@
         <div v-if="regionRect" class="region-rect" :style="regionRectStyle">
           <span class="region-size">{{ Math.round(regionRect.w) }} × {{ Math.round(regionRect.h) }}</span>
         </div>
-        <div class="region-toolbar" @mousedown.stop>
-          <button class="region-btn region-btn-ok" :disabled="!regionRectReady" @click="confirmRegion">确定</button>
-          <button class="region-btn" @click="cancelRegion">取消</button>
-        </div>
         <div v-if="!regionRect" class="region-hint">按住鼠标左键拖动，框选要发给 AI 的区域</div>
+      </div>
+
+      <!-- 选区定住后的编辑栏：复用公共批注组件 overlay 模式，1:1 叠在冻结图上、锚定选区旁边。
+           默认拖动穿透到下层仍可重新框选；点画笔/橡皮擦才接管指针进入批注。 -->
+      <div v-if="annotating" data-ai-float-keep class="annotate-overlay">
+        <AnnotationCanvas
+          ref="annotator"
+          overlay-mode
+          :draw-enabled="annotationDrawing"
+          :selecting="annotating && !annotationDrawing"
+          :anchor-rect="regionRect"
+          :ready="true"
+          ok-label="确定"
+          close-label="取消"
+          ok-icon="check"
+          reselect-label="重选"
+          @ok="onAnnotateOk"
+          @close="onAnnotateCancel"
+          @reselect="onAnnotateReselect"
+          @tool-activate="onAnnotateToolActivate"
+        />
       </div>
     </Teleport>
   </div>
@@ -318,6 +335,16 @@
   -webkit-app-region: no-drag;
 }
 .region-overlay * { -webkit-app-region: no-drag; }
+/* 编辑栏层：叠在选区遮罩之上，容器本身穿透指针（保证下层仍可拖动重选），
+   只有公共批注组件的工具栏显式收指针；批注模式下画布再由 drawEnabled 接管。 */
+.annotate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483001;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+.annotate-overlay * { -webkit-app-region: no-drag; }
 /* 选区期间隐藏主应用根节点（遮罩 Teleport 到 body，不在 #app 内） */
 :global(html.ai-region-capturing #app) { visibility: hidden; }
 .region-shot {
@@ -344,39 +371,6 @@
   line-height: 16px;
   white-space: nowrap;
 }
-.region-toolbar {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  padding: 6px;
-  border-radius: var(--radius-surface);
-  background: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.45);
-}
-.region-btn {
-  padding: 5px 16px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--color-border, #e2e8f0);
-  background: var(--color-surface, #fff);
-  color: var(--color-text, #111827);
-  font-size: 13px;
-  cursor: pointer;
-}
-.region-btn:hover:not(:disabled) {
-  border-color: var(--color-primary, #22c55e);
-  color: var(--color-primary, #22c55e);
-}
-.region-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.region-btn-ok {
-  background: var(--color-primary, #22c55e);
-  border-color: transparent;
-  color: #fff;
-}
-.region-btn-ok:hover:not(:disabled) { color: #fff; opacity: 0.9; }
 .region-hint {
   position: absolute;
   bottom: 24px;
@@ -510,6 +504,7 @@ import {
 } from '../composables/ai/aiHumanRequest.js'
 import { INVOKE } from '../electronChannels.js'
 import IconGlyph from '../components/base/IconGlyph.vue'
+import AnnotationCanvas from '../components/base/AnnotationCanvas.vue'
 
 // 读取本地保存的写入权限挡位（只有 'full' 视为完全权限，其余一律回落到默认的「全部审批」）
 function readPermissionMode() {
@@ -612,6 +607,10 @@ const regionShot = ref(null)      // 选区截屏的冻结画面（Blob URL）�
 const regionRect = ref(null)      // 已框选区域（视口 CSS 像素）：{x, y, w, h}
 const regionDragging = ref(false)
 const regionStart = ref(null)
+// 框选定住后的编辑栏态：全屏冻结图不动，公共批注组件以 overlay 模式 1:1 叠加。
+const annotating = ref(false)
+const annotationDrawing = ref(false) // 批注画布是否接管指针：选完区自动置 true；选区态为 false（拖动穿透去重选）
+const annotator = ref(null)         // 公共批注组件实例，导出批注层走它
 const models = ref([])            // 已配置的模型列表（供输入区快捷切换）
 const activeModelId = ref(null)   // 当前选中的模型 id
 const convDrawerOpen = ref(false) // 对话列表抽屉是否展开
@@ -891,6 +890,7 @@ async function captureScreenshot(hideMain) {
 // 选区开始：记录起点并初始化零尺寸选区
 function onRegionDown(e) {
   if (e.button !== 0) return
+  if (annotationDrawing.value) return // 批注模式：指针由画布接管，不得触发重选
   regionDragging.value = true
   regionStart.value = { x: e.clientX, y: e.clientY }
   regionRect.value = { x: e.clientX, y: e.clientY, w: 0, h: 0 }
@@ -910,18 +910,35 @@ function onRegionUp() {
   regionDragging.value = false
   // 误点（几乎没拖动）视为未框选，避免出现 1px 的选区
   if (regionRect.value && (regionRect.value.w < 4 || regionRect.value.h < 4)) regionRect.value = null
-}
-function onRegionKey(e) {
-  if (e.key === 'Escape') {
-    e.preventDefault()
-    cancelRegion()
-  } else if (e.key === 'Enter' && regionRectReady.value) {
-    e.preventDefault()
-    confirmRegion()
+  // 选定即浮出编辑栏并自动进入画笔态：全屏冻结图不动、不裁切不放大。
+  // 要重选需手动点「重选」（onAnnotateReselect 把 annotationDrawing 置回 false），
+  // 重新框选完成后这里又自动回到画笔态。
+  if (regionRectReady.value) {
+    annotationDrawing.value = true
+    annotating.value = true
+  } else {
+    annotating.value = false
   }
 }
-// 确定：按「视口尺寸 ↔ 原图尺寸」比例裁出选区，作为附件发给 AI
-async function confirmRegion() {
+function onRegionKey(e) {
+  // 编辑栏态与选区态：Esc = 取消（放弃整张截图）
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    if (annotating.value) onAnnotateCancel()
+    else cancelRegion()
+  }
+}
+// 点画笔/橡皮擦：切到批注模式，画布接管指针（拖动=画画，不再重选）
+function onAnnotateToolActivate() {
+  annotationDrawing.value = true
+}
+// 点「重选」：画布交还指针给下层，拖动即可重新框选；清掉旧笔迹（选区要变了），编辑栏跟着新选区移动
+function onAnnotateReselect() {
+  annotationDrawing.value = false
+  if (annotator.value) annotator.value.clearAnnotations()
+}
+// 确定：按「视口尺寸 ↔ 原图尺寸」裁出冻结图选区，叠上选区内的批注层，压到长边 1600 后作附件
+async function onAnnotateOk() {
   const rect = regionRect.value
   const shot = regionShot.value
   if (!rect || !shot || !regionRectReady.value) return
@@ -944,20 +961,35 @@ async function confirmRegion() {
       Math.round(rect.x * scaleX), Math.round(rect.y * scaleY), canvas.width, canvas.height,
       0, 0, canvas.width, canvas.height
     )
+    // 叠上选区对应的批注层（公共组件按视口 CSS 矩形裁出，拉伸到与底图裁片同尺寸）
+    const ann = annotator.value && annotator.value.exportCanvas(rect)
+    if (ann) c2d.drawImage(ann, 0, 0, canvas.width, canvas.height)
     // 大图先压到长边 1600：截屏可能是 4K 屏的一块，PNG 轻松几 MB，
     // 既拖慢视觉接口，也可能撞上消息长度上限（落库失败 → 下一轮模型看不到图）
     const dataUrl = await shrinkImage(canvas.toDataURL('image/png'))
-    // 由 base64 长度估算图片大小（base64 约为原始字节的 4/3）
-    const bytes = Math.round((dataUrl.split(',')[1] || '').length * 0.75)
-    const sizeLabel = bytes > 1048576
-      ? (bytes / 1048576).toFixed(1) + ' MB'
-      : (bytes / 1024).toFixed(0) + ' KB'
-    await endRegionSelect()
-    addAttachment({ name: '截屏.png', isImage: true, dataUrl, textContent: '', sizeLabel })
+    _attachShot(dataUrl)
   } catch (err) {
     await endRegionSelect()
     notifyError('截屏失败：' + (err.message || '未知错误'))
   }
+}
+// 取消：放弃整张截图，不发附件；Esc 也走这里。
+function onAnnotateCancel() {
+  annotationDrawing.value = false
+  annotating.value = false
+  endRegionSelect()
+}
+
+function _attachShot(dataUrl) {
+  const bytes = Math.round((dataUrl.split(',')[1] || '').length * 0.75)
+  const sizeLabel = bytes > 1048576
+    ? (bytes / 1048576).toFixed(1) + ' MB'
+    : (bytes / 1024).toFixed(0) + ' KB'
+  addAttachment({ name: '截屏.png', isImage: true, dataUrl, textContent: '', sizeLabel })
+  // 收掉编辑栏与选区：先还原主窗口，再清引用
+  annotationDrawing.value = false
+  annotating.value = false
+  endRegionSelect()
 }
 function cancelRegion() {
   endRegionSelect()
@@ -1125,7 +1157,8 @@ Object.assign(ctx, {
   addAttachment, removeAttachment, loadSkillOptions, onSelectSkill, onRemoveSkill,
   openDataManage, onPickPermission, onPermConfirm, setPermissionMode, onToggleSearch,
   onConvNew, onConvSelect, captureScreenshot, onRegionDown, onRegionMove, onRegionUp, onRegionKey,
-  confirmRegion, cancelRegion, endRegionSelect, onMsgScroll, onMsgClick, isHttpLink,
+  onAnnotateToolActivate, onAnnotateReselect, onAnnotateOk, onAnnotateCancel,
+  cancelRegion, endRegionSelect, onMsgScroll, onMsgClick, isHttpLink,
   updateOutsideListener, onDocMouseDown, openChangeDrawer, gotoTable, openLinkInDrawer,
   openLinkExternal, scrollBottom, stickBottom,
 })

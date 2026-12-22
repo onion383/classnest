@@ -1230,21 +1230,15 @@ watch(
    柔和亮边，让面板那层模糊背景图透出来（同菜单项的配方）。
    注：面板背景本身已整体模糊过，这里的 backdrop-filter 只是补齐毛玻璃质感；
    这些元素内部都没有 position:fixed 的后代，不会破坏注释工具的全屏层。 */
-:root {
-  --tool-glass-white: rgba(255, 255, 255, 0.36);
-  --tool-glass-hover: rgba(255, 255, 255, 0.42);
-}
-:root[data-mode="night"] {
-  --tool-glass-white: rgba(255, 255, 255, 0.1);
-  --tool-glass-hover: rgba(255, 255, 255, 0.16);
-}
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.timer-tabs, .result-card, .file-path, .btn-secondary, .note-toolbar, .tb-sub-float, .screenshot) {
+/* 批注工具栏（.note-toolbar/.tb-btn 等）的玻璃配方已抽到公共 index.css，
+   与 AI 截屏编辑栏共用；这里只保留工具箱专属玻璃块。 */
+:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.timer-tabs, .result-card, .file-path, .btn-secondary, .screenshot) {
   background-color: color-mix(in srgb, var(--color-surface, #ffffff) 42%, transparent);
-  background-image: linear-gradient(var(--tool-glass-white, rgba(255, 255, 255, 0.36)), var(--tool-glass-white, rgba(255, 255, 255, 0.36)));
+  background-image: linear-gradient(var(--tool-glass-white), var(--tool-glass-white));
   backdrop-filter: blur(16px) saturate(1.15);
   border-color: rgba(255, 255, 255, 0.5);
 }
-:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.timer-tabs, .result-card, .file-path, .btn-secondary, .note-toolbar, .tb-sub-float, .screenshot) {
+:root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.timer-tabs, .result-card, .file-path, .btn-secondary, .screenshot) {
   border-color: var(--color-border, rgba(255, 255, 255, 0.12));
 }
 /* 一键截屏 / 注释加载保存页的内层玻璃块是整块铺满的方形，自身没有圆角，
@@ -1252,23 +1246,15 @@ watch(
 :root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .screenshot {
   border-radius: var(--radius-card);
 }
-/* 悬停：改为半透明白，替代原来的不透明底色 */
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.arrow, .tb-btn, .tb-btn-sub):hover {
-  background: var(--tool-glass-hover, rgba(255, 255, 255, 0.42));
+/* 悬停/选中：批注工具栏（.tb-btn）已抽到公共 index.css，这里只留工具箱专属的 .arrow/.tab */
+:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .arrow:hover {
+  background: var(--tool-glass-hover);
 }
-/* 选中态：提亮一档的亮玻璃，替代原来的纯主色填充 */
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel :is(.tab, .tb-btn, .tb-btn-sub).active {
+:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .tab.active {
   background-color: color-mix(in srgb, var(--color-surface, #ffffff) 26%, transparent);
-  background-image: linear-gradient(var(--tool-glass-hover, rgba(255, 255, 255, 0.42)), var(--tool-glass-hover, rgba(255, 255, 255, 0.42)));
+  background-image: linear-gradient(var(--tool-glass-hover), var(--tool-glass-hover));
   border-color: rgba(255, 255, 255, 0.75);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
-}
-/* 选中态的图标/文字：亮玻璃底上白色看不见，改用主色 */
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .tab.active {
-  color: var(--color-primary, #3b82f6);
-}
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .tb-btn.active :is(.tb-icon, .tb-label),
-:root:is([data-theme="glass"], [data-theme="glass2"]) .tool-panel .tb-btn-sub.active :is(.tb-icon-sm, .tb-label) {
   color: var(--color-primary, #3b82f6);
 }
 </style>

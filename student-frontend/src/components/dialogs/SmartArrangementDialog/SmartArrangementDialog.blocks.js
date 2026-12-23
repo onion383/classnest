@@ -206,27 +206,33 @@ export function useSmartArrangementBlocks(ctx) {
       ctx.trackSatisfaction(node.uid, ok ? 1 : 0, 1)
     },
 
-    // 特殊关系：作为同桌 → 把 b 移到 a 的相邻空位（作用域内，且不隔走廊）
+    // 特殊关系：作为同桌 → 对调「另一半」，与座位满不满无关。
+    // 例：(A,B) 与 (C,D) 两桌，要求 B、C 同桌 → 把 A、D（各自另一半）对调即可：
+    // B 坐到 A 位、A 坐到 D 位，两桌都完整、不产生空位、不丢学生。
+    // 落到代码：把 b 与 a 的同桌位 occupant 对调；occupant 为 null 时退化为搬过去。
+    // 非单座模式同桌位必须同一张桌（绝不隔走廊）。
     tryTogetherInRegion(grid, pa, pb, inRegion) {
-      const movedStudent = grid[pb[0]][pb[1]]
-      if (!movedStudent) return false
+      const b = grid[pb[0]][pb[1]]
+      if (!b) return false
       const [ra, ca] = pa
       for (const dc of [-1, 1]) {
         const nc = ca + dc
         if (!inRegion([ra, nc])) continue
-        if (grid[ra][nc] !== null) continue
-        // 非单座模式必须同桌：混排下隔着走廊的两列在 dense 里相邻，但不是同桌
         if (ctx.mode.value !== 'single' && !ctx.isDeskmateCols(ca, nc)) continue
-        grid[ra][nc] = movedStudent
-        grid[pb[0]][pb[1]] = null
+        if (ra === pb[0] && nc === pb[1]) continue
+        // 对调：a 的同桌位 ↔ b 的原位（空位视作 null）
+        const occ = grid[ra][nc]
+        grid[ra][nc] = b
+        grid[pb[0]][pb[1]] = occ
         return true
       }
       return false
     },
-    // 特殊关系：坐在附近 → 把 b 移到 a 的相邻一格（含对角，作用域内）
+    // 特殊关系：坐在附近 → 把 b 与 a 相邻一格（含对角，作用域内）的 occupant 对调，
+    // 同样与空位无关：occupant 顶替 b 原位，不产生空位、不丢学生。
     tryNearbyInRegion(grid, pa, pb, inRegion) {
-      const movedStudent = grid[pb[0]][pb[1]]
-      if (!movedStudent) return false
+      const b = grid[pb[0]][pb[1]]
+      if (!b) return false
       const [ra, ca] = pa
       for (let dr = -1; dr <= 1; dr++) {
         for (let dc = -1; dc <= 1; dc++) {
@@ -236,11 +242,10 @@ export function useSmartArrangementBlocks(ctx) {
           if (nc < 0 || nc >= grid[nr].length) continue
           if (!inRegion([nr, nc])) continue
           if (nr === pb[0] && nc === pb[1]) continue
-          if (grid[nr][nc] === null) {
-            grid[nr][nc] = movedStudent
-            grid[pb[0]][pb[1]] = null
-            return true
-          }
+          const occ = grid[nr][nc]
+          grid[nr][nc] = b
+          grid[pb[0]][pb[1]] = occ
+          return true
         }
       }
       return false

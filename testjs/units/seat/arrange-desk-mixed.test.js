@@ -398,3 +398,64 @@ test('算法 5 处不再有奇偶算术（只剩 single 的历史口径特判）
   const uses = (pipeline + options + blocks).match(/ctx\.isDeskmateCols\(/g) || []
   assert.ok(uses.length >= 4, `至少要 4 处调用统一入口，实得 ${uses.length}`)
 })
+
+// =========================================================================
+// 6. 满座下「作为同桌 / 坐在附近」仍可通过交换满足（2026-12-23）
+//    原先这两个函数只找相邻空位，座位坐满时恒返回 false → 满足 0%，
+//    即使作用域已是「全班」。现在空位优先、否则与邻座交换（不丢学生、不隔走廊）。
+// =========================================================================
+// 造一张满座的 dense 网格（denseCols = 去掉走廊后的实际列数）
+async function fullGridScene() {
+  const g = await loadGeom()
+  const rows = 2, gridCols = 4
+  const types = g.formulaTypes(rows, gridCols, 'double')
+  const denseCols = g.seatColumnIndices(gridCols, types).length
+  const people = roster(rows * denseCols)
+  const baseSeats = Array.from({ length: rows }, (_, r) =>
+    Array.from({ length: denseCols }, (_, c) => people[r * denseCols + c].id))
+  const ctx = await makeCtx({ mode: 'double', types, cols: gridCols, rows, people, baseSeats })
+  const grid = baseSeats.map(line => line.map(id => people.find(p => p.id === id)))
+  return { ctx, grid, people, rows, denseCols, regions: [regionOf(rows, denseCols)] }
+}
+
+test('满座下「作为同桌」通过与邻座交换满足，人数守恒且不隔走廊', async () => {
+  const { ctx, grid, people, regions } = await fullGridScene()
+  const a = people[0].id, b = people[people.length - 1].id
+  assert.ok(!ctx.isTwoAdjacent(ctx.findPos(grid, a), ctx.findPos(grid, b)), '起初不是同桌')
+  ctx.applyRelation(grid, regions, { uid: 99, pair: { a, b }, relationType: 'deskmate' })
+  assert.equal(ctx.satisfaction.value[99].done, 1, '满座下作为同桌应能满足（交换而非空位）')
+  assert.equal(ctx.isTwoAdjacent(ctx.findPos(grid, a), ctx.findPos(grid, b)), true, '交换后两人确实同桌')
+  const flat = grid.flat()
+  assert.equal(flat.filter(Boolean).length, people.length, '不丢学生')
+  assert.equal(new Set(flat.filter(Boolean).map(s => s.id)).size, people.length, '学生 id 不重复')
+})
+
+test('满座下「坐在附近」通过与邻座交换满足，人数守恒', async () => {
+  const { ctx, grid, people, regions } = await fullGridScene()
+  const a = people[0].id, b = people[people.length - 1].id
+  assert.equal(ctx.isTwoNearby(ctx.findPos(grid, a), ctx.findPos(grid, b)), false, '起初不在附近')
+  ctx.applyRelation(grid, regions, { uid: 98, pair: { a, b }, relationType: 'nearby' })
+  assert.equal(ctx.satisfaction.value[98].done, 1, '满座下坐在附近应能满足')
+  assert.equal(ctx.isTwoNearby(ctx.findPos(grid, a), ctx.findPos(grid, b)), true, '交换后两人在附近')
+  assert.equal(grid.flat().filter(Boolean).length, people.length, '不丢学生')
+})
+
+test('「作为同桌」是对调两张桌的另一半：B、C 同桌后 A、D 也同桌，不产生空洞', async () => {
+  const g = await loadGeom()
+  // 4 个 dense 列、无走廊：types 全 0（座位），deskIndex=[0,0,1,1] → (0,1)(2,3) 两桌
+  const rows = 1, gridCols = 4
+  const types = Array.from({ length: rows }, () => [0, 0, 0, 0])
+  const people = roster(4)
+  const [A, B, C, D] = people
+  const baseSeats = [[A.id, B.id, C.id, D.id]]
+  const ctx = await makeCtx({ mode: 'double', types, cols: gridCols, rows, people, baseSeats })
+  const grid = [[A, B, C, D]]
+  const regions = [regionOf(rows, 4)]
+  assert.equal(ctx.isTwoAdjacent(ctx.findPos(grid, B.id), ctx.findPos(grid, C.id)), false, 'B、C 起初分属两桌')
+  ctx.applyRelation(grid, regions, { uid: 97, pair: { a: B.id, b: C.id }, relationType: 'deskmate' })
+  assert.equal(ctx.satisfaction.value[97].done, 1, 'B、C 同桌应满足')
+  assert.equal(ctx.isTwoAdjacent(ctx.findPos(grid, B.id), ctx.findPos(grid, C.id)), true, 'B、C 成为同桌')
+  assert.equal(ctx.isTwoAdjacent(ctx.findPos(grid, A.id), ctx.findPos(grid, D.id)), true,
+    '对调后 A、D（两张桌的另一半）也同桌，不是搬去空位')
+  assert.equal(grid[0].filter(Boolean).length, 4, '这一行仍坐满 4 人，没有凭空产生空洞')
+})

@@ -206,7 +206,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyRelation',
     defaults: () => ({ scope: 'whole', pair: { a: '', b: '' }, relationType: 'deskmate' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '内 尽量满足' }, { t: 'select', path: 'pair.a', options: 'students', width: 'w-24', placeholder: '选择学生' },
       { t: 'text', v: '和' }, { t: 'select', path: 'pair.b', options: 'students', width: 'w-24', placeholder: '选择学生' },
       { t: 'text', v: '同学' }, { t: 'select', path: 'relationType', options: 'relation', width: 'w-28' }
@@ -217,7 +217,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyGroupAction',
     defaults: () => ({ scope: 'whole', unit: 'six', swapType: 'random' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '内 按照' }, { t: 'select', path: 'unit', options: 'groups', width: 'w-24' },
       { t: 'text', v: '为一组' }, { t: 'select', path: 'swapType', options: 'swapTypes', width: 'w-32' }
     ]
@@ -227,7 +227,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyRandom',
     defaults: () => ({ scope: 'whole', unit: 'six' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '内 按照' }, { t: 'select', path: 'unit', options: 'groups', width: 'w-24' },
       { t: 'text', v: '为操作单元 随机排布' }
     ]
@@ -237,7 +237,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyLockDeskmate',
     defaults: () => ({ scope: 'whole', lockMode: 'no-swap' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '内 同桌不变为一组 随机排布 并且 内部 同桌' },
       { t: 'select', path: 'lockMode', options: 'lockModes', width: 'w-32' }
     ]
@@ -247,7 +247,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyGender',
     defaults: () => ({ scope: 'whole', genderMode: 'same' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '内 按照同桌为一组' },
       { t: 'select', path: 'genderMode', options: 'genders', width: 'w-28' },
       { t: 'text', v: '坐在一起' }
@@ -258,7 +258,7 @@ const CONDITION_REGISTRY = {
     apply: 'applyFair',
     defaults: () => ({ scope: 'whole', unit: 'six', innerOrder: 'no' }),
     segments: [
-      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'groups', width: 'w-24' },
+      { t: 'text', v: '在' }, { t: 'select', path: 'scope', options: 'scopes', width: 'w-24' },
       { t: 'text', v: '中 按照' }, { t: 'select', path: 'unit', options: 'groups', width: 'w-24' },
       { t: 'text', v: '为一组 整体调整使得位置更加公平 并且' },
       { t: 'select', path: 'innerOrder', options: 'innerOrder', width: 'w-32' },
@@ -334,6 +334,8 @@ const usableCount = computed(() => {
   }
   return n
 })
+// 特殊选项「选择学生」下拉的可选人：{ value: id, label: 姓名 }（与 applyRelation 的 findPos 按 id 匹配同源）
+const studentOptions = computed(() => props.students.map(s => ({ value: s.id, label: s.姓名 })))
 const poolSize = computed(() => (dataSource.value === 'all' ? props.students.length : tableStudents.value.length))
 const seatShortage = computed(() => Math.max(0, poolSize.value - usableCount.value))
 
@@ -417,6 +419,7 @@ const ctx = {
   cols: computed(() => seatIdx.value.length),
   mode: toRef(props, 'mode'),
   students: toRef(props, 'students'),
+  studentOptions,
   weights: computed(() => toDenseSeats(props.weights, props.cols, gridTypes.value)),
   ledger: toRef(props, 'ledger'),
   gridCols: toRef(props, 'cols'),

@@ -320,3 +320,103 @@ test('[静态] 切数据源统一复位（排表 excludeNew / 分组旧学生 id
     '分组切源必须走统一的旧学生选择清理入口',
   )
 })
+
+test('座位排表 · 特殊选项「选择学生」下拉有学生候选项，且 value 是 id', async () => {
+  const { useSmartArrangementOptions } = await loadArrangeOptions()
+  const studentOptions = {
+    value: SEAT_STUDENTS.map(s => ({ value: s.id, label: s.姓名 })),
+  }
+  const ctx = {
+    studentOptions,
+    groupOptions: () => [{ value: 'whole', label: '一大组' }],
+    relationOptions: () => [{ value: 'deskmate', label: '作为同桌' }],
+  }
+  const registry = {
+    special: { segments: [
+      { t: 'select', path: 'pair.a', options: 'students', placeholder: '选择学生' },
+    ] },
+  }
+  const options = useSmartArrangementOptions(ctx, registry)
+  Object.assign(ctx, options) // 与 Vue 里的接线一致：模块方法通过 ctx 互相调用
+  // 真跑 resolveOptions：拆分大文件时漏搬 studentOptions 会让这里返回 undefined → 下拉显示「无选项」
+  const got = options.resolveOptions('students', {})
+  assert.deepEqual(got, [
+    { value: 1, label: '张三' }, { value: 2, label: '李四' },
+    { value: 3, label: '王五' }, { value: 4, label: '赵六' },
+  ], 'students 选项必须解包computed并给出 {value:id, label:姓名}')
+  // applyRelation 用 findPos(grid, a) 按 id 匹配，故选项 value 必须是 id
+  assert.ok(got.every(o => typeof o.value === 'number'), '选项 value 必须是学生 id')
+  // 语义句的 students 段也带上这份选项
+  const segments = options.segmentsOf({ key: 'special' })
+  assert.deepEqual(segments[0].options, got, '特殊选项语义句的学生下拉必须拿到候选项')
+})
+
+test('[静态] 座位排表的 studentOptions 已定义并挂进 ctx（防拆分漏搬）', () => {
+  const read = (rel) => fs.readFileSync(abs(rel), 'utf8')
+  const vue = read('student-frontend/src/components/dialogs/SmartArrangementDialog/SmartArrangementDialog.vue')
+  const opt = read('student-frontend/src/components/dialogs/SmartArrangementDialog/SmartArrangementDialog.options.js')
+  assert.match(vue, /const studentOptions = computed\(\(\) => props\.students\.map/,
+    'SmartArrangementDialog.vue 必须定义 studentOptions computed')
+  assert.match(vue, /students: toRef\(props, 'students'\),\s*studentOptions,/,
+    'studentOptions 必须挂进 ctx')
+  // @pin student-frontend/src/components/dialogs/SmartArrangementDialog/SmartArrangementDialog.options.js#resolveOptions
+  assert.match(opt, /case 'students': return ctx\.studentOptions\.value/,
+    'resolveOptions 必须解包 studentOptions.value（computed 是 ref）')
+})
+
+test('座位排表 · 作用范围用「全班」而非「同学」，操作单元仍保留「同学」', async () => {
+  const { useSmartArrangementOptions } = await loadArrangeOptions()
+  const groupOptions = () => [
+    { value: 'student', label: '同学' },
+    { value: 'deskmate', label: '同桌' },
+    { value: 'column', label: '一列' },
+    { value: 'whole', label: '一大组' },
+    { value: 'four', label: '相邻四位' },
+    { value: 'six', label: '相邻六位' },
+  ]
+  const ctx = {
+    nonUniformDesk: { value: false },
+    studentOptions: { value: [] },
+    nextUid: { value: 1 },
+    conditions: { value: [] },
+  }
+  const registry = {
+    relation: {
+      defaults: () => ({ scope: 'whole', pair: { a: '', b: '' }, relationType: 'deskmate' }),
+      segments: [
+        { t: 'select', path: 'scope', options: 'scopes' },
+        { t: 'select', path: 'unit', options: 'groups' },
+      ],
+    },
+  }
+  const options = useSmartArrangementOptions(ctx, registry)
+  Object.assign(ctx, options)
+
+  // 作用范围：去掉「同学」，whole 标成「全班」，从小到大排、全班放最末
+  const scopes = ctx.scopeOptions()
+  assert.equal(scopes.some(o => o.value === 'student'), false, '作用范围不许再有「同学」（一人一格是死路）')
+  assert.equal(scopes.find(o => o.value === 'whole').label, '全班', 'whole 在作用范围里应标「全班」')
+  assert.deepEqual(scopes.map(o => o.value), ['deskmate', 'four', 'six', 'column', 'whole'],
+    '作用范围按从小到大排，全班（最大范围）放最末')
+  // 操作单元：原样保留「同学」与「一大组」
+  const groups = ctx.groupOptions()
+  assert.equal(groups.find(o => o.value === 'student').label, '同学', '操作单元必须保留「同学」（按个人打散）')
+  assert.equal(groups.find(o => o.value === 'whole').label, '一大组')
+
+  // 语义句里 scope 段取 scopes、unit 段取 groups
+  const segs = options.segmentsOf({ key: 'relation' })
+  assert.equal(segs[0].options.find(o => o.value === 'whole').label, '全班')
+  assert.equal(segs[1].options.some(o => o.value === 'student'), true)
+
+  // 旧草稿 scope:'student' 归一为 whole，避免恢复后下拉显示空白
+  options.restoreConditions([{ key: 'relation', scope: 'student', pair: { a: 1, b: 2 } }])
+  assert.equal(ctx.conditions.value[0].scope, 'whole', '旧草稿作用范围 student 必须归一为 whole')
+})
+
+test('[静态] 座位排表 scope 段用 scopes、unit 段用 groups', () => {
+  const vue = fs.readFileSync(abs('student-frontend/src/components/dialogs/SmartArrangementDialog/SmartArrangementDialog.vue'), 'utf8')
+  assert.equal((vue.match(/path: 'scope', options: 'scopes'/g) || []).length, 6,
+    '6 条条件的 scope 段都应使用 scopes 选项')
+  assert.equal((vue.match(/path: 'unit', options: 'groups'/g) || []).length, 3,
+    '3 条带 unit 的条件（分组/随机/位置公平）仍用 groups 选项（操作单元不变）')
+})

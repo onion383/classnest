@@ -8,6 +8,7 @@ import { nextTick } from 'vue'
 // 语义句里的下拉位没有可见标签，用「选项类别」生成可访问名（见 segmentsOf · label）
 const SEGMENT_LABELS = {
   groups: '分组范围',
+  scopes: '作用范围',
   students: '学生',
   relation: '关系类型',
   swapTypes: '调换方式',
@@ -110,7 +111,8 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
     resolveOptions(kind, node) {
       switch (kind) {
         case 'groups': return ctx.groupOptions()
-        case 'students': return ctx.studentOptions
+        case 'scopes': return ctx.scopeOptions()
+        case 'students': return ctx.studentOptions.value
         case 'relation': return ctx.relationOptions()
         case 'swapTypes': return ctx.swapTypeOptions(node.unit)
         case 'lockModes': return ctx.lockModeOptions()
@@ -149,6 +151,17 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
         { value: 'four', label: '相邻四位' + hint, disabled: off },
         { value: 'six', label: '相邻六位' + hint, disabled: off }
       ]
+    },
+    // 作用范围（「在 X 内」）：与操作单元同源，但「同学」在这里是死路（一人一格不构成范围），
+    // 且 whole（整张表一块）标签「一大组」易被误解为走廊隔出的一个大组 —— 实际就是全班。
+    // 故作用范围里去掉「同学」，把 whole 标成「全班」，并按范围从小到大排、全班（最大）放最末；
+    // 操作单元 groupOptions() 保持原样不变。
+    scopeOptions() {
+      const byValue = new Map(ctx.groupOptions().map(o => [o.value, o]))
+      return ['deskmate', 'four', 'six', 'column', 'whole']
+        .map(v => byValue.get(v))
+        .filter(Boolean)
+        .map(o => o.value === 'whole' ? { ...o, label: '全班' } : o)
     },
     // 分组方式（仅相邻六位支持 Z字形 / 上下交换形）
     swapTypeOptions(unit) {
@@ -357,6 +370,9 @@ export function useSmartArrangementOptions(ctx, CONDITION_REGISTRY) {
         const merged = JSON.parse(JSON.stringify({ ...reg.defaults(), ...c }))
         merged.uid = ctx.nextUid.value++
         merged.label = reg.label
+        // 旧草稿的作用范围可能存过 'student'（当时「同学」与「一大组」都在 scope 下拉）。
+        // 现作用范围已去掉「同学」、whole 改标「全班」，把它归一为 whole 避免下拉显示空白。
+        if (merged.scope === 'student') merged.scope = 'whole'
         return merged
       })
     },

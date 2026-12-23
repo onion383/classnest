@@ -164,3 +164,26 @@ test('接线：确认弹窗三按钮与父组件跳转都在', () => {
   assert.match(view, /@go-students="onGoStudentsFromSmartGroup"/, '父组件没接跳转事件')
   assert.match(view, /router\.push\(\{ path: '\/students' \}\)/, '没跳到学生表')
 })
+
+test('接线：条件行开头显示条件名，且与下方可选条件同源', () => {
+  const vue = fs.readFileSync(abs('student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.vue'), 'utf8')
+  assert.match(vue, /<span class="font-semibold whitespace-nowrap">\{\{ stageLabel\(st\) \}\}<\/span>/, '条件行没在语义句前亮明条件名')
+  assert.match(vue, /conditionChips\.value\.find\(c => c\.type === st\.type\)\?\.label/, '条件名没有从可选条件同源取')
+  // @pin student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.vue#stageLabel
+  assert.doesNotMatch(vue, /<span class="text-text-secondary">性别比例<\/span>/, '性别比例还在行内单独写死一个弱化色标签')
+})
+
+test('接线：条件语义句统一「让 …」起头，学生先于关系/身份下拉', () => {
+  const vue = fs.readFileSync(abs('student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.vue'), 'utf8')
+  // @pin student-frontend/src/components/dialogs/SmartGroupDialog/SmartGroupDialog.vue#stageLabel
+  assert.match(vue, /<span class="text-text-inverse\/90">让<\/span>/, '语义句没有统一的「让」起头')
+  // 特殊关系：学生一 + 和 + 学生二 在 关系类型 之前
+  const relIdx = vue.indexOf('st.type === \'relation\'')
+  const relEnd = vue.indexOf('st.type === \'identity\'')
+  const relBlock = vue.slice(relIdx, relEnd)
+  assert.ok(relBlock.indexOf('st.a') < relBlock.indexOf('st.kind')
+    && relBlock.indexOf('st.b') < relBlock.indexOf('st.kind'), '特殊关系不是「让 XXX 和 XXX 在一组」语序')
+  // 指定身份：学生 在 担任/不担任 之前
+  const idBlock = vue.slice(relEnd, vue.indexOf('st.type === \'gender\''))
+  assert.ok(idBlock.indexOf('st.studentId') < idBlock.indexOf('st.kind'), '指定身份不是「让 XXX 担任组长」语序')
+})

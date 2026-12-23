@@ -73,21 +73,24 @@
                 <span class="text-xs tabular-nums text-text-inverse/60 select-none opacity-70">{{ stages.indexOf(st) + 1 }}</span>
                 <span class="cursor-grab select-none text-text-inverse/70" @mousedown="sortStage.handleDown($event, stages.indexOf(st))" title="拖动调整顺序">⠿</span>
               </span>
-              <!-- 特殊关系 -->
+              <!-- 条件名字：与智能排表一致，语义句前先亮明是哪个条件（与下方可选条件同源） -->
+              <span class="font-semibold whitespace-nowrap">{{ stageLabel(st) }}</span>
+              <!-- 语义句统一「让 …」起头，措辞顺序按自然语言排（与智能排表同构） -->
+              <span class="text-text-inverse/90">让</span>
+              <!-- 特殊关系：让 XXX 和 XXX 在一组 / 不在一组 -->
               <template v-if="st.type === 'relation'">
-                <AppSelect v-model="st.kind" aria-label="特殊关系类型" :options="[{ value: 'together', label: '在一组' }, { value: 'apart', label: '不在一组' }]" class="w-28" />
                 <AppSelect v-model="st.a" aria-label="特殊关系学生一" :options="poolStudentOptions" placeholder="选择学生" class="w-32" />
                 <span class="text-text-inverse/90">和</span>
                 <AppSelect v-model="st.b" aria-label="特殊关系学生二" :options="poolStudentOptions" placeholder="选择学生" class="w-32" />
+                <AppSelect v-model="st.kind" aria-label="特殊关系类型" :options="[{ value: 'together', label: '在一组' }, { value: 'apart', label: '不在一组' }]" class="w-28" />
               </template>
-              <!-- 指定身份 -->
+              <!-- 指定身份：让 XXX 担任 / 不担任组长 -->
               <template v-else-if="st.type === 'identity'">
-                <AppSelect v-model="st.kind" aria-label="身份指定方式" :options="[{ value: 'leader', label: '担任' + leaderTitle }, { value: 'not-leader', label: '不担任' + leaderTitle }]" class="w-32" />
                 <AppSelect v-model="st.studentId" aria-label="指定身份学生" :options="poolStudentOptions" placeholder="选择学生" class="w-32" />
+                <AppSelect v-model="st.kind" aria-label="身份指定方式" :options="[{ value: 'leader', label: '担任' + leaderTitle }, { value: 'not-leader', label: '不担任' + leaderTitle }]" class="w-32" />
               </template>
-              <!-- 性别比例 -->
+              <!-- 性别比例：让男女尽量均匀 / 每组同一性别 -->
               <template v-else-if="st.type === 'gender'">
-                <span class="text-text-secondary">性别比例</span>
                 <AppSelect v-model="st.mode" aria-label="性别比例方式" :options="[{ value: 'balanced', label: '男女尽量均匀' }, { value: 'single', label: '全为男生或女生（每组同一性别）' }]" class="w-64" />
               </template>
               <!-- 满足率与关闭按钮靠右成组：关闭键永远贴行尾，不随满足率有无而漂移 -->
@@ -270,6 +273,10 @@ const poolEmpty = computed(() => dataSource.value === 'table' && !roster.value.l
   && !(props.isDormitory && genderUnknownNames.value.length > 0))
 // 可选条件（可拖入上方，可复用）：宿舍维度不提供性别比例
 const conditionChips = computed(() => conditionChipsFor(props.isDormitory))
+// 条件行开头的条件名与下方可选条件同源，避免两处各写一份文案
+function stageLabel(st) {
+  return conditionChips.value.find(c => c.type === st.type)?.label || ''
+}
 
 // 跨模块共享的上下文：状态为 ref（模块内 .value 访问），临时字段与方法直接挂上；
 // 三个 useXxx 的返回方法在下方 Object.assign 回填，模块间经 ctx 互相调用（运行时解析）

@@ -106,6 +106,7 @@ test('行为：虚拟表格目标行在窗口外时 revealRowById 把它滚进�
     virtualOn: { value: true },
     rows: { value: allRows },
     columnFilters: { value: new Map() },
+    columnKeywords: { value: new Map() },
     virtualStart: { value: 0 },
     virtualEnd: { value: 40 },
     rowPrefix: { value: Array.from({ length: 101 }, (_, i) => i * 40) },
@@ -114,8 +115,8 @@ test('行为：虚拟表格目标行在窗口外时 revealRowById 把它滚进�
     fixedMaxHeight: { value: 500 },
     recalcWindow: () => recalc.push('recalc'),
   }
-  // 模拟 computed bodyRows：未筛选时全部行，有列筛选时为空
-  Object.defineProperty(ctx, 'bodyRows', { get: () => ({ value: ctx.columnFilters.value.size ? [] : allRows }) })
+  // 模拟 computed bodyRows：未筛选时全部行，有列筛选或关键字时为空
+  Object.defineProperty(ctx, 'bodyRows', { get: () => ({ value: (ctx.columnFilters.value.size || ctx.columnKeywords.value.size) ? [] : allRows }) })
   const fn = new Function('ctx', 'document', `${decl}\nreturn revealRowById;`)(ctx, {})
   assert.equal(fn({}, 80), true, '第 80 行在窗口 [0,40) 外：应滚动揭示')
   assert.equal(wrap.scrollTop, Math.round(79 * 40 - 500 / 2 + 20), '滚到目标行在视口居中')
@@ -125,9 +126,12 @@ test('行为：虚拟表格目标行在窗口外时 revealRowById 把它滚进�
   assert.equal(fn({}, 999), false, '不存在的行不动作')
   // 被表头列筛选隐藏：清掉列筛选让目标行重新进入可见列表
   const filters = new Map([['姓名', new Set(['x'])]])
+  const keywords = new Map([['姓名', 'x']])
   ctx.columnFilters.value = filters
-  assert.equal(fn({}, 80), true, '目标在原始行里但被列筛选挡住时应清筛选并揭示')
+  ctx.columnKeywords.value = keywords
+  assert.equal(fn({}, 80), true, '目标在原始行里但被列筛选/关键字挡住时应清筛选并揭示')
   assert.equal(filters.size, 0, '列筛选已清空')
+  assert.equal(keywords.size, 0, '搜索关键字也要清空，否则表格仍被收窄')
   wrap.isConnected = false
   assert.equal(fn({}, 80), false, 'KeepAlive 后台/未挂载的表不动作')
 })

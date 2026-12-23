@@ -345,6 +345,8 @@
         :sort-order="filterSortOrder"
         :readonly="readonly"
         :anchor-el="filterAnchorEl"
+        :keyword="currentFilterKeyword"
+        @update:keyword="onFilterKeyword"
         @sort="onFilterSort"
         @toggle="onFilterToggle"
         @clear="clearColumnFilter"
@@ -387,6 +389,7 @@ import AppSelect from '../../base/AppSelect.vue'
 import ConfirmDialog from '../../base/ConfirmDialog.vue'
 import CustomScrollbar from '../../base/CustomScrollbar.vue'
 import { useDynamicTableDrag } from './DynamicTable.drag.js'
+import { cellFilterValue as cellFilterValueFn, matchColumnFilter as matchColumnFilterFn, matchAllColumnFilters as matchAllColumnFiltersFn, buildFilterOptions as buildFilterOptionsFn } from './DynamicTable.filterMatch.js'
 import { zhCollator } from '../../../utils/collator.js'
 import { useDisposables } from '../../../utils/disposables.js'
 import { registerRowRevealer } from '../../../composables/useRowFocus.js'
@@ -582,6 +585,9 @@ const fixedMaxHeight = ref(props.maxHeight)
 const columnFilters = ref(new Map())
       // 当前打开筛选面板的列名（'' = 未打开）
 const filterField = ref('')
+      // 各列搜索关键字：列名 → 关键字，与 columnFilters 同生命周期（关面板不清、清除筛选才清）。
+      // 搜索即筛选：关键字与该列的勾选集叠加，表格/值列表/勾选态一并收窄。
+const columnKeywords = ref(new Map())
 // 筛选面板也是一层 Esc 层：打开时压进与弹窗共用的栈，
 // 表头的 Esc 只收面板，不会把外层弹窗（如导入预览）一起关掉。
 const filterEscLayer = {}
@@ -621,18 +627,20 @@ const newRowHasData = computed(() => {
         return v != null && String(v).trim() !== '';
       });
     })
-    // 是否有任何列处于筛选状态
-const columnFilterActive = computed(() => { return ctx.columnFilters.value.size > 0; })
+    // 是否有任何列处于筛选状态（含搜索关键字：搜索即筛选，表格立刻跟着收窄）
+const columnFilterActive = computed(() => { return ctx.columnFilters.value.size > 0 || ctx.columnKeywords.value.size > 0; })
+    // 当前打开列的关键字（供面板输入框受控）：重开面板时带回上次保留的关键字
+const currentFilterKeyword = computed(() => { return ctx.columnKeywords.value.get(ctx.filterField.value) || ''; })
     // 实际渲染的行：columns 筛选后的结果。未筛选时直接返回原数组引用（零开销、不破坏行对象复用）
 const bodyRows = computed(() => {
       if (!ctx.columnFilterActive.value) return ctx.rows.value;
-      const active = [...ctx.columnFilters.value.keys()];
       return ctx.rows.value.filter(r => {
         // 正在录入的新行不参与筛选，否则一勾筛选它就凭空消失
         if (r._isNew) return true;
         // 分隔带在筛选态下没有意义（它不代表任何数据）
         if (r._isSeparator) return false;
-        return active.every(f => ctx.matchColumnFilter(r, f));
+        // 每列勾选集 + 关键字叠加（搜索即筛选，关掉面板后仍按列保留）
+        return ctx.matchAllColumnFilters(r, ctx.columnFilters.value, ctx.columnKeywords.value);
       });
     })
     // 渲染下标 → rows 原始下标 的映射（仅供拖拽/序号回查用）。
@@ -816,6 +824,7 @@ const ctx = {
   rowsAnimSilent,
   fixedMaxHeight,
   columnFilters,
+  columnKeywords,
   filterField,
   filterAnimating,
   filterOptions,
@@ -879,7 +888,7 @@ const ctx = {
 }
 
 // 拖拽模块（行/列拖拽、落点高亮框与交换 FLIP 动画）与组件自身方法统一挂上 ctx
-Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, matchColumnFilter, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, rowNumAt, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
+Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterKeyword, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, matchColumnFilter, matchAllColumnFilters, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, rowNumAt, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
 
 // ===== 模板顶层绑定：拖拽模块提供、模板用到的方法 =====
 const { onRowHandleDown, onColHandleDown } = ctx
@@ -967,10 +976,11 @@ function revealRowById(container, id) {
       let rows = ctx.bodyRows.value || [];
       let idx = rows.findIndex(match);
       if (idx < 0) {
-        // 可能被表头列筛选隐藏：目标还在原始行里就清掉列筛选，让它重新回到渲染列表
+        // 可能被表头列筛选/搜索关键字隐藏：目标还在原始行里就清掉筛选，让它重新回到渲染列表
         const raw = ctx.rows.value || [];
-        if (!raw.some(match) || !ctx.columnFilters.value.size) return false;
+        if (!raw.some(match) || (!ctx.columnFilters.value.size && !ctx.columnKeywords.value.size)) return false;
         ctx.columnFilters.value.clear();
+        ctx.columnKeywords.value.clear();
         rows = ctx.bodyRows.value || [];
         idx = rows.findIndex(match);
         if (idx < 0) return false;
@@ -1108,7 +1118,9 @@ function initVirtual() {
     // ==================== 列筛选（表头放大镜/漏斗） ====================
     // 供 @mouseenter 预取使用：把懒加载 loader 包成函数，模板里才能引用到
 function preloadFilterPanel() { return loadColumnFilter(); }
-function isColumnFiltered(name) { return ctx.columnFilters.value.has(name); }
+function isColumnFiltered(name) {
+      return ctx.columnFilters.value.has(name) || !!ctx.columnKeywords.value.get(name);
+    }
 function filterButtonTitle(name) {
       return ctx.isColumnFiltered(name) ? `${name}：已筛选（点击修改）` : `${name}：筛选 / 排序`;
     }
@@ -1126,10 +1138,19 @@ function openFilter(field, event) {
     }
 function closeFilter() {
       if (!ctx.filterField.value) return;
+      // 只收起面板、不关键字/勾选集：筛选状态按列保留，重开或切页后仍在
       ctx.filterField.value = '';
       // 留一段尾巴让最后一次收起的行动画播完，再退化回 Fragment 省掉强制布局
       clearTimeout(ctx._filterAnimTimer);
       ctx._filterAnimTimer = setTimeout(() => { ctx.filterAnimating.value = false; }, 600);
+    }
+    // 搜索即筛选：关键字按列存 Map，与该列勾选集叠加，关面板不清、重开仍保留
+function onFilterKeyword(kw) {
+      const field = ctx.filterField.value;
+      if (!field) return;
+      if (kw) ctx.columnKeywords.value.set(field, kw);
+      else ctx.columnKeywords.value.delete(field);
+      ctx.filterOptions.value = ctx.buildFilterOptions(field);
     }
     // 勾选/取消某个值：以「全部值」为起点取反，再把结果存回筛选状态
 function onFilterToggle(value) {
@@ -1154,32 +1175,22 @@ function clearColumnFilter() {
       const field = ctx.filterField.value;
       if (!field) return;
       ctx.columnFilters.value.delete(field);
+      ctx.columnKeywords.value.delete(field);
       ctx.filterOptions.value = ctx.buildFilterOptions(field);
     }
-    // 面板里的值列表：只统计「通过其它列筛选」的行，实现后筛选的列跟着前面的条件收窄
+    // 面板里的值列表：只统计「通过其它列筛选」的行，本列关键字也让值列表跟着收窄
 function buildFilterOptions(field) {
-      const others = [...ctx.columnFilters.value.keys()].filter(f => f !== field);
-      const counts = new Map();
-      for (const r of ctx.rows.value || []) {
-        if (r._isSeparator || r._isNew) continue;
-        if (!others.every(f => ctx.matchColumnFilter(r, f))) continue;
-        const v = ctx.cellFilterValue(r, field);
-        counts.set(v, (counts.get(v) || 0) + 1);
-      }
-      const sel = ctx.columnFilters.value.get(field);
-      return [...counts.entries()]
-        .map(([value, count]) => ({ value, count, selected: !sel || sel.has(value) }))
-        .sort((a, b) => ctx.compareFilterValue(a.value, b.value));
+      return buildFilterOptionsFn(ctx.rows.value, field, ctx.columnFilters.value, ctx.columnKeywords.value, ctx.compareFilterValue);
     }
-function matchColumnFilter(row, field) {
-      const sel = ctx.columnFilters.value.get(field);
-      if (!sel) return true;
-      return sel.has(ctx.cellFilterValue(row, field));
+function matchColumnFilter(row, field, sel, keyword) {
+      return matchColumnFilterFn(row, field, sel === undefined ? ctx.columnFilters.value.get(field) : sel, keyword);
+    }
+function matchAllColumnFilters(row, columnFilters, columnKeywords) {
+      return matchAllColumnFiltersFn(row, columnFilters, columnKeywords);
     }
     // 单元格值统一成字符串比较：null / undefined 视为空白（空串）
 function cellFilterValue(row, field) {
-      const v = row ? row[field] : undefined;
-      return v == null ? '' : String(v);
+      return cellFilterValueFn(row, field);
     }
 function compareFilterValue(a, b) {
       if (a === b) return 0;
@@ -1678,6 +1689,9 @@ watch(() => ctx.fields.value, (newFields) => {
   const names = new Set((newFields || []).map(f => f.name));
   for (const n of [...columnFilters.value.keys()]) {
     if (!names.has(n)) columnFilters.value.delete(n);
+  }
+  for (const n of [...columnKeywords.value.keys()]) {
+    if (!names.has(n)) columnKeywords.value.delete(n);
   }
   if (filterField.value && !names.has(filterField.value)) closeFilter();
   // 增删/改名/移动列后重算列宽

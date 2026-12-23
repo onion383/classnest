@@ -71,7 +71,7 @@ test('F04-10：useSeatGrid.load 只认最后一次响应', () => {
 test('Q1-09：表头值筛选最多渲染 200 项并提示截断', () => {
   const src = read('student-frontend/src/components/tables/DynamicTable/DynamicTable.filter.vue')
   assert.match(src, /const OPTION_LIMIT = 200/)
-  assert.match(src, /filteredOptions\.value\.slice\(0, OPTION_LIMIT\)/)
+  assert.match(src, /props\.options\.slice\(0, OPTION_LIMIT\)/)
   assert.match(src, /const truncated = computed\(\(\)/)
   assert.match(src, /仅显示前/)
 })

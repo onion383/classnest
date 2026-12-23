@@ -394,7 +394,8 @@ classnest/
         │   ├── student-relations-namesake.test.js  # 删学生不误删同名学生的关联（1-7 / #9）
         │   ├── todo-center.test.js  # 标题栏「N 项待处理」胶囊的接线判据
         │   ├── update-notify.test.js  # 发现新版本：提示条按版本只弹一次、待办常驻可忽略，真跑去重/忽略逻辑
-        │   └── todo-realtime.test.js  # 写成功后标题栏待办要立刻重拉，不能等 10 分钟
+        │   ├── todo-realtime.test.js  # 写成功后标题栏待办要立刻重拉，不能等 10 分钟
+        │   └── sync-student-names.test.js  # 名册外姓名同步：extractNamesFromRows 返回 Set 时 syncStudentNames 也能消费
         └── ui/
             ├── app-select-esc.test.js  # Esc 让位协议（A5-05）：弹层在下拉展开时消费 Esc（defaultPrevente…
             ├── context-menu-exclusive.test.js  # 右键菜单互斥：座位页行标签与列头是两个组件实例，只能靠模块级登记表让新菜单把旧菜单关掉
@@ -428,7 +429,8 @@ classnest/
             ├── setup-preview-guard.test.js  # 浏览器 dev 预览无 preload 时 Setup onMounted 不抛、跳过 IPC 且后续加载照常（V12-31）
             ├── seat-refresh-failure.test.js  # 座位页五条刷新失败不弹「已刷新」（V12-03）
             ├── virtual-rows.test.js  # 已处理列表的行虚拟滚动纯计算
-            └── widget-layout.test.js  # 工具箱「图标 + 面板」联合限位：四向预留区几何同源、贴边选向、放不下挪位
+            ├── widget-layout.test.js  # 工具箱「图标 + 面板」联合限位：四向预留区几何同源、贴边选向、放不下挪位
+            └── table-filter-search.test.js  # 表头筛选「搜索即筛选」：关键字按列存 Map、与勾选集叠加、关面板不清空
 ```
 <!-- doc-tree:end -->
 
@@ -438,7 +440,7 @@ classnest/
 
 ## 综合概述
 
-- **定位**：单元测试层（`testjs/units/`），540 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
+- **定位**：单元测试层（`testjs/units/`），542 个 `node:test`（Node 内置测试框架）文件，覆盖纯函数与内存库上的数据层逻辑。
 - **公共逻辑**：零第三方依赖（`node:test`（Node 内置测试框架）+ `node:assert`（Node 内置校验库）），不启动后端与前端；失败退出码非 0，可直接接 CI。运行：`npm run test:units`（支持 `--only=`（只跑指定文件）/ `--skip=`（跳过指定文件）/ `--bail`（首个失败即停）/ `--list`（只列用例不执行））。
 - **公共夹具**：后端路由测试统一用 `testjs/units/_db-express-fixture.cjs`，不要各自再抄「env 兜底 → 内存库 → 换 `db.js` 的 Proxy → `express.listen(0)`」。它提供 `createBackendDb({ label, dataDir, extraDbExports })`、`fx.reset()`（每个用例换干净库，`db.js` 的导出是转发到当前库的 Proxy，模块顶层 require 的引用才不会失效）、`fx.mount(path, routerOrRel)`（可多次挂不同前缀，也接受 `createDynamicTableRouter(...)` 这类实例）、`fx.call(method, path, body)`（返回 `{ status, text, json }`，`path` 可写相对挂载点或 `/api/...` 绝对路径）。`getFields` 默认按 `table_meta` 真查；`renumber` 这类闭包导出用 `extraDbExports` 覆盖。要测「多步写中途失败」时给 `createBackendDb` 加 `faults: true`，再用 `fx.inject({ failAt: N })`（第 N 次 `run()` 抛错）或 `fx.inject({ failMatch: /表名/i, failAtMatch: N })`（按 SQL 锁定注入点，业务新增一次写也不会把故障落错步骤）；`reset()` 会清掉注入。`test-assets.test.js` 有一条守卫：旧样板文件数必须为 0（历史 21 个已全部迁到夹具），新写的测试自己再抄一份 `require.cache[dbPath].exports` 就会红。
 - **局限**：不覆盖 UI、进程间链路与真实数据目录；部分数据层用例会用「内存库 + 真 Express router」跑 HTTP（如座位单格写入、分组维度删除、相册合并）。分层说明见 [testing/README.md](./README.md) 的「各层的可信范围与局限」。
@@ -816,6 +818,8 @@ classnest/
 | [`opacity-clamp.test.js`](../../../testjs/units/ui/opacity-clamp.test.js) | 透明度三入口共用 `clampNumSetting`：越界夹回 [0,1]、0/1 端点保留、非数值回落默认；启动读取 / store setter / AI 执行三处都过闸，任一处摘掉必红（AI 传 1.5 曾把遮罩写全遮） | 纯函数真跑 + 源码接线 + 变异反证；5 条用例 |
 | [`ai-data-changed.test.js`](../../../testjs/units/ai/ai-data-changed.test.js) | AI 写入后页面必须自动重拉：真跑 `domainsForProposal` 的表→域映射（批量按 op 去重、整库还原 `'*'`）、`shouldRefresh` 域过滤与 `dispatchDataChanged` 的 `CustomEvent.detail`；接线守 aiExec 成功/部分失败两条路径都在发反馈前广播、`useUndoShortcut` 挂载订阅且取消激活不摘、九个业务页都声明域并给 `onDataChanged`；三条变异反证（摘广播 / 摘订阅 / 摘课表回调）都必须红 | 真跑 ESM 纯函数 + 源码接线 + 变异反证；10 条用例 |
 | [`seat-capacity-confirm.test.js`](../../../testjs/units/seat/seat-capacity-confirm.test.js) | 座位不足从硬拦截改成确认后放行 + 持续提醒：真跑 `GET /api/seats/capacity`、无凭证 400 / 匹配凭证 200 / 旧数字不认；`forceHole` 真跑占用格清空 + 挖洞；接线守指定确认文案、`useSeatGrid` 把 `usable/students` 凭证带到 PUT、通知中心常驻 `seat_shortage` 待办（铃铛按 1 条问题算）且接 AI `data-changed` 刷新；四条变异反证（去凭证判定 / 退回硬拦 / 去凭证传递 / 去待办）都必须红 | 真 HTTP + 真 ESM 纯函数 + 源码接线 + 变异反证；10 条用例 |
+| [`table-filter-search.test.js`](../../../testjs/units/ui/table-filter-search.test.js) | 表头筛选「搜索即筛选」：真跑 `DynamicTable.filterMatch.js` 的纯函数（搜索关键字与勾选集按列叠加、关面板不清空、值列表与表格一致、大小写不敏感、多列 AND），接线守关键字按列存 Map、`closeFilter` 不清空 | 真跑 ESM 纯函数 + 源码接线判据；6 条用例 |
+| [`sync-student-names.test.js`](../../../testjs/units/student/sync-student-names.test.js) | 名册外姓名同步吃 Set：`extractNamesFromRows` 返回 Set 时 `syncStudentNames` 用 `Array.from` 兼容，真跑注入假 axios 验解析新名字并刷新通知 | 真跑 ESM + 假 axios；行为判据 |
 | [`seat-draft-split.test.js`](../../../testjs/units/seat/seat-draft-split.test.js) | 智能排表草稿按目标表拆两份：真 HTTP 验证 `PUT/GET/DELETE /draft` 与 `?target=master` 互不干扰，后端白名单/视图/AI 可读名单一处不缺；接线守前端 `useSeatDraft` 按 active/master 分桶、弹窗按 `arrangeTarget` 读写；三条变异反证（去 `?target` / 弹窗不传 target / 后端退回单槽位）都必须红 | 真 HTTP + 源码接线 + 变异反证；6 条用例 |
 | [`seat-geometry-independent.test.js`](../../../testjs/units/seat/seat-geometry-independent.test.js) | 临时表 / 模板表几何独立：设置只写目标表且容量确认只对临时表、插删走廊只写右键菜单所在那张表（单笔撤销，不再跨表批次）、启动不再以临时表为准统一模板、权重固定绑临时表不随视图切换；四条变异反证（恢复启动统一 / 设置写回两张 / 权重跟随视图 / 插行并发两表）都必须红 | 源码接线 + 变异反证；5 条用例 |
 | [`seat-apply-master-capacity.test.js`](../../../testjs/units/seat/seat-apply-master-capacity.test.js) | 从模板导入到实行表也要过容量守卫：真 HTTP 验证 `GET /capacity?target=master` 现算模板容量、无凭证 400 且整单回滚、伪造凭证不认 / 匹配凭证 200 落库、够坐不误拦、整表覆盖不看旧表（模板比当前多 1 座仍拦）、凭证只豁免容量（脏模板走廊有人照样 400）；接线守后端覆盖专用守卫 + `validateRow`、前端确认框文案与 `_capacityAck`；六条变异反证（摘守卫 / 去凭证 / 去 target 分流 / 退回旧守卫 / 前端去凭证 / 去文案）都必须红 | 真 HTTP + 源码接线 + 变异反证；10 条用例 |

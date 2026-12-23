@@ -302,6 +302,23 @@ test('二级面板工具类：base 无模糊，glass/glass2 半透明 + 标准 b
   assertSubpanelUtility(fs.readFileSync(abs(UTILITIES_CSS), 'utf8'))
 })
 
+test('样式表不写 -webkit-backdrop-filter 前缀（构建去重会丢标准属性）', () => {
+  // 事故（2026-12-23）：打包版筛选面板毛玻璃消失。源码同时写标准 backdrop-filter 与
+  // -webkit-backdrop-filter 时，oxc 压缩去重只留下 -webkit-，而 Electron 45(Chromium 156)
+  // 只认标准名 → 打包后无模糊、面板变半透明白底，底下表格文字透上来与筛选值列表重叠。
+  // dev 不压缩所以正常，只有打包版复现。全体样式表统一只写标准属性。
+  const styleDir = 'student-frontend/src/styles'
+  for (const f of fs.readdirSync(abs(styleDir))) {
+    if (!f.endsWith('.css')) continue
+    // @pin student-frontend/src/styles/theme-glass.css#*
+    assert.doesNotMatch(
+      fs.readFileSync(abs(`${styleDir}/${f}`), 'utf8'),
+      /-webkit-backdrop-filter/,
+      `${f} 出现 -webkit-backdrop-filter：构建去重会删掉标准 backdrop-filter，打包版毛玻璃失效`,
+    )
+  }
+})
+
 test('弹窗静态面板都挂上 .subpanel-glass', () => {
   for (const file of SUBPANEL_FILES) {
     const src = fs.readFileSync(abs(file), 'utf8')

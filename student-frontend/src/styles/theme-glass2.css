@@ -897,7 +897,6 @@
   background-color: var(--g2-glass) !important;
   border-color: var(--g2-line-soft) !important;
   backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-saturate));
-  -webkit-backdrop-filter: blur(var(--g2-blur)) saturate(var(--g2-saturate));
   box-shadow: var(--g2-shadow-2), var(--g2-hl), var(--g2-edge);
 }
 :root[data-theme="glass2"] .dtf-item:hover,

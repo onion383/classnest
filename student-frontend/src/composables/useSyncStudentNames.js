@@ -28,7 +28,8 @@ export function extractNamesFromRows(rows = []) {
 export async function syncStudentNames(namesArr, scope = {}) {
   const { getKnown = () => [], refresh = async () => {}, notify = () => {} } = scope
   try {
-    const names = new Set((namesArr || []).map(n => String(n || '').trim()).filter(Boolean))
+    // namesArr 可能是数组（DutyView）或 Set（extractNamesFromRows），Array.from 两者都吃
+    const names = new Set(Array.from(namesArr || [], n => String(n || '').trim()).filter(Boolean))
     if (!names.size) return
     const known = new Set(getKnown().map(s => String(s.姓名 || '').trim()).filter(Boolean))
     const newcomers = [...names].filter(n => n && !known.has(n))

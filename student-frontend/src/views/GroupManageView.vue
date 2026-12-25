@@ -1988,7 +1988,6 @@ watch(() => route.query.focus, applyFocus);
 .grp-th {
   background: var(--color-surface);
   backdrop-filter: blur(14px) saturate(1.1);
-  -webkit-backdrop-filter: blur(14px) saturate(1.1);
 }
 /* 小组卡片里的图标键：统一用 .btn-plain（无描边圆角方块，见 styles/utilities.css）。
    原来直接写 <button>，会被主题的 button 皮肤套上「描边 + 胶囊圆角」，
@@ -2048,17 +2047,14 @@ tbody tr[class*="drop-line"] { transition: background-color .12s ease; }
    glass2 的 input 本就没挂模糊，这两条对它无副作用。 */
 .grp-card {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 .grp-card input {
   backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
 }
 /* 吸顶表头的磨砂在 glass 主题下同样是白费的：--color-surface 是 92% 不透明
    （日/夜都是），背后内容本就透不上来，blur 看不见效果却要随滚动每帧重采样。
    glass2 的 --color-surface 更透（0.55），那层模糊还有遮盖作用，保留。 */
 :root[data-theme="glass"] .grp-th {
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 </style>

@@ -56,3 +56,11 @@ export function buildFilterOptions(rows, field, columnFilters, columnKeywords, c
     .map(([value, count]) => ({ value, count, selected: !sel || sel.has(value) }))
     .sort((a, b) => compareFilterValue(a.value, b.value))
 }
+
+// 不受本列关键字影响的完整列选项：作为勾选取反起点、「全勾 == 不筛选」判定，
+// 以及面板底部「已选 X/Y」的分母。关键字只参与显示与表格过滤，不参与取反集合。
+export function buildFullFilterOptions(rows, field, columnFilters, columnKeywords, compareFilterValue) {
+  const kw = new Map(columnKeywords)
+  kw.delete(field)
+  return buildFilterOptions(rows, field, columnFilters, kw, compareFilterValue)
+}

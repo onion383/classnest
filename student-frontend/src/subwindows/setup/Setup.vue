@@ -1718,7 +1718,6 @@ onBeforeUnmount(() => {
 .glass-panel {
   background: rgba(255, 255, 255, var(--glass-opacity, 0.4));
   backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: var(--radius-surface);
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
@@ -1947,7 +1946,6 @@ onBeforeUnmount(() => {
   border-color: rgba(255, 255, 255, 0.07);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
   backdrop-filter: blur(8px) saturate(1.05);
-  -webkit-backdrop-filter: blur(8px) saturate(1.05);
 }
 /* 低版本系统提示：红字与白底按钮跟随深色 */
 :root[data-mode="night"]:is([data-theme="glass"], [data-theme="glass2"]) .ow-msg {
@@ -2174,7 +2172,6 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--color-text) 7%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-text) 10%, transparent);
   backdrop-filter: blur(10px) saturate(1.15);
-  -webkit-backdrop-filter: blur(10px) saturate(1.15);
   box-shadow: 0 1px 6px var(--alpha-black-05, rgba(15, 23, 42, 0.05));
   font-variant-numeric: tabular-nums;
   pointer-events: none;

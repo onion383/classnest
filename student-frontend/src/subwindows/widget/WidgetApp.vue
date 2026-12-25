@@ -924,7 +924,6 @@ watch(
 .menu-panel.confirm-mode {
   background: color-mix(in srgb, var(--color-surface, #ffffff) 45%, transparent);
   backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
-  -webkit-backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
   transition: background 0.15s ease;
   /* 确认态内容更矮，min-height 与 .menu-panel 一致（= 几何限位 PANEL_H），
      flex 让确认内容垂直居中，面板高度与菜单视图一致。 */
@@ -955,7 +954,6 @@ watch(
   color: var(--color-text, #111827);
   background: color-mix(in srgb, var(--color-surface, #ffffff) 72%, transparent);
   backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
-  -webkit-backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
   border: 1px solid var(--color-border, #e5e7eb);
   border-radius: var(--radius-control);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
@@ -977,7 +975,6 @@ watch(
   color: var(--color-text-secondary, #6b7280);
   background: color-mix(in srgb, var(--color-surface, #ffffff) 62%, transparent);
   backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
-  -webkit-backdrop-filter: var(--sidebar-glass-blur, blur(24px) saturate(1.4));
   border: 1px solid var(--color-border, #e5e7eb);
   border-radius: var(--radius-control);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);

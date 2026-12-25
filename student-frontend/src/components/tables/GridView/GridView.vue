@@ -1078,7 +1078,6 @@ thead th.grid-head-title { z-index: 6; }
   text-align: center;
   background: transparent;
   backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
   animation: grid-empty-in 0.3s ease both;
 }
 @keyframes grid-empty-in {

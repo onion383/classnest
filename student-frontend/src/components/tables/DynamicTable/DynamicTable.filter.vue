@@ -67,7 +67,7 @@
     </div>
 
     <div class="dtf-foot">
-      <span class="dtf-foot-info">已选 {{ selectedCount }}/{{ options.length }}</span>
+      <span class="dtf-foot-info">已选 {{ selectedCount }}/{{ countBase.length }}</span>
       <button type="button" class="dtf-foot-btn" @click="$emit('clear')">清除筛选</button>
     </div>
   </div>
@@ -88,8 +88,10 @@ defineOptions({ name: 'ColumnFilter' })
 
 const props = defineProps({
   field: { type: String, default: '' },
-  // [{ value, count, selected }]（已按父组件的关键字收窄）
+  // [{ value, count, selected }]（已按父组件的关键字收窄，用于值列表显示）
   options: { type: Array, default: () => [] },
+  // 不受本列关键字影响的完整列选项，用于底部「已选 X/Y」计数（缺省回退 options）
+  totalOptions: { type: Array, default: () => [] },
   keyword: { type: String, default: '' },
   sortOrder: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
@@ -111,7 +113,8 @@ const kw = ref(null)
 const OPTION_LIMIT = 200
 const shownOptions = computed(() => props.options.slice(0, OPTION_LIMIT))
 const truncated = computed(() => props.options.length > OPTION_LIMIT)
-const selectedCount = computed(() => { return props.options.filter(o => o.selected).length })
+const countBase = computed(() => { return props.totalOptions.length ? props.totalOptions : props.options })
+const selectedCount = computed(() => { return countBase.value.filter(o => o.selected).length })
 const posStyle = computed(() => { return { left: pos.value.left + 'px', top: pos.value.top + 'px', zIndex: z.value } })
 
 function displayValue(v) { return v === '' ? '（空白）' : v }

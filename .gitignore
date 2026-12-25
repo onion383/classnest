@@ -67,6 +67,8 @@ testjs/tmp/
 # 且不属于产品功能。与 perf-bench.html / sticky-test.html 同类。
 student-frontend/*-bench.html
 student-frontend/sticky-test.html
+# 本地组件预览脚手架（HyperFrames 录屏用，含 mocks/dist/webp，不入库）
+student-frontend/.hf-preview/
 
 # 开发文档目录（仅本地，不入库）。原先零散的 problem.md / GitHub孤立对象清除工单.md
 # 以及 Structure.md、优化计划.md、优化文档.md、MCP接入方案.md 已统一收进此目录。

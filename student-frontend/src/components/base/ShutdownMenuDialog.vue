@@ -106,7 +106,6 @@ function cancel() { emit('cancel') }
      白色描边 + 顶部内高光，比原来直接取 --color-surface（glass2 仅 0.55 白）更白净。 */
   background: rgba(255, 255, 255, 0.86);
   backdrop-filter: blur(28px) saturate(1.5);
-  -webkit-backdrop-filter: blur(28px) saturate(1.5);
   border: 1px solid rgba(255, 255, 255, 0.62);
   border-radius: var(--radius-surface);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), var(--shadow-lg);
@@ -118,7 +117,6 @@ function cancel() { emit('cancel') }
 :root[data-mode="night"] .shutdown-card {
   background: var(--color-surface);
   backdrop-filter: blur(14px) saturate(1.15);
-  -webkit-backdrop-filter: blur(14px) saturate(1.15);
   border-color: var(--color-border);
   box-shadow: var(--shadow-lg);
 }
@@ -177,7 +175,6 @@ function cancel() { emit('cancel') }
      与 AI 面板 / 设置页 ai-glass-panel 的嵌套玻璃同一套观感。夜间在下方单独翻成深蓝玻璃。 */
   background: rgba(255, 255, 255, 0.74);
   backdrop-filter: blur(20px) saturate(1.3);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
   border: 1px solid rgba(255, 255, 255, 0.68);
   /* !important 压过 glass 主题给所有 button 写的投影 + 荧光环（theme-glass.css:354）。 */
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 10px rgba(15, 23, 42, 0.05) !important;
@@ -270,7 +267,6 @@ function cancel() { emit('cancel') }
      这是 label 不是 button，没有 glass 主题的 button 荧光环冲突，故无需 !important。 */
   background: rgba(255, 255, 255, 0.74);
   backdrop-filter: blur(20px) saturate(1.3);
-  -webkit-backdrop-filter: blur(20px) saturate(1.3);
   border: 1px solid rgba(255, 255, 255, 0.68);
   border-radius: var(--radius-control);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 2px 10px rgba(15, 23, 42, 0.05);

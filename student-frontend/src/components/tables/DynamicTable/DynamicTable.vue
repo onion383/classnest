@@ -342,6 +342,7 @@
         :key="filterField"
         :field="filterField"
         :options="filterOptions"
+        :total-options="filterFullOptions"
         :sort-order="filterSortOrder"
         :readonly="readonly"
         :anchor-el="filterAnchorEl"
@@ -389,7 +390,7 @@ import AppSelect from '../../base/AppSelect.vue'
 import ConfirmDialog from '../../base/ConfirmDialog.vue'
 import CustomScrollbar from '../../base/CustomScrollbar.vue'
 import { useDynamicTableDrag } from './DynamicTable.drag.js'
-import { cellFilterValue as cellFilterValueFn, matchColumnFilter as matchColumnFilterFn, matchAllColumnFilters as matchAllColumnFiltersFn, buildFilterOptions as buildFilterOptionsFn } from './DynamicTable.filterMatch.js'
+import { cellFilterValue as cellFilterValueFn, matchColumnFilter as matchColumnFilterFn, matchAllColumnFilters as matchAllColumnFiltersFn, buildFilterOptions as buildFilterOptionsFn, buildFullFilterOptions as buildFullFilterOptionsFn } from './DynamicTable.filterMatch.js'
 import { zhCollator } from '../../../utils/collator.js'
 import { useDisposables } from '../../../utils/disposables.js'
 import { registerRowRevealer } from '../../../composables/useRowFocus.js'
@@ -597,8 +598,6 @@ watch(filterField, (v) => {
 }, { flush: 'sync' })
       // 筛选面板打开期间才开启行错峰动画（面板关闭后延时关闭，见 rowAnimEnabled）
 const filterAnimating = ref(false)
-      // 面板里的值列表：由 buildFilterOptions 在打开/勾选时算出，缓存避免每次渲染重算
-const filterOptions = ref([])
       // 面板定位锚点（表头上的那个放大镜/漏斗按钮）
 const filterAnchorEl = ref(null)
       // ===== 行虚拟滚动 =====
@@ -631,6 +630,10 @@ const newRowHasData = computed(() => {
 const columnFilterActive = computed(() => { return ctx.columnFilters.value.size > 0 || ctx.columnKeywords.value.size > 0; })
     // 当前打开列的关键字（供面板输入框受控）：重开面板时带回上次保留的关键字
 const currentFilterKeyword = computed(() => { return ctx.columnKeywords.value.get(ctx.filterField.value) || ''; })
+    // 面板值列表（受本列关键字收窄，用于显示与表格过滤）与完整列选项（不受本列关键字影响，
+    // 用于勾选取反、「全勾 == 不筛选」判定和底部计数）：computed 派生，单源无同步遗漏。
+const filterOptions = computed(() => { return ctx.buildFilterOptions(ctx.filterField.value); })
+const filterFullOptions = computed(() => { return ctx.buildFullFilterOptions(ctx.filterField.value); })
     // 实际渲染的行：columns 筛选后的结果。未筛选时直接返回原数组引用（零开销、不破坏行对象复用）
 const bodyRows = computed(() => {
       if (!ctx.columnFilterActive.value) return ctx.rows.value;
@@ -828,6 +831,7 @@ const ctx = {
   filterField,
   filterAnimating,
   filterOptions,
+  filterFullOptions,
   filterAnchorEl,
   virtualStart,
   virtualEnd,
@@ -888,7 +892,7 @@ const ctx = {
 }
 
 // 拖拽模块（行/列拖拽、落点高亮框与交换 FLIP 动画）与组件自身方法统一挂上 ctx
-Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterKeyword, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, matchColumnFilter, matchAllColumnFilters, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, rowNumAt, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
+Object.assign(ctx, useDynamicTableDrag(ctx), { isProtectedField, syncVirtualActive, onBodyScroll, recalcWindow, lowerBound, commitEditIfLeaving, measureRows, initVirtual, preloadFilterPanel, isColumnFiltered, filterButtonTitle, openFilter, closeFilter, onFilterKeyword, onFilterToggle, onFilterSort, clearColumnFilter, buildFilterOptions, buildFullFilterOptions, matchColumnFilter, matchAllColumnFilters, cellFilterValue, compareFilterValue, srcIndex, rowAt, positionOf, rowNumAt, onFilterDocClick, handleFilterKeydown, onFilterScroll, playTableEnter, snapshotWidths, _doSnapshotWidths, _freezeHeaderWidths, _unfreezeHeaderWidths, cellSelectOptions, isEditing, focusEditInput, _clearActiveCell, onCellClick, onCellBlur, onCellEnter, handleGlobalEnter, handleClickOutside, emitSaveAndClear, isRowSelected, toggleRowSelect, toggleAllSelect, clearSelection, getReceiptCount, staggerEnter, staggerAfterEnter, staggerLeave, staggerAfterLeave, _perfMeasureRender, onAddRowBarClick, requestCancelNewRow, confirmDiscardNewRow, animateCancelNewRow, focusNewRowInput, _focusNewRowEl, updateVScroll, beginRowsAnimWindow })
 
 // ===== 模板顶层绑定：拖拽模块提供、模板用到的方法 =====
 const { onRowHandleDown, onColHandleDown } = ctx
@@ -1129,7 +1133,6 @@ function openFilter(field, event) {
       // 再点一次同一个按钮 = 收起
       if (ctx.filterField.value === field.name) { ctx.closeFilter(); return; }
       ctx.filterAnchorEl.value = (event && event.currentTarget) || null;
-      ctx.filterOptions.value = ctx.buildFilterOptions(field.name);
       ctx.filterField.value = field.name;
       // 面板开着的这段时间就是「会有行进出」的窗口：提前打开错峰动画，
       // 这样第一次勾选也和后续勾选一样有进出动画（而不是切换容器导致的整表重挂载）
@@ -1150,21 +1153,21 @@ function onFilterKeyword(kw) {
       if (!field) return;
       if (kw) ctx.columnKeywords.value.set(field, kw);
       else ctx.columnKeywords.value.delete(field);
-      ctx.filterOptions.value = ctx.buildFilterOptions(field);
     }
-    // 勾选/取消某个值：以「全部值」为起点取反，再把结果存回筛选状态
+    // 勾选/取消某个值：以「不受本列关键字影响的完整列值」为起点取反，再把结果存回筛选状态。
+    // 关键字只收窄显示与表格过滤，不参与取反集合：搜「陈」取消勾选陈嘉豪 = 藏掉陈嘉豪，
+    // 而不是把勾选集缩成「只剩陈嘉禾」，清空关键字后其他 49 个名字仍在。
 function onFilterToggle(value) {
       const field = ctx.filterField.value;
       if (!field) return;
+      const full = ctx.filterFullOptions.value;
       const current = ctx.columnFilters.value.get(field);
-      const sel = current ? new Set(current) : new Set(ctx.filterOptions.value.map(o => o.value));
+      const sel = current ? new Set(current) : new Set(full.map(o => o.value));
       if (sel.has(value)) sel.delete(value);
       else sel.add(value);
-      // 全部勾上 == 没筛选：直接清掉该列状态，图标回到放大镜
-      if (ctx.filterOptions.value.length && sel.size === ctx.filterOptions.value.length) ctx.columnFilters.value.delete(field);
+      // 完整列全都勾上 == 没筛选：直接清掉该列状态，图标回到放大镜
+      if (full.length && full.every(o => sel.has(o.value))) ctx.columnFilters.value.delete(field);
       else ctx.columnFilters.value.set(field, sel);
-      // 计数只受「其它列」影响，本列勾选不变，故这里重算只为刷新勾选态
-      ctx.filterOptions.value = ctx.buildFilterOptions(field);
     }
     // 排序：把「升/降序」的明确意图交给父组件（父组件的 toggleSort 支持第二参数）
 function onFilterSort(order) {
@@ -1176,11 +1179,16 @@ function clearColumnFilter() {
       if (!field) return;
       ctx.columnFilters.value.delete(field);
       ctx.columnKeywords.value.delete(field);
-      ctx.filterOptions.value = ctx.buildFilterOptions(field);
     }
     // 面板里的值列表：只统计「通过其它列筛选」的行，本列关键字也让值列表跟着收窄
 function buildFilterOptions(field) {
+      if (!field) return [];
       return buildFilterOptionsFn(ctx.rows.value, field, ctx.columnFilters.value, ctx.columnKeywords.value, ctx.compareFilterValue);
+    }
+    // 完整列选项：摘掉本列关键字再算，供勾选取反与底部计数使用
+function buildFullFilterOptions(field) {
+      if (!field) return [];
+      return buildFullFilterOptionsFn(ctx.rows.value, field, ctx.columnFilters.value, ctx.columnKeywords.value, ctx.compareFilterValue);
     }
 function matchColumnFilter(row, field, sel, keyword) {
       return matchColumnFilterFn(row, field, sel === undefined ? ctx.columnFilters.value.get(field) : sel, keyword);

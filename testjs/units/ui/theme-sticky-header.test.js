@@ -302,21 +302,45 @@ test('二级面板工具类：base 无模糊，glass/glass2 半透明 + 标准 b
   assertSubpanelUtility(fs.readFileSync(abs(UTILITIES_CSS), 'utf8'))
 })
 
-test('样式表不写 -webkit-backdrop-filter 前缀（构建去重会丢标准属性）', () => {
-  // 事故（2026-12-23）：打包版筛选面板毛玻璃消失。源码同时写标准 backdrop-filter 与
-  // -webkit-backdrop-filter 时，oxc 压缩去重只留下 -webkit-，而 Electron 45(Chromium 156)
-  // 只认标准名 → 打包后无模糊、面板变半透明白底，底下表格文字透上来与筛选值列表重叠。
-  // dev 不压缩所以正常，只有打包版复现。全体样式表统一只写标准属性。
-  const styleDir = 'student-frontend/src/styles'
-  for (const f of fs.readdirSync(abs(styleDir))) {
-    if (!f.endsWith('.css')) continue
-    // @pin student-frontend/src/styles/theme-glass.css#*
-    assert.doesNotMatch(
-      fs.readFileSync(abs(`${styleDir}/${f}`), 'utf8'),
-      /-webkit-backdrop-filter/,
-      `${f} 出现 -webkit-backdrop-filter：构建去重会删掉标准 backdrop-filter，打包版毛玻璃失效`,
-    )
+// 事故（2026-12-23）：打包版筛选面板毛玻璃消失。源码同时写标准 backdrop-filter 与
+// -webkit-backdrop-filter 时，oxc 压缩去重只留下 -webkit-，而 Electron 45(Chromium 156)
+// 只认标准名 → 打包后无模糊、面板变半透明白底，底下表格文字透上来与筛选值列表重叠。
+// dev 不压缩所以正常，只有打包版复现。全体样式与 SFC <style> 统一只写标准属性。
+function walkStyleFiles(dir, out = []) {
+  for (const ent of fs.readdirSync(abs(dir), { withFileTypes: true })) {
+    const rel = `${dir}/${ent.name}`
+    if (ent.isDirectory()) { if (ent.name !== 'node_modules') walkStyleFiles(rel, out) }
+    else if (ent.name.endsWith('.css') || ent.name.endsWith('.vue')) out.push(rel)
   }
+  return out
+}
+function styleTextOf(rel, src = fs.readFileSync(abs(rel), 'utf8')) {
+  if (rel.endsWith('.css')) return src
+  return [...src.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n')
+}
+function assertNoWebkitPrefix(files, readText = (f) => styleTextOf(f)) {
+  assert.ok(files.length > 50, '样式与组件文件收集异常')
+  for (const f of files) {
+    // @pin student-frontend/src/styles/theme-glass.css#*
+    assert.doesNotMatch(readText(f), /-webkit-backdrop-filter/,
+      `${f} 出现 -webkit-backdrop-filter：构建去重会删掉标准 backdrop-filter，打包版毛玻璃失效`)
+  }
+}
+
+test('样式表与 SFC <style> 都不写 -webkit-backdrop-filter 前缀（构建去重会丢标准属性）', () => {
+  assertNoWebkitPrefix(walkStyleFiles('student-frontend/src'))
+})
+
+test('变异反证：SFC <style> 注入前缀双写后守卫必须红', () => {
+  const files = walkStyleFiles('student-frontend/src')
+  const dir = 'student-frontend/src/components/base/ShutdownMenuDialog.vue'
+  const mutated = fs.readFileSync(abs(dir), 'utf8') +
+    '\n<style>\n  backdrop-filter: blur(10px);\n  -webkit-backdrop-filter: blur(10px);\n</style>\n'
+  assert.throws(
+    () => assertNoWebkitPrefix(files, (f) => (f === dir ? styleTextOf(f, mutated) : styleTextOf(f))),
+    undefined,
+    'SFC 注入前缀后守卫仍绿 = 守卫没覆盖 SFC',
+  )
 })
 
 test('弹窗静态面板都挂上 .subpanel-glass', () => {

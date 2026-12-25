@@ -61,22 +61,30 @@
       box-shadow: 0 12px 30px rgba(28,56,128,0.14);
       display: flex; align-items: center; gap: 14px;
       font-size: 27px; font-weight: 700; color: var(--ink);
-      opacity: 0;
+      opacity: 0; overflow: hidden;
     }
+    .tbtn .sel {
+      position: absolute; inset: 0; border-radius: 999px; opacity: 0;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      box-shadow: 0 12px 30px rgba(38,95,238,0.38);
+      pointer-events: none;
+    }
+    .tbtn .pip, .tbtn .tlabel { position: relative; z-index: 1; }
     .tbtn .pip { width: 16px; height: 16px; border-radius: 5px; }
     #th-b1 { left: 330px; }  #th-b1 .pip { background: linear-gradient(135deg,#ff9a4d,#ffcf6b); }
     #th-b2 { left: 690px; }  #th-b2 .pip { background: linear-gradient(135deg,#7357f6,#9a7cf8); }
     #th-b3 { left: 1050px; } #th-b3 .pip { background: linear-gradient(135deg,#7fb0ff,#c9d8ff); }
     #th-b4 { left: 1410px; } #th-b4 .pip { background: linear-gradient(135deg,#ffd166,#1b2b5a); }
+    /* 第一个主题默认已选中 */
+    #th-b1 .sel { opacity: 1; }
+    #th-b1 .tlabel { color: #ffffff; }
+    #th-b1 .pip { box-shadow: 0 0 0 3px rgba(255,255,255,0.55); }
 
     /* 鼠标指针 + 点击涟漪 */
     #th-cursor { position: absolute; left: 0; top: 0; z-index: 12; width: 40px; height: 40px; pointer-events: none; transform-origin: 6px 6px; }
     #th-cursor img { display: block; width: 40px; height: 40px; }
     #th-ripple { position: absolute; left: 0; top: 0; z-index: 11; width: 72px; height: 72px; margin: -36px 0 0 -36px;
                  border-radius: 50%; border: 4px solid #3b82f6; opacity: 0; pointer-events: none; }
-
-    #th-progressWrap { z-index: 20; }
-    #th-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
   </style>
 
   <div id="root" data-composition-id="themes" data-width="1920" data-height="1080" data-fps="60">
@@ -101,21 +109,16 @@
     </div>
 
     <div id="th-buttons" class="clip" data-start="0" data-duration="15" data-track-index="4">
-      <div class="tbtn" id="th-b1"><span class="pip"></span>彩色色块主题</div>
-      <div class="tbtn" id="th-b2"><span class="pip"></span>新毛玻璃主题</div>
-      <div class="tbtn" id="th-b3"><span class="pip"></span>毛玻璃主题</div>
-      <div class="tbtn" id="th-b4"><span class="pip"></span>日间 / 夜间</div>
+      <div class="tbtn" id="th-b1"><div class="sel"></div><span class="pip"></span><span class="tlabel">彩色色块主题</span></div>
+      <div class="tbtn" id="th-b2"><div class="sel"></div><span class="pip"></span><span class="tlabel">新毛玻璃主题</span></div>
+      <div class="tbtn" id="th-b3"><div class="sel"></div><span class="pip"></span><span class="tlabel">毛玻璃主题</span></div>
+      <div class="tbtn" id="th-b4"><div class="sel"></div><span class="pip"></span><span class="tlabel" id="th-b4-state">日间模式</span></div>
     </div>
 
     <div id="th-cursor" class="clip" data-start="0" data-duration="15" data-track-index="5">
       <img src="assets/classnest/cursor.png" width="40" height="40" alt="" />
     </div>
     <div id="th-ripple" class="clip" data-start="0" data-duration="15" data-track-index="6"></div>
-
-    <div id="th-progressWrap" class="clip" data-start="0" data-duration="15" data-track-index="7">
-      <div id="th-progressBar"></div>
-    </div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out";
@@ -151,27 +154,37 @@
           else tl.to(s, { opacity: 0, duration: 0.6, ease: out }, t);
         });
       };
+      // 选中按钮变蓝底白字，其余恢复白底深字（pip 在蓝底上转白点）
+      const selectBtn = (idx, t) => {
+        BTNS.forEach((b, k) => {
+          const on = k === idx;
+          tl.to(`${b} .sel`, { opacity: on ? 1 : 0, duration: 0.3, ease: out }, t);
+          tl.to(`${b} .tlabel`, { color: on ? "#ffffff" : "#102644", duration: 0.3, ease: out }, t);
+          tl.to(`${b} .pip`, { boxShadow: on ? "0 0 0 3px rgba(255,255,255,0.55)" : "0 0 0 0 rgba(255,255,255,0)", duration: 0.3, ease: out }, t);
+        });
+      };
 
-      tl.set("#th-cursor", { x: P1[0] - 6, y: P1[1] - 6, opacity: 0 }, 2.2);
-      tl.to("#th-cursor", { opacity: 1, duration: 0.25, ease: out }, 3.4);
+      // 第一个主题（b1）默认已选中，鼠标直接去点第二个
+      tl.set("#th-cursor", { x: P2[0] - 6, y: P2[1] - 6, opacity: 0 }, 2.2);
+      tl.to("#th-cursor", { opacity: 1, duration: 0.25, ease: out }, 4.6);
 
-      // 依次点击三个主题按钮 → 切换截图
-      clickAt(P1, 3.8); showShot("#th-s1", 3.8);
-      clickAt(P2, 5.6); showShot("#th-s2", 5.6);
-      clickAt(P3, 7.4); showShot("#th-s3", 7.4);
+      // 依次点击 b2 / b3 / b4(夜间) → 切换截图 + 按钮变蓝
+      clickAt(P2, 5.6); showShot("#th-s2", 5.6); selectBtn(1, 5.6);
+      clickAt(P3, 7.4); showShot("#th-s3", 7.4); selectBtn(2, 7.4);
 
-      // 点击日夜按钮 → 夜间：截图切夜间 + 背景缓慢变深（1.4s）
+      // 点击日夜按钮 → 夜间：截图切夜间 + 背景变深 + 按钮变蓝 + 状态文字
       clickAt(P4, 9.4);
       showShot("#th-s4", 9.4);
+      selectBtn(3, 9.4);
       tl.to("#th-night", { opacity: 1, duration: 1.4, ease: "power2.inOut" }, 9.4);
+      tl.set("#th-b4-state", { innerText: "夜间模式" }, 9.4);
 
-      // 再点一次 → 回日间：截图回暖黄 + 背景缓慢变回（1.4s）
+      // 再点一次 → 回日间：截图回暖黄 + 背景变回 + b3 变蓝 + 状态文字
       clickAt(P4, 11.6);
       showShot("#th-s3", 11.6);
+      selectBtn(2, 11.6);
       tl.to("#th-night", { opacity: 0, duration: 1.4, ease: "power2.inOut" }, 11.6);
-
-      tl.to("#th-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
-
+      tl.set("#th-b4-state", { innerText: "日间模式" }, 11.6);
       window.__timelines = window.__timelines || {};
       window.__timelines["themes"] = tl;
       tl.seek(0);

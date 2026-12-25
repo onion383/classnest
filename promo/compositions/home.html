@@ -91,7 +91,6 @@
       <div class="pill violet" id="hm-pill2"><span class="pd"></span>今日值日</div>
       <div class="pill amber" id="hm-pill3"><span class="pd"></span>请假管理</div>
     </div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out";
@@ -114,7 +113,6 @@
       tl.fromTo("#hm-pill1", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 2.7);
       tl.fromTo("#hm-pill2", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 3.05);
       tl.fromTo("#hm-pill3", { opacity: 0, y: 26, scale: 0.86 }, { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: back }, 3.4);
-
       window.__timelines["home"] = tl;
       tl.seek(0);
     </script>

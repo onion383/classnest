@@ -6,24 +6,42 @@
     <script src="assets/vendor/gsap.min.js"></script>
     <style>
       html, body { width: 1920px; height: 1080px; margin: 0; overflow: hidden; }
-      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #eef3ff; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden;
+        background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%); }
+      #main-progressWrap { position: absolute; inset: 0; z-index: 99; pointer-events: none; }
+      #main-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
     </style>
   </head>
   <body>
-    <div id="root" data-composition-id="main" data-start="0" data-duration="149.4" data-width="1920" data-height="1080" data-fps="60">
+    <div id="root" data-composition-id="main" data-start="0" data-duration="199.9" data-width="1920" data-height="1080" data-fps="60">
       <div id="launch" data-composition-id="launch" data-composition-src="compositions/launch.html" data-start="0" data-duration="2.9" data-track-index="1"></div>
       <div id="home" data-composition-id="home" data-composition-src="compositions/home.html" data-start="2.9" data-duration="5.5" data-track-index="3"></div>
       <div id="features" data-composition-id="features" data-composition-src="compositions/features.html" data-start="8.4" data-duration="12.5" data-track-index="4"></div>
-      <div id="ai" data-composition-id="ai" data-composition-src="compositions/ai.html" data-start="20.9" data-duration="31" data-track-index="11"></div>
-      <div id="widget" data-composition-id="widget" data-composition-src="compositions/widget.html" data-start="51.9" data-duration="13" data-track-index="7"></div>
-      <div id="search" data-composition-id="search" data-composition-src="compositions/search.html" data-start="64.9" data-duration="33.5" data-track-index="10"></div>
-      <div id="themes" data-composition-id="themes" data-composition-src="compositions/themes.html" data-start="98.4" data-duration="14" data-track-index="9"></div>
-      <div id="exports" data-composition-id="exports" data-composition-src="compositions/exports.html" data-start="112.4" data-duration="25" data-track-index="5"></div>
-      <div id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html" data-start="137.4" data-duration="12" data-track-index="12"></div>
+      <div id="widget" data-composition-id="widget" data-composition-src="compositions/widget.html" data-start="20.9" data-duration="13" data-track-index="7"></div>
+      <div id="ai" data-composition-id="ai" data-composition-src="compositions/ai.html" data-start="33.9" data-duration="58.5" data-track-index="11"></div>
+      <div id="search" data-composition-id="search" data-composition-src="compositions/search.html" data-start="92.4" data-duration="33.5" data-track-index="10"></div>
+      <div id="arrange" data-composition-id="arrange" data-composition-src="compositions/arrange.html" data-start="125.9" data-duration="23" data-track-index="13"></div>
+      <div id="themes" data-composition-id="themes" data-composition-src="compositions/themes.html" data-start="148.9" data-duration="14" data-track-index="9"></div>
+      <div id="exports" data-composition-id="exports" data-composition-src="compositions/exports.html" data-start="162.9" data-duration="25" data-track-index="5"></div>
+      <div id="outro" data-composition-id="outro" data-composition-src="compositions/outro.html" data-start="187.9" data-duration="12" data-track-index="12"></div>
+      <div id="main-progressWrap"><div id="main-progressBar"></div></div>
     </div>
     <script>
       window.__timelines = window.__timelines || {};
-      window.__timelines["main"] = gsap.timeline({ paused: true });
+      const mainTl = window.__timelines["main"] = gsap.timeline({ paused: true });
+      mainTl.to("#main-progressBar", { width: 1920, duration: 199.9, ease: "none" }, 0);
+
+      // 镜头间过渡：每镜末尾 0.32s 淡出到同款渐变背景，下一镜从背景淡入内容
+      // 不动时间轴（总长与各镜起点不变），片尾不淡出
+      const FADE = 0.32;
+      const CUTS = [
+        ["#launch", 2.9], ["#home", 8.4], ["#features", 20.9], ["#widget", 33.9],
+        ["#ai", 92.4], ["#search", 125.9], ["#arrange", 148.9], ["#themes", 162.9],
+        ["#exports", 187.9],
+      ];
+      CUTS.forEach(([sel, end]) => {
+        mainTl.to(sel, { opacity: 0, duration: FADE, ease: "power2.in" }, end - FADE);
+      });
     </script>
   </body>
 </html>

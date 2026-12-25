@@ -1,0 +1,259 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644; --blue: #265fee; --violet: #7357f6; --muted: #4e638a;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 同款背景 */
+    #ar-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 主标题与滚轮子标题：与原版同位置同字号 */
+    #ar-titleClip { z-index: 9; }
+    #ar-hero, .sub, .endtitle {
+      position: absolute; left: 0; top: 120px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      transform-origin: 50% 520px;
+    }
+    .sub { opacity: 0; }
+
+    /* 左屏：正在演示步骤 */
+    .panel { position: absolute; left: 96px; top: 320px; width: 560px; opacity: 0; }
+    .panel .kicker {
+      display: flex; align-items: center; gap: 14px;
+      font-size: 38px; font-weight: 800; letter-spacing: 1px; line-height: 1.3;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      margin-bottom: 30px;
+    }
+    .panel .kicker .dot { flex: 0 0 13px; width: 13px; height: 13px; border-radius: 50%; background: var(--blue); }
+    .steps { position: relative; display: flex; flex-direction: column; gap: 18px; }
+    .step {
+      position: relative; display: flex; align-items: center; gap: 20px;
+      height: 108px; padding: 0 24px; border-radius: 20px;
+      background: rgba(255,255,255,0.42); border: 1.5px solid rgba(255,255,255,0.85);
+      box-shadow: 0 8px 24px rgba(30,58,130,0.06);
+      opacity: 0;
+    }
+    .step .num {
+      flex: 0 0 48px; height: 48px; border-radius: 14px;
+      background: rgba(38,95,238,0.14); color: var(--blue);
+      font-size: 24px; font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .step .txt { font-size: 28px; font-weight: 500; color: var(--muted); line-height: 1.4; }
+    /* 高亮背景层：只做底色，文字不变，靠 GSAP 改字色 */
+    .step .hi {
+      position: absolute; inset: 0; border-radius: 20px; opacity: 0;
+      background: linear-gradient(100deg, #1a4fd8 0%, #5d3ee6 100%);
+      box-shadow: 0 16px 40px rgba(26,79,216,0.38);
+      pointer-events: none;
+    }
+    .step .num, .step .txt { position: relative; z-index: 1; }
+
+    /* 右屏：录屏卡片 */
+    .film { width: 1100px; height: 688px; object-fit: cover; display: block;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%; }
+    #ar-poster1, #ar-poster2 { z-index: 1; margin-left: 724px; margin-top: 286px; opacity: 0; }
+    #ar-v1, #ar-v2 { z-index: 2; margin-left: 724px; margin-top: 286px; }
+
+    /* 结尾能力卡 */
+    #ar-endClip { z-index: 4; }
+    .tile {
+      position: absolute; width: 500px; height: 300px; border-radius: 28px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.5) 100%);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 22px 54px rgba(30,58,130,0.16), 0 6px 18px rgba(38,95,238,0.08), inset 0 2px 0 rgba(255,255,255,0.9);
+      opacity: 0;
+    }
+    .tile .ico { position: absolute; left: 36px; top: 32px; width: 76px; height: 76px; }
+    .tile .nm { position: absolute; left: 36px; top: 140px; width: 428px; font-size: 34px; font-weight: 700; color: var(--ink); }
+    .tile .ex { position: absolute; left: 36px; top: 196px; width: 428px; font-size: 22px; color: var(--muted); letter-spacing: 0.5px; }
+    .ico svg { display: block; width: 76px; height: 76px; }
+    .c-blue { color: #265fee; }
+    .c-violet { color: #7357f6; }
+
+    #ar-progressWrap { z-index: 10; }
+    #ar-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
+  </style>
+
+  <div id="root" data-composition-id="arrange-split" data-width="1920" data-height="1080" data-fps="60">
+    <div id="ar-bg" class="clip" data-start="0" data-duration="44" data-track-index="0">
+      <div class="blob blob-b" id="ar-blobB"></div><div class="blob blob-v" id="ar-blobV"></div><div class="blob blob-p"></div><div class="dots"></div>
+    </div>
+
+    <img id="ar-poster1" class="film clip" src="assets/classnest/arrange/排表-占位-座位.jpg" data-start="0" data-duration="44" data-track-index="1" />
+    <img id="ar-poster2" class="film clip" src="assets/classnest/arrange/排表-占位-值日.jpg" data-start="0" data-duration="44" data-track-index="1" />
+    <video id="ar-v1" class="film clip" src="assets/classnest/arrange/排表-座位-2x.mp4" muted
+           data-start="2.2" data-duration="19.3" data-media-start="0" data-fps="60" data-track-index="1"></video>
+    <video id="ar-v2" class="film clip" src="assets/classnest/arrange/排表-值日-2x.mp4" muted
+           data-start="21.3" data-duration="18.5" data-media-start="0" data-fps="60" data-track-index="1"></video>
+
+    <div id="ar-titleClip" class="clip" data-start="0" data-duration="44" data-track-index="2">
+      <div id="ar-hero" data-layout-allow-overlap>多种条件，一键智能排表</div>
+      <div class="sub" id="ar-s1" data-layout-allow-overlap>座位智能排表</div>
+      <div class="sub" id="ar-s2" data-layout-allow-overlap>值日智能排表</div>
+    </div>
+
+    <!-- 左屏：正在演示步骤，随录屏进度高亮 -->
+    <div id="ar-panel1" class="panel clip" data-start="0" data-duration="44" data-track-index="3">
+      <div class="kicker"><span class="dot"></span>正在演示 · 座位智能排表</div>
+      <div class="steps">
+        <div class="step" id="s1-1"><div class="hi"></div><div class="num">1</div><div class="txt">打开智能排表</div></div>
+        <div class="step" id="s1-2"><div class="hi"></div><div class="num">2</div><div class="txt">拖入并调整排表条件</div></div>
+        <div class="step" id="s1-3"><div class="hi"></div><div class="num">3</div><div class="txt">实时预览并应用座位表</div></div>
+      </div>
+    </div>
+    <div id="ar-panel2" class="panel clip" data-start="0" data-duration="44" data-track-index="3">
+      <div class="kicker"><span class="dot"></span>正在演示 · 值日智能排表</div>
+      <div class="steps">
+        <div class="step" id="s2-1"><div class="hi"></div><div class="num">1</div><div class="txt">打开智能排表</div></div>
+        <div class="step" id="s2-2"><div class="hi"></div><div class="num">2</div><div class="txt">组合值日排表条件</div></div>
+        <div class="step" id="s2-3"><div class="hi"></div><div class="num">3</div><div class="txt">预览并应用值日表</div></div>
+      </div>
+    </div>
+
+    <div id="ar-endClip" class="clip" data-start="0" data-duration="44" data-track-index="6">
+      <div class="endtitle" id="ar-endTitle" data-layout-allow-overlap style="opacity:0">排表，交给我</div>
+      <div class="tile" id="ar-t1" style="left:115px;top:340px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13 H40 M8 24 H40 M8 35 H40"/><circle cx="16" cy="13" r="3" fill="#fff"/><circle cx="30" cy="24" r="3" fill="#fff"/><circle cx="22" cy="35" r="3" fill="#fff"/></svg></div>
+        <div class="nm">多种条件</div><div class="ex">性别、成绩、特殊关系自由组合</div>
+      </div>
+      <div class="tile" id="ar-t2" style="left:710px;top:340px">
+        <div class="ico c-violet"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M24 6 L40 13 V24 C40 33 33 39 24 42 C15 39 8 33 8 24 V13 Z"/><path d="M17 24 L22 29 L32 19"/></svg></div>
+        <div class="nm">一键生成</div><div class="ex">点一下，座位值日自动排好</div>
+      </div>
+      <div class="tile" id="ar-t3" style="left:1305px;top:340px">
+        <div class="ico c-blue"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="10" width="32" height="28" rx="3"/><path d="M8 19 H40 M19 19 V38"/></svg></div>
+        <div class="nm">随时调整</div><div class="ex">排完还能拖动微调，直接生效</div>
+      </div>
+    </div>
+
+    <div id="ar-progressWrap" class="clip" data-start="0" data-duration="44" data-track-index="4">
+      <div id="ar-progressBar"></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 43;
+      const V = (i) => `#ar-v${i}`;
+      const P = (i) => `#ar-poster${i}`;
+      const PN = (i) => `#ar-panel${i}`;
+      const S = (i) => `#ar-s${i}`;
+      const ROLL = 0.48;
+
+      tl.fromTo("#ar-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#ar-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 主标题：与原版同款（中央 → 停留 → 上移淡出）
+      tl.fromTo("#ar-hero", { opacity: 0, y: 375 }, { opacity: 1, y: 375, duration: 0.66, ease: out }, 0.2);
+      tl.to("#ar-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.4);
+      tl.to("#ar-hero", { opacity: 0, duration: 0.3, ease: "power2.in" }, 1.4);
+
+      // 轮到某一步：深蓝紫底 + 白字加粗高亮（卡片已由 waveIn 浮现）
+      function hiOn(id, at) {
+        tl.to(`${id} .hi`, { opacity: 1, duration: 0.3, ease: out }, at);
+        tl.to(`${id} .num`, { color: "#ffffff", backgroundColor: "rgba(255,255,255,0.24)", duration: 0.3, ease: out }, at);
+        tl.to(`${id} .txt`, { color: "#ffffff", fontWeight: 700, duration: 0.3, ease: out }, at);
+      }
+      // 离开该步：退高亮，步骤保留为已完成淡态
+      function hiOff(id, at) {
+        tl.to(`${id} .hi`, { opacity: 0, duration: 0.25, ease: "power2.in" }, at);
+        tl.to(`${id} .num`, { color: "#265fee", backgroundColor: "rgba(38,95,238,0.14)", duration: 0.25, ease: "power2.in" }, at);
+        tl.to(`${id} .txt`, { color: "#4e638a", fontWeight: 500, duration: 0.25, ease: "power2.in" }, at);
+        tl.to(id, { opacity: 0.72, duration: 0.25, ease: "power2.in" }, at);
+      }
+      // 一段出现：kicker + 卡片从上到下波浪形一起浮现
+      function waveIn(pn, at) {
+        const prefix = pn.endsWith("1") ? "s1" : "s2";
+        const items = [`${pn} .kicker`, ...[1, 2, 3].map((k) => `${pn} #${prefix}-${k}`)];
+        items.forEach((sel, k) => {
+          tl.fromTo(sel, { x: 36, opacity: 0 }, { x: 0, opacity: 1, duration: 0.36, ease: out }, at + k * 0.07);
+        });
+      }
+      // 切到下一段：卡片从上到下波浪形依次推出（kicker → 卡1 → 卡2 → 卡3）
+      function waveOut(pn, at) {
+        const prefix = pn.endsWith("1") ? "s1" : "s2";
+        const items = [`${pn} .kicker`, ...[1, 2, 3].map((k) => `${pn} #${prefix}-${k}`)];
+        items.forEach((sel, k) => {
+          tl.to(sel, { x: -56, opacity: 0, duration: 0.28, ease: "power2.in" }, at + k * 0.08);
+        });
+      }
+
+      // 两段
+      const SEGS = [
+        { t: 2.2,  dur: 18.55 },
+        { t: 21.3, dur: 17.77 },
+      ];
+      SEGS.forEach((seg, i) => {
+        const showAt = i === 0 ? seg.t - 0.5 : SEGS[i - 1].t + SEGS[i - 1].dur;
+        const poster = P(i + 1), vid = V(i + 1), panel = PN(i + 1), sub = S(i + 1);
+        tl.fromTo(poster, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+        tl.to(poster, { opacity: 0, duration: 0.2, ease: "power2.in" }, seg.t - 0.12);
+        tl.fromTo(vid, { opacity: 0 }, { opacity: 1, duration: 0.35, ease: out }, seg.t);
+        if (i === 0) {
+          tl.fromTo(sub, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: out }, showAt);
+          tl.set(panel, { opacity: 1 }, showAt);
+          waveIn(panel, showAt);
+        } else {
+          // 顶部子标题滚轮切换；旧卡片波浪推出，新卡片从上到下波浪形一起浮现
+          tl.to(S(i), { x: -220, opacity: 0, duration: ROLL * 0.62, ease: "power2.in" }, showAt);
+          tl.fromTo(sub, { x: 220, opacity: 0 }, { x: 0, opacity: 1, duration: ROLL, ease: out }, showAt + 0.05);
+          waveOut(PN(i), showAt);
+          tl.set(panel, { opacity: 1 }, showAt + 0.32);
+          waveIn(panel, showAt + 0.32);
+        }
+      });
+
+      // 步骤高亮时序（卡片已全部波浪浮现，高亮随录屏操作阶段逐个切换）
+      // 座位段 2.2–20.75：打开 2.2–5.2 / 调整条件 5.2–14.5 / 预览应用 14.5–20.75
+      hiOn("#s1-1", 2.2);  hiOff("#s1-1", 5.0);
+      hiOn("#s1-2", 5.2);  hiOff("#s1-2", 14.3);
+      hiOn("#s1-3", 14.5); hiOff("#s1-3", 20.6);
+      // 值日段 21.3–39.07：打开 21.3–24.3 / 组合条件 24.3–33 / 预览应用 33–39.07
+      hiOn("#s2-1", 21.7); hiOff("#s2-1", 24.1);
+      hiOn("#s2-2", 24.3); hiOff("#s2-2", 32.8);
+      hiOn("#s2-3", 33.0); hiOff("#s2-3", 39.0);
+
+      // 结尾能力屏
+      const END = 39.5;
+      tl.to(S(2), { x: -220, opacity: 0, duration: ROLL * 0.62, ease: "power2.in" }, END);
+      waveOut(PN(2), END);
+      tl.to(V(2), { opacity: 0, duration: 0.35, ease: "power2.in" }, END);
+      tl.fromTo("#ar-endTitle", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.45, ease: out }, END + 0.1);
+      for (let i = 1; i <= 3; i++) {
+        tl.fromTo(`#ar-t${i}`, { opacity: 0, y: 34, scale: 0.9 },
+          { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "back.out(1.5)" }, END + 0.5 + (i - 1) * 0.16);
+      }
+
+      tl.to("#ar-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines["arrange"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

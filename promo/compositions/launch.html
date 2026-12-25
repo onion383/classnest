@@ -85,7 +85,6 @@
     <div id="lc-ripple" class="clip" data-start="0" data-duration="2.9" data-track-index="5"></div>
 
     <div id="lc-flash" class="clip" data-start="0" data-duration="2.9" data-track-index="8"></div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out";
@@ -120,7 +119,6 @@
       // 穿过瞬间闪白，接下一镜头的标题
       tl.fromTo("#lc-flash", { opacity: 0 }, { opacity: 0.42, duration: 0.08, ease: "power2.in" }, 2.65);
       tl.to("#lc-flash", { opacity: 0, duration: 0.12, ease: "power2.out" }, 2.73);
-
       window.__timelines["launch"] = tl;
       tl.seek(0);
     </script>

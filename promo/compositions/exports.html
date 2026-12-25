@@ -69,9 +69,6 @@
     /* 穿过瞬间的闪白，接下一段 */
     #ex-flash { z-index: 11; pointer-events: none; opacity: 0;
       background: radial-gradient(circle at 50% 48%, rgba(255,255,255,0.98) 0%, rgba(237,244,255,0.94) 100%); }
-
-    #ex-progressWrap { z-index: 10; }
-    #ex-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
   </style>
 
   <div id="root" data-composition-id="exports" data-width="1920" data-height="1080" data-fps="60">
@@ -95,7 +92,7 @@
            data-start="13.35" data-duration="6.45" data-media-start="0" data-fps="60" data-track-index="1"></video>
 
     <div id="ex-titleClip" class="clip" data-start="0" data-duration="25" data-track-index="2">
-      <div id="ex-hero" data-layout-allow-overlap>你的数据你说的算</div>
+      <div id="ex-hero" data-layout-allow-overlap>数据随时导出，支持多种格式</div>
       <div class="sub" id="ex-s1" data-layout-allow-overlap>单数据表导出</div>
       <div class="sub" id="ex-s2" data-layout-allow-overlap>多个数据表导出</div>
       <div class="sub" id="ex-s3" data-layout-allow-overlap>账号备份导出</div>
@@ -139,11 +136,6 @@
     </div>
 
     <div id="ex-flash" class="clip" data-start="0" data-duration="25" data-track-index="12"></div>
-
-    <div id="ex-progressWrap" class="clip" data-start="0" data-duration="25" data-track-index="4">
-      <div id="ex-progressBar"></div>
-    </div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out";
@@ -156,7 +148,7 @@
       tl.fromTo("#ex-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
 
       // 主标题先在画面中央 → 停留 → 上移到 top120 并淡出（同款样式由子标题接棒，早淡出不重叠）
-      tl.fromTo("#ex-hero", { opacity: 0, y: 375 }, { opacity: 1, y: 375, duration: 0.66, ease: out }, 0.2);
+      tl.fromTo("#ex-hero", { opacity: 0, y: 395 }, { opacity: 1, y: 375, duration: 0.5, ease: out }, 0.2);
       tl.to("#ex-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.4);
       tl.to("#ex-hero", { opacity: 0, duration: 0.3, ease: "power2.in" }, 1.4);
 
@@ -202,9 +194,6 @@
         tl.fromTo(`#ex-t${i}`, { opacity: 0, y: 34, scale: 0.9 },
           { opacity: 1, y: 0, scale: 1, duration: 0.55, ease: "back.out(1.5)" }, FMT + 0.4 + (i - 1) * 0.14);
       }
-
-      tl.to("#ex-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
-
       window.__timelines = window.__timelines || {};
       window.__timelines["exports"] = tl;
       tl.seek(0);

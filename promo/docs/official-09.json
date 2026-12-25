@@ -1,0 +1,23 @@
+{
+  "version": "09",
+  "name": "Window Soft",
+  "source": "out/Flow-Window-Soft/",
+  "durationSeconds": 199.9,
+  "files": [
+    {
+      "path": "out/Official/ClassNest.mp4",
+      "bytes": 97864897,
+      "sha256": "044bccab764b90a2b53b3071268d9eb8f010cb485b3541d68b160aabf1be689e"
+    },
+    {
+      "path": "out/Official/ClassNest.webm",
+      "bytes": 64749231,
+      "sha256": "433b15b8bc78758a2b6e7c10f75f090aa18c0e8eac9dbc01d2b8ce633f4c8d8a"
+    },
+    {
+      "path": "out/Official/ClassNest-Mix.wav",
+      "bytes": 57571302,
+      "sha256": "8ea2026b1b1f47d053b89b731bf7199fd7d59431a49a1fdaa9b6ee581673dea3"
+    }
+  ]
+}

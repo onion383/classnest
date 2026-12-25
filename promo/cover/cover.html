@@ -1,0 +1,54 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+  @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+  @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+  @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+  @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+  @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 800; }
+  :root { --ink:#102644; --muted:#4e638a; --blue:#265fee; --violet:#7357f6;
+          --font:"Noto Sans SC","Microsoft YaHei","Segoe UI",sans-serif; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:1920px; height:1080px; overflow:hidden; }
+  #root { position:relative; width:1920px; height:1080px; font-family:var(--font); color:var(--ink);
+          background:linear-gradient(132deg,#edf3ff 0%,#f3f2ff 46%,#fff4e8 100%); overflow:hidden; }
+  .blob { position:absolute; border-radius:50%; }
+  .blob-b { width:980px; height:980px; left:-260px; top:-380px; background:radial-gradient(circle,rgba(38,95,238,0.22) 0%,rgba(38,95,238,0) 68%); }
+  .blob-v { width:920px; height:920px; right:-280px; top:-300px; background:radial-gradient(circle,rgba(115,87,246,0.22) 0%,rgba(115,87,246,0) 68%); }
+  .blob-p { width:1000px; height:760px; right:120px; bottom:-400px; background:radial-gradient(circle,rgba(255,193,128,0.3) 0%,rgba(255,193,128,0) 68%); }
+  .dots { position:absolute; inset:0; opacity:0.55; background-image:radial-gradient(rgba(38,95,238,0.11) 1.2px,transparent 1.2px); background-size:44px 44px; }
+
+  .left { position:absolute; left:168px; top:0; bottom:0; width:620px; display:flex; flex-direction:column; justify-content:center; align-items:flex-start; z-index:2; }
+  #tile { width:184px; height:184px; border-radius:46px;
+    background:linear-gradient(150deg,rgba(255,255,255,0.96) 0%,rgba(255,255,255,0.7) 100%);
+    border:1.5px solid rgba(255,255,255,0.95);
+    box-shadow:0 30px 80px rgba(30,58,130,0.24),0 8px 24px rgba(38,95,238,0.12),inset 0 2px 0 rgba(255,255,255,0.95);
+    display:flex; align-items:center; justify-content:center; }
+  #tile img { width:144px; height:144px; display:block; }
+  #word { display:flex; align-items:baseline; gap:18px; margin-top:44px; white-space:nowrap; }
+  #word .cn { font-size:84px; font-weight:800; color:var(--ink); letter-spacing:3px; line-height:1; }
+  #word .en { font-size:68px; font-weight:700; letter-spacing:1px; line-height:1;
+    background:linear-gradient(100deg,var(--blue) 0%,var(--violet) 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent; }
+  #tag { margin-top:28px; font-size:38px; color:var(--muted); letter-spacing:3px; line-height:1.2; }
+
+  .stage { position:absolute; left:806px; top:205px; width:980px; height:613px; z-index:1; perspective:1800px; }
+  .glow { position:absolute; inset:26px; border-radius:42px; background:linear-gradient(135deg,rgba(38,95,238,0.26),rgba(115,87,246,0.2)); transform:translate(30px,32px); filter:blur(34px); }
+  .card { position:relative; width:100%; height:100%; border-radius:26px; overflow:hidden; background:#fff;
+    border:1.5px solid rgba(255,255,255,0.95);
+    box-shadow:0 46px 110px rgba(26,52,112,0.26),0 12px 34px rgba(38,95,238,0.14);
+    transform:rotateY(-7deg) rotateX(2deg) rotateZ(-1deg); }
+  .card img { width:100%; height:100%; object-fit:cover; display:block; }
+</style></head><body>
+<div id="root">
+  <div class="blob blob-b"></div><div class="blob blob-v"></div><div class="blob blob-p"></div><div class="dots"></div>
+  <div class="left">
+    <div id="tile"><img src="../assets/classnest/logo.png" alt="" /></div>
+    <div id="word"><span class="cn">班集</span><span class="en">ClassNest</span></div>
+    <div id="tag">让班级管理，简单一点。</div>
+  </div>
+  <div class="stage">
+    <div class="glow"></div>
+    <div class="card"><img src="../assets/classnest/home.png" alt="" /></div>
+  </div>
+</div>
+</body></html>

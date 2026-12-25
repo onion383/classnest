@@ -19,6 +19,8 @@ capture-profile/
 grid/
 
 # ===== 素材文件（不入库；清单见 README.md）=====
+assets/audio/pace/
+assets/audio/film/
 # 图片
 *.png
 *.jpg

@@ -63,9 +63,6 @@
     #fe-cursor img { display: block; width: 40px; height: 40px; }
     #fe-ripple { position: absolute; left: 0; top: 0; z-index: 7; width: 72px; height: 72px; margin: -36px 0 0 -36px;
                  border-radius: 50%; border: 4px solid #3b82f6; opacity: 0; pointer-events: none; }
-
-    #fe-progressWrap { z-index: 10; }
-    #fe-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, #265fee, #7357f6); opacity: 0.82; }
   </style>
 
   <div id="root" data-composition-id="features" data-width="1920" data-height="1080" data-fps="60">
@@ -113,11 +110,6 @@
       <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAAFYklEQVR4nM2YW2wUVRjHv3PO7LbbUnZL6WUvdne7W1BAIAUkQIhWjC8khpjUIEYejBobnxqNvNlIfFRMQAgxhEuUGAMC9QETY6nywgMYEykmEiuXYlpB2e4WlsKcOX9zpjO4pXbbwsD2S852duZcfvP//ueb2RJNHMxpMyaY/gjPmzc3nIpvKDjPS4dE4xf3374tGbGjkVTiYCwWCxCRIiIxYwCFEADRP1yITarcON2QblxARJbTl5Uc0LIsDSGUZSlGbKEgcTqaSmx2lMSjTjmf8ApjHIBFoArG+YFwU/xAOByueNQp55NdBwFKKSWE2Mwqyh55yvkU+mgIrixlMcYXjEt528NVc+p+YiS0lONSfogsepqM0gOOQo5LeTQVb6UfSTpzeb6B7mfCMSknxk9E08kOJ+XKazXv/451yqEUFCzO+bZoOvllNB2N2WouI1/pAd3xjIQlLZNxvhHwnbRT/hOZXqXcG88w8ikpJWMs6XXKvTM1YwYAz1PuCSBjzG1cGEIQyDR8vo1cBE7OX7Kwlf/MTACsJIBKKTJNk0wp6Y5pUiaToetD131/X7smM5lM8s+BwROKo0PDt7W1iemCGg8KV1lZSX6/n5Rlkc/vp5XLVxDnXJ8znmt9Vvl8PkWMbYs0hHnL0qUfM8YYAMEYszwF1IvqNFrW6Lz6WEpJNTU19M1Xh6msvIwEF1RVVTVmmFM37xDRRwAWE1E7YywPwGCMyUnXnQqcEIJGRkYom8vaoDoAUCAQoLO9Z6n7hx4KBUMaDlLKwmY5jSuldOnRz/BTANZOBW5KgIZh2L56ctEieq/jHRoeHh4DWRGooE927qB8Pq9PMcMwCpswnOCcuztZq3gSwFYAIQC8mC8nTLF+M/UZBmWzWWpOp+ng3v0UbgjTka4uutR/iQLlgVEPVlTSuV/P0dfHjtKrm17J6rQbhqFroF70FyL6q2DaU0R02RFmNhEFGGNDU904dqd4PB5qSCUy8cebEWyoVS2rV6L/Sj90KKVw4IvPrfI5s1Xj/DQiqQRizU0IhuvM519Yjxu53Ja+vr5gNput0eqQx3EXsHF+OhMM16Fl1UrlwpnShGVZ2k9Ys+4ZVEfqbTgH0qqONmD7zk9/B+C/mwVA71ijSGPT9mAikaDM0BClkk3UdegwxaIxe+cawtBPCC6E6Hv5pY39XHDtArjzKKXkt99/lxrJ51/XJ86cOePTFUVvhiIN01KQM0bBYDC0fM2qTP+VK3ZWtWJaQFtG4CKA2guXL7+2Zl0r5sTCZjSd/E/FSL3asXvXBQCVnZ2dRc0/7dCT6dq2b9++0NVrVzOaRkqpCuD+ANDk9J39xttvXZwTCyOWbrJcL4Yi9eb6FzfgZi7Xrvv19PR4927o3q2z9TN6QwC4UwCX1NePHz9epv92d3e3L35qmaptjNoqNs5LYe5jEcsXnKV27/nMexULAaWUeutb98LdNTZImz/YseXdoWC4TkXTSVVZW40Va1djz/69Zm44p8e1u2O8BqwGcNWB6yuEc/t29nTaoL29vbueaFmCunjMfP/DrcjfugXnxrT8FwYGBionK8T3A1jl+O4SgMS9cM53e/cDiB/pOnbzt/PnXSiYUupy5PrWOxULAOsBnAWQLja5ex7AThvMNE3Ht2NU1F70TEVnwVm6lDjHE/4o14syxmhwcLBJSnm7wLNuuCq+WexGHwR00hcJAMJRp8eBsYumo56G1qFL1lznqTJtFXmRmqgf+JMGG+33gTuUyP4Rr0H0I+8mER10jksTcGwA4ERBem8A2A6guWRg/wP4rJPOMWCODUr/v24APl127vUnzbTATAXT8TDA/gVCEPPTsdfQzgAAAABJRU5ErkJggg==" width="40" height="40" alt="" />
     </div>
     <div id="fe-ripple" class="clip" data-start="0" data-duration="13" data-track-index="6"></div>
-
-    <div id="fe-progressWrap" class="clip" data-start="0" data-duration="13" data-track-index="3">
-      <div id="fe-progressBar"></div>
-    </div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out";
@@ -152,7 +144,7 @@
       // 每张图里高亮侧栏项在卡片上的点击坐标（11 张侧栏位置已统一，按拼图刻度换算）
       const NAV = [
         [453, 252], [453, 334], [453, 373], [453, 412], [453, 497], [453, 536],
-        [453, 575], [453, 614], [453, 669], [453, 759], [453, 794],
+        [453, 588], [453, 628], [453, 669], [453, 759], [453, 798],
       ];
       // 点击动作：鼠标移到目标 → 按下回弹 → 涟漪扩散
       const clickAt = (p, t) => {
@@ -182,9 +174,6 @@
       }
       // 结尾鼠标淡出
       tl.to("#fe-cursor", { opacity: 0, duration: 0.3 }, 12.0);
-
-      tl.to("#fe-progressBar", { width: 1920, duration: 12.5, ease: "none" }, 0);
-
       window.__timelines = window.__timelines || {};
       window.__timelines["features"] = tl;
       tl.seek(0);

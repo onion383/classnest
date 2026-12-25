@@ -1,0 +1,112 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644;
+      --blue: #265fee;
+      --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 与第一镜头同款背景：三个光晕 + 点阵 */
+    #sc-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题：中央 20px 微小上浮淡入 → 上移到 top120 停住（蓝紫渐变字，同款写法） */
+    #sc-titleClip { z-index: 9; }
+    #sc-hero {
+      position: absolute; left: 0; top: 120px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+
+    /* 居中同尺寸卡片：放安全等级实拍截图 */
+    .film { width: 1200px; height: 750px; object-fit: cover; display: block;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%; }
+    #sc-img { z-index: 2; margin-left: 360px; margin-top: 265px; opacity: 0; }
+
+    /* 鼠标悬停高亮条 + 鼠标指针 */
+    #sc-hiClip { z-index: 3; pointer-events: none; }
+    #sc-hi { position: absolute; left: 795px; top: 690px; width: 296px; height: 34px;
+      border-radius: 8px; background: rgba(38,95,238,0.13); border: 1.5px solid rgba(38,95,238,0.28);
+      opacity: 0; }
+    #sc-cursor { position: absolute; left: 0; top: 0; z-index: 12; width: 40px; height: 40px;
+      opacity: 0; pointer-events: none; transform-origin: 6px 6px; }
+    #sc-cursor img { display: block; width: 40px; height: 40px; }
+  </style>
+
+  <div id="root" data-composition-id="security" data-width="1920" data-height="1080" data-fps="60">
+    <div id="sc-bg" class="clip" data-start="0" data-duration="6.5" data-track-index="0">
+      <div class="blob blob-b" id="sc-blobB"></div>
+      <div class="blob blob-v" id="sc-blobV"></div>
+      <div class="blob blob-p"></div>
+      <div class="dots"></div>
+    </div>
+
+    <img id="sc-img" class="film clip" src="assets/classnest/exports/导出-安全等级.png" data-start="0" data-duration="6.5" data-track-index="1" />
+
+    <div id="sc-titleClip" class="clip" data-start="0" data-duration="6.5" data-track-index="2">
+      <div id="sc-hero" data-layout-allow-overlap>本地保存，你的数据你说了算</div>
+    </div>
+
+    <div id="sc-hiClip" class="clip" data-start="0" data-duration="6.5" data-track-index="3">
+      <div id="sc-hi"></div>
+    </div>
+    <div id="sc-cursor" class="clip" data-start="0" data-duration="6.5" data-track-index="12">
+      <img src="assets/classnest/cursor.png" width="40" height="40" alt="" />
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 6.3;
+
+      tl.fromTo("#sc-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#sc-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 主标题先在中央 20px 微小上浮淡入（y 395→375）→ 再上移到 top120 停住
+      tl.fromTo("#sc-hero", { opacity: 0, y: 395 }, { opacity: 1, y: 375, duration: 0.5, ease: out }, 0.2);
+      tl.to("#sc-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.3);
+
+      // 截图卡片淡入
+      tl.fromTo("#sc-img", { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.5, ease: out }, 1.7);
+
+      // 四档行中心（截图 1600×1001 按 0.75 缩放 + margin 360,265）+ 高亮条每档 +33px
+      const ROWS = [
+        { cx: 1040, cy: 702, hy: 0 },
+        { cx: 1040, cy: 734, hy: 33 },
+        { cx: 1040, cy: 767, hy: 66 },
+        { cx: 1040, cy: 800, hy: 99 },
+      ];
+      tl.set("#sc-cursor", { x: ROWS[0].cx - 6, y: ROWS[0].cy - 6 }, 2.2);
+      tl.set("#sc-hi", { y: ROWS[0].hy }, 2.2);
+      tl.to("#sc-cursor", { opacity: 1, duration: 0.25, ease: out }, 2.2);
+      tl.to("#sc-hi", { opacity: 1, duration: 0.25, ease: out }, 2.2);
+      for (let i = 1; i < ROWS.length; i++) {
+        const at = 2.8 + (i - 1) * 0.9;
+        tl.to("#sc-cursor", { y: ROWS[i].cy - 6, duration: 0.45, ease: "power3.inOut" }, at);
+        tl.to("#sc-hi", { y: ROWS[i].hy, duration: 0.45, ease: "power3.inOut" }, at);
+      }
+      window.__timelines = window.__timelines || {};
+      window.__timelines["security"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>

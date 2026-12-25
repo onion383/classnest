@@ -31,8 +31,9 @@
       background: linear-gradient(100deg, var(--blue), var(--violet));
       -webkit-background-clip: text; background-clip: text; color: transparent; }
 
-    /* 搜索录屏：居中矩形，无边框无投影，cover 铺满 */
-    #se-stage { position: absolute; left: 440px; top: 185px; width: 1040px; height: 620px; z-index: 2; overflow: hidden; }
+    /* 搜索录屏：居中矩形，圆角 20px + 白边（同 ai/arrange/exports），cover 铺满 */
+    #se-stage { position: absolute; left: 440px; top: 185px; width: 1040px; height: 620px; z-index: 2; overflow: hidden;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95); }
     #se-film { width: 1040px; height: 620px; object-fit: cover; display: block; }
 
     /* 五个胶囊围绕录屏 */
@@ -50,9 +51,6 @@
     #se-p3 { left: 130px; top: 500px; color: var(--blue); flex-direction: row-reverse; }    #se-p3 .pd { background: var(--blue); }
     #se-p4 { left: 1540px; top: 500px; color: #cb8341; }                                    #se-p4 .pd { background: #cb8341; }
     #se-p5 { left: 800px; top: 135px; color: var(--violet); }                               #se-p5 .pd { background: var(--violet); }
-
-    #se-progressWrap { z-index: 10; }
-    #se-progressBar { position: absolute; left: 0; bottom: 0; height: 7px; width: 0; background: linear-gradient(90deg, var(--blue), var(--violet)); opacity: 0.82; }
   </style>
 
   <div id="root" data-composition-id="search" data-width="1920" data-height="1080" data-fps="60">
@@ -67,7 +65,7 @@
     </div>
 
     <div id="se-stage">
-      <video id="se-film" src="assets/classnest/search-demo.mp4" muted data-start="1.8" data-duration="31.35" data-track-index="0"></video>
+      <video id="se-film" src="assets/classnest/search-demo.mp4" muted data-start="1.8" data-duration="31.7" data-track-index="0"></video>
     </div>
 
     <div id="se-pills" class="clip" data-start="0" data-duration="33.5" data-track-index="4">
@@ -78,10 +76,6 @@
       <div class="pill" id="se-p5"><span class="pd"></span>班级活动</div>
     </div>
 
-    <div id="se-progressWrap" class="clip" data-start="0" data-duration="33.5" data-track-index="7">
-      <div id="se-progressBar"></div>
-    </div>
-
     <script>
       const tl = gsap.timeline({ paused: true });
       const out = "power3.out", back = "back.out(1.5)";
@@ -90,9 +84,9 @@
       tl.fromTo(".blob-b", { x: 0 }, { x: 10, duration: TOTAL, ease: "sine.inOut" }, 0);
       tl.fromTo(".blob-v", { x: 0 }, { x: -10, duration: TOTAL, ease: "sine.inOut" }, 0);
 
-      // 标题先居中出现（两行）→ 下移到底部
+      // 标题先居中出现（20px 微小上浮，同全片）→ 下移到底部
       gsap.set("#se-titleBand", { xPercent: -50, yPercent: -50 });
-      tl.fromTo("#se-title1", { opacity: 0, y: -26 }, { opacity: 1, y: 0, duration: 0.55, ease: out }, 0.2);
+      tl.fromTo("#se-title1", { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.55, ease: out }, 0.2);
       tl.to("#se-titleBand", { y: 400, duration: 0.85, ease: "power3.inOut" }, 1.5);
 
       // 录屏淡入（标题下移时）
@@ -115,8 +109,6 @@
           { opacity: 0, x: CX - selfCX, y: CY - selfCY, scale: 0.55 },
           { opacity: 1, x: 0, y: 0, scale: 1, duration: 1.1, ease: "power3.out" }, 2.2);
       });
-
-      tl.to("#se-progressBar", { width: 1920, duration: TOTAL, ease: "none" }, 0);
 
       window.__timelines = window.__timelines || {};
       window.__timelines["search"] = tl;

@@ -1,0 +1,129 @@
+<template>
+  <style>
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Regular.otf") format("opentype"); font-weight: 400; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Medium.otf") format("opentype"); font-weight: 500; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Bold.otf") format("opentype"); font-weight: 700; }
+    @font-face { font-family: "Noto Sans SC"; src: url("../assets/fonts/NotoSansSC-Black.otf") format("opentype"); font-weight: 900; }
+
+    :root {
+      --ink: #102644; --blue: #265fee; --violet: #7357f6;
+      --font: "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    #root {
+      position: absolute; inset: 0; width: 1920px; height: 1080px;
+      font-family: var(--font); color: var(--ink); overflow: hidden;
+      background: linear-gradient(132deg, #edf3ff 0%, #f3f2ff 46%, #fff4e8 100%);
+    }
+    .clip { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+
+    /* 同款背景 */
+    #ar-bg { z-index: 0; overflow: hidden; }
+    .blob { position: absolute; border-radius: 50%; }
+    .blob-b { width: 980px; height: 980px; left: -260px; top: -380px; background: radial-gradient(circle, rgba(38,95,238,0.22) 0%, rgba(38,95,238,0) 68%); }
+    .blob-v { width: 920px; height: 920px; right: -280px; top: -300px; background: radial-gradient(circle, rgba(115,87,246,0.22) 0%, rgba(115,87,246,0) 68%); }
+    .blob-p { width: 1000px; height: 760px; right: 120px; bottom: -400px; background: radial-gradient(circle, rgba(255,193,128,0.3) 0%, rgba(255,193,128,0) 68%); }
+    .dots { position: absolute; inset: 0; opacity: 0.55; background-image: radial-gradient(rgba(38,95,238,0.11) 1.2px, transparent 1.2px); background-size: 44px 44px; }
+
+    /* 标题层 */
+    #ar-titleClip { z-index: 9; }
+    #ar-hero, .sub {
+      position: absolute; left: 0; top: 120px; width: 1920px; text-align: center;
+      font-size: 76px; font-weight: 700; letter-spacing: 4px;
+      background: linear-gradient(100deg, #265fee, #7357f6);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+      transform-origin: 50% 520px;
+    }
+    .sub { opacity: 0; }
+
+    /* 视频/截屏卡片：居中同尺寸 */
+    .film { width: 1200px; height: 750px; object-fit: cover; display: block;
+      border-radius: 20px; border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 40px 96px rgba(26,52,112,0.24), 0 12px 32px rgba(38,95,238,0.12);
+      transform-origin: 50% 50%; }
+    #ar-s1-img, #ar-s2-img, #ar-s3-img, #ar-poster2 { z-index: 1; margin-left: 360px; margin-top: 265px; opacity: 0; }
+    #ar-v2 { z-index: 2; margin-left: 360px; margin-top: 265px; }
+
+    /* 结尾能力卡 */
+    #ar-endClip { z-index: 4; }
+    .tile {
+      position: absolute; width: 500px; height: 300px; border-radius: 28px;
+      background: linear-gradient(150deg, rgba(255,255,255,0.78) 0%, rgba(255,255,255,0.5) 100%);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1.5px solid rgba(255,255,255,0.95);
+      box-shadow: 0 22px 54px rgba(30,58,130,0.16), 0 6px 18px rgba(38,95,238,0.08), inset 0 2px 0 rgba(255,255,255,0.9);
+      opacity: 0;
+    }
+    .tile .ico { position: absolute; left: 36px; top: 32px; width: 76px; height: 76px; }
+    .tile .nm { position: absolute; left: 36px; top: 140px; width: 428px; font-size: 34px; font-weight: 700; color: var(--ink); }
+    .tile .ex { position: absolute; left: 36px; top: 196px; width: 428px; font-size: 22px; color: #4e638a; letter-spacing: 0.5px; }
+    .ico svg { display: block; width: 76px; height: 76px; }
+    .c-blue { color: #265fee; }
+    .c-violet { color: #7357f6; }
+  </style>
+
+  <div id="root" data-composition-id="arrange" data-width="1920" data-height="1080" data-fps="60">
+    <div id="ar-bg" class="clip" data-start="0" data-duration="23" data-track-index="0">
+      <div class="blob blob-b" id="ar-blobB"></div><div class="blob blob-v" id="ar-blobV"></div><div class="blob blob-p"></div><div class="dots"></div>
+    </div>
+
+    <!-- 段1 座位智能排表：截屏 -->
+    <img id="ar-s1-img" class="film clip" src="assets/classnest/arrange/排表-截屏-座位.png" data-start="0" data-duration="23" data-track-index="1" />
+    <!-- 段2 值日智能排表：录屏 -->
+    <img id="ar-poster2" class="film clip" src="assets/classnest/arrange/排表-占位-值日.jpg" data-start="0" data-duration="23" data-track-index="1" />
+    <video id="ar-v2" class="film clip" src="assets/classnest/arrange/排表-值日-2x.mp4" muted
+           data-start="2.2" data-duration="18.0" data-media-start="0" data-fps="60" data-track-index="1"></video>
+    <!-- 段3 智能分组排表：截屏 -->
+    <img id="ar-s3-img" class="film clip" src="assets/classnest/arrange/排表-截屏-分组.png" data-start="0" data-duration="23" data-track-index="1" />
+
+    <div id="ar-titleClip" class="clip" data-start="0" data-duration="23" data-track-index="2">
+      <div id="ar-hero" data-layout-allow-overlap>多种条件，一键智能排表</div>
+      <div class="sub" id="ar-s1" data-layout-allow-overlap>值日智能排表</div>
+      <div class="sub" id="ar-s2" data-layout-allow-overlap>座位智能排表</div>
+      <div class="sub" id="ar-s3" data-layout-allow-overlap>智能分组排表</div>
+    </div>
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      const out = "power3.out";
+      const TOTAL = 22;
+      const S = (i) => `#ar-s${i}`;
+      const ROLL = 0.48;
+
+      tl.fromTo("#ar-blobB", { x: 0 }, { x: 12, duration: TOTAL, ease: "sine.inOut" }, 0);
+      tl.fromTo("#ar-blobV", { x: 0 }, { x: -12, duration: TOTAL, ease: "sine.inOut" }, 0);
+
+      // 主标题中央 → 停留 → 上移淡出
+      tl.fromTo("#ar-hero", { opacity: 0, y: 395 }, { opacity: 1, y: 375, duration: 0.5, ease: out }, 0.2);
+      tl.to("#ar-hero", { y: 0, duration: 0.55, ease: "power3.inOut" }, 1.4);
+      tl.to("#ar-hero", { opacity: 0, duration: 0.3, ease: "power2.in" }, 1.4);
+
+      // 三段：值日录屏 / 座位截屏 / 分组截屏；滚轮切换
+      const SEGS = [
+        { t: 2.2,  end: 19.97, media: "#ar-v2",     poster: "#ar-poster2" },
+        { t: 20.0, end: 21.5,  media: "#ar-s1-img", poster: null },
+        { t: 21.5, end: 23.0,  media: "#ar-s3-img", poster: null },
+      ];
+      SEGS.forEach((seg, i) => {
+        const sub = S(i + 1);
+        const showAt = i === 0 ? seg.t - 0.5 : SEGS[i - 1].end;
+        if (seg.poster) {
+          tl.fromTo(seg.poster, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: out }, showAt);
+          tl.to(seg.poster, { opacity: 0, duration: 0.2, ease: "power2.in" }, seg.t - 0.12);
+        }
+        const fade = i === 0 ? 0.35 : 0.18;
+        tl.fromTo(seg.media, { opacity: 0 }, { opacity: 1, duration: fade, ease: out }, seg.t);
+        if (i < SEGS.length - 1) tl.to(seg.media, { opacity: 0, duration: fade, ease: "power2.in" }, seg.end - fade);
+        if (i === 0) {
+          tl.fromTo(sub, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: out }, showAt);
+        } else {
+          const roll = i === 1 ? ROLL : 0.32;
+          tl.to(S(i), { x: -220, opacity: 0, duration: roll * 0.62, ease: "power2.in" }, showAt);
+          tl.fromTo(sub, { x: 220, opacity: 0 }, { x: 0, opacity: 1, duration: roll, ease: out }, showAt + 0.03);
+        }
+      });
+      window.__timelines = window.__timelines || {};
+      window.__timelines["arrange"] = tl;
+      tl.seek(0);
+    </script>
+  </div>
+</template>
